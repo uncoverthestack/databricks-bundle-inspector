@@ -14,7 +14,7 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 
 - [Files and paths](#files-and-paths): `missing_file`, `notebook_missing_extension`, `missing_pipeline_source`, `unsupported_pipeline_file`, `missing_library`, `not_a_notebook`, `file_is_a_notebook`, `notebook_byte_order_mark`, `path_is_a_folder`, `excluded_from_sync`, `path_not_checked`, `same_workspace_path`, `file_scan_failed`
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`
-- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_task_types`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `pipeline_selection_not_found`, `job_only_in_target`
+- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_task_types`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
 - [Compute](#compute): `runtime_end_of_support`
 - [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`
 - [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `inspector_check_failed`
@@ -404,6 +404,17 @@ A job is written only under a target, such as `targets.prod.resources.jobs.night
 - **Example:** `Job "nightly" is only in target "prod": pick prod to check it.` A job written under several targets gets one note naming them all. The command-line tool says "check it with --target prod." instead.
 - **Fix:** pick the target in the graph, or pass `--target` to the command-line tool. The Databricks CLI then adds the job to the bundle and every check runs on it. Nothing needs to change in the bundle.
 - **Limits:** a job also written in the bundle's own `resources` gets no note, as it is checked already.
+
+### `alert_column_not_found`
+
+An alert's condition names a column its query doesn't return.
+
+- **Severity:** warning.
+- **Example:** `query_text: select 2 as total` with `evaluation.source.name: value`. `bundle validate` and `bundle deploy` accept it. Run as a job's `alert_task`, the task fails after about a minute with `Incompatible type in alert evaluation OR the empty result state is set to ERROR`, which doesn't name the column. On its own schedule, the alert goes to state `ERROR` instead of firing. Checked live with CLI v1.28.0 on 2026-11-29, two runs each.
+- **What counts:** letter case (`total` is not `Total`), and only the columns of the last `SELECT`: a column of a `WITH` query that the final `SELECT` renames fails. `t.total` is named `total`, and `2 total` is named `total`.
+- **Fix:** use the name of a column the query returns, as it is written there. The finding suggests one when it can.
+- **Checked fields:** `evaluation.source.name`, and `evaluation.threshold.column.name` when the threshold is another column.
+- **Limits:** judged only when every column the query returns has a name the inspector reads. Not judged: `*`, a column left unnamed such as `count(*)` (Databricks names it `count(1)`), `UNION` and other set operations, pipe syntax, more than one statement, a query or name written with a variable, and alerts set by `file_path` (`.dbalert.json`).
 
 ## Compute
 
