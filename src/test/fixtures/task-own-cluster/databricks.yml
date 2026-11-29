@@ -47,6 +47,14 @@ resources:
         - task_key: on_job_cluster
           notebook_task: { notebook_path: ./src/nb.py }
           job_cluster_key: shared
+        # Both: Databricks keeps only job_cluster_key.
+        - task_key: both_compute
+          notebook_task: { notebook_path: ./src/nb.py }
+          job_cluster_key: shared
+          new_cluster:
+            spark_version: 15.4.x-scala2.12
+            node_type_id: i3.xlarge
+            num_workers: 2
         - task_key: serverless
           notebook_task: { notebook_path: ./src/nb.py }
     other:

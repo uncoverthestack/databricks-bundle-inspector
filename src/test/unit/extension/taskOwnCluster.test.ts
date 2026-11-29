@@ -50,6 +50,13 @@ describe("a task's own new_cluster (#610)", () => {
     });
   });
 
+  test("beside a job_cluster_key, is dropped as Databricks drops it", async () => {
+    const { graph, clusters } = await overview(preview);
+    const uses = graph.edges.filter((edge) => edge.source === "resources.jobs.j.tasks.both_compute" && edge.kind === "uses");
+    expect(uses.map((edge) => edge.target)).toEqual(["cluster:shared"]);
+    expect(clusters.some((item) => item.id.includes("tasks.both_compute"))).toBe(false);
+  });
+
   test("is in the job's Uses row, named by the task key", async () => {
     const { graph } = await overview(preview);
     const clusters = buildJobUses(graph, "resources.jobs.j").filter((item) => item.kind === "cluster");
@@ -57,7 +64,7 @@ describe("a task's own new_cluster (#610)", () => {
       ["from_variable", "bundle", true, ["from_variable"]],
       ["own_cluster", "bundle", true, ["own_cluster"]],
       ["Serverless or inherited", "default", false, ["serverless"]],
-      ["shared", "bundle", false, ["on_job_cluster"]],
+      ["shared", "bundle", false, ["on_job_cluster", "both_compute"]],
       ["unset_scale", "bundle", true, ["unset_scale"]],
     ]);
   });

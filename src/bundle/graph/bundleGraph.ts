@@ -887,7 +887,9 @@ function getTaskCompute(
     });
   }
   // A task's own cluster, made for this task's runs only (#610). It may be one variable.
-  if (task.new_cluster !== undefined && task.new_cluster !== null && task.new_cluster !== "") {
+  // Beside a job_cluster_key it is dropped: deploy passes and Databricks keeps only the
+  // job_cluster_key (live, CLI v1.28.0, 2026-11-29, two fresh deploys read back).
+  if (task.new_cluster !== undefined && task.new_cluster !== null && task.new_cluster !== "" && !task.job_cluster_key) {
     const details = clusterDetails(toRecord(task.new_cluster));
     const label = task.task_key ?? "task";
     compute.push({
