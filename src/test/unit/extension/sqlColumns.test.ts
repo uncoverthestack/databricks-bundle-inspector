@@ -16,6 +16,9 @@ describe("queryOutputColumns (#572)", () => {
     ["select sum(x) over (partition by y) as s from t where z > 1", ["s"]],
     ["select x::int as y from t", ["y"]],
     ["select distinct a from t", ["a"]],
+    ["select date_trunc('DAY', ts) as day from t", ["day"]],
+    ["select x as `select` from t", ["select"]],
+    ["select a.`weird.name` from t", ["weird.name"]],
     ["-- daily\nselect /* n */ 2 as total;", ["total"]],
   ])("%s", (sql, columns) => {
     expect(queryOutputColumns(sql)).toEqual(columns);

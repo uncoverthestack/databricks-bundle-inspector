@@ -59,14 +59,16 @@ function itemName(item: Token[]): string | undefined {
   const last = item.at(-1);
   if (!last || last.kind !== "word") return undefined;
   if (last.text.includes("${") || last.text.includes("{{")) return undefined;
-  // A quoted word is never a keyword; a bare one must not be a keyword, nor start with a digit.
   const bare = last.upper !== "";
-  if (bare && (NOT_A_NAME.has(last.upper) || /^[0-9]/.test(last.text))) return undefined;
+  if (bare && /^[0-9]/.test(last.text)) return undefined;
+  const before = item.at(-2);
+  // After AS, any word is the name, keywords too: `ts AS day`.
+  if (before?.upper === "AS") return last.parts && last.parts.length > 1 ? undefined : last.text;
+  // Otherwise a quoted word is never a keyword, and a bare one must not be one.
+  if (bare && NOT_A_NAME.has(last.upper)) return undefined;
   const name = last.parts?.at(-1) ?? last.text;
   // A lone word is a column, named by its last part (`t.total` is `total`).
-  if (item.length === 1) return name;
-  const before = item.at(-2)!;
-  if (before.upper === "AS") return last.parts && last.parts.length > 1 ? undefined : last.text;
+  if (!before) return name;
   // `x total`: an implicit alias follows a value, a closing bracket or a string.
   if (before.kind === "string" || isPunct(before, ")") || (before.kind === "word" && !NOT_A_NAME.has(before.upper))) {
     return last.parts && last.parts.length > 1 ? undefined : last.text;
