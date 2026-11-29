@@ -316,6 +316,10 @@ export interface GraphCompute {
   details?: GraphComputeDetail[];
   /** A cluster defined in the job itself, named by `job_cluster_key`. */
   jobCluster?: boolean;
+  /** A task's own cluster (`new_cluster`), named by the task's key (#610). */
+  taskCluster?: boolean;
+  /** The node's id, when the label alone isn't unique, as for a task's own cluster. */
+  id?: string;
 }
 
 export interface GraphComputeDetail {
@@ -733,11 +737,14 @@ function clusterDetails(
     !Array.isArray(cluster.autoscale)
       ? (cluster.autoscale as Record<string, unknown>)
       : undefined;
+  // `autoscale: ${var.scale}` is text until the variable is resolved (#610).
   const autoscaleValue = autoscale
     ? `${String(autoscale.min_workers ?? "?")} - ${String(
         autoscale.max_workers ?? "?",
       )} workers`
-    : undefined;
+    : typeof cluster.autoscale === "string"
+      ? cluster.autoscale
+      : undefined;
 
   return [
     computeDetail("Spark", cluster.spark_version),
@@ -845,6 +852,7 @@ function getTaskCompute(
   task: JobTask,
   job?: Job,
   resources?: Resources,
+  taskId?: string,
 ): GraphCompute[] {
   const compute: GraphCompute[] = [];
 
@@ -876,6 +884,19 @@ function getTaskCompute(
       label: task.job_cluster_key,
       jobCluster: true,
       ...(details ? { details } : {}),
+    });
+  }
+  // A task's own cluster, made for this task's runs only (#610). It may be one variable.
+  if (task.new_cluster !== undefined && task.new_cluster !== null && task.new_cluster !== "") {
+    const details = clusterDetails(toRecord(task.new_cluster));
+    const label = task.task_key ?? "task";
+    compute.push({
+      kind: "cluster",
+      label,
+      taskCluster: true,
+      ...(taskId ? { id: `cluster:${taskId}.new_cluster` } : {}),
+      ...(typeof task.new_cluster === "string" && task.new_cluster.includes("${") ? { expression: task.new_cluster } : {}),
+      ...(details && details.length > 0 ? { details } : {}),
     });
   }
   if (task.existing_cluster_id) {
@@ -930,7 +951,7 @@ function getJobComputeSummary(
   const computeMap = new Map<string, GraphCompute>();
   tasks.forEach((task) => {
     getTaskCompute(task, job, resources).forEach((item) => {
-      computeMap.set(`${item.kind}:${item.label}`, item);
+      computeMap.set(item.taskCluster ? `${item.kind}:task:${item.label}` : `${item.kind}:${item.label}`, item);
     });
   });
 
@@ -996,10 +1017,10 @@ function addTaskReferenceGraph(
     addEdge({ id: `${taskId}->references->${targetId}`, source: taskId, target: targetId, kind: "references" });
   }
 
-  const computeItems = getTaskCompute(task, job, resources);
+  const computeItems = getTaskCompute(task, job, resources, taskId);
   for (const item of computeItems) {
     if (item.kind === "cluster") {
-      const nodeId = `cluster:${item.label}`;
+      const nodeId = item.id ?? `cluster:${item.label}`;
       addNode({
         id: nodeId,
         kind: "cluster",
@@ -1011,6 +1032,7 @@ function addTaskReferenceGraph(
           ...(item.variableName ? { variableName: item.variableName } : {}),
           ...(item.details ? { details: item.details } : {}),
           ...(item.jobCluster ? { jobCluster: true } : {}),
+          ...(item.taskCluster ? { taskCluster: true } : {}),
         },
       });
       addEdge({ id: `${taskId}->uses->${nodeId}`, source: taskId, target: nodeId, kind: "uses" });
@@ -1078,7 +1100,8 @@ function positionsByTaskKey(tasks: unknown[]): Map<string, number> {
 
 /**
  * The line each field of a resource is written on: its top-level fields, and for a job each
- * `job_clusters` entry's `new_cluster` fields by its job_cluster_key (issue 417).
+ * `job_clusters` entry's `new_cluster` fields by its job_cluster_key (issue 417), and each
+ * task's own `new_cluster` fields by its task_key (#610).
  */
 function fieldLinesOf(resource: unknown, prefix: string, keyLocations: YamlLocationMap): Record<string, number> {
   const lines: Record<string, number> = {};
@@ -1094,6 +1117,17 @@ function fieldLinesOf(resource: unknown, prefix: string, keyLocations: YamlLocat
       for (const field of Object.keys(toRecord(toRecord(jobCluster).new_cluster))) {
         const line = keyLocations.get(`${prefix}.job_clusters[${index}].new_cluster.${field}`)?.line;
         if (line) lines[`job_clusters.${key}.${field}`] = line;
+      }
+    });
+  }
+  const tasks = toRecord(resource).tasks;
+  if (Array.isArray(tasks)) {
+    tasks.forEach((task, index) => {
+      const key = toRecord(task).task_key;
+      if (typeof key !== "string") return;
+      for (const field of Object.keys(toRecord(toRecord(task).new_cluster))) {
+        const line = keyLocations.get(`${prefix}.tasks[${index}].new_cluster.${field}`)?.line;
+        if (line) lines[`tasks.${key}.new_cluster.${field}`] = line;
       }
     });
   }
@@ -1390,7 +1424,7 @@ async function buildBundleGraph(
     tasks.forEach((task, taskIndex) => {
       const taskKey = task.task_key ?? `task-${taskIndex + 1}`;
       const taskId = `${jobId}.tasks.${taskKey}`;
-      const taskCompute = getTaskCompute(task, job, parsedBundle.resources);
+      const taskCompute = getTaskCompute(task, job, parsedBundle.resources, taskId);
       const taskType = detectTaskType(task);
       const taskParameters = getEffectiveTaskParameters(job, task);
       const sourceFilePath = resourceSourceMap.get(

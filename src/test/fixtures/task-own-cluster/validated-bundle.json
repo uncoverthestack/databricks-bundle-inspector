@@ -1,0 +1,116 @@
+{
+  "bundle": {
+    "name": "task_own_cluster"
+  },
+  "resources": {
+    "clusters": {
+      "c": {
+        "autoscale": "${var.scale}",
+        "cluster_name": "task-own-cluster",
+        "node_type_id": "i3.xlarge",
+        "spark_version": "15.4.x-scala2.12"
+      }
+    },
+    "jobs": {
+      "j": {
+        "job_clusters": [
+          {
+            "job_cluster_key": "shared",
+            "new_cluster": {
+              "autoscale": "${var.scale}",
+              "node_type_id": "i3.xlarge",
+              "spark_version": "15.4.x-scala2.12"
+            }
+          }
+        ],
+        "name": "task-own-cluster",
+        "tasks": [
+          {
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 2,
+              "spark_conf": {
+                "spark.speculation": "true"
+              },
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "./src/nb.py"
+            },
+            "task_key": "own_cluster"
+          },
+          {
+            "new_cluster": "${var.small_cluster}",
+            "notebook_task": {
+              "notebook_path": "./src/nb.py"
+            },
+            "task_key": "from_variable"
+          },
+          {
+            "new_cluster": {
+              "autoscale": "${var.scale_unset}",
+              "node_type_id": "i3.xlarge",
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "./src/nb.py"
+            },
+            "task_key": "unset_scale"
+          },
+          {
+            "job_cluster_key": "shared",
+            "notebook_task": {
+              "notebook_path": "./src/nb.py"
+            },
+            "task_key": "on_job_cluster"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./src/nb.py"
+            },
+            "task_key": "serverless"
+          }
+        ]
+      },
+      "other": {
+        "name": "task-own-cluster-other",
+        "tasks": [
+          {
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 3,
+              "spark_version": "16.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "./src/nb.py"
+            },
+            "task_key": "own_cluster"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "default": {}
+  },
+  "variables": {
+    "scale": {
+      "default": {
+        "max_workers": 4,
+        "min_workers": 1
+      },
+      "type": "complex"
+    },
+    "scale_unset": {
+      "type": "complex"
+    },
+    "small_cluster": {
+      "default": {
+        "node_type_id": "i3.xlarge",
+        "num_workers": 1,
+        "spark_version": "15.4.x-scala2.12"
+      },
+      "type": "complex"
+    }
+  }
+}

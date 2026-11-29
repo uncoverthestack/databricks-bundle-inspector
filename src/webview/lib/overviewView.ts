@@ -89,6 +89,10 @@ export function itemNote(overview: BundleOverview, item: OverviewItem): string {
     case "job_cluster":
       parts.push(`defined in ${labelOf(item.definedIn ?? "")}`);
       break;
+    case "task_cluster":
+      // Only that task uses it, so no task count (#610).
+      parts.push(`defined in task ${item.label} of ${labelOf(item.definedIn ?? "")}`);
+      return parts.join(" · ");
     default:
       break;
   }
@@ -162,6 +166,8 @@ export function sourceSentence(item: OverviewItem): string {
       return "Defined in this bundle.";
     case "job_cluster":
       return "A cluster defined inside the job.";
+    case "task_cluster":
+      return "A cluster defined inside the task.";
     case "variable":
       return `Named by a variable${item.expression ? `: ${item.expression}` : ""}.`;
     case "fixed":

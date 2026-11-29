@@ -1,0 +1,67 @@
+bundle:
+  name: task_own_cluster
+
+variables:
+  scale:
+    type: complex
+    default: { min_workers: 1, max_workers: 4 }
+  small_cluster:
+    type: complex
+    default:
+      spark_version: 15.4.x-scala2.12
+      node_type_id: i3.xlarge
+      num_workers: 1
+  scale_unset:
+    type: complex
+
+resources:
+  jobs:
+    j:
+      name: task-own-cluster
+      job_clusters:
+        - job_cluster_key: shared
+          new_cluster:
+            spark_version: 15.4.x-scala2.12
+            node_type_id: i3.xlarge
+            autoscale: ${var.scale}
+      tasks:
+        # Its own cluster, written out.
+        - task_key: own_cluster
+          notebook_task: { notebook_path: ./src/nb.py }
+          new_cluster:
+            spark_version: 15.4.x-scala2.12
+            node_type_id: i3.xlarge
+            num_workers: 2
+            spark_conf: { spark.speculation: "true" }
+        # Its own cluster, one complex variable.
+        - task_key: from_variable
+          notebook_task: { notebook_path: ./src/nb.py }
+          new_cluster: ${var.small_cluster}
+        # Its own cluster, autoscale from a variable with no value.
+        - task_key: unset_scale
+          notebook_task: { notebook_path: ./src/nb.py }
+          new_cluster:
+            spark_version: 15.4.x-scala2.12
+            node_type_id: i3.xlarge
+            autoscale: ${var.scale_unset}
+        - task_key: on_job_cluster
+          notebook_task: { notebook_path: ./src/nb.py }
+          job_cluster_key: shared
+        - task_key: serverless
+          notebook_task: { notebook_path: ./src/nb.py }
+    other:
+      name: task-own-cluster-other
+      tasks:
+        # Same task key as in j: a different cluster.
+        - task_key: own_cluster
+          notebook_task: { notebook_path: ./src/nb.py }
+          new_cluster:
+            spark_version: 16.4.x-scala2.12
+            node_type_id: i3.xlarge
+            num_workers: 3
+  clusters:
+    c:
+      cluster_name: task-own-cluster
+      spark_version: 15.4.x-scala2.12
+      node_type_id: i3.xlarge
+      autoscale: ${var.scale}

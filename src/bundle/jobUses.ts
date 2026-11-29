@@ -32,6 +32,8 @@ export interface UsesItem {
   taskNames: string[];
   /** A cluster defined in the job itself (`job_clusters`), so it belongs to that job only. */
   jobCluster?: true;
+  /** A task's own cluster (`new_cluster`), labelled with the task's key (#610). */
+  taskCluster?: true;
   /** Secret scopes only: tasks whose code reads it by a parameter's default value (issue 535). */
   byDefault?: Array<{ taskId: string; parameter: string }>;
   /** Run-time scopes only: the reads it stands for. */
@@ -74,9 +76,13 @@ const KIND_ORDER: Record<UsesKind, number> = { warehouse: 0, cluster: 1, secret_
 export function computeName(
   node: GraphNode,
   resolve: (value: string) => string,
-): { label: string; source: UsesSource; expression?: string; jobCluster?: true } {
+): { label: string; source: UsesSource; expression?: string; jobCluster?: true; taskCluster?: true } {
   const expression = typeof node.data?.expression === "string" ? node.data.expression : undefined;
   if (node.data?.serverless === true) return { label: "Serverless or inherited", source: "default" };
+  // A task's own cluster, even one written as a variable: the task's key names it (#610).
+  if (node.data?.taskCluster === true) {
+    return { label: node.displayName, source: "bundle", taskCluster: true, ...(expression ? { expression } : {}) };
+  }
   if (expression) {
     const resource = RESOURCE_REFERENCE.exec(expression);
     if (resource) return { label: resource[2]!, source: "bundle", expression };
