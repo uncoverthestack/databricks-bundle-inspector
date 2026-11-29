@@ -120,6 +120,8 @@ A task path that takes a notebook or a file, or a pipeline `notebook` or `file` 
 
 A task or pipeline points at a file that `bundle deploy` won't upload: it matches a `.gitignore` rule, a `sync.exclude` pattern, or sits in `.databricks` or `.git`, which are never synced. A `%run` or `dbutils.notebook.run` target gets it too.
 
+Two ignore files that aren't committed count too: the global git ignore file (`core.excludesfile` in git config, or else `~/.config/git/ignore`), even when the bundle isn't in a git repository, and `.git/info/exclude` inside one. Checked with `bundle sync --dry-run` (Databricks CLI v1.28.0). They are on one computer only, so the warning says so: a deploy from another computer, or from CI, may upload the file.
+
 A symbolic link isn't uploaded either, whether it is the file or a folder above it: the Databricks CLI skips links, and `sync.include` doesn't bring them back. Checked by deploying a bundle (Databricks CLI v1.24.0): a task on a linked notebook, and a `%run` of one, deploy and then fail when the job runs, with "Unable to access the notebook" and "Notebook not found". A link above the bundle folder, or the bundle folder itself, is fine.
 
 A pipeline glob (`folder/**`) gets it too when every file in its folder is left out. Nothing is uploaded, so the folder isn't in the workspace, and the pipeline update fails with `LIBRARY_FILE_NOT_FOUND` (checked by deploying and running, Databricks CLI v1.27.0). One file uploaded is enough for no warning, hidden files included: deploy uploads a `.gitignore` or `.gitkeep` in the folder too.

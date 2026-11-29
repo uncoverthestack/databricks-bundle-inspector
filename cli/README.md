@@ -58,7 +58,7 @@ In other CI systems, install the Databricks CLI the way you do for `bundle deplo
 Problems that pass `databricks bundle validate` and only fail when you deploy or run the job:
 
 - **Missing files and libraries** that tasks and pipelines point at.
-- **Files that won't be deployed**, because `.gitignore` or `sync.exclude` skips them.
+- **Files that won't be deployed**, because `.gitignore`, your global git ignore file or `sync.exclude` skips them.
 - **`include` mistakes**: a pattern with a typo, or a resource file no pattern covers.
 - **Notebook and file mix-ups**: a path without its extension, or a notebook where a file is expected.
 - **Widgets** a notebook reads that the task doesn't pass.

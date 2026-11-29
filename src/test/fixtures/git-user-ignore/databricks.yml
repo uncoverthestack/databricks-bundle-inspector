@@ -1,0 +1,33 @@
+bundle:
+  name: git_user_ignore
+
+# The unit test puts global_skip.py, global_back.py and dlt/ in a global git ignore file.
+sync:
+  include:
+    - src/global_back.py
+
+resources:
+  jobs:
+    j:
+      name: git-user-ignore
+      tasks:
+        - task_key: global_skip
+          spark_python_task: { python_file: ./src/global_skip.py }
+          environment_key: e
+        - task_key: global_back
+          spark_python_task: { python_file: ./src/global_back.py }
+          environment_key: e
+        - task_key: keep
+          spark_python_task: { python_file: ./src/keep.py }
+          environment_key: e
+      environments:
+        - environment_key: e
+          spec: { environment_version: "4" }
+  pipelines:
+    p:
+      name: git-user-ignore
+      catalog: main
+      schema: default
+      serverless: true
+      libraries:
+        - glob: { include: ./src/dlt/** }
