@@ -1,4 +1,5 @@
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import ignore, { type Ignore } from "ignore";
 import type { Sync } from "./graph/bundleGraph.js";
@@ -13,6 +14,11 @@ import type { Sync } from "./graph/bundleGraph.js";
  * - `sync.include` adds back files a `.gitignore` skipped.
  * - `sync.exclude` skips files, and wins over `sync.include`.
  * - Patterns use gitignore syntax: `src/dir` skips the folder, `*.tmp` matches at any depth.
+ * - Two ignore files that aren't committed count too (CLI v1.28.0, `libs/git/repository.go`,
+ *   checked with `bundle sync --dry-run`, #747): the global git ignore file, even outside a
+ *   git repository, and `.git/info/exclude` inside one. Their patterns are read from the
+ *   repository root, or the bundle root outside a repository. `sync.include` brings their
+ *   files back too.
  * - Symbolic links are skipped, files and folders alike, whatever `sync.include` says:
  *   the CLI's walk keeps only regular files and folders (`libs/fileset/fileset.go`,
  *   v1.24.0, "Skip non-regular files (e.g. symlinks)"). Checked on a workspace
@@ -52,9 +58,115 @@ function toPosix(path: string): string {
 export type SyncExclusion =
   /** `link` is the file itself, or with `folder`, the folder above it that is a link. */
   | { rule: "symlink"; link: string; folder: boolean }
-  | { rule: "gitignore"; gitignoreFile: string }
+  /**
+   * `source` is set for an ignore file that isn't committed, so it applies on this
+   * computer only: the global git ignore file, or `.git/info/exclude`.
+   */
+  | { rule: "gitignore"; gitignoreFile: string; source?: "global" | "info_exclude" }
   | { rule: "sync_exclude" }
   | { rule: "always" };
+
+/** Where git keeps a user's own settings, as the CLI reads them (`libs/git/config.go`). */
+export interface GitUserDirs {
+  home: string;
+  /** `$XDG_CONFIG_HOME`; `~/.config` when unset. */
+  xdgConfigHome?: string;
+}
+
+function machineGitUserDirs(): GitUserDirs {
+  const xdgConfigHome = process.env.XDG_CONFIG_HOME;
+  return xdgConfigHome ? { home: homedir(), xdgConfigHome } : { home: homedir() };
+}
+
+let gitUserDirs: () => GitUserDirs = machineGitUserDirs;
+
+/**
+ * Points the git user settings at other folders. Tests use it so the machine's own
+ * global git ignore file can't change what they expect; `undefined` restores the default.
+ */
+export function useGitUserDirs(dirs: GitUserDirs | undefined): void {
+  gitUserDirs = dirs ? () => dirs : machineGitUserDirs;
+}
+
+function readText(file: string): string | undefined {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `core.excludesfile` from one git config file, if it sets it, with `~/` expanded as the
+ * CLI does. A relative path is left out: the CLI would read it from wherever it was started.
+ */
+export function excludesFileSetting(configText: string, home: string): string | undefined {
+  let section = "";
+  let found: string | undefined;
+  for (const raw of configText.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith("[")) {
+      section = /^\[\s*([^\s\]"]+)/.exec(line)?.[1]?.toLowerCase() ?? "";
+      continue;
+    }
+    if (section !== "core") continue;
+    const setting = /^excludesfile\s*=\s*(.*)$/i.exec(line);
+    if (!setting) continue;
+    let value = setting[1]!.replace(/\s+[#;].*$/, "").trim();
+    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1);
+    if (value.startsWith("~/")) value = join(home, value.slice(2));
+    if (isAbsolute(value)) found = value;
+  }
+  return found;
+}
+
+/** The repository's shared git folder: `.git`, or for a worktree, the folder its `commondir` names. */
+function gitCommonDir(gitRoot: string): string | undefined {
+  const dotGit = join(gitRoot, ".git");
+  try {
+    if (statSync(dotGit).isDirectory()) return dotGit;
+  } catch {
+    return undefined;
+  }
+  const gitDirValue = /^gitdir:\s*(.+)$/m.exec(readText(dotGit) ?? "")?.[1]?.trim();
+  if (!gitDirValue) return undefined;
+  const gitDir = resolve(gitRoot, gitDirValue);
+  const common = readText(join(gitDir, "commondir"))?.trim();
+  return common ? resolve(gitDir, common) : gitDir;
+}
+
+/**
+ * The global git ignore file: `core.excludesfile` from `$XDG_CONFIG_HOME/git/config`, then
+ * `~/.gitconfig`, then the repository's own config, the last one set winning, or else
+ * `$XDG_CONFIG_HOME/git/ignore` (`coreExcludesFile`, CLI v1.28.0).
+ */
+function globalExcludesFile(dirs: GitUserDirs, commonDir: string | undefined): string {
+  const xdg = dirs.xdgConfigHome || join(dirs.home, ".config");
+  const configs = [join(xdg, "git", "config"), join(dirs.home, ".gitconfig")];
+  if (commonDir) configs.push(join(commonDir, "config"));
+  let setting: string | undefined;
+  for (const file of configs) {
+    const text = readText(file);
+    if (text !== undefined) setting = excludesFileSetting(text, dirs.home) ?? setting;
+  }
+  return setting ?? join(xdg, "git", "ignore");
+}
+
+/**
+ * How a finding names the ignore file that skips a file: from the bundle root, or for the
+ * global git ignore file, from the home folder (`~/.config/git/ignore`).
+ */
+export function ignoreFileLabel(
+  exclusion: { gitignoreFile: string; source?: "global" | "info_exclude" },
+  bundleRoot: string,
+): string {
+  const file = exclusion.gitignoreFile;
+  if (exclusion.source === "global") {
+    const { home } = gitUserDirs();
+    return isInside(file, home) ? `~/${toPosix(relative(home, file))}` : toPosix(file);
+  }
+  return toPosix(relative(bundleRoot, file));
+}
 
 /**
  * Whether the deploy uploads from the bundle root, as these rules assume. The CLI fills
@@ -100,16 +212,39 @@ export function createSyncExclusion(
     return rules;
   }
 
+  // Ignore files that aren't committed, read once, with patterns from the top folder.
+  // `.git/info/exclude` only counts in a git repository; the global file always does.
+  let uncommitted: { file: string; source: "global" | "info_exclude"; rules: Ignore }[] | undefined;
+  function uncommittedRules() {
+    if (uncommitted) return uncommitted;
+    const commonDir = gitRoot ? gitCommonDir(gitRoot) : undefined;
+    const files: { file: string; source: "global" | "info_exclude" }[] = [];
+    if (commonDir) files.push({ file: join(commonDir, "info", "exclude"), source: "info_exclude" });
+    files.push({ file: globalExcludesFile(gitUserDirs(), commonDir), source: "global" });
+    uncommitted = files.flatMap(({ file, source }) => {
+      const text = readText(file);
+      return text === undefined ? [] : [{ file, source, rules: ignore().add(text) }];
+    });
+    return uncommitted;
+  }
+
   // Unlike git, a deeper `.gitignore` cannot re-include (`!name`) a file that a
   // parent `.gitignore` skipped: the CLI skips a file if any level matches it.
-  function gitignoreMatching(path: string, folder: boolean): string | undefined {
+  // A committed `.gitignore` is named first, as the one everyone deploying shares.
+  function gitignoreMatching(
+    path: string,
+    folder: boolean,
+  ): { gitignoreFile: string; source?: "global" | "info_exclude" } | undefined {
     const slash = folder ? "/" : "";
     for (let dir = dirname(path); ; dir = dirname(dir)) {
       if (gitignoreIn(dir)?.ignores(toPosix(relative(dir, path)) + slash)) {
-        return join(dir, ".gitignore");
+        return { gitignoreFile: join(dir, ".gitignore") };
       }
-      if (dir === topDir || dirname(dir) === dir) return undefined;
+      if (dir === topDir || dirname(dir) === dir) break;
     }
+    const fromTop = toPosix(relative(topDir, path)) + slash;
+    const match = uncommittedRules().find(({ rules }) => rules.ignores(fromTop));
+    return match ? { gitignoreFile: match.file, source: match.source } : undefined;
   }
 
   const alwaysSkipped = ignore().add(ALWAYS_SKIPPED);
@@ -146,7 +281,7 @@ export function createSyncExclusion(
     if (alwaysSkipped.ignores(rel)) return { rule: "always" };
     if (excluded.ignores(rel)) return { rule: "sync_exclude" };
     if (included.ignores(rel)) return undefined;
-    const gitignoreFile = gitignoreMatching(absolutePath, folder);
-    return gitignoreFile ? { rule: "gitignore", gitignoreFile } : undefined;
+    const match = gitignoreMatching(absolutePath, folder);
+    return match ? { rule: "gitignore", ...match } : undefined;
   };
 }
