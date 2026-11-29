@@ -1,0 +1,17 @@
+{
+  "check": "dollar_job_parameter_reference",
+  "issue": 580,
+  "note": "docs/checks.md#dollar_job_parameter_reference: confirmed by the probe, Databricks CLI v1.28.0, 2026-11-29, 2 runs.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "invalid dependency"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

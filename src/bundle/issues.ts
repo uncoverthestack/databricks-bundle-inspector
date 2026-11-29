@@ -72,6 +72,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "unknown_job_parameter",
   "job_parameter_reference_with_dot",
   "job_parameter_in_default",
+  "dollar_job_parameter_reference",
   "pipeline_selection_not_found",
   "job_only_in_target",
   "runtime_end_of_support",

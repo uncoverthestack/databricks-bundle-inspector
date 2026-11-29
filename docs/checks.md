@@ -14,7 +14,7 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 
 - [Files and paths](#files-and-paths): `missing_file`, `notebook_missing_extension`, `missing_pipeline_source`, `unsupported_pipeline_file`, `missing_library`, `not_a_notebook`, `file_is_a_notebook`, `notebook_byte_order_mark`, `path_is_a_folder`, `excluded_from_sync`, `path_not_checked`, `same_workspace_path`, `file_scan_failed`
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`
-- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_task_types`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `pipeline_selection_not_found`, `job_only_in_target`
+- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_task_types`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`
 - [Compute](#compute): `runtime_end_of_support`
 - [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`
 - [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `inspector_check_failed`
@@ -385,6 +385,15 @@ A job parameter's `default` refers to another job parameter.
 - **Severity:** error.
 - **Example:** `parameters: [{name: env, default: dev}, {name: copy, default: "{{job.parameters.env}}"}]`. Deploy fails with `Invalid reference in job parameter 'copy': 'job.parameters.env' is not allowed.`, even though `env` exists.
 - **Fix:** write the value in the default, or pass it in the task instead. Other references, such as `{{job.id}}`, deploy in a default.
+
+### `dollar_job_parameter_reference`
+
+A job refers to a job parameter as `${job.parameters.<name>}` instead of `{{job.parameters.<name>}}`.
+
+- **Severity:** error.
+- **Example:** `base_parameters: {env: "${job.parameters.env}"}` in a job with an `env` parameter. `bundle validate` prints nothing, and deploy fails with `invalid dependency "${job.parameters.env}", no such node ""`. Older Databricks CLIs fail with `Reference to undeclared resource`. The CLI reads any `${...}` left in the bundle as a link to another bundle resource.
+- **Fix:** write `{{job.parameters.env}}`.
+- **How it was confirmed:** deployed broken and working with Databricks CLI v1.28.0 (direct engine), v1.19.0 and v0.299.0 (Terraform engine) on 2026-11-29, two runs each. It failed in a task parameter, a task `description` and the job `description`, so every text value in a job is checked. The inspector no longer reads this form as a job parameter's value.
 
 ### `pipeline_selection_not_found`
 

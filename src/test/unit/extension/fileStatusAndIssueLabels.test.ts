@@ -86,6 +86,7 @@ describe("problem names and Issues groups (#392)", () => {
       "unknown_job_parameter",
       "job_parameter_reference_with_dot",
       "job_parameter_in_default",
+      "dollar_job_parameter_reference",
       "run_target_not_found",
       "variable_reference_loop",
       "resource_key_has_dot",
