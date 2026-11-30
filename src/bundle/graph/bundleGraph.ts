@@ -854,6 +854,12 @@ function getTaskCompute(
   resources?: Resources,
   taskId?: string,
 ): GraphCompute[] {
+  // A for-each task runs its inner task, on the inner task's compute (#753).
+  const inner = toRecord(task.for_each_task).task;
+  if (inner && typeof inner === "object" && Object.keys(inner).length > 0) {
+    return getTaskCompute(inner as JobTask, job, resources, taskId ? `${taskId}.for_each_task.task` : undefined);
+  }
+
   const compute: GraphCompute[] = [];
 
   if (task.sql_task?.warehouse_id) {
@@ -1125,11 +1131,17 @@ function fieldLinesOf(resource: unknown, prefix: string, keyLocations: YamlLocat
   const tasks = toRecord(resource).tasks;
   if (Array.isArray(tasks)) {
     tasks.forEach((task, index) => {
-      const key = toRecord(task).task_key;
-      if (typeof key !== "string") return;
-      for (const field of Object.keys(toRecord(toRecord(task).new_cluster))) {
-        const line = keyLocations.get(`${prefix}.tasks[${index}].new_cluster.${field}`)?.line;
-        if (line) lines[`tasks.${key}.new_cluster.${field}`] = line;
+      // A for-each task's inner task too, by the inner task's key (#753).
+      for (const [body, path] of [
+        [toRecord(task), `${prefix}.tasks[${index}]`],
+        [toRecord(toRecord(toRecord(task).for_each_task).task), `${prefix}.tasks[${index}].for_each_task.task`],
+      ] as const) {
+        const key = body.task_key;
+        if (typeof key !== "string") continue;
+        for (const field of Object.keys(toRecord(body.new_cluster))) {
+          const line = keyLocations.get(`${path}.new_cluster.${field}`)?.line;
+          if (line) lines[`tasks.${key}.new_cluster.${field}`] = line;
+        }
       }
     });
   }

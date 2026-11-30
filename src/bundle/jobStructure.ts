@@ -33,7 +33,8 @@ export interface JobStructureFinding {
     | "unknown_job_parameter"
     | "job_parameter_reference_with_dot"
     | "job_parameter_in_default"
-    | "multiple_task_types";
+    | "multiple_task_types"
+    | "cluster_setting_dropped";
   /** The job's resource key, e.g. `nightly` for `resources.jobs.nightly`. */
   jobKey: string;
   /** The task the finding belongs to; none for a job parameter. */
@@ -111,7 +112,7 @@ export interface JobList {
 }
 
 /** Every list that can define a job's tasks, parameters or environments: the job's own and each target's. */
-export function* jobLists(doc: unknown, field: "tasks" | "parameters" | "environments"): Generator<JobList> {
+export function* jobLists(doc: unknown, field: "tasks" | "parameters" | "environments" | "job_clusters"): Generator<JobList> {
   const root = record(doc);
   for (const [jobKey, job] of Object.entries(record(record(root.resources).jobs))) {
     yield { jobKey, items: list(record(job)[field]), path: ["resources", "jobs", jobKey, field] };

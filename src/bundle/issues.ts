@@ -63,6 +63,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "project_environment_conflict",
   "multiple_job_triggers",
   "multiple_task_types",
+  "cluster_setting_dropped",
   "invalid_job_parameter_name",
   "invalid_task_key",
   "outcome_without_condition",
@@ -1724,7 +1725,13 @@ function jobStructureIssues(graph: BundleGraph): InspectorIssue[] {
       severity:
         finding.kind === "environments_not_checked"
           ? "info"
-          : finding.kind === "duplicate_task_key" || finding.kind === "duplicate_job_parameter" || finding.kind === "excluded_from_sync" ? "warning" : "error",
+          : finding.kind === "duplicate_task_key" ||
+              finding.kind === "duplicate_job_parameter" ||
+              finding.kind === "excluded_from_sync" ||
+              // The job runs, on other compute than written (#752).
+              finding.kind === "cluster_setting_dropped"
+            ? "warning"
+            : "error",
       kind: finding.kind,
       title: finding.kind === "environments_not_checked" ? `${finding.title} ${PICK_TARGET_IN_GRAPH}` : finding.title,
       ...(finding.taskKey

@@ -543,10 +543,13 @@ export function buildBundleOverview(
     }
     if (item.source === "task_cluster" && item.definedIn) {
       const job = nodeById.get(item.definedIn);
-      const tasks = Array.isArray(job?.data?.tasks) ? (job!.data!.tasks as unknown[]) : [];
-      const task = tasks.find((entry) => (entry as Record<string, unknown>)?.task_key === item.label) as
-        | Record<string, unknown>
-        | undefined;
+      // The task, or a for-each task's inner task, whose key names the box (#753).
+      const tasks = (Array.isArray(job?.data?.tasks) ? (job!.data!.tasks as unknown[]) : []).flatMap((entry) => {
+        const outer = (entry ?? {}) as Record<string, unknown>;
+        const inner = (outer.for_each_task as Record<string, unknown> | undefined)?.task;
+        return inner && typeof inner === "object" ? [outer, inner as Record<string, unknown>] : [outer];
+      });
+      const task = tasks.find((entry) => entry.task_key === item.label);
       const newCluster = objectValue(task?.new_cluster, resolve);
       if (!newCluster) return undefined;
       return clusterSettings(newCluster, resolve, job?.fieldLines, job?.sourceFile, `tasks.${item.label}.new_cluster.`);
