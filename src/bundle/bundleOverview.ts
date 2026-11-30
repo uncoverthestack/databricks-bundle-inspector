@@ -5,7 +5,7 @@
  */
 import { featureScheduleWords, scheduleWords, syncModeWords, type JobTriggerWords } from "./jobTrigger.js";
 import { buildJobUses, computeName, type UsesSource } from "./jobUses.js";
-import { clusterSettings, jobOwnSettings, serverlessSettings, warehouseSettings, type ComputeSettings } from "./computeSettings.js";
+import { clusterSettings, jobOwnSettings, objectValue, serverlessSettings, warehouseSettings, type ComputeSettings } from "./computeSettings.js";
 import { buildLakebaseProjects } from "./lakebaseBranches.js";
 
 export type OverviewColumn = "workloads" | "uses";
@@ -117,10 +117,11 @@ export function overviewGroupOf(resourceGroup: string): OverviewGroupDefinition 
  * Where a box's name comes from:
  * - `bundle`: a resource in this bundle.
  * - `job_cluster`: a cluster defined inside one job (`job_clusters`).
+ * - `task_cluster`: a task's own cluster (`new_cluster`), labelled with the task's key (#610).
  * - `variable`, `fixed`, `default`, `workspace`: as in the Uses row, something named outside the bundle.
  * - `missing`: a `${resources.*}` reference to a resource the bundle does not have.
  */
-export type OverviewSource = UsesSource | "job_cluster" | "missing";
+export type OverviewSource = UsesSource | "job_cluster" | "task_cluster" | "missing";
 
 export interface ProblemCounts {
   errors: number;
@@ -364,6 +365,13 @@ export function buildBundleOverview(
           { id: to, kind: use.kind, label: reference[2]!, source: "missing", expression: use.expression!, hasChecks: false },
           overviewGroupOf(reference[1]!),
         );
+      } else if (use.taskCluster) {
+        // Each task's own cluster is a cluster of its own, made for that task's runs.
+        to = use.id;
+        addItem(
+          { id: to, kind: "cluster", label: use.label, source: "task_cluster", definedIn: job.id, usesId: use.id, hasChecks: false },
+          group,
+        );
       } else if (use.jobCluster) {
         // Two jobs can each have a job cluster with the same key. They are different clusters.
         to = `${job.id}.job_clusters.${use.label}`;
@@ -533,6 +541,16 @@ export function buildBundleOverview(
       if (!newCluster || typeof newCluster !== "object") return undefined;
       return clusterSettings(newCluster as Record<string, unknown>, resolve, job?.fieldLines, job?.sourceFile, `job_clusters.${item.label}.`);
     }
+    if (item.source === "task_cluster" && item.definedIn) {
+      const job = nodeById.get(item.definedIn);
+      const tasks = Array.isArray(job?.data?.tasks) ? (job!.data!.tasks as unknown[]) : [];
+      const task = tasks.find((entry) => (entry as Record<string, unknown>)?.task_key === item.label) as
+        | Record<string, unknown>
+        | undefined;
+      const newCluster = objectValue(task?.new_cluster, resolve);
+      if (!newCluster) return undefined;
+      return clusterSettings(newCluster, resolve, job?.fieldLines, job?.sourceFile, `tasks.${item.label}.new_cluster.`);
+    }
     if (item.source === "default") {
       const jobsUsing = [...links.values()]
         .filter((link) => link.to === item.id)
@@ -554,7 +572,9 @@ export function buildBundleOverview(
       if (definition.column !== column) continue;
       const order = (item: OverviewItem) => {
         // Job clusters and things named outside the bundle come after the bundle's own resources.
-        if (item.source !== "bundle") return definition.resourceGroups.length + (item.source === "job_cluster" ? 1 : 0);
+        if (item.source !== "bundle") {
+          return definition.resourceGroups.length + (item.source === "job_cluster" || item.source === "task_cluster" ? 1 : 0);
+        }
         const at = definition.resourceGroups.indexOf(item.resourceGroup ?? "");
         return at < 0 ? definition.resourceGroups.length : at;
       };

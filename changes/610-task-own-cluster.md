@@ -1,0 +1,4 @@
+Fixed
+
+- **A task's own cluster is shown as a cluster, not as serverless** ([#610](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/610)). A task with its own `new_cluster` used to be counted under **Serverless or inherited**, whose details then said the job sets no environment for it. It now has its own box on the bundle overview, named by its task key, such as `own_cluster · cluster · defined in task own_cluster of nightly`, with its Runtime, Worker type and Workers, and a chip in the job's **Uses** row.
+- **Workers shows when `autoscale` is written as a variable** ([#610](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/610)). `autoscale: ${var.scale}` left a cluster with no Workers row. It now says `1 – 4, autoscaling` once a target gives the variable a value, and shows `${var.scale}` as written in the structural preview.

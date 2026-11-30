@@ -48,6 +48,21 @@ export function words(value: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/**
+ * An object setting, also one written as a variable (`autoscale: ${var.scale}`) whose value
+ * for the target is an object (#610). Undefined when it isn't one, or can't be resolved.
+ */
+export function objectValue(value: unknown, resolve: Resolve = (text) => text): Record<string, unknown> | undefined {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) return value as Record<string, unknown>;
+  if (typeof value !== "string" || !value.includes("${")) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(resolve(value));
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** A row for a value that may be written with `${...}`: shown resolved for the target, else as written. */
 function row(label: string, value: unknown, resolve: Resolve, show: (text: string) => string = (text) => text): SettingRow | undefined {
   if (!isSet(value)) return undefined;
@@ -169,10 +184,14 @@ export function clusterSettings(
   file?: string,
   fieldPrefix = "",
 ): ComputeSettings {
-  const autoscale = record(config.autoscale);
+  const autoscale = objectValue(config.autoscale, resolve) ?? {};
+  // A variable with no value for the target: shown as written, in grey (#610).
+  const autoscaleWritten = typeof config.autoscale === "string" && Object.keys(autoscale).length === 0 ? config.autoscale : undefined;
   const workers = isSet(config.num_workers)
     ? row("Workers", config.num_workers, resolve)
-    : isSet(autoscale.min_workers) || isSet(autoscale.max_workers)
+    : autoscaleWritten
+      ? { label: "Workers", value: `${autoscaleWritten}, autoscaling`, expression: true }
+      : isSet(autoscale.min_workers) || isSet(autoscale.max_workers)
       ? {
           label: "Workers",
           value: `${isSet(autoscale.min_workers) ? resolve(String(autoscale.min_workers)) : "?"} – ${
