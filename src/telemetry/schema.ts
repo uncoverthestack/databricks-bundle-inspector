@@ -11,7 +11,12 @@ export interface WireEvent {
   distinct_id: string;
   timestamp: string;
   properties: TelemetryProperties;
+  /** PostHog stores one event per uuid, so a resent event is not counted twice (#755). */
+  uuid?: string;
 }
+
+/** A random (version 4) UUID, as `crypto.randomUUID()` makes, in lower case. */
+const EVENT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 type Rule =
   | { type: "enum"; values: readonly string[] }
@@ -231,7 +236,7 @@ export function validateProperties(
 /** Returns a clean copy of an incoming event, or undefined if it must be dropped. */
 export function validateWireEvent(raw: unknown, now: number): WireEvent | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
-  const { event, distinct_id, timestamp, properties } = raw as Record<string, unknown>;
+  const { event, distinct_id, timestamp, properties, uuid } = raw as Record<string, unknown>;
   if (!isKnownEvent(event)) return undefined;
   if (typeof distinct_id !== "string" || !DISTINCT_ID.test(distinct_id)) return undefined;
   if (typeof timestamp !== "string") return undefined;
@@ -242,5 +247,7 @@ export function validateWireEvent(raw: unknown, now: number): WireEvent | undefi
     distinct_id,
     timestamp: new Date(time).toISOString(),
     properties: validateProperties(event, properties, { allowCommon: true }),
+    // Anything else is left out, not refused: the event still counts, as before #755.
+    ...(typeof uuid === "string" && EVENT_UUID.test(uuid) ? { uuid } : {}),
   };
 }

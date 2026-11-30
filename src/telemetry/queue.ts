@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import type { QueuedEvent, SendResult } from "./transport.js";
 
 export interface QueueStorage {
@@ -45,7 +46,11 @@ export class TelemetryQueue {
     this.batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
     this.maxBatchBytes = options.maxBatchBytes ?? MAX_BATCH_BYTES;
     this.now = options.now ?? Date.now;
-    this.events = this.withinLimits(storage.get() ?? []);
+    const saved = storage.get() ?? [];
+    this.events = this.withinLimits(saved.map(withSavedUuid));
+    // Saved at once, so every later send of these events, from any window, carries the
+    // same uuid (#755).
+    if (this.events.some((e, i) => e !== saved[i])) this.persist();
   }
 
   get size(): number {
@@ -53,7 +58,8 @@ export class TelemetryQueue {
   }
 
   enqueue(event: QueuedEvent): void {
-    this.events = this.withinLimits([...this.events, event]);
+    // A new event: random, as two real events can match in every field (#755).
+    this.events = this.withinLimits([...this.events, event.uuid ? event : { ...event, uuid: randomUUID() }]);
     this.persist();
   }
 
@@ -124,4 +130,22 @@ export class TelemetryQueue {
       // Storage failures must never affect the extension.
     }
   }
+}
+
+/**
+ * The event itself when it has a uuid, else a copy with one made from its content. Events
+ * saved by an older version have none, and two windows load them at once, so each must
+ * work out the same uuid on its own (#755).
+ */
+function withSavedUuid(event: QueuedEvent): QueuedEvent {
+  return event.uuid ? event : { ...event, uuid: contentUuid(event) };
+}
+
+/** A version 4 shaped uuid from a hash of the event, the same in every window. */
+export function contentUuid(event: QueuedEvent): string {
+  const hex = createHash("sha256")
+    .update(JSON.stringify([event.distinctId, event.event, event.timestamp, event.properties]))
+    .digest("hex");
+  const variant = ((parseInt(hex[16] ?? "0", 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
