@@ -280,9 +280,12 @@ export interface TaskParameterReference {
 // --- internals ---
 
 const VAR_PATTERN = /\$\{var\.([^}]+)\}/g;
-/** `{{job.parameters.<name>}}`, or the older `${job.parameters.<name>}`. */
-const JOB_PARAMETER_REFERENCE = /\{\{\s*job\.parameters\.([\w.-]+?)\s*\}\}|\$\{job\.parameters\.([\w.-]+?)\}/g;
-const JOB_PARAMETER_REFERENCE_TEST = /\{\{\s*job\.parameters\.|\$\{job\.parameters\./;
+/**
+ * `{{job.parameters.<name>}}`. The older `${job.parameters.<name>}` is not one: deploy fails on
+ * it (#580), so it fills nothing.
+ */
+const JOB_PARAMETER_REFERENCE = /\{\{\s*job\.parameters\.([\w.-]+?)\s*\}\}/g;
+const JOB_PARAMETER_REFERENCE_TEST = /\{\{\s*job\.parameters\./;
 const RESOURCE_PATTERN = /\$\{resources\.([^.}]+)\.([^.}]+)\.([^}]+)\}/g;
 export const NOTEBOOK_EXTENSIONS = [".py", ".sql", ".scala", ".r", ".ipynb"];
 const GIT_NOTEBOOK_EXTENSIONS = NOTEBOOK_EXTENSIONS;
@@ -871,14 +874,14 @@ function getTaskParameterReferences(
     // https://docs.databricks.com/aws/en/jobs/job-parameters). Otherwise the task's value
     // can still point at a job parameter, under any name.
     const ignoredByJob = jobParamDefaults.has(paramName);
-    const referenced = [...valueStr.matchAll(JOB_PARAMETER_REFERENCE)].map((match) => match[1] ?? match[2]!);
+    const referenced = [...valueStr.matchAll(JOB_PARAMETER_REFERENCE)].map((match) => match[1]!);
     const isOverriddenByJob = ignoredByJob || referenced.length > 0;
     const jobParameterName = ignoredByJob ? paramName : referenced[0];
     const jobDefault = jobParameterName !== undefined ? jobParamDefaults.get(jobParameterName) : undefined;
     // The value the notebook or SQL file gets by default: the job parameter's, or the task's
     // with each job parameter it names filled in, when every one has a default.
-    const filled = valueStr.replace(JOB_PARAMETER_REFERENCE, (whole, a: string | undefined, b: string | undefined) =>
-      jobParamDefaults.get((a ?? b)!) || whole,
+    const filled = valueStr.replace(JOB_PARAMETER_REFERENCE, (whole, name: string) =>
+      jobParamDefaults.get(name) || whole,
     );
     const effectiveValue = ignoredByJob
       ? jobDefault || undefined

@@ -573,3 +573,45 @@ targets:
     expect(kinds(check(swap(NB, "notebook_task: { notebook_path: ./nb2.py }"), { activeTarget: "prod" }, resolved))).toEqual([]);
   });
 });
+
+describe("dollar_job_parameter_reference", () => {
+  // Live on CLI v1.28.0 (direct), v1.19.0 and v0.299.0 (Terraform), 2026-11-29, two runs
+  // each: deploy fails in any text of a job, even when the parameter exists (#580).
+  const JOB = (task: string, jobField = "") => `resources:
+  jobs:
+    j:
+${jobField}      parameters: [{ name: env, default: dev }]
+      tasks:
+        - task_key: t
+${task}`;
+
+  test("in a task parameter, at the value's line", () => {
+    const findings = check(JOB(`          notebook_task:\n            notebook_path: ./nb.py\n            base_parameters:\n              p: "\${job.parameters.env}"\n`));
+    expect(summary(findings)).toEqual([
+      "dollar_job_parameter_reference @10: Write {{job.parameters.env}} instead of ${job.parameters.env}: deploy may fail on the ${...} form.",
+    ]);
+    expect(findings[0]).toMatchObject({ jobKey: "j", taskKey: "t" });
+    expect(findings[0]!.fixHint).toContain("invalid dependency");
+  });
+
+  test("in a task description and the job description", () => {
+    const findings = check(JOB(`          description: "run \${job.parameters.env}"\n          ${NB}\n`, '      description: "\${job.parameters.env}"\n'));
+    expect(summary(findings).map((s) => s.split(":")[0])).toEqual([
+      "dollar_job_parameter_reference @4",
+      "dollar_job_parameter_reference @8",
+    ]);
+  });
+
+  test("one finding per name in a task", () => {
+    const findings = check(JOB(`          notebook_task:\n            notebook_path: ./nb.py\n            base_parameters: { a: "\${job.parameters.env}", b: "\${job.parameters.env}" }\n`));
+    expect(kinds(findings)).toEqual(["dollar_job_parameter_reference"]);
+  });
+
+  test.each([
+    ["{{job.parameters.env}}", "{{job.parameters.env}}"],
+    ["a bundle variable", "${var.env}"],
+    ["a resource reference", "${resources.jobs.j.id}"],
+  ])("near miss (dollar_job_parameter_reference): %s is not reported", (_case, value) => {
+    expect(kinds(check(JOB(`          notebook_task: { notebook_path: ./nb.py, base_parameters: { p: "${value}" } }\n`)))).toEqual([]);
+  });
+});

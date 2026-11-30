@@ -1,0 +1,66 @@
+{
+  "bundle": {
+    "name": "git_user_ignore"
+  },
+  "resources": {
+    "jobs": {
+      "j": {
+        "environments": [
+          {
+            "environment_key": "e",
+            "spec": {
+              "environment_version": "4"
+            }
+          }
+        ],
+        "name": "git-user-ignore",
+        "tasks": [
+          {
+            "environment_key": "e",
+            "spark_python_task": {
+              "python_file": "./src/global_skip.py"
+            },
+            "task_key": "global_skip"
+          },
+          {
+            "environment_key": "e",
+            "spark_python_task": {
+              "python_file": "./src/global_back.py"
+            },
+            "task_key": "global_back"
+          },
+          {
+            "environment_key": "e",
+            "spark_python_task": {
+              "python_file": "./src/keep.py"
+            },
+            "task_key": "keep"
+          }
+        ]
+      }
+    },
+    "pipelines": {
+      "p": {
+        "catalog": "main",
+        "libraries": [
+          {
+            "glob": {
+              "include": "./src/dlt/**"
+            }
+          }
+        ],
+        "name": "git-user-ignore",
+        "schema": "default",
+        "serverless": true
+      }
+    }
+  },
+  "sync": {
+    "include": [
+      "src/global_back.py"
+    ]
+  },
+  "targets": {
+    "default": {}
+  }
+}

@@ -12,7 +12,7 @@ import type { FileReference, TaskNodeData } from "./resources/task.js";
 import type { TaskValueUsage } from "./taskFileDetections.js";
 import { isVariableResolvedForTarget } from "./targetResolution.js";
 import { notebookHeaderFor, NOTEBOOK_MARKER_RULE_CLI_VERSION, type NotebookHeaderRule, type NotebookPathProblem } from "./notebookFiles.js";
-import { createSyncExclusion, syncsFromBundleRoot, type SyncExclusion } from "./syncRules.js";
+import { createSyncExclusion, ignoreFileLabel, syncsFromBundleRoot, type SyncExclusion } from "./syncRules.js";
 import { globSync, hasGlobCharacters } from "./goGlob.js";
 import { mayBeBuilt, wheelBuildHint } from "./localLibraries.js";
 import { findUnloadedResourceFiles, readIncludeEntries } from "./includeFiles.js";
@@ -73,6 +73,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "unknown_job_parameter",
   "job_parameter_reference_with_dot",
   "job_parameter_in_default",
+  "dollar_job_parameter_reference",
   "pipeline_selection_not_found",
   "job_only_in_target",
   "alert_column_not_found",
@@ -836,6 +837,14 @@ function schemaRenameIssues(graph: BundleGraph, parsedBundle: ParsedBundleConfig
 }
 
 /**
+ * The global git ignore file and `.git/info/exclude` aren't committed, so a deploy from
+ * another computer or from CI may not skip the same files (#747).
+ */
+function uncommittedNote(exclusion: Extract<SyncExclusion, { rule: "gitignore" }>): string {
+  return exclusion.source ? " That file isn't committed, so a deploy from another computer may upload it." : "";
+}
+
+/**
  * A referenced file that exists locally but that `bundle deploy` would not upload.
  * `bundle validate` passes, so the job or pipeline only fails when it runs.
  */
@@ -848,14 +857,12 @@ function syncExclusionIssue(
   // way to fix it goes in the fix hint. Not "this task": pipelines and %run get it too.
   const missing = "so it may be missing at run time";
   if (exclusion.rule === "gitignore") {
-    const gitignore = path
-      .relative(bundleRoot, exclusion.gitignoreFile)
-      .split(path.sep)
-      .join("/");
+    const gitignore = ignoreFileLabel(exclusion, bundleRoot);
+    const where = exclusion.source ? `${gitignore} on this computer` : gitignore;
     return {
       kind: "excluded_from_sync",
-      title: `Add "${filePath}" to sync.include: ${gitignore} stops it from being deployed, ${missing}.`,
-      fixHint: `Add the file to sync.include in databricks.yml, or remove the rule that matches it from ${gitignore}.`,
+      title: `Add "${filePath}" to sync.include: ${where} stops it from being deployed, ${missing}.`,
+      fixHint: `Add the file to sync.include in databricks.yml, or remove the rule that matches it from ${gitignore}.${uncommittedNote(exclusion)}`,
     };
   }
   if (exclusion.rule === "symlink") {
@@ -969,11 +976,12 @@ function globExclusionIssue(
   // sync.include is read from the bundle root, not from the YAML file's folder.
   const include = `${path.relative(bundleRoot, folder).split(path.sep).join("/") || "."}/**`;
   if (exclusion.rule === "gitignore") {
-    const gitignore = path.relative(bundleRoot, exclusion.gitignoreFile).split(path.sep).join("/");
+    const gitignore = ignoreFileLabel(exclusion, bundleRoot);
+    const where = exclusion.source ? `${gitignore} on this computer` : gitignore;
     return {
       kind: "excluded_from_sync",
-      title: `Add "${include}" to sync.include: ${gitignore} stops every file in "${written}" from being deployed, ${missing}.`,
-      fixHint: `Add the files to sync.include in databricks.yml, or remove the rule that matches them from ${gitignore}.`,
+      title: `Add "${include}" to sync.include: ${where} stops every file in "${written}" from being deployed, ${missing}.`,
+      fixHint: `Add the files to sync.include in databricks.yml, or remove the rule that matches them from ${gitignore}.${uncommittedNote(exclusion)}`,
     };
   }
   if (exclusion.rule === "sync_exclude") {
