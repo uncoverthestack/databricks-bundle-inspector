@@ -1,0 +1,9 @@
+{
+  "check": "alert_column_not_found",
+  "issue": 572,
+  "note": "docs/checks.md#alert_column_not_found: an alert whose evaluation.source.name isn't a column of its query fails when it runs, with \"Incompatible type in alert evaluation OR the empty result state is set to ERROR\" (Databricks CLI v1.28.0, serverless starter warehouse, 2026-11-29, 2 runs). The working bundle differs only in the column name.",
+  "variants": {
+    "broken": { "validate": "pass", "deploy": "pass", "run": "fail" },
+    "working": { "validate": "pass", "deploy": "pass", "run": "pass" }
+  }
+}

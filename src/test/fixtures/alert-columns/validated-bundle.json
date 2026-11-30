@@ -1,0 +1,372 @@
+{
+  "bundle": {
+    "name": "alert_columns"
+  },
+  "resources": {
+    "alerts": {
+      "c01_control": {
+        "display_name": "c01_control",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "c02_wrong": {
+        "display_name": "c02_wrong",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "value"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "c03_cte_ok": {
+        "display_name": "c03_cte_ok",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "with d as (select 2 as revenue) select revenue as total from d",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "c04_cte_inner": {
+        "display_name": "c04_cte_inner",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "revenue"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "with d as (select 2 as revenue) select revenue as total from d",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "c05_cte_star_ok": {
+        "display_name": "c05_cte_star_ok",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "with d as (select 2 as total) select * from d",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "c06_cte_star_wrong": {
+        "display_name": "c06_cte_star_wrong",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "value"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "with d as (select 2 as total) select * from d",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "c07_count_1": {
+        "display_name": "c07_count_1",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "count(1)"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select count(*) from range(3)",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "c08_count_star": {
+        "display_name": "c08_count_star",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "count(*)"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select count(*) from range(3)",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "c09_thr_ok": {
+        "display_name": "c09_thr_ok",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "column": {
+              "name": "lim"
+            }
+          }
+        },
+        "query_text": "select 2 as total, 1 as lim",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "c10_thr_bad": {
+        "display_name": "c10_thr_bad",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "column": {
+              "name": "nope"
+            }
+          }
+        },
+        "query_text": "select 2 as total, 1 as lim",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "c11_qualified": {
+        "display_name": "c11_qualified",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select t.total from (select 2 as total) t",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "c12_mixed_ok": {
+        "display_name": "c12_mixed_ok",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "Total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as Total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "c13_mixed_lower": {
+        "display_name": "c13_mixed_lower",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as Total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "c14_implicit_alias": {
+        "display_name": "c14_implicit_alias",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "c15_backtick": {
+        "display_name": "c15_backtick",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "my col"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as `my col`",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "c16_sum_unaliased": {
+        "display_name": "c16_sum_unaliased",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "sum(id)"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select sum(id) from range(3)",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "c17_lit_spaces": {
+        "display_name": "c17_lit_spaces",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "(1 + 1)"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 1 + 1",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      }
+    }
+  },
+  "targets": {
+    "t": {
+      "default": true,
+      "mode": "development"
+    }
+  }
+}

@@ -1111,6 +1111,11 @@ function fieldLinesOf(resource: unknown, prefix: string, keyLocations: YamlLocat
     const line = keyLocations.get(`${prefix}.${field}`)?.line;
     if (line) lines[field] = line;
   }
+  // An alert's condition columns (#572).
+  for (const field of ["evaluation.source.name", "evaluation.threshold.column.name"]) {
+    const line = keyLocations.get(`${prefix}.${field}`)?.line;
+    if (line) lines[field] = line;
+  }
   const jobClusters = toRecord(resource).job_clusters;
   if (Array.isArray(jobClusters)) {
     jobClusters.forEach((jobCluster, index) => {

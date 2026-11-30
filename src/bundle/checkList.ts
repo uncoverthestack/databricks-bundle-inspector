@@ -78,6 +78,7 @@ export const CHECKS = {
   dollar_job_parameter_reference: { family: "jobs", stops: "deploy" },
   pipeline_selection_not_found: { family: "jobs", stops: "run" },
   job_only_in_target: { family: "jobs", stops: "coverage" },
+  alert_column_not_found: { family: "jobs", stops: "run" },
   // Compute
   runtime_end_of_support: { family: "compute", stops: "advice" },
   // Code in notebooks and files
