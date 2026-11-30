@@ -31,7 +31,9 @@
             "refresh_broken"
           ],
           "dependents": [],
-          "compute": [],
+          "compute": [
+            "looped_pipeline"
+          ],
           "files": [],
           "variables": [],
           "libraries": []

@@ -96,7 +96,9 @@
           "source": "[\"a\",\"b\"]",
           "dependsOn": [],
           "dependents": [],
-          "compute": [],
+          "compute": [
+            "Serverless / inherited compute"
+          ],
           "files": [],
           "variables": [],
           "libraries": []

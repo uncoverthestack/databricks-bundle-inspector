@@ -52,7 +52,9 @@
           "dependents": [
             "pipeline_refresh"
           ],
-          "compute": [],
+          "compute": [
+            "Serverless / inherited compute"
+          ],
           "files": [],
           "variables": [
             "schema"
