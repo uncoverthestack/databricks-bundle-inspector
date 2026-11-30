@@ -34,27 +34,27 @@ function summary(issue: InspectorIssue): string {
 }
 
 const FIXTURE_TARGETS = { dev: { mode: "development", default: true }, staging: {} };
-const IN_DEV = 'schema "dbi_sales" is renamed to "dev_<you>_dbi_sales" in target "dev"; this name may not exist there, or may be a different schema.';
+const IN_DEV = 'reads "dbi_sales", but in dev, the bundle\'s "dbi_sales" schema is created as "dev_<you>_dbi_sales".';
 
 describe("schema names a target renames (issue 235)", () => {
   // See the fixture README for why each case is or isn't reported.
   test("reports written names in code and parameters, once per file or parameter", async () => {
     expect((await findings(fixtureConfig(FIXTURE_TARGETS))).map(summary).sort()).toEqual([
-      `literal_parameter: Parameter "schema": ${IN_DEV} @ resources/schemas.yml:30`,
-      `literal_parameter: Parameter "table": ${IN_DEV} @ resources/schemas.yml:31`,
-      `python_code: S${IN_DEV.slice(1)} @ src/writes_table.py:7`,
-      `resources.jobs.uses_schema: Job parameter "target_schema": ${IN_DEV} @ resources/schemas.yml:10`,
-      `sql_code: S${IN_DEV.slice(1)} @ src/reads_table.sql:2`,
+      `literal_parameter: Parameter "schema" ${IN_DEV} @ resources/schemas.yml:30`,
+      `literal_parameter: Parameter "table" ${IN_DEV} @ resources/schemas.yml:31`,
+      `python_code: This code ${IN_DEV} @ src/writes_table.py:7`,
+      `resources.jobs.uses_schema: Job parameter "target_schema" ${IN_DEV} @ resources/schemas.yml:10`,
+      `sql_code: This code ${IN_DEV} @ src/reads_table.sql:2`,
     ]);
   });
 
   test("says how to fix it with the schema's own reference", async () => {
     const issues = await findings(fixtureConfig(FIXTURE_TARGETS));
     expect(issues.find((issue) => issue.taskName === "python_code")?.fixHint).toBe(
-      "Pass ${resources.schemas.sales.name} to the task as a parameter and read it in the code, instead of writing the name.",
+      "If you meant the bundle's schema, pass ${resources.schemas.sales.name} to the task and read it in the code.",
     );
     expect(issues.find((issue) => issue.taskName === "literal_parameter")?.fixHint).toBe(
-      "Use ${resources.schemas.sales.name} instead of the written name.",
+      "If you meant the bundle's schema, use ${resources.schemas.sales.name}.",
     );
   });
 
@@ -68,15 +68,15 @@ describe("schema names a target renames (issue 235)", () => {
 
   test("names the targets that rename, and doesn't guess a custom prefix's result", async () => {
     const [qa] = await findings(fixtureConfig({ qa: { presets: { name_prefix: "qa_" } } }));
-    expect(qa?.title).toBe('Schema "dbi_sales" gets target "qa"\'s name prefix; this name may not exist there, or may be a different schema.');
+    expect(qa?.title).toBe('This code reads "dbi_sales", but in qa, the bundle\'s "dbi_sales" schema gets a name prefix.');
     // Development mode with the bundle's prefix uses that prefix, not dev_<you>_ (CLI v1.25.0).
     const [devRoot] = await findings(fixtureConfig({ dev: { mode: "development" } }, { presets: { name_prefix: "root_" } }));
-    expect(devRoot?.title).toContain('gets target "dev"\'s name prefix;');
+    expect(devRoot?.title).toContain('in dev, the bundle\'s "dbi_sales" schema gets a name prefix.');
     // An empty prefix in development mode still gives dev_<you>_ (CLI v1.24.0, issue 235).
     const [devEmpty] = await findings(fixtureConfig({ dev: { mode: "development", presets: { name_prefix: "" } } }));
     expect(devEmpty?.title).toContain('"dev_<you>_dbi_sales"');
     const [both] = await findings(fixtureConfig({ dev: { mode: "development" }, qa: { presets: { name_prefix: "qa_" } } }));
-    expect(both?.title).toContain('gets a name prefix in targets "dev", "qa";');
+    expect(both?.title).toContain('in dev and qa, the bundle\'s "dbi_sales" schema gets a name prefix.');
   });
 
   test("is not checked with a target, where the CLI has already renamed the schemas", async () => {
