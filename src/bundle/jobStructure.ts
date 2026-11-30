@@ -33,6 +33,7 @@ export interface JobStructureFinding {
     | "unknown_job_parameter"
     | "job_parameter_reference_with_dot"
     | "job_parameter_in_default"
+    | "dollar_job_parameter_reference"
     | "multiple_task_types"
     | "cluster_setting_dropped";
   /** The job's resource key, e.g. `nightly` for `resources.jobs.nightly`. */

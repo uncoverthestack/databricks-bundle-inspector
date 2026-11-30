@@ -12,7 +12,7 @@ import type { FileReference, TaskNodeData } from "./resources/task.js";
 import type { TaskValueUsage } from "./taskFileDetections.js";
 import { isVariableResolvedForTarget } from "./targetResolution.js";
 import { notebookHeaderFor, NOTEBOOK_MARKER_RULE_CLI_VERSION, type NotebookHeaderRule, type NotebookPathProblem } from "./notebookFiles.js";
-import { createSyncExclusion, syncsFromBundleRoot, type SyncExclusion } from "./syncRules.js";
+import { createSyncExclusion, ignoreFileLabel, syncsFromBundleRoot, type SyncExclusion } from "./syncRules.js";
 import { globSync, hasGlobCharacters } from "./goGlob.js";
 import { mayBeBuilt, wheelBuildHint } from "./localLibraries.js";
 import { findUnloadedResourceFiles, readIncludeEntries } from "./includeFiles.js";
@@ -20,6 +20,7 @@ import { writtenValueAt } from "./quickFix.js";
 import { filesUnder, movedFileSuggestion, type ExpectedFile, type FileList } from "./pathSuggestions.js";
 import { isRemotePath } from "./resources/task.js";
 import { closestName } from "./closestName.js";
+import { queryOutputColumns } from "./sqlColumns.js";
 import { splitName } from "./pipelineDataFlow.js";
 import { checkRunTarget, unquote } from "./runTargets.js";
 import { findVariableLoops } from "./variableLoops.js";
@@ -73,8 +74,10 @@ export const INSPECTOR_ISSUE_KINDS = [
   "unknown_job_parameter",
   "job_parameter_reference_with_dot",
   "job_parameter_in_default",
+  "dollar_job_parameter_reference",
   "pipeline_selection_not_found",
   "job_only_in_target",
+  "alert_column_not_found",
   "runtime_end_of_support",
   "widget_not_set",
   "unused_parameter",
@@ -835,6 +838,14 @@ function schemaRenameIssues(graph: BundleGraph, parsedBundle: ParsedBundleConfig
 }
 
 /**
+ * The global git ignore file and `.git/info/exclude` aren't committed, so a deploy from
+ * another computer or from CI may not skip the same files (#747).
+ */
+function uncommittedNote(exclusion: Extract<SyncExclusion, { rule: "gitignore" }>): string {
+  return exclusion.source ? " That file isn't committed, so a deploy from another computer may upload it." : "";
+}
+
+/**
  * A referenced file that exists locally but that `bundle deploy` would not upload.
  * `bundle validate` passes, so the job or pipeline only fails when it runs.
  */
@@ -847,14 +858,12 @@ function syncExclusionIssue(
   // way to fix it goes in the fix hint. Not "this task": pipelines and %run get it too.
   const missing = "so it may be missing at run time";
   if (exclusion.rule === "gitignore") {
-    const gitignore = path
-      .relative(bundleRoot, exclusion.gitignoreFile)
-      .split(path.sep)
-      .join("/");
+    const gitignore = ignoreFileLabel(exclusion, bundleRoot);
+    const where = exclusion.source ? `${gitignore} on this computer` : gitignore;
     return {
       kind: "excluded_from_sync",
-      title: `Add "${filePath}" to sync.include: ${gitignore} stops it from being deployed, ${missing}.`,
-      fixHint: `Add the file to sync.include in databricks.yml, or remove the rule that matches it from ${gitignore}.`,
+      title: `Add "${filePath}" to sync.include: ${where} stops it from being deployed, ${missing}.`,
+      fixHint: `Add the file to sync.include in databricks.yml, or remove the rule that matches it from ${gitignore}.${uncommittedNote(exclusion)}`,
     };
   }
   if (exclusion.rule === "symlink") {
@@ -968,11 +977,12 @@ function globExclusionIssue(
   // sync.include is read from the bundle root, not from the YAML file's folder.
   const include = `${path.relative(bundleRoot, folder).split(path.sep).join("/") || "."}/**`;
   if (exclusion.rule === "gitignore") {
-    const gitignore = path.relative(bundleRoot, exclusion.gitignoreFile).split(path.sep).join("/");
+    const gitignore = ignoreFileLabel(exclusion, bundleRoot);
+    const where = exclusion.source ? `${gitignore} on this computer` : gitignore;
     return {
       kind: "excluded_from_sync",
-      title: `Add "${include}" to sync.include: ${gitignore} stops every file in "${written}" from being deployed, ${missing}.`,
-      fixHint: `Add the files to sync.include in databricks.yml, or remove the rule that matches them from ${gitignore}.`,
+      title: `Add "${include}" to sync.include: ${where} stops every file in "${written}" from being deployed, ${missing}.`,
+      fixHint: `Add the files to sync.include in databricks.yml, or remove the rule that matches them from ${gitignore}.${uncommittedNote(exclusion)}`,
     };
   }
   if (exclusion.rule === "sync_exclude") {
@@ -1586,6 +1596,7 @@ export function buildInspectorIssues(
 
   issues.push(...secretScopeNameIssues(graph));
   issues.push(...pipelineSelectionIssues(graph));
+  issues.push(...alertColumnIssues(graph));
   issues.push(...taskValueIssues(graph));
   issues.push(...includeIssues(parsedBundle, bundleRoot));
   issues.push(...jobStructureIssues(graph));
@@ -2154,6 +2165,47 @@ function pipelineSelectionIssues(graph: BundleGraph): InspectorIssue[] {
           ...issueLocation(task.taskData.sourceFile || undefined, selection.sourceLine || undefined, selection.sourceColumn),
         });
       }
+    }
+  }
+  return issues;
+}
+
+/**
+ * An alert's condition names a column its query doesn't return (#572). `bundle validate` and
+ * `bundle deploy` pass; the alert fails when it runs, with "Incompatible type in alert
+ * evaluation" and no column name (live, CLI v1.28.0, 2026-11-29). Names match case
+ * sensitively. Judged only when every column the query returns has a name the inspector can
+ * read (see sqlColumns.ts); alerts set by `file_path` aren't read yet.
+ */
+function alertColumnIssues(graph: BundleGraph): InspectorIssue[] {
+  const issues: InspectorIssue[] = [];
+  for (const alert of graph.nodes) {
+    if (alert.resourceGroup !== "alerts") continue;
+    const data = alert.data as {
+      query_text?: unknown;
+      evaluation?: { source?: { name?: unknown }; threshold?: { column?: { name?: unknown } } };
+    };
+    if (typeof data.query_text !== "string") continue;
+    const columns = queryOutputColumns(data.query_text);
+    if (!columns?.length) continue;
+    const fields = [
+      ["evaluation.source.name", data.evaluation?.source?.name],
+      ["evaluation.threshold.column.name", data.evaluation?.threshold?.column?.name],
+    ] as const;
+    for (const [field, name] of fields) {
+      if (typeof name !== "string" || !name || name.includes("${") || columns.includes(name)) continue;
+      const suggestion = columns.length === 1 ? columns[0] : closestName(name, columns);
+      issues.push({
+        id: `alert-column:${alert.id}:${field}`,
+        severity: "warning",
+        kind: "alert_column_not_found",
+        title: `The alert's query may not return a column named "${name}", so the alert may fail when it runs.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
+        detail: `Columns: ${columns.join(", ")}`,
+        resourceId: alert.id,
+        yamlPath: `${alert.id}.${field}`,
+        fixHint: "Use the name of a column the query returns, with the same letter case.",
+        ...issueLocation(alert.sourceFile, alert.fieldLines?.[field] ?? alert.sourceLine),
+      });
     }
   }
   return issues;

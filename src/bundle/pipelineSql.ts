@@ -74,7 +74,7 @@ export interface PipelineSqlResult {
   ignored: number;
 }
 
-interface Token {
+export interface Token {
   kind: "word" | "punct" | "string";
   /** A word as written, without backticks; strings without quotes. */
   text: string;
@@ -88,7 +88,7 @@ interface Token {
 const isWordStart = (c: string) => /[A-Za-z0-9_`$]/.test(c);
 
 /** A word may carry dots, backticks and `${…}` placeholders: `a.b.c`, `` `my table`.x ``, `${env}_x`. */
-function tokenize(sql: string): Token[][] {
+export function tokenize(sql: string): Token[][] {
   const statements: Token[][] = [];
   let current: Token[] = [];
   let line = 1;

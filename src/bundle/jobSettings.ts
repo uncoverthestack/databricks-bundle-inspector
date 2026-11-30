@@ -235,6 +235,40 @@ const bothSizes = (cluster: Record<string, unknown>) =>
   cluster.num_workers !== undefined && cluster.num_workers !== null && isMap(cluster.autoscale);
 const BOTH_SIZES_HINT = "Deploy passes, and the cluster autoscales between min_workers and max_workers: the worker count is dropped.";
 
+/**
+ * `${job.parameters.x}`, the old way of writing `{{job.parameters.x}}`. Deploy fails on it in
+ * any text of a job, even when the parameter exists: live on CLI v1.28.0 (direct engine, in
+ * base_parameters, a task description and the job description) and v1.19.0 and v0.299.0
+ * (Terraform engine), two runs each; validate printed nothing (#580).
+ */
+const DOLLAR_JOB_PARAMETER = /\$\{job\.parameters\.([^}]*)\}/g;
+
+/** Every text value in a job, with its path from the job, in written order. */
+function textValues(value: unknown, path: (string | number)[] = []): { path: (string | number)[]; text: string }[] {
+  if (typeof value === "string") return [{ path, text: value }];
+  if (Array.isArray(value)) return value.flatMap((item, index) => textValues(item, [...path, index]));
+  if (isMap(value)) return Object.entries(value).flatMap(([key, item]) => textValues(item, [...path, key]));
+  return [];
+}
+
+/** Where a value at `path` in a job is written: the picked target's copy first, else the job's own. */
+function jobValueLocation(
+  files: SourceFile[],
+  locate: Locate,
+  jobKey: string,
+  path: (string | number)[],
+  options: JobStructureOptions,
+): YamlLocation | undefined {
+  const target = options.activeTarget;
+  for (const prefix of [...(target ? [["targets", target]] : []), []]) {
+    for (const file of files) {
+      const found = locate.get(file)!([...prefix, "resources", "jobs", jobKey, ...path]);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
 const quotedList = (names: string[]) => names.map((name) => `"${name}"`).join(", ");
 
 export function findJobSettingProblems(
@@ -319,6 +353,32 @@ export function findJobSettingProblems(
         fixHint: BOTH_SIZES_HINT,
         ...located(jobClusterFieldLocation(files, locate, jobKey, clusterKey, ["new_cluster", "num_workers"], options)),
       });
+    }
+
+    // A task's value is found by its task key, as the task's place in the list can differ
+    // between the job and a target.
+    const reportedDollar = new Set<string>();
+    for (const { path, text } of textValues(settings)) {
+      for (const match of text.matchAll(DOLLAR_JOB_PARAMETER)) {
+        const name = match[1]!;
+        const task = path[0] === "tasks" && typeof path[1] === "number" ? record(list(settings.tasks)[path[1]]) : undefined;
+        const taskKey = task ? keyOf(task.task_key, target, options) : undefined;
+        const at = `${taskKey ?? ""}\u0000${name}`;
+        if (reportedDollar.has(at)) continue;
+        reportedDollar.add(at);
+        const location = task && taskKey !== undefined
+          ? taskFieldLocation(files, locate, jobKey, taskKey, path.slice(2), options)
+          : jobValueLocation(files, locate, jobKey, path, options);
+        findings.push({
+          kind: "dollar_job_parameter_reference",
+          jobKey,
+          ...(task && typeof task.task_key === "string" ? { taskKey: task.task_key } : {}),
+          subject: taskKey !== undefined ? `${taskKey}#${name}` : name,
+          title: `Write {{job.parameters.${name}}} instead of \${job.parameters.${name}}: deploy may fail on the \${...} form.`,
+          fixHint: `Deploy fails with "invalid dependency \"\${job.parameters.${name}}\", no such node \"\"" (older Databricks CLIs: "Reference to undeclared resource"), even when the job has that parameter. Validate doesn't report it.`,
+          ...located(location),
+        });
+      }
     }
 
     const tasks = list(settings.tasks).map(record);

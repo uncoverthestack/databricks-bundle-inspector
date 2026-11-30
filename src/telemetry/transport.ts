@@ -7,6 +7,13 @@ export interface QueuedEvent {
   distinctId: string;
   timestamp: string;
   properties: TelemetryProperties;
+  /**
+   * Set once, when the event is made, and sent with every attempt, so PostHog stores one
+   * copy when the same event arrives twice: two windows sending one saved queue, or a
+   * resend after a reply came too late (#755). Events queued by older versions have none
+   * until the queue loads them.
+   */
+  uuid?: string;
 }
 
 /**
@@ -39,6 +46,7 @@ export function toWireBatch(events: QueuedEvent[]): { batch: WireEvent[] } {
       distinct_id: e.distinctId,
       timestamp: e.timestamp,
       properties: e.properties,
+      ...(e.uuid ? { uuid: e.uuid } : {}),
     })),
   };
 }
