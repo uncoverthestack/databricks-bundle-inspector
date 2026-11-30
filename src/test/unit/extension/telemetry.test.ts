@@ -27,7 +27,7 @@ import {
 import { resourceSelectionProperties } from "../../../webview/lib/resourceTelemetry.js";
 import { OVERVIEW_GROUPS } from "../../../bundle/bundleOverview.js";
 import { handleTelemetryRequest, type ProxyEnv } from "../../../telemetry/proxy.js";
-import { MAX_BATCH_BYTES, TelemetryQueue, type QueueStorage } from "../../../telemetry/queue.js";
+import { MAX_BATCH_BYTES, TelemetryQueue, contentUuid, type QueueStorage } from "../../../telemetry/queue.js";
 import { UNINSTALL_STATE_FILE } from "../../../telemetry/config.js";
 import {
   parseUninstallState,
@@ -360,6 +360,7 @@ describe("uninstall hook", () => {
         distinctId: "install-1",
         timestamp: new Date(NOW).toISOString(),
         properties: { "common.extversion": "0.1.3", "common.appname": "Visual Studio Code" },
+        uuid: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
       },
     ]);
   });
@@ -712,5 +713,126 @@ describe("telemetry proxy", () => {
     expect(
       (await handleTelemetryRequest(post({ batch: [wireEvent()] }), { ...env, POSTHOG_API_KEY: "" }, okFetch(), NOW)).status,
     ).toBe(503);
+  });
+});
+
+// #755: one event sent twice (two windows sending one saved queue, or a resend after a
+// reply came too late) must reach PostHog with one uuid, so it is stored once.
+describe("event uuid", () => {
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const sentIds = (batches: QueuedEvent[][]) => batches.flat().map((e) => e.uuid);
+
+  it("gives each event its own uuid when it is queued", () => {
+    const storage = memoryStorage();
+    const queue = new TelemetryQueue(storage, async () => "sent", { now: () => NOW });
+    queue.enqueue(makeEvent("a"));
+    queue.enqueue(makeEvent("a"));
+    const [first, second] = storage.saved ?? [];
+    expect(first?.uuid).toMatch(UUID);
+    expect(second?.uuid).toMatch(UUID);
+    expect(first?.uuid).not.toBe(second?.uuid);
+  });
+
+  it("keeps a uuid the event already has", () => {
+    const storage = memoryStorage();
+    new TelemetryQueue(storage, async () => "sent", { now: () => NOW })
+      .enqueue({ ...makeEvent("a"), uuid: "kept" });
+    expect(storage.saved?.[0]?.uuid).toBe("kept");
+  });
+
+  it("sends the same uuids from two windows that load one saved queue", async () => {
+    const storage = memoryStorage();
+    new TelemetryQueue(storage, async () => "sent", { now: () => NOW }).enqueue(makeEvent("a"));
+    const sent: QueuedEvent[][] = [];
+    const send: Send = async (batch) => {
+      sent.push(batch);
+      return "sent";
+    };
+    const windowA = new TelemetryQueue(storage, send, { now: () => NOW });
+    const windowB = new TelemetryQueue(storage, send, { now: () => NOW });
+    await Promise.all([windowA.flush(), windowB.flush()]);
+    const ids = sentIds(sent);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(1);
+  });
+
+  it("gives events saved by an older version a uuid when loaded, and saves it for the next window", async () => {
+    const storage = memoryStorage([makeEvent("old")]);
+    const sent: QueuedEvent[][] = [];
+    const send: Send = async (batch) => {
+      sent.push(batch);
+      return "sent";
+    };
+    const windowA = new TelemetryQueue(storage, send, { now: () => NOW });
+    expect(storage.saved?.[0]?.uuid).toMatch(UUID);
+    const windowB = new TelemetryQueue(storage, send, { now: () => NOW });
+    await Promise.all([windowA.flush(), windowB.flush()]);
+    expect(new Set(sentIds(sent)).size).toBe(1);
+  });
+
+  it("gives an old saved event the same uuid in every window, so two loading at once agree", () => {
+    const old = makeEvent("old");
+    const ids = [0, 1].map(() => {
+      const storage = memoryStorage([{ ...old }]);
+      new TelemetryQueue(storage, async () => "sent", { now: () => NOW });
+      return storage.saved?.[0]?.uuid;
+    });
+    expect(ids[0]).toMatch(UUID);
+    expect(ids[1]).toBe(ids[0]);
+    expect(contentUuid({ ...old, timestamp: new Date(NOW + 1).toISOString() })).not.toBe(ids[0]);
+  });
+
+  it("resends with the same uuid after a reply came too late", async () => {
+    const sent: QueuedEvent[][] = [];
+    let calls = 0;
+    const queue = new TelemetryQueue(memoryStorage(), async (batch) => {
+      sent.push(batch);
+      return calls++ === 0 ? "retry" : "sent";
+    }, { now: () => NOW });
+    queue.enqueue(makeEvent("a"));
+    await queue.flush();
+    await queue.flush();
+    const ids = sentIds(sent);
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toMatch(UUID);
+    expect(ids[1]).toBe(ids[0]);
+  });
+
+  it("puts the uuid on the wire, and nothing when there is none", () => {
+    const id = "0b6f2c1e-7a4d-4c3b-9e2f-1a2b3c4d5e6f";
+    const { batch } = toWireBatch([{ ...makeEvent("a"), uuid: id }, makeEvent("b")]);
+    expect(batch[0]?.uuid).toBe(id);
+    expect(batch[1]).not.toHaveProperty("uuid");
+  });
+
+  it("forwards a well-formed uuid to PostHog", async () => {
+    const id = "0b6f2c1e-7a4d-4c3b-9e2f-1a2b3c4d5e6f";
+    const fetchImpl = jest.fn<typeof fetch>(async () => new Response(null, { status: 200 }));
+    const env: ProxyEnv = { POSTHOG_API_KEY: "phc_secret", POSTHOG_HOST: "https://posthog.test" };
+    const request = new Request("https://proxy.test/e", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ batch: [wireEvent({ uuid: id })] }),
+    });
+    expect((await handleTelemetryRequest(request, env, fetchImpl, NOW)).status).toBe(204);
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body)).batch[0].uuid).toBe(id);
+  });
+
+  it.each([
+    ["not a string", 42],
+    ["upper case", "0B6F2C1E-7A4D-4C3B-9E2F-1A2B3C4D5E6F"],
+    ["not version 4", "0b6f2c1e-7a4d-1c3b-9e2f-1a2b3c4d5e6f"],
+    ["free text", "someone@example.com"],
+    ["too long", `0b6f2c1e-7a4d-4c3b-9e2f-1a2b3c4d5e6f${"0".repeat(100)}`],
+  ])("leaves out a uuid that is %s but still keeps the event", (_name, uuid) => {
+    const event = validateWireEvent(wireEvent({ uuid }), NOW);
+    expect(event).toBeDefined();
+    expect(event).not.toHaveProperty("uuid");
+  });
+
+  it("keeps an event with no uuid, as older versions send", () => {
+    const event = validateWireEvent(wireEvent(), NOW);
+    expect(event).toBeDefined();
+    expect(event).not.toHaveProperty("uuid");
   });
 });

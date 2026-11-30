@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import os from "node:os";
 import { TELEMETRY_ENDPOINT } from "./config.js";
 import { postBatch, type TelemetryProperties } from "./transport.js";
@@ -125,6 +125,7 @@ export function createTelemetry(context: vscode.ExtensionContext): Telemetry {
         distinctId,
         timestamp: new Date().toISOString(),
         properties,
+        uuid: randomUUID(),
       });
       if (queue.size >= FLUSH_THRESHOLD) void send();
     },

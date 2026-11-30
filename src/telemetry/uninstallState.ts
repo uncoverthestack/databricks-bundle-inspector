@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "path";
 import { UNINSTALL_STATE_FILE } from "./config.js";
@@ -66,6 +67,7 @@ export async function runUninstallHook(
       event: "extension_uninstalled",
       distinctId: state.distinctId,
       timestamp: now().toISOString(),
+      uuid: randomUUID(),
       // Read from a file on disk, so checked like every other event (#320).
       properties:
         outgoingProperties("extension_uninstalled", {
