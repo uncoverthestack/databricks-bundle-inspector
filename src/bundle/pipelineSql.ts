@@ -3,8 +3,9 @@
  * defines and which tables each one reads (issue 398). Never guesses: a statement or a name
  * it cannot read is reported as such, with its line.
  *
- * Syntax from the Databricks pipeline SQL reference (checked 2026-11-11):
+ * Syntax from the Databricks pipeline SQL reference (checked 2026-12-01):
  * https://docs.databricks.com/aws/en/ldp/developer/sql-ref
+ * and names set by parameters: https://docs.databricks.com/aws/en/ldp/parameters
  * Comments (nested block comments allowed) and common table expressions follow the
  * Databricks SQL language manual.
  */
@@ -230,6 +231,20 @@ const CLAUSE_END = new Set([
 ]);
 const isPunct = (token: Token | undefined, text: string) => token?.kind === "punct" && token.text === text;
 
+/**
+ * A name set by a pipeline parameter when the pipeline runs (#761): `IDENTIFIER(…)` or a
+ * `:name` marker in front of it, as in `USE CATALOG IDENTIFIER(:source_catalog)` and
+ * `FROM :source_catalog.sales.transactions`
+ * (https://docs.databricks.com/aws/en/ldp/parameters). Returns the words to show for it.
+ */
+function parameterName(tokens: Token[], k: number): string | undefined {
+  const t = tokens[k];
+  if (t?.kind === "word" && t.upper === "IDENTIFIER" && isPunct(tokens[k + 1], "(")) return "IDENTIFIER(…)";
+  const next = tokens[k + 1];
+  if (isPunct(t, ":") && next?.kind === "word") return `:${next.text}`;
+  return undefined;
+}
+
 /** The index of the ")" that closes the "(" at `open`, or the end. */
 function closeOf(tokens: Token[], open: number): number {
   let depth = 0;
@@ -324,6 +339,11 @@ function readsIn(tokens: Token[], from: number, unread: PipelineUnread[]): Found
         if (!t) return k;
       }
     }
+    const parameter = parameterName(tokens, k);
+    if (parameter) {
+      unread.push({ line: t.line, reason: `a read named by a parameter: ${parameter}`, text: parameter });
+      return k + 1;
+    }
     if (t.kind !== "word") return k; // "(" opens a subquery; its own FROM is found later
     if (isPunct(tokens[k + 1], "(") && t.upper) {
       const fn = t.upper;
@@ -408,7 +428,13 @@ export function readPipelineSql(sql: string, config: Record<string, string> = {}
   const result: PipelineSqlResult = { datasets: [], reads: [], flowTargets: [], unread: [], ignored: 0 };
   let namespace: SqlNamespace | undefined;
   const withNamespace = () => (namespace ? { namespace: { ...namespace } } : {});
-  const nameOrUnread = (token: Token | undefined, what: string): string | undefined => {
+  const nameOrUnread = (tokens: Token[], k: number, what: string): string | undefined => {
+    const token = tokens[k];
+    const parameter = parameterName(tokens, k);
+    if (parameter && token) {
+      result.unread.push({ line: token.line, reason: `a ${what} named by a parameter: ${parameter}`, text: parameter });
+      return undefined;
+    }
     if (!token || token.kind !== "word") {
       result.unread.push({ line: token?.line ?? 0, reason: `a ${what} with no name the inspector can read`, text: token?.text ?? "" });
       return undefined;
@@ -443,10 +469,12 @@ export function readPipelineSql(sql: string, config: Record<string, string> = {}
     const w = (k: number) => tokens[k]?.upper ?? "";
     if (w(0) === "USE") {
       // USE CATALOG c, USE SCHEMA [c.]s, USE DATABASE s, USE [c.]s: later names in this file
-      // are read against it. A new catalog's default schema is not known.
+      // are read against it. A new catalog's default schema is not known, and neither is a
+      // name set by a parameter: USE CATALOG IDENTIFIER(:c) leaves both unknown (#761).
       const kind = w(1);
-      const token = ["CATALOG", "SCHEMA", "DATABASE"].includes(kind) ? tokens[2] : tokens[1];
-      const parts = token?.kind === "word" ? nameParts(token) : [];
+      const at = ["CATALOG", "SCHEMA", "DATABASE"].includes(kind) ? 2 : 1;
+      const token = tokens[at];
+      const parts = token?.kind === "word" && !parameterName(tokens, at) ? nameParts(token) : [];
       if (kind === "CATALOG" && parts.length === 1) namespace = { catalog: parts[0]!, schema: null };
       else if (parts.length === 2) namespace = { catalog: parts[0]!, schema: parts[1]! };
       else if (parts.length === 1) namespace = { ...(namespace ?? {}), schema: parts[0]! };
@@ -456,7 +484,7 @@ export function readPipelineSql(sql: string, config: Record<string, string> = {}
     }
     if (w(0) === "APPLY" && w(1) === "CHANGES" && w(2) === "INTO") {
       // Legacy AUTO CDC: APPLY CHANGES INTO target FROM source …
-      const target = nameOrUnread(tokens[3], "change target");
+      const target = nameOrUnread(tokens, 3, "change target");
       if (target) { addFlowTarget(target); addReads(tokens, 4, target, "apply changes"); }
       continue;
     }
@@ -464,7 +492,7 @@ export function readPipelineSql(sql: string, config: Record<string, string> = {}
     let k = 1;
     if (w(k) === "OR" && (w(k + 1) === "REFRESH" || w(k + 1) === "REPLACE")) k += 2;
     if (w(k) === "FLOW") {
-      const flowName = nameOrUnread(tokens[k + 1], "flow");
+      const flowName = nameOrUnread(tokens, k + 1, "flow");
       let j = k + 2;
       while (j < tokens.length && w(j) !== "AS") j++;
       j++;
@@ -472,14 +500,14 @@ export function readPipelineSql(sql: string, config: Record<string, string> = {}
       if (w(j) === "INSERT") {
         j++; if (w(j) === "ONCE") j++;
         if (w(j) === "INTO") j++;
-        target = nameOrUnread(tokens[j], "flow target");
+        target = nameOrUnread(tokens, j, "flow target");
       } else if (w(j) === "AUTO" && w(j + 1) === "CDC") {
         j += 2; if (w(j) === "ONCE") j++;
         if (w(j) === "INTO") j++;
-        target = nameOrUnread(tokens[j], "change target");
+        target = nameOrUnread(tokens, j, "change target");
       } else if (w(j) === "APPLY" && w(j + 1) === "CHANGES" && w(j + 2) === "INTO") {
         j += 3;
-        target = nameOrUnread(tokens[j], "change target");
+        target = nameOrUnread(tokens, j, "change target");
       } else {
         result.unread.push({ line: tokens[0]!.line, reason: "a flow the inspector does not understand", text: tokens.slice(0, 6).map((t) => t.text).join(" ") });
         continue;
@@ -508,7 +536,7 @@ export function readPipelineSql(sql: string, config: Record<string, string> = {}
     }
     k++;
     if (w(k) === "IF" && w(k + 1) === "NOT" && w(k + 2) === "EXISTS") k += 3;
-    const name = nameOrUnread(tokens[k], kind === "view" ? "view" : "table");
+    const name = nameOrUnread(tokens, k, kind === "view" ? "view" : "table");
     if (!name) continue;
     result.datasets.push({ name, kind, line: tokens[k]!.line, pipelineOnly, ...withNamespace() });
     addReads(tokens, k + 1, name);
