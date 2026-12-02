@@ -208,9 +208,38 @@ describe("pipeline SQL: names set by a parameter", () => {
     expect(result.flowTargets).toEqual([]);
     expect(result.unread.map((u) => u.reason)).toEqual([
       "a table named by a parameter: IDENTIFIER(…)",
+      "reads main.sales.transactions into a table the inspector could not name",
       "a table named by a parameter: :name",
       "a flow target named by a parameter: IDENTIFIER(…)",
+      "reads src into a flow target the inspector could not name",
     ]);
+  });
+
+  test("the reads of a dataset named by a parameter are reported, not dropped", () => {
+    const result = readPipelineSql(`CREATE MATERIALIZED VIEW IDENTIFIER(:n) AS SELECT * FROM bronze.orders o JOIN :c.sales.stores s ON o.s = s.id;
+      CREATE FLOW f AS AUTO CDC INTO IDENTIFIER(:t) FROM STREAM(raw.cdc) KEYS (id) SEQUENCE BY ts;
+      APPLY CHANGES INTO :t2 FROM STREAM(raw.legacy) KEYS (id) SEQUENCE BY ts;
+      CREATE STREAMING TABLE \${missing} AS SELECT * FROM STREAM read_files('/Volumes/a')`);
+    expect(result.reads).toEqual([]);
+    expect(result.unread.map((u) => u.reason)).toEqual([
+      "a table named by a parameter: IDENTIFIER(…)",
+      "a read named by a parameter: :c.sales.stores",
+      "reads bronze.orders into a table the inspector could not name",
+      "a change target named by a parameter: IDENTIFIER(…)",
+      "reads raw.cdc into a change target the inspector could not name",
+      "a change target named by a parameter: :t2",
+      "reads raw.legacy into a change target the inspector could not name",
+      "a table named by a setting: \${missing}",
+      "reads /Volumes/a into a table the inspector could not name",
+    ]);
+  });
+
+  test("a table called identifier with a column list is a table, not a parameter", () => {
+    const result = readPipelineSql(`CREATE OR REFRESH MATERIALIZED VIEW identifier (id INT, name STRING) AS SELECT * FROM bronze.a;
+      CREATE VIEW Identifier (a, b) AS SELECT * FROM bronze.b`);
+    expect(result.datasets.map((d) => d.name)).toEqual(["identifier", "Identifier"]);
+    expect(result.reads.map((r) => `${r.source} -> ${r.target}`)).toEqual(["bronze.a -> identifier", "bronze.b -> Identifier"]);
+    expect(result.unread).toEqual([]);
   });
 
   test("a table called identifier, with no brackets after it, is still a table", () => {

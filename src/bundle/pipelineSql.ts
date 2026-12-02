@@ -239,7 +239,16 @@ const isPunct = (token: Token | undefined, text: string) => token?.kind === "pun
  */
 function parameterName(tokens: Token[], k: number): string | undefined {
   const t = tokens[k];
-  if (t?.kind === "word" && t.upper === "IDENTIFIER" && isPunct(tokens[k + 1], "(")) return "IDENTIFIER(…)";
+  if (t?.kind === "word" && t.upper === "IDENTIFIER" && isPunct(tokens[k + 1], "(")) {
+    // IDENTIFIER's argument is a string, a :marker, or those joined with ||. A table called
+    // identifier with a column list after it, as in `CREATE TABLE identifier (id INT)` or
+    // `CREATE VIEW identifier (a, b)`, is a table: a word there followed by another word or
+    // a comma is a column.
+    const first = tokens[k + 2];
+    const after = tokens[k + 3];
+    const column = first?.kind === "word" && (after?.kind === "word" || isPunct(after, ","));
+    if (!column) return "IDENTIFIER(…)";
+  }
   const next = tokens[k + 1];
   if (isPunct(t, ":") && next?.kind === "word") return `:${next.text}`;
   return undefined;
@@ -463,6 +472,14 @@ export function readPipelineSql(sql: string, config: Record<string, string> = {}
       result.reads.push({ source, target, line: read.line, streaming: read.streaming, ...(flow ? { flow } : {}), ...withNamespace() });
     }
   };
+  // A statement whose target has no name the inspector can read (set by a parameter or a
+  // missing setting) still reads its sources: each is reported, never silently dropped.
+  const addReadsWithoutTarget = (tokens: Token[], from: number, what: string) => {
+    for (const read of readsIn(tokens, from, result.unread)) {
+      const source = read.name.startsWith("files:") ? read.name.slice("files:".length) : placeholderFree(read.name, config) ?? read.name;
+      result.unread.push({ line: read.line, reason: `reads ${source} into a ${what} the inspector could not name`, text: read.name });
+    }
+  };
   const addFlowTarget = (name: string, flow?: string) => result.flowTargets.push({ name, ...(flow ? { flow } : {}), ...withNamespace() });
 
   for (const tokens of tokenize(sql)) {
@@ -486,6 +503,7 @@ export function readPipelineSql(sql: string, config: Record<string, string> = {}
       // Legacy AUTO CDC: APPLY CHANGES INTO target FROM source …
       const target = nameOrUnread(tokens, 3, "change target");
       if (target) { addFlowTarget(target); addReads(tokens, 4, target, "apply changes"); }
+      else addReadsWithoutTarget(tokens, 4, "change target");
       continue;
     }
     if (w(0) !== "CREATE") { result.ignored++; continue; }
@@ -497,22 +515,26 @@ export function readPipelineSql(sql: string, config: Record<string, string> = {}
       while (j < tokens.length && w(j) !== "AS") j++;
       j++;
       let target: string | undefined;
+      let what = "flow target";
       if (w(j) === "INSERT") {
         j++; if (w(j) === "ONCE") j++;
         if (w(j) === "INTO") j++;
-        target = nameOrUnread(tokens, j, "flow target");
+        target = nameOrUnread(tokens, j, what);
       } else if (w(j) === "AUTO" && w(j + 1) === "CDC") {
         j += 2; if (w(j) === "ONCE") j++;
         if (w(j) === "INTO") j++;
-        target = nameOrUnread(tokens, j, "change target");
+        what = "change target";
+        target = nameOrUnread(tokens, j, what);
       } else if (w(j) === "APPLY" && w(j + 1) === "CHANGES" && w(j + 2) === "INTO") {
         j += 3;
-        target = nameOrUnread(tokens, j, "change target");
+        what = "change target";
+        target = nameOrUnread(tokens, j, what);
       } else {
         result.unread.push({ line: tokens[0]!.line, reason: "a flow the inspector does not understand", text: tokens.slice(0, 6).map((t) => t.text).join(" ") });
         continue;
       }
       if (target) { addFlowTarget(target, flowName); addReads(tokens, j + 1, target, flowName); }
+      else addReadsWithoutTarget(tokens, j + 1, what);
       continue;
     }
     let pipelineOnly = false;
@@ -536,8 +558,9 @@ export function readPipelineSql(sql: string, config: Record<string, string> = {}
     }
     k++;
     if (w(k) === "IF" && w(k + 1) === "NOT" && w(k + 2) === "EXISTS") k += 3;
-    const name = nameOrUnread(tokens, k, kind === "view" ? "view" : "table");
-    if (!name) continue;
+    const what = kind === "view" ? "view" : "table";
+    const name = nameOrUnread(tokens, k, what);
+    if (!name) { addReadsWithoutTarget(tokens, k + 1, what); continue; }
     result.datasets.push({ name, kind, line: tokens[k]!.line, pipelineOnly, ...withNamespace() });
     addReads(tokens, k + 1, name);
   }
