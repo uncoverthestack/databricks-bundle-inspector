@@ -16,6 +16,11 @@ import { fileURLToPath } from "node:url";
 
 const SITE = "https://docs.databricks.com";
 const INDEX = "/gcp/en/ldp/developer/sql-ref";
+/**
+ * Pages outside the statement reference whose SQL the parser also follows, with their topic.
+ * parameters (#761): a catalog, schema or table name set by IDENTIFIER(:name) or a :name marker.
+ */
+const TOPIC_PAGES = { "/gcp/en/ldp/parameters": "parameters" };
 const SNAPSHOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/test/fixtures/pipeline-sql-reference.json");
 
 async function fetchText(url) {
@@ -66,6 +71,13 @@ async function live() {
     if (blocks.length === 0) throw new Error(`No code blocks on ${SITE + link}; the page layout may have changed.`);
     pages[link] = { title, blocks };
   }
+  for (const [link, topic] of Object.entries(TOPIC_PAGES)) {
+    const page = await fetchText(SITE + link);
+    const title = decode(/<h1[^>]*>([\s\S]*?)<\/h1>/.exec(page)?.[1] ?? "");
+    const blocks = codeBlocks(page);
+    if (blocks.length === 0) throw new Error(`No code blocks on ${SITE + link}; the page layout may have changed.`);
+    pages[link] = { title, topic, blocks };
+  }
   return { source: SITE + INDEX, pages };
 }
 
@@ -75,8 +87,8 @@ function compare(saved, now) {
   for (const key of keys) {
     const before = saved.pages[key];
     const after = now.pages[key];
-    if (!before) { lines.push(`NEW statement page: ${SITE + key}`); continue; }
-    if (!after) { lines.push(`REMOVED statement page: ${SITE + key}`); continue; }
+    if (!before) { lines.push(`NEW page: ${SITE + key}`); continue; }
+    if (!after) { lines.push(`REMOVED page: ${SITE + key}`); continue; }
     if (JSON.stringify(before) === JSON.stringify(after)) continue;
     lines.push(`CHANGED: ${SITE + key}`);
     const count = Math.max(before.blocks?.length ?? 0, after.blocks?.length ?? 0);

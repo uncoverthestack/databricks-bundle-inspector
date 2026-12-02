@@ -165,6 +165,88 @@ describe("pipeline SQL: settings in names", () => {
   });
 });
 
+// https://docs.databricks.com/aws/en/ldp/parameters: a parameter sets a catalog, schema or
+// table name with IDENTIFIER(:name) or a :name marker. The value is only known when the
+// pipeline runs, so the name is reported, never guessed or dropped (#761).
+describe("pipeline SQL: names set by a parameter", () => {
+  test("USE with IDENTIFIER leaves the catalog and schema unknown", () => {
+    const result = readPipelineSql(`USE CATALOG IDENTIFIER(:source_catalog);
+      USE SCHEMA IDENTIFIER(:source_schema);
+      CREATE MATERIALIZED VIEW daily AS SELECT * FROM transactions`);
+    expect(result.datasets).toEqual([expect.objectContaining({ name: "daily", namespace: { catalog: null, schema: null } })]);
+    expect(result.reads).toEqual([expect.objectContaining({ source: "transactions", target: "daily", namespace: { catalog: null, schema: null } })]);
+    expect(result.unread).toEqual([]);
+    // Each form of USE: with and without the CATALOG / SCHEMA / DATABASE word.
+    for (const use of ["USE IDENTIFIER(:s)", "USE DATABASE IDENTIFIER(:s)", "USE SCHEMA :s", "USE CATALOG IDENTIFIER(:c || '_dev')"]) {
+      const after = readPipelineSql(`USE CATALOG main; USE SCHEMA sales; ${use}; CREATE MATERIALIZED VIEW m AS SELECT 1`);
+      expect(after.datasets[0]!.namespace).toEqual({ catalog: null, schema: null });
+    }
+  });
+
+  test("a read with a :name marker in its name is reported, not dropped", () => {
+    const result = readPipelineSql(`CREATE MATERIALIZED VIEW daily AS
+      SELECT * FROM :source_catalog.sales.transactions t JOIN main.sales.stores s ON t.store = s.id`);
+    expect(result.reads.map((r) => r.source)).toEqual(["main.sales.stores"]);
+    expect(result.unread).toEqual([{ line: 2, target: "daily", reason: "a read named by a parameter: :source_catalog.sales.transactions", text: ":source_catalog.sales.transactions" }]);
+  });
+
+  test("a read through IDENTIFIER is named by a parameter, not a function", () => {
+    const result = readPipelineSql(`CREATE STREAMING TABLE t AS SELECT * FROM STREAM(IDENTIFIER(:source_catalog || '.' || :source_schema || '.orders'));
+      CREATE MATERIALIZED VIEW m AS SELECT * FROM a, IDENTIFIER(:other)`);
+    expect(result.reads.map((r) => `${r.source} -> ${r.target}`)).toEqual(["a -> m"]);
+    expect(result.unread.map((u) => `${u.target}: ${u.reason}`)).toEqual([
+      "t: a read named by a parameter: IDENTIFIER(…)",
+      "m: a read named by a parameter: IDENTIFIER(…)",
+    ]);
+  });
+
+  test("a dataset or flow target named by a parameter is reported, never drawn as IDENTIFIER", () => {
+    const result = readPipelineSql(`CREATE OR REFRESH MATERIALIZED VIEW IDENTIFIER(:target) AS SELECT * FROM main.sales.transactions;
+      CREATE STREAMING TABLE :name;
+      CREATE FLOW f AS INSERT INTO IDENTIFIER(:sink) BY NAME SELECT * FROM STREAM(src)`);
+    expect(result.datasets).toEqual([]);
+    expect(result.flowTargets).toEqual([]);
+    expect(result.unread.map((u) => u.reason)).toEqual([
+      "a table named by a parameter: IDENTIFIER(…)",
+      "reads main.sales.transactions into a table the inspector could not name",
+      "a table named by a parameter: :name",
+      "a flow target named by a parameter: IDENTIFIER(…)",
+      "reads src into a flow target the inspector could not name",
+    ]);
+  });
+
+  test("the reads of a dataset named by a parameter are reported, not dropped", () => {
+    const result = readPipelineSql(`CREATE MATERIALIZED VIEW IDENTIFIER(:n) AS SELECT * FROM bronze.orders o JOIN :c.sales.stores s ON o.s = s.id;
+      CREATE FLOW f AS AUTO CDC INTO IDENTIFIER(:t) FROM STREAM(raw.cdc) KEYS (id) SEQUENCE BY ts;
+      APPLY CHANGES INTO :t2 FROM STREAM(raw.legacy) KEYS (id) SEQUENCE BY ts;
+      CREATE STREAMING TABLE \${missing} AS SELECT * FROM STREAM read_files('/Volumes/a')`);
+    expect(result.reads).toEqual([]);
+    expect(result.unread.map((u) => u.reason)).toEqual([
+      "a table named by a parameter: IDENTIFIER(…)",
+      "a read named by a parameter: :c.sales.stores",
+      "reads bronze.orders into a table the inspector could not name",
+      "a change target named by a parameter: IDENTIFIER(…)",
+      "reads raw.cdc into a change target the inspector could not name",
+      "a change target named by a parameter: :t2",
+      "reads raw.legacy into a change target the inspector could not name",
+      "a table named by a setting: \${missing}",
+      "reads /Volumes/a into a table the inspector could not name",
+    ]);
+  });
+
+  test("a table called identifier with a column list is a table, not a parameter", () => {
+    const result = readPipelineSql(`CREATE OR REFRESH MATERIALIZED VIEW identifier (id INT, name STRING) AS SELECT * FROM bronze.a;
+      CREATE VIEW Identifier (a, b) AS SELECT * FROM bronze.b`);
+    expect(result.datasets.map((d) => d.name)).toEqual(["identifier", "Identifier"]);
+    expect(result.reads.map((r) => `${r.source} -> ${r.target}`)).toEqual(["bronze.a -> identifier", "bronze.b -> Identifier"]);
+    expect(result.unread).toEqual([]);
+  });
+
+  test("a table called identifier, with no brackets after it, is still a table", () => {
+    expect(edges("CREATE MATERIALIZED VIEW identifier AS SELECT * FROM `identifier`")).toEqual(["identifier -> identifier"]);
+  });
+});
+
 describe("pipeline SQL: what is not a dataset", () => {
   test("SET, USE and other statements are counted, not drawn", () => {
     const result = readPipelineSql(`SET spark.x = 1; USE CATALOG main; CREATE FUNCTION f() RETURNS INT RETURN 1;`);
