@@ -64,6 +64,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "project_environment_conflict",
   "multiple_job_triggers",
   "multiple_task_types",
+  "cluster_setting_dropped",
   "invalid_job_parameter_name",
   "invalid_task_key",
   "outcome_without_condition",
@@ -757,18 +758,16 @@ function schemaRenameIssues(graph: BundleGraph, parsedBundle: ParsedBundleConfig
     .filter((schema) => schema.name !== "" && !schema.name.includes("${"));
   if (schemas.length === 0) return [];
 
-  const quote = (names: string[]) => names.map((n) => `"${n}"`).join(", ");
-  /** One short line: what the target does to the schema, and both ways a written name goes wrong. */
-  const renamed = (schema: { name: string }) => {
-    const dev = renaming.filter((t) => t.development).map((t) => t.name);
-    const other = renaming.filter((t) => !t.development).map((t) => t.name);
+  const list = (names: string[]) => (names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+  /**
+   * One plain line: what the code reads, then what the target does to the bundle's schema.
+   * It doesn't claim the two are the same schema: the written name may be another schema
+   * on purpose, so the fix hint starts "If you meant the bundle's schema".
+   */
+  const renamed = (reader: string, schema: { name: string }) => {
     const what =
-      dev.length === 1 && other.length === 0
-        ? `is renamed to "dev_<you>_${schema.name}" in target "${dev[0]}"`
-        : renaming.length === 1
-          ? `gets target "${renaming[0]!.name}"'s name prefix`
-          : `gets a name prefix in targets ${quote(renaming.map((t) => t.name))}`;
-    return `schema "${schema.name}" ${what}; this name may not exist there, or may be a different schema.`;
+      renaming.length === 1 && renaming[0]!.development ? `is created as "dev_<you>_${schema.name}"` : "gets a name prefix";
+    return `${reader} reads "${schema.name}", but in ${list(renaming.map((t) => t.name))}, the bundle's "${schema.name}" schema ${what}.`;
   };
   const matching = (text: string) => {
     const parts = text.split(".").map((part) => part.replace(/`/g, "").toLowerCase());
@@ -794,11 +793,11 @@ function schemaRenameIssues(graph: BundleGraph, parsedBundle: ParsedBundleConfig
             id: `schema-renamed:${task.id}:${ref.resolvedPath}:${schema.key}`,
             severity: "warning",
             kind: "schema_renamed_in_target",
-            title: `S${renamed(schema).slice(1)}`,
+            title: renamed("This code", schema),
             taskId: task.id,
             taskName: task.displayName,
             yamlPath: ref.yamlPath,
-            fixHint: `Pass \${resources.schemas.${schema.key}.name} to the task as a parameter and read it in the code, instead of writing the name.`,
+            fixHint: `If you meant the bundle's schema, pass \${resources.schemas.${schema.key}.name} to the task and read it in the code.`,
             ...issueLocation(ref.resolvedPath, written.line),
           });
         }
@@ -810,11 +809,11 @@ function schemaRenameIssues(graph: BundleGraph, parsedBundle: ParsedBundleConfig
           id: `schema-renamed-parameter:${task.id}:${parameter.yamlPath}`,
           severity: "warning",
           kind: "schema_renamed_in_target",
-          title: `Parameter "${parameter.name}": ${renamed(schema)}`,
+          title: renamed(`Parameter "${parameter.name}"`, schema),
           taskId: task.id,
           taskName: task.displayName,
           yamlPath: parameter.yamlPath,
-          fixHint: `Use \${resources.schemas.${schema.key}.name} instead of the written name.`,
+          fixHint: `If you meant the bundle's schema, use \${resources.schemas.${schema.key}.name}.`,
           ...issueLocation(sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
         });
       }
@@ -826,9 +825,9 @@ function schemaRenameIssues(graph: BundleGraph, parsedBundle: ParsedBundleConfig
         id: `schema-renamed-job-parameter:${taskData.parentJobId}:${parameter.name}`,
         severity: "warning",
         kind: "schema_renamed_in_target",
-        title: `Job parameter "${parameter.name}": ${renamed(schema)}`,
+        title: renamed(`Job parameter "${parameter.name}"`, schema),
         resourceId: taskData.parentJobId,
-        fixHint: `Use \${resources.schemas.${schema.key}.name} as the default instead of the written name.`,
+        fixHint: `If you meant the bundle's schema, use \${resources.schemas.${schema.key}.name} as the default.`,
         ...issueLocation(sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
       });
     }
@@ -1735,7 +1734,13 @@ function jobStructureIssues(graph: BundleGraph): InspectorIssue[] {
       severity:
         finding.kind === "environments_not_checked"
           ? "info"
-          : finding.kind === "duplicate_task_key" || finding.kind === "duplicate_job_parameter" || finding.kind === "excluded_from_sync" ? "warning" : "error",
+          : finding.kind === "duplicate_task_key" ||
+              finding.kind === "duplicate_job_parameter" ||
+              finding.kind === "excluded_from_sync" ||
+              // The job runs, on other compute than written (#752).
+              finding.kind === "cluster_setting_dropped"
+            ? "warning"
+            : "error",
       kind: finding.kind,
       title: finding.kind === "environments_not_checked" ? `${finding.title} ${PICK_TARGET_IN_GRAPH}` : finding.title,
       ...(finding.taskKey

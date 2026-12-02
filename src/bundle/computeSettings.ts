@@ -187,7 +187,11 @@ export function clusterSettings(
   const autoscale = objectValue(config.autoscale, resolve) ?? {};
   // A variable with no value for the target: shown as written, in grey (#610).
   const autoscaleWritten = typeof config.autoscale === "string" && Object.keys(autoscale).length === 0 ? config.autoscale : undefined;
-  const workers = isSet(config.num_workers)
+  // A job's cluster (`fieldPrefix` set) with both sizes autoscales: Databricks drops the
+  // worker count (#752, live). A `clusters` resource with both wasn't tested, so it keeps
+  // showing the worker count.
+  const autoscaleWins = fieldPrefix !== "" && (Object.keys(autoscale).length > 0 || autoscaleWritten !== undefined);
+  const workers = isSet(config.num_workers) && !autoscaleWins
     ? row("Workers", config.num_workers, resolve)
     : autoscaleWritten
       ? { label: "Workers", value: `${autoscaleWritten}, autoscaling`, expression: true }
@@ -252,8 +256,11 @@ export function serverlessSettings(jobs: ServerlessJob[], resolve: Resolve = (va
     );
     const byEnvironment = new Map<string, string[]>();
     for (const taskKey of taskKeys) {
-      const task = tasks.get(taskKey);
-      if (!task) continue;
+      const outer = tasks.get(taskKey);
+      if (!outer) continue;
+      // A for-each task runs its inner task, on the inner task's environment (#753).
+      const inner = record(record(outer.for_each_task).task);
+      const task = Object.keys(inner).length > 0 ? inner : outer;
       if (isSet(task.environment_key)) {
         const key = resolve(String(task.environment_key));
         byEnvironment.set(key, [...(byEnvironment.get(key) ?? []), taskKey]);

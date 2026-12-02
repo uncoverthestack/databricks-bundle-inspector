@@ -31,7 +31,9 @@
           "source": "[1, 2]",
           "dependsOn": [],
           "dependents": [],
-          "compute": [],
+          "compute": [
+            "Serverless / inherited compute"
+          ],
           "files": [],
           "variables": [],
           "libraries": []

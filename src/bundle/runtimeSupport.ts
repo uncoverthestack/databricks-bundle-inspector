@@ -279,8 +279,10 @@ export function findRuntimeSupportProblems(
     for (const task of list(record(job).tasks)) {
       const taskKey = record(task).task_key;
       if (typeof taskKey !== "string") continue;
+      // Beside a job_cluster_key the task's own cluster is never made (#752).
+      const dropped = typeof record(task).job_cluster_key === "string" && record(task).job_cluster_key !== "";
       judge(
-        record(record(task).new_cluster).spark_version,
+        dropped ? undefined : record(record(task).new_cluster).spark_version,
         { resourceId, taskKey, subject: `task:${taskKey}` },
         inList("tasks", "task_key", taskKey, ["new_cluster", "spark_version"]),
       );
