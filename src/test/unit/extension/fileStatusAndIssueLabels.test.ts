@@ -77,6 +77,7 @@ describe("problem names and Issues groups (#392)", () => {
       "project_environment_version_missing",
       "multiple_job_triggers",
       "multiple_task_types",
+      "cluster_setting_dropped",
       "invalid_job_parameter_name",
       "invalid_task_key",
       "outcome_without_condition",

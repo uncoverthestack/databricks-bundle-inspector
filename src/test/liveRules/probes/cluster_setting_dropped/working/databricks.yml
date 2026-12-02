@@ -1,0 +1,37 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+# Classic compute on AWS (m5d.large): run with a profile whose workspace allows it.
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      job_clusters:
+        - job_cluster_key: sized
+          new_cluster:
+            spark_version: 15.4.x-scala2.12
+            node_type_id: m5d.large
+            num_workers: 1
+            data_security_mode: SINGLE_USER
+      tasks:
+        - task_key: own
+          notebook_task: { notebook_path: ./check.py, base_parameters: { check: own } }
+          new_cluster:
+            spark_version: 15.4.x-scala2.12
+            node_type_id: m5d.large
+            num_workers: 1
+            data_security_mode: SINGLE_USER
+            spark_conf: { spark.probe.cluster: own }
+        - task_key: task_sizes
+          notebook_task: { notebook_path: ./check.py, base_parameters: { check: fixed } }
+          new_cluster:
+            spark_version: 15.4.x-scala2.12
+            node_type_id: m5d.large
+            num_workers: 1
+            data_security_mode: SINGLE_USER
+        - task_key: job_cluster_sizes
+          notebook_task: { notebook_path: ./check.py, base_parameters: { check: fixed } }
+          job_cluster_key: sized

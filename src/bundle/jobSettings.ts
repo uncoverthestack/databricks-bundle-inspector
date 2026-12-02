@@ -121,6 +121,32 @@ function taskFieldLocation(
   return undefined;
 }
 
+/** Where a job cluster's field is written: the picked target's copy first, else the job's own. */
+function jobClusterFieldLocation(
+  files: SourceFile[],
+  locate: Locate,
+  jobKey: string,
+  clusterKey: string,
+  field: (string | number)[],
+  options: JobStructureOptions,
+): YamlLocation | undefined {
+  for (const fromTarget of [true, false]) {
+    let last: YamlLocation | undefined;
+    for (const file of files) {
+      for (const clusters of jobLists(file.doc, "job_clusters")) {
+        if (clusters.jobKey !== jobKey || (clusters.target !== undefined) !== fromTarget) continue;
+        if (fromTarget && clusters.target !== options.activeTarget) continue;
+        for (const [index, cluster] of clusters.items.entries()) {
+          if (record(cluster).job_cluster_key !== clusterKey) continue;
+          last = locate.get(file)!([...clusters.path, index, ...field]) ?? last;
+        }
+      }
+    }
+    if (last) return last;
+  }
+  return undefined;
+}
+
 /** Where a job parameter's `field` is written: the picked target's list first, else the job's own. */
 function parameterLocation(
   files: SourceFile[],
@@ -203,6 +229,11 @@ function referenceFields(task: Record<string, unknown>): { path: (string | numbe
   add(["for_each_task", "inputs"], record(task.for_each_task).inputs);
   return fields;
 }
+
+/** A cluster that sets a worker count and autoscaling, of which Databricks keeps autoscale (#752). */
+const bothSizes = (cluster: Record<string, unknown>) =>
+  cluster.num_workers !== undefined && cluster.num_workers !== null && isMap(cluster.autoscale);
+const BOTH_SIZES_HINT = "Deploy passes, and the cluster autoscales between min_workers and max_workers: the worker count is dropped.";
 
 /**
  * `${job.parameters.x}`, the old way of writing `{{job.parameters.x}}`. Deploy fails on it in
@@ -310,6 +341,20 @@ export function findJobSettingProblems(
       });
     }
 
+    // A job cluster with both sizes keeps autoscale, as a task's own cluster does (#752).
+    for (const jobCluster of list(settings.job_clusters).map(record)) {
+      const clusterKey = scalar(jobCluster.job_cluster_key);
+      if (!clusterKey || !isMap(jobCluster.new_cluster) || !bothSizes(jobCluster.new_cluster)) continue;
+      findings.push({
+        kind: "cluster_setting_dropped",
+        jobKey,
+        subject: `job_clusters.${clusterKey}:num_workers+autoscale`,
+        title: `Remove num_workers or autoscale from job cluster "${clusterKey}": Databricks may keep only autoscale.`,
+        fixHint: BOTH_SIZES_HINT,
+        ...located(jobClusterFieldLocation(files, locate, jobKey, clusterKey, ["new_cluster", "num_workers"], options)),
+      });
+    }
+
     // A task's value is found by its task key, as the task's place in the list can differ
     // between the job and a target.
     const reportedDollar = new Set<string>();
@@ -409,6 +454,34 @@ export function findJobSettingProblems(
           fixHint: `A target adds its task settings to the base task, so a new type doesn't replace the old one. Set the type in each target, or remove one.`,
           // The type a target adds, which is what made it two; else the first one written.
           ...located(where([true]) ?? where([false])),
+        });
+      }
+
+      // Two cluster settings that deploy, of which Databricks keeps one (#752; live on CLI v1.28.0,
+      // two fresh deploys read back with `jobs get`, and a probe): beside a job_cluster_key a
+      // task's own new_cluster is dropped, and beside autoscale num_workers is. Only a written
+      // map counts, as a variable the preview leaves as text could resolve to anything.
+      const name = ownKey ?? taskKey;
+      const jobClusterKey = scalar(task.job_cluster_key);
+      if (jobClusterKey && isMap(task.new_cluster)) {
+        findings.push({
+          kind: "cluster_setting_dropped",
+          jobKey,
+          taskKey: graphKey,
+          subject: "job_cluster_key+new_cluster",
+          title: `Remove new_cluster or job_cluster_key from task "${name}": Databricks may keep only job_cluster_key.`,
+          fixHint: `Deploy passes, and the task runs on job cluster "${jobClusterKey}", not on the cluster written on the task.`,
+          ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["new_cluster"], options)),
+        });
+      } else if (isMap(task.new_cluster) && bothSizes(task.new_cluster)) {
+        findings.push({
+          kind: "cluster_setting_dropped",
+          jobKey,
+          taskKey: graphKey,
+          subject: "num_workers+autoscale",
+          title: `Remove num_workers or autoscale from task "${name}"'s cluster: Databricks may keep only autoscale.`,
+          fixHint: BOTH_SIZES_HINT,
+          ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["new_cluster", "num_workers"], options)),
         });
       }
 

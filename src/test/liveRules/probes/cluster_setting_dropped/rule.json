@@ -1,0 +1,18 @@
+{
+  "check": "cluster_setting_dropped",
+  "issue": 752,
+  "note": "docs/checks.md#cluster_setting_dropped: beside job_cluster_key a task's new_cluster is dropped; beside autoscale num_workers is, on a task's cluster and a job cluster (CLI v1.28.0). Classic compute: needs a workspace that allows it.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "CLUSTER_SETTING_DROPPED"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}
