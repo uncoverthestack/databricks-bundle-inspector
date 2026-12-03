@@ -1,0 +1,18 @@
+{
+  "check": "widget_not_set",
+  "issue": 767,
+  "note": "docs/checks.md#widget_not_set: widgets created by a helper function or a loop (a name that isn't a literal) have their defaults, so the notebook runs (2 runs, CLI v1.30.0, 2026-12-03); the inspector lists such files as not checked. The broken control reads a widget the helper never creates and fails.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "InputWidgetNotDefined"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}
