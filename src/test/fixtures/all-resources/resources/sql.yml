@@ -33,3 +33,12 @@ resources:
       title: Sales questions
       warehouse_id: ${resources.sql_warehouses.reporting.id}
       file_path: ../src/sales.geniespace.json
+
+  genie_agents:
+    sales_agent:
+      display_name: Sales agent
+      warehouse_id: ${resources.sql_warehouses.reporting.id}
+      definition:
+        resources:
+          tables:
+            - identifier: samples.nyctaxi.trips

@@ -35,7 +35,7 @@ const cliVersion: Rule = { type: "pattern", pattern: /^\d{1,3}\.\d{1,4}$/, maxLe
 /** Fixed resource types only; unknown future types never send bundle-authored text. */
 export const RESOURCE_TYPES: readonly string[] = [
   "job", "pipeline", "warehouse", "cluster", "secret_scope", "job_runs",
-  "dashboards", "alerts", "genie_spaces", "apps", "model_serving_endpoints",
+  "dashboards", "alerts", "genie_spaces", "genie_agents", "apps", "model_serving_endpoints",
   "vector_search_endpoints", "vector_search_indexes", "model_services",
   "model_provider_services", "mcp_services", "instance_pools", "cluster_policies",
   "secrets", "catalogs", "schemas", "volumes", "external_locations",
