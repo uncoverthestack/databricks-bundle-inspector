@@ -28,6 +28,8 @@ export type NotCheckedReason =
   | "run_not_followed"
   /** Widgets read by names only known at run time. */
   | "dynamic_widget_names"
+  /** Widgets created by names only known at run time, so reads aren't checked for a value. */
+  | "dynamic_widget_creates"
   /** Pipeline sources or statements the data flow doesn't read. */
   | "data_flow_not_read"
   /** Jobs and pipelines returned by the bundle's Python (`python.resources`), which is never run. */
@@ -96,6 +98,9 @@ function forTask(graph: BundleGraph, task: BundleGraphNode, data: TaskNodeData, 
     }
     if (usage?.hasDynamicReads) {
       items.push({ reason: "dynamic_widget_names", text: `Widgets read by names set at run time aren't checked: ${ref.path} (task ${key}).`, file: ref.resolvedPath, ...at });
+    }
+    if (usage?.hasDynamicCreates) {
+      items.push({ reason: "dynamic_widget_creates", text: `Widgets created by names set at run time, so reads aren't checked for a value: ${ref.path} (task ${key}).`, file: ref.resolvedPath, ...at });
     }
   }
   return items;

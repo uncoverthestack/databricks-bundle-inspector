@@ -527,7 +527,9 @@ function widgetParameterIssues(
     const suggested = new Set<string>();
     const reported = new Set<string>();
 
-    for (const read of usage.reads) {
+    // A widget created by a name we can't know may be any read one, so none is reported
+    // as unset (#767). Parameters the notebook never reads are still checked below.
+    for (const read of usage.hasDynamicCreates ? [] : usage.reads) {
       // getArgument(name, default) returns the default when the widget isn't set.
       if (read.withDefault || passed.has(read.name) || reported.has(read.name)) continue;
       // A default created in the other language's cells doesn't reach this read when

@@ -461,6 +461,7 @@ A notebook reads a widget that may have no value when it runs as a job: neither 
 - **Example:** `dbutils.widgets.get("run_date")`, with no `run_date` in `base_parameters` or the job's `parameters`. The run fails with "No input widget named run_date is defined". `getArgument("run_date")` and `dbutils.widgets.getArgument("run_date")` fail the same way.
 - **Not reported:** `getArgument("run_date", "2024-01-01")`, in either spelling, which returns its second argument when the widget isn't set (checked with job runs on Databricks CLI v1.28.0). A default given by keyword is still reported, as only the positional form was checked.
 - **Defaults:** only a widget created on `dbutils` (`dbutils.widgets.text("run_date", "")`, also through a variable or `self.dbutils`) counts. One removed with `remove("run_date")` before it is read doesn't: the read fails with the same error (checked with job runs on Databricks CLI v1.28.0). `removeAll()` is treated the same way.
+- **Not checked:** a notebook that creates a widget by a name that isn't a string literal, such as `dbutils.widgets.text(name, default)` in a helper function or a loop, in that notebook or one it runs with `%run`. That widget may be any of the ones it reads, so none is reported, and the file is listed as not checked (#767).
 - **Fix:** pass it in the task's `base_parameters` or the job's `parameters`, or give the widget a default in the notebook. When the name is close to one that is passed, the warning suggests it.
 
 ### `unused_parameter`
