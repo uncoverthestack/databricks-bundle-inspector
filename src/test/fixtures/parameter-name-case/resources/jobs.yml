@@ -1,0 +1,71 @@
+resources:
+  jobs:
+    task_parameter:
+      name: task_parameter
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ../src/reads_catalog.py
+            base_parameters:
+              catalog: prod
+    job_parameter:
+      name: job_parameter
+      parameters:
+        - name: catalog
+          default: prod
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ../src/reads_catalog.py
+    created_not_read:
+      name: created_not_read
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ../src/creates_only.py
+            base_parameters:
+              catalog: prod
+    same_case:
+      name: same_case
+      parameters:
+        - name: CATALOG
+          default: prod
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ../src/reads_catalog.py
+            base_parameters:
+              CATALOG: prod
+    both_spellings:
+      name: both_spellings
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ../src/reads_catalog.py
+            base_parameters:
+              CATALOG: prod
+              catalog: prod
+    no_default:
+      name: no_default
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ../src/no_default.py
+            base_parameters:
+              catalog: prod
+    dynamic_reads:
+      name: dynamic_reads
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ../src/dynamic_reads.py
+            base_parameters:
+              catalog: prod
+    sql_widget:
+      name: sql_widget
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ../src/sql_widget.sql
+            base_parameters:
+              catalog: prod

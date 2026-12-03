@@ -1,0 +1,10 @@
+bundle:
+  name: parameter-name-case
+
+include:
+  - resources/*.yml
+
+targets:
+  dev:
+    mode: development
+    default: true

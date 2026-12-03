@@ -1,0 +1,140 @@
+{
+  "bundle": {
+    "name": "parameter-name-case"
+  },
+  "include": [
+    "resources/jobs.yml"
+  ],
+  "resources": {
+    "jobs": {
+      "both_spellings": {
+        "name": "both_spellings",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "CATALOG": "prod",
+                "catalog": "prod"
+              },
+              "notebook_path": "../src/reads_catalog.py"
+            },
+            "task_key": "a"
+          }
+        ]
+      },
+      "created_not_read": {
+        "name": "created_not_read",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "catalog": "prod"
+              },
+              "notebook_path": "../src/creates_only.py"
+            },
+            "task_key": "a"
+          }
+        ]
+      },
+      "dynamic_reads": {
+        "name": "dynamic_reads",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "catalog": "prod"
+              },
+              "notebook_path": "../src/dynamic_reads.py"
+            },
+            "task_key": "a"
+          }
+        ]
+      },
+      "job_parameter": {
+        "name": "job_parameter",
+        "parameters": [
+          {
+            "default": "prod",
+            "name": "catalog"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/reads_catalog.py"
+            },
+            "task_key": "a"
+          }
+        ]
+      },
+      "no_default": {
+        "name": "no_default",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "catalog": "prod"
+              },
+              "notebook_path": "../src/no_default.py"
+            },
+            "task_key": "a"
+          }
+        ]
+      },
+      "same_case": {
+        "name": "same_case",
+        "parameters": [
+          {
+            "default": "prod",
+            "name": "CATALOG"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "CATALOG": "prod"
+              },
+              "notebook_path": "../src/reads_catalog.py"
+            },
+            "task_key": "a"
+          }
+        ]
+      },
+      "sql_widget": {
+        "name": "sql_widget",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "catalog": "prod"
+              },
+              "notebook_path": "../src/sql_widget.sql"
+            },
+            "task_key": "a"
+          }
+        ]
+      },
+      "task_parameter": {
+        "name": "task_parameter",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "catalog": "prod"
+              },
+              "notebook_path": "../src/reads_catalog.py"
+            },
+            "task_key": "a"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "mode": "development"
+    }
+  }
+}
