@@ -1805,8 +1805,8 @@ function findResourceReferences(
  * be missing from the bundle; the overview shows that as a missing box. Jobs are left out:
  * their links come from their tasks.
  */
-/** Resources whose `warehouse_id` names the SQL warehouse they run on (CLI v1.26.0 schema). */
-const WAREHOUSE_GROUPS = ["dashboards", "alerts", "genie_spaces", "quality_monitors"];
+/** Resources whose `warehouse_id` names the SQL warehouse they run on (CLI v1.29.0 schema). */
+const WAREHOUSE_GROUPS = ["dashboards", "alerts", "genie_spaces", "genie_agents", "quality_monitors"];
 /** Resources that live in a schema named by `catalog_name` and `schema_name` (CLI v1.26.0 schema). */
 const SCHEMA_GROUPS = ["volumes", "registered_models", "secrets"];
 

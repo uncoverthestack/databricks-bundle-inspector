@@ -452,6 +452,10 @@ resources:
             warehouse_id: \${resources.sql_warehouses.wh.id}
             file:
               path: ./refresh.sql
+  genie_agents:
+    helper:
+      display_name: Sales helper
+      warehouse_id: 1234567890abcdef
 `;
   let result: BundleOverview;
   let edges: Awaited<ReturnType<typeof extractBundleGraph>>["edges"];
@@ -473,6 +477,13 @@ resources:
   test("a dashboard and an alert link to the SQL warehouse they name", () => {
     expect(linksFrom("resources.dashboards.revenue")).toEqual([["resources.sql_warehouses.wh", "uses"]]);
     expect(linksFrom("resources.alerts.late")).toEqual([["resources.sql_warehouses.wh", "uses"]]);
+  });
+
+  test("a Genie agent with a plain warehouse ID links to the same dashed box as a dashboard, in the SQL group", () => {
+    expect(linksFrom("resources.genie_agents.helper")).toEqual([["warehouse:1234567890abcdef", "uses"]]);
+    expect(result.groups.find((group) => group.items.some((entry) => entry.id === "resources.genie_agents.helper"))?.id).toBe(
+      result.groups.find((group) => group.items.some((entry) => entry.id === "resources.genie_spaces.ask"))?.id,
+    );
   });
 
   test("a warehouse given as a plain ID links to a dashed box; an escaped $${...} elsewhere draws no line", () => {
