@@ -432,7 +432,7 @@ function runTargetIssues(
       // Only the task's own notebook: how a notebook reached with %run resolves its
       // own %run paths wasn't tested.
       if (ref.resolvedPath && path.resolve(run.file) !== path.resolve(ref.resolvedPath)) continue;
-      const check = checkRunTarget(run.file, run.target, graph.notebookRule);
+      const check = checkRunTarget(run.file, run.target, graph.notebookRule, bundleRoot);
       const how = run.kind === "run" ? "%run" : "dbutils.notebook.run";
       const shown = run.target === null ? "" : unquote(run.target);
       const base = {
@@ -447,7 +447,8 @@ function runTargetIssues(
         if (exclusion) issues.push({ ...base, severity: "warning", ...syncExclusionIssue(shown, exclusion, bundleRoot) });
         continue;
       }
-      if (check.status === "unchecked") continue;
+      // Out of the bundle folder: a notebook in the workspace that may be there (#768).
+      if (check.status === "unchecked" || check.status === "outside") continue;
       const fix =
         "Point it at a notebook in the bundle: a relative path (./name or ../folder/name), with or without the file extension.";
       if (check.status === "missing") {

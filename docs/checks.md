@@ -576,7 +576,7 @@ A notebook that exists but that `bundle deploy` doesn't upload, for example beca
 - **Severity:** error.
 - **Example:** `%run ./shared/helpers`, with no `shared/helpers.py` (or `.sql`, `.scala`, `.r`, `.ipynb`) next to the notebook.
 - **Fix:** point it at a notebook in the bundle, with a relative path (`./name` or `../folder/name`).
-- **Limits:** only paths written out as relative paths are checked, with or without quotes (`%run "./helper"`). Absolute workspace paths (`/Workspace/...`), bare names, and paths built at run time (`dbutils.notebook.run(name, ...)`, f-strings) aren't. Only the task's own notebook is checked, not notebooks it pulls in with `%run`, whose own paths may resolve from the calling notebook's folder. Jobs with a `git_source` aren't checked.
+- **Limits:** only paths written out as relative paths are checked, with or without quotes (`%run "./helper"`). Absolute workspace paths (`/Workspace/...`), bare names, and paths built at run time (`dbutils.notebook.run(name, ...)`, f-strings) aren't. Neither are relative paths that leave the bundle folder (`%run ../../../env_config` from `src/helper/`): they lead to a notebook in the workspace that the bundle doesn't deploy, which the local files can't show (#768). Such a `%run` is listed under "Not checked" as one the widget check couldn't follow, unless a notebook is at that path on this computer; a `dbutils.notebook.run` isn't listed. With `sync.paths` reaching above the bundle folder, a missing notebook in those synced folders isn't reported either. Only the task's own notebook is checked, not notebooks it pulls in with `%run`, whose own paths may resolve from the calling notebook's folder. Jobs with a `git_source` aren't checked.
 
 ## Bundle configuration
 
