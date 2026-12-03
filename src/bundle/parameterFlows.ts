@@ -14,6 +14,8 @@ export interface FlowTaskParameterReference {
   ignoredByJob?: boolean | undefined;
   effectiveValue?: string | undefined;
   confidence?: string | undefined;
+  /** The file it is written in, when not the job's own (a target's setting, #777). */
+  sourceFile?: string | undefined;
   sourceLine?: number | undefined;
   sourceColumn?: number | undefined;
 }
@@ -63,6 +65,8 @@ export interface ParameterLinkage {
   jobParameterDefault?: string | undefined;
   effectiveValue?: string | undefined;
   confidence?: string | undefined;
+  /** The file the task's value is written in, when not the job's own (#777). */
+  sourceFile?: string | undefined;
   sourceLine?: number | undefined;
   sourceColumn?: number | undefined;
   jobSourceLine?: number | undefined;
@@ -113,6 +117,7 @@ export function parameterLinkageForName(
       jobParameterDefault: taskParam.jobParameterDefault,
       effectiveValue: taskParam.effectiveValue,
       confidence: taskParam.confidence,
+      ...(taskParam.sourceFile ? { sourceFile: taskParam.sourceFile } : {}),
       sourceLine: taskParam.sourceLine,
       sourceColumn: taskParam.sourceColumn,
       jobSourceLine: jobParam?.sourceLine,
@@ -191,11 +196,11 @@ export function buildParameterFlowsForTask(
       segments.push(makeParameterFlowSegment("JOB", name, sourceFile, linkage.jobSourceLine, linkage.jobSourceColumn));
     } else if (linkage.kind === "job_override") {
       segments.push(makeParameterFlowSegment("JOB", linkage.jobParameterName ?? name, sourceFile, linkage.jobSourceLine, linkage.jobSourceColumn));
-      segments.push(makeParameterFlowSegment("TASK", name, sourceFile, linkage.sourceLine, linkage.sourceColumn));
+      segments.push(makeParameterFlowSegment("TASK", name, linkage.sourceFile ?? sourceFile, linkage.sourceLine, linkage.sourceColumn));
     } else if (linkage.kind === "job") {
       segments.push(makeParameterFlowSegment("JOB", name, sourceFile, linkage.sourceLine, linkage.sourceColumn));
     } else if (linkage.kind === "task") {
-      segments.push(makeParameterFlowSegment("TASK", name, sourceFile, linkage.sourceLine, linkage.sourceColumn));
+      segments.push(makeParameterFlowSegment("TASK", name, linkage.sourceFile ?? sourceFile, linkage.sourceLine, linkage.sourceColumn));
     }
 
     segments.push(

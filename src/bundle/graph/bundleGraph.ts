@@ -439,6 +439,11 @@ export interface ExtractBundleGraphOptions {
   notebookRule?: NotebookHeaderRule;
   /** The version of the CLI that validated, such as `v1.26.0`, for the rules that changed between versions. */
   cliVersion?: string;
+  /**
+   * The target the CLI applied. A task setting that target changes is found in its
+   * `targets.<target>` section, where it is written, before the job's own (#777).
+   */
+  target?: string;
 }
 
 // --- helpers ---
@@ -1086,6 +1091,11 @@ interface SourceIndex {
    * output is not its position in the file.
    */
   taskPositions: Map<string, Map<string, number>>;
+  /**
+   * Per `<target>\u0000<group>.<key>`, the file that sets that job's tasks under
+   * `targets.<target>.resources` and their positions there, by task_key (#777).
+   */
+  targetTaskPositions: Map<string, { file: string; positions: Map<string, number> }>;
   /** Per `group.key`, the line its key is written on in its file. */
   resourceKeyLines: Map<string, number>;
   /** Per `group.key`, the line of each field it sets in that file (see BundleGraphNode.fieldLines). */
@@ -1160,6 +1170,7 @@ async function buildSourceIndex(
   const resourceSourceMap = new Map<string, string>();
   const yamlLocationMaps = new Map<string, YamlLocationMap>();
   const taskPositions = new Map<string, Map<string, number>>();
+  const targetTaskPositions: SourceIndex["targetTaskPositions"] = new Map();
   const resourceKeyLines = new Map<string, number>();
   const resourceFieldLines = new Map<string, Record<string, number>>();
   const sourceDocuments: SourceDocument[] = [];
@@ -1185,6 +1196,18 @@ async function buildSourceIndex(
           resourceFieldLines.set(key, fieldLinesOf(resource, `resources.${key}`, keyLocations));
           const tasks = toRecord(resource).tasks;
           if (Array.isArray(tasks)) taskPositions.set(key, positionsByTaskKey(tasks));
+        }
+      }
+      // A target's own task settings, in whichever file the target is written (#777).
+      for (const [targetName, target] of Object.entries(toRecord(yaml?.targets))) {
+        for (const [resourceGroup, resourceMap] of Object.entries(toRecord(toRecord(target).resources))) {
+          for (const [resourceKey, resource] of Object.entries(toRecord(resourceMap))) {
+            const tasks = toRecord(resource).tasks;
+            const key = `${targetName}\u0000${resourceGroup}.${resourceKey}`;
+            if (Array.isArray(tasks) && !targetTaskPositions.has(key)) {
+              targetTaskPositions.set(key, { file: filePath, positions: positionsByTaskKey(tasks) });
+            }
+          }
         }
       }
     } catch {
@@ -1215,7 +1238,7 @@ async function buildSourceIndex(
     await parseResourceFile(p);
   }
 
-  return { resourceSourceMap, yamlLocationMaps, taskPositions, resourceKeyLines, resourceFieldLines, sourceDocuments, sourceTexts };
+  return { resourceSourceMap, yamlLocationMaps, taskPositions, targetTaskPositions, resourceKeyLines, resourceFieldLines, sourceDocuments, sourceTexts };
 }
 
 /**
@@ -1308,12 +1331,13 @@ async function buildBundleGraph(
         resourceSourceMap: new Map<string, string>(),
         yamlLocationMaps: new Map<string, YamlLocationMap>(),
         taskPositions: new Map<string, Map<string, number>>(),
+        targetTaskPositions: new Map(),
         resourceKeyLines: new Map<string, number>(),
         resourceFieldLines: new Map<string, Record<string, number>>(),
         sourceDocuments: [],
         sourceTexts: new Map<string, string>(),
       };
-  const { resourceSourceMap, yamlLocationMaps, taskPositions, resourceKeyLines, resourceFieldLines } = sourceIndex;
+  const { resourceSourceMap, yamlLocationMaps, taskPositions, targetTaskPositions, resourceKeyLines, resourceFieldLines } = sourceIndex;
 
   // A fully resolved real target has workspace paths; read the local files instead.
   const dirOf = (group: string, key: string) => {
@@ -1462,11 +1486,24 @@ async function buildBundleGraph(
       const sourceLocations = sourceFilePath
         ? yamlLocationMaps.get(sourceFilePath)
         : undefined;
+      // Where the picked target sets this task, if it does (#777).
+      const targetTasks = options.target === undefined
+        ? undefined
+        : targetTaskPositions.get(`${options.target}\u0000${resourceNode.resourceGroup}.${resourceNode.resourceKey}`);
+      const targetTaskIndex = targetTasks?.positions.get(taskKey);
       const resolveSourceLocation = (yamlPath: string) => {
         const taskPrefix = `tasks.${taskKey}`;
         if (yamlPath.startsWith(taskPrefix)) {
-          if (!taskYamlPrefix) return undefined;
           const suffix = yamlPath.slice(taskPrefix.length);
+          // The task itself stays where the job defines it (its file is the job's); a setting
+          // in it is found where the target sets it, with that file.
+          if (targetTasks && targetTaskIndex !== undefined && suffix !== "") {
+            const inTarget = yamlLocationMaps
+              .get(targetTasks.file)
+              ?.get(`targets.${options.target}.resources.${resourceNode.resourceGroup}.${resourceNode.resourceKey}.tasks[${targetTaskIndex}]${suffix}`);
+            if (inTarget) return inTarget;
+          }
+          if (!taskYamlPrefix) return undefined;
           return sourceLocations?.get(`${taskYamlPrefix}${suffix}`);
         }
         if (yamlPath.startsWith("parameters")) {

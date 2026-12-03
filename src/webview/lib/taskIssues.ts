@@ -20,6 +20,8 @@ export interface FileReference {
   exists?: boolean;
   yamlPath?: string;
   referenceType?: string;
+  /** The file the path is written in: a target's own setting can be in another file than its job (#777). */
+  sourceFile?: string;
   sourceLine?: number;
   sourceColumn?: number;
 }
@@ -29,6 +31,8 @@ export interface LibraryReference {
   exists?: boolean;
   yamlPath?: string;
   identifier?: string;
+  /** The file it is written in, when not the job's own (#777). */
+  sourceFile?: string;
   sourceLine?: number;
   sourceColumn?: number;
 }
@@ -37,6 +41,8 @@ export interface VariableReference {
   variableName: string;
   expression?: string;
   yamlPath?: string;
+  /** The file it is written in (#777). */
+  sourceFile?: string;
   sourceLine?: number;
   sourceColumn?: number;
 }
@@ -235,10 +241,10 @@ export function summarizeTaskIssues(
       id: `missing-file:${ref.yamlPath}:${ref.path}`,
       title: fileReferenceIssueLabel(ref),
       detail: ref.path,
-      file: sourceFile,
+      file: ref.sourceFile || sourceFile,
       line: ref.sourceLine,
       column: ref.sourceColumn,
-      location: formatSourceLocation(sourceFile, ref.sourceLine),
+      location: formatSourceLocation(ref.sourceFile || sourceFile, ref.sourceLine),
       severity: "error",
     });
   }
@@ -249,10 +255,10 @@ export function summarizeTaskIssues(
       id: `missing-library:${ref.yamlPath}:${ref.identifier}`,
       title: "Missing local library",
       detail: ref.identifier,
-      file: sourceFile,
+      file: ref.sourceFile || sourceFile,
       line: ref.sourceLine,
       column: ref.sourceColumn,
-      location: formatSourceLocation(sourceFile, ref.sourceLine),
+      location: formatSourceLocation(ref.sourceFile || sourceFile, ref.sourceLine),
       severity: "error",
     });
   }
@@ -266,10 +272,10 @@ export function summarizeTaskIssues(
       id: `unresolved-var:${ref.yamlPath}:${ref.variableName}`,
       title: `Unresolved variable ${ref.variableName}`,
       detail: ref.expression,
-      file: sourceFile,
+      file: ref.sourceFile || sourceFile,
       line: ref.sourceLine,
       column: ref.sourceColumn,
-      location: formatSourceLocation(sourceFile, ref.sourceLine),
+      location: formatSourceLocation(ref.sourceFile || sourceFile, ref.sourceLine),
       severity: "error",
     });
   }

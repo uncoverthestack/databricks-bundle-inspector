@@ -1,0 +1,3 @@
+Fixed
+
+- **Findings on a setting a target changes point at the target's line** ([#777](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/777)). With a target picked, a finding about a task setting the target changes, such as its notebook path or a parameter, pointed at the job's own line, often in another file. It now points at the line in the target's section, in the file it is written in, with the path as written there, and the quick fix is offered again. The Databricks CLI's own "notebook ... not found" is no longer shown next to the inspector's "File not found" for the same file.

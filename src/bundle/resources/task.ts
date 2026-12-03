@@ -5,8 +5,8 @@ import {
   type NotebookHeaderRule,
   type NotebookPathProblem,
 } from "../notebookFiles.js";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { isRemotePath as isRemotePathRule } from "../fileStatus.js";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { hasTemplate, isRemotePath as isRemotePathRule } from "../fileStatus.js";
 import { hasGlobCharacters } from "../goGlob.js";
 import { localLibrary } from "../localLibraries.js";
 
@@ -41,6 +41,8 @@ export interface TaskValueReference {
   taskKey: string;
   key: string;
   yamlPath: string;
+  /** The file it is written in, when not the job's own (a target's setting, #777). */
+  sourceFile?: string;
   sourceLine?: number;
   sourceColumn?: number;
 }
@@ -54,6 +56,7 @@ function extractTaskValueRefs(value: string, yamlPath: string, resolveSourceLoca
     key: match[2]!,
     yamlPath,
     ...(location ? { sourceLine: location.line, sourceColumn: location.column } : {}),
+    ...(location?.file ? { sourceFile: location.file } : {}),
   }));
 }
 
@@ -62,6 +65,8 @@ export interface PipelineSelection {
   field: "refresh_selection" | "full_refresh_selection" | "refresh_flow_selection";
   name: string;
   yamlPath: string;
+  /** The file it is written in, when not the job's own (a target's setting, #777). */
+  sourceFile?: string;
   sourceLine: number;
   sourceColumn?: number;
 }
@@ -94,6 +99,7 @@ function getPipelineSelections(
         yamlPath,
         sourceLine: location?.line ?? 0,
         ...(location?.column ? { sourceColumn: location.column } : {}),
+        ...(location?.file ? { sourceFile: location.file } : {}),
       });
     });
   }
@@ -217,6 +223,8 @@ export interface LibraryReference {
   exists: boolean | undefined;
   /** An existing path or glob match is not a regular file (#612). */
   notAFile?: true;
+  /** The file it is written in, when not the job's own (a target's setting, #777). */
+  sourceFile?: string;
   sourceLine: number;
   sourceColumn?: number;
   yamlPath: string;
@@ -272,6 +280,8 @@ export interface TaskParameterReference {
   containsVariableRef: boolean;
   // TODO: Our Databricks Bundle Inspector Comment
   dbiComment: string | undefined;
+  /** The file it is written in, when not the job's own (a target's setting, #777). */
+  sourceFile?: string;
   sourceLine: number;
   sourceColumn?: number;
   yamlPath: string;
@@ -293,6 +303,8 @@ const GIT_NOTEBOOK_EXTENSIONS = NOTEBOOK_EXTENSIONS;
 export interface SourceLocation {
   line: number;
   column: number;
+  /** The file it is written in, when known: a target's own setting can be in another file than its job (#777). */
+  file?: string;
 }
 
 export type SourceLocationResolver = (yamlPath: string) => SourceLocation | undefined;
@@ -434,7 +446,7 @@ function extractVarRefs(
       expression: match[0],
       variableName: match[1]!,
       resolvedValue: undefined,
-      sourceFile,
+      sourceFile: sourceLocation?.file ?? sourceFile,
       sourceLine: sourceLocation?.line ?? 0,
       ...(sourceLocation ? { sourceColumn: sourceLocation.column } : {}),
       yamlPath,
@@ -459,7 +471,7 @@ function extractResourceRefs(
       resourceType: match[1]!,
       resourceName: match[2]!,
       field: match[3]!,
-      sourceFile,
+      sourceFile: sourceLocation?.file ?? sourceFile,
       sourceLine: sourceLocation?.line ?? 0,
       ...(sourceLocation ? { sourceColumn: sourceLocation.column } : {}),
       yamlPath,
@@ -541,6 +553,12 @@ function getTaskType(task: Record<string, unknown>): TaskType {
   return payloadKey ? TASK_TYPE_BY_PAYLOAD_KEY[payloadKey] : "unknown";
 }
 
+/** A path as written in a YAML file in `folder`: `./src/a.py`, `../src/a.py`, with `/`. */
+function relativeFrom(folder: string, file: string): string {
+  const shown = relative(folder, file).split(sep).join("/");
+  return shown.startsWith("../") || shown === ".." ? shown : `./${shown}`;
+}
+
 function getFileReferences(
   task: Record<string, unknown>,
   taskKey: string,
@@ -591,12 +609,18 @@ function getFileReferences(
     );
     const yamlPath = `tasks.${taskKey}.${yamlSubPath}`;
     const sourceLocation = resolveSourceLocation?.(yamlPath);
+    // Set by a target in another file (#777): shown as written from that file's folder, where
+    // the finding points. A real target's paths come from the CLI already resolved.
+    const shownPath =
+      sourceLocation?.file && sourceLocation.file !== sourceFile && resolvedPath && !hasTemplate(rawPath)
+        ? relativeFrom(dirname(sourceLocation.file), resolvedPath)
+        : rawPath;
     const notebookProblem =
       expects && resolvedPath && !foundOnlyIgnoringCase(resolvedPath, exists)
         ? checkNotebookPath(rawPath, resolvedPath, expects, notebookRule, bundleRoot)
         : undefined;
     refs.push({
-      path: rawPath,
+      path: shownPath,
       resolvedPath,
       exists,
       source,
@@ -607,7 +631,7 @@ function getFileReferences(
         ? { startsWithByteOrderMark: true as const }
         : {}),
       referenceType,
-      sourceFile,
+      sourceFile: sourceLocation?.file ?? sourceFile,
       sourceLine: sourceLocation?.line ?? 0,
       ...(sourceLocation ? { sourceColumn: sourceLocation.column } : {}),
       yamlPath,
@@ -711,6 +735,7 @@ function getLibraryReferences(
     const sourceFields = {
       sourceLine: sourceLocation?.line ?? 0,
       ...(sourceLocation ? { sourceColumn: sourceLocation.column } : {}),
+      ...(sourceLocation?.file ? { sourceFile: sourceLocation.file } : {}),
     };
 
     if (lib.pypi) {
@@ -915,6 +940,7 @@ function getTaskParameterReferences(
       dbiComment: undefined,
       sourceLine: sourceLocation?.line ?? 0,
       ...(sourceLocation ? { sourceColumn: sourceLocation.column } : {}),
+      ...(sourceLocation?.file ? { sourceFile: sourceLocation.file } : {}),
       yamlPath,
     });
   }
