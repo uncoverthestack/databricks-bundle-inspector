@@ -26,6 +26,7 @@ const KNOWN_RESOURCE_GAPS = [
   "data_quality_monitors",
   "feature_specs",
   "features",
+  "genie_agents",
   "genie_spaces",
   "instance_pools",
   "job_runs",

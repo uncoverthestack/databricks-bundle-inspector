@@ -34,6 +34,7 @@ describe("type icons", () => {
   test("vector search and Genie use the shapes picked in issue 556", () => {
     expect(iconOfKind("vector_search_endpoints")).toBe("radar");
     expect(iconOfKind("genie_spaces")).toBe("messages-square");
+    expect(iconOfKind("genie_agents")).toBe("messages-square");
   });
 
   test.each(icons.filter((icon) => icon !== "key"))("%s is drawn by TypeDot and exists in lucide-react", (icon) => {
