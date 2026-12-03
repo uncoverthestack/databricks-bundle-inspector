@@ -112,6 +112,7 @@ export const EVENT_SCHEMA: Record<string, Record<string, Rule>> = {
       "no_profile",
       "several_profiles",
       "other_workspace",
+      "invalid_host",
       "no_such_target",
       "login_unreachable",
       "login_expired",

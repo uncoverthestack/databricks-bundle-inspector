@@ -5,6 +5,7 @@ export type FallbackCode =
   | "no_profile"
   | "several_profiles"
   | "other_workspace"
+  | "invalid_host"
   | "no_such_target"
   | "login_unreachable"
   | "login_expired"
@@ -55,6 +56,8 @@ function shortReason(errorCode: string | undefined, message: string): Reason {
   if (/multiple profiles matched/.test(message)) {
     return { reason: "several sign-in profiles match this workspace", code: "several_profiles" };
   }
+  const host = invalidBundleHost(message);
+  if (host) return host;
   if (/host in the profile .* match the host configured in the bundle/.test(message)) {
     return { reason: "the sign-in profile is for a different workspace", code: "other_workspace" };
   }
@@ -71,6 +74,36 @@ function shortReason(errorCode: string | undefined, message: string): Reason {
   const line = firstLine(message);
   const reason = line.length > MAX_REASON_LENGTH ? `${line.slice(0, MAX_REASON_LENGTH - 1).trimEnd()}…` : line;
   return { reason, code: "other" };
+}
+
+/**
+ * The bundle's `workspace.host` isn't a web address (#770), such as `host: not a url` or
+ * `host: ${var.h}`: the CLI doesn't fill in variables in sign-in fields. Checked with
+ * `bundle validate -t` on Databricks CLI v1.30.0, 2026-12-03:
+ *
+ * - without a profile: `failed during request visitor: parse "https://not a url": invalid
+ *   character " " in host name`;
+ * - with one: `the host in the profile (https://...) doesn’t match the host configured in
+ *   the bundle (not a url)`, which is about the bundle's host, not the profile.
+ */
+function invalidBundleHost(message: string): Reason | undefined {
+  const host =
+    /match the host configured in the bundle \((.*)\)\s*$/m.exec(message)?.[1] ??
+    /\bparse "https?:\/\/([^"]*)": invalid\b/.exec(message)?.[1];
+  if (host === undefined || isWebAddress(host)) return undefined;
+  return host.includes("${")
+    ? { reason: "the bundle's workspace host is set with a variable, which the Databricks CLI doesn't fill in there", code: "invalid_host" }
+    : { reason: "the bundle's workspace host isn't a valid web address", code: "invalid_host" };
+}
+
+/** A host name of letters, digits, dots and hyphens, or an IPv6 address: `{` and `$` parse as a URL's host but aren't one. */
+function isWebAddress(host: string): boolean {
+  try {
+    const { hostname } = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(host) ? host : `https://${host}`);
+    return /^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])$/i.test(hostname);
+  } catch {
+    return false;
+  }
 }
 
 /**

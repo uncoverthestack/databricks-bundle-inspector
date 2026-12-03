@@ -1,0 +1,3 @@
+Fixed
+
+- **A workspace host that isn't a web address says so** ([#770](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/770)). A target with `workspace.host: not a url`, or a host set with `${var...}`, which the Databricks CLI doesn't fill in there, fell back to the structural preview saying "the sign-in profile is for a different workspace" (with a profile), or showed the CLI's first line cut short (without one). The note now says the bundle's workspace host isn't a valid web address, or is set with a variable. The command-line tool lists it as an error in the bundle instead of a sign-in problem.
