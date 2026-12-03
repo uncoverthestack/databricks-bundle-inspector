@@ -32,6 +32,7 @@ export const ICON_OF_KIND: Readonly<Record<string, string>> = {
   alerts: "bell",
   // People ask a Genie space questions about data. Never sparkles: that reads as an AI button (issue 556).
   genie_spaces: "messages-square",
+  genie_agents: "messages-square",
   // Apps
   apps: "app-window",
   // Serving and search
