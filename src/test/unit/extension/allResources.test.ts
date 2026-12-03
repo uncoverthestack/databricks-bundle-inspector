@@ -15,7 +15,7 @@ const bundleRoot = path.resolve(__dirname, "../../fixtures/all-resources");
 const CLI_RESOURCE_TYPES = [
   "alerts", "apps", "catalogs", "cluster_policies", "clusters", "dashboards", "data_quality_monitors",
   "database_catalogs", "database_instances", "experiments", "external_locations", "feature_specs", "features",
-  "genie_spaces", "instance_pools", "job_runs", "jobs", "materialization_sets", "mcp_services",
+  "genie_agents", "genie_spaces", "instance_pools", "job_runs", "jobs", "materialization_sets", "mcp_services",
   "model_provider_services", "model_serving_endpoints", "model_services", "models", "pipelines",
   "postgres_branches", "postgres_catalogs", "postgres_data_apis", "postgres_databases", "postgres_endpoints",
   "postgres_projects", "postgres_roles", "postgres_snapshot_schedules", "postgres_synced_tables",

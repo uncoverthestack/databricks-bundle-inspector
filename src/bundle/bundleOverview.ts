@@ -28,7 +28,7 @@ export const OVERVIEW_GROUPS: readonly OverviewGroupDefinition[] = [
     id: "dashboards_alerts",
     name: "Dashboards and alerts",
     column: "workloads",
-    resourceGroups: ["dashboards", "alerts", "genie_spaces"],
+    resourceGroups: ["dashboards", "alerts", "genie_spaces", "genie_agents"],
   },
   { id: "apps", name: "Apps", column: "workloads", resourceGroups: ["apps"] },
   {
