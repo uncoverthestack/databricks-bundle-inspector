@@ -20,6 +20,7 @@ import {
 } from "../resources/pipeline.js";
 import {
   parseYamlLocations,
+  type YamlLocation,
   type YamlLocationMap,
 } from "../sourceLocations.js";
 import type { BundleEdge, EdgeKind } from "./edges.js";
@@ -364,6 +365,8 @@ export interface BundleGraphNode {
    * and for a job's cluster `job_clusters.<job_cluster_key>.<field>` (issue 417).
    */
   fieldLines?: Record<string, number>;
+  /** The file of each `fieldLines` entry that a picked target sets in another file than `sourceFile` (#777). */
+  fieldFiles?: Record<string, string>;
   subtitle?: string;
   status?: string;
   trigger?: string;
@@ -1104,6 +1107,8 @@ interface SourceIndex {
   sourceDocuments: SourceDocument[];
   /** Every YAML file read, as text. */
   sourceTexts: Map<string, string>;
+  /** Per file, where each key is written (see parseYamlLocations). */
+  keyLocationMaps: Map<string, YamlLocationMap>;
 }
 
 /** Positions in a `tasks:` list by key. A repeated key keeps its first position, which is where the CLI merges the copies. */
@@ -1163,6 +1168,78 @@ function fieldLinesOf(resource: unknown, prefix: string, keyLocations: YamlLocat
   return lines;
 }
 
+/**
+ * Lists the CLI merges by a key when a target sets them (CLI resourcemutator/merge_*.go,
+ * v1.30.0): an element with the same key is one element. Every other list gets the target's
+ * elements after the resource's own (libs/dyn/merge mergeSequence).
+ */
+const KEYED_LISTS: Record<string, string> = {
+  "jobs.tasks": "task_key",
+  "jobs.job_clusters": "job_cluster_key",
+  "jobs.parameters": "name",
+  "pipelines.clusters": "label",
+  "apps.resources": "name",
+};
+
+/** `libraries[2].notebook.path` as `["libraries", 2, "notebook", "path"]`. */
+function pathSegments(yamlPath: string): (string | number)[] {
+  return [...yamlPath.matchAll(/([^.[\]]+)|\[(\d+)\]/g)].map((match) => (match[2] !== undefined ? Number(match[2]) : match[1]!));
+}
+
+function joinPath(segments: (string | number)[]): string {
+  return segments.reduce<string>((out, segment) => (typeof segment === "number" ? `${out}[${segment}]` : out ? `${out}.${segment}` : segment), "");
+}
+
+/**
+ * A resource's setting, given by its path in the CLI's merged output, as the same path in the
+ * resource's own YAML and in the picked target's section (#777). Either is undefined when that
+ * side doesn't set it. Lists are matched as the CLI merges them (KEYED_LISTS).
+ */
+function sidePaths(
+  group: string,
+  cliResource: unknown,
+  base: unknown,
+  target: unknown,
+  segments: (string | number)[],
+): { base?: (string | number)[]; target?: (string | number)[] } {
+  let [cliValue, baseValue, targetValue] = [cliResource, base, target];
+  let basePath: (string | number)[] | undefined = [];
+  let targetPath: (string | number)[] | undefined = target === undefined ? undefined : [];
+  for (const [index, segment] of segments.entries()) {
+    if (typeof segment === "number") {
+      const listName = segments[index - 1];
+      const keyField = typeof listName === "string" ? (KEYED_LISTS[`${group}.${listName}`] ?? (listName === "grants" ? "principal" : undefined)) : undefined;
+      const cliList = Array.isArray(cliValue) ? cliValue : [];
+      const baseList = Array.isArray(baseValue) ? baseValue : [];
+      const targetList = Array.isArray(targetValue) ? targetValue : [];
+      let baseIndex: number | undefined;
+      let targetIndex: number | undefined;
+      if (keyField) {
+        const key = toRecord(cliList[segment])[keyField];
+        const at = (list: unknown[]) => (key === undefined ? -1 : list.findIndex((item) => toRecord(item)[keyField] === key));
+        baseIndex = at(baseList) >= 0 ? at(baseList) : undefined;
+        targetIndex = at(targetList) >= 0 ? at(targetList) : undefined;
+      } else if (segment < baseList.length) {
+        baseIndex = segment;
+      } else if (segment - baseList.length < targetList.length) {
+        targetIndex = segment - baseList.length;
+      }
+      cliValue = cliList[segment];
+      baseValue = baseIndex === undefined ? undefined : baseList[baseIndex];
+      targetValue = targetIndex === undefined ? undefined : targetList[targetIndex];
+      basePath = baseIndex === undefined || !basePath ? undefined : [...basePath, baseIndex];
+      targetPath = targetIndex === undefined || !targetPath ? undefined : [...targetPath, targetIndex];
+    } else {
+      cliValue = toRecord(cliValue)[segment];
+      baseValue = toRecord(baseValue)[segment];
+      targetValue = toRecord(targetValue)[segment];
+      basePath = basePath && [...basePath, segment];
+      targetPath = targetPath && [...targetPath, segment];
+    }
+  }
+  return { ...(basePath ? { base: basePath } : {}), ...(targetPath ? { target: targetPath } : {}) };
+}
+
 async function buildSourceIndex(
   bundleRoot: string,
   includePatterns: string[],
@@ -1175,6 +1252,7 @@ async function buildSourceIndex(
   const resourceFieldLines = new Map<string, Record<string, number>>();
   const sourceDocuments: SourceDocument[] = [];
   const sourceTexts = new Map<string, string>();
+  const keyLocationMaps = new Map<string, YamlLocationMap>();
 
   async function parseResourceFile(filePath: string): Promise<void> {
     try {
@@ -1182,6 +1260,7 @@ async function buildSourceIndex(
       sourceTexts.set(filePath, content);
       const keyLocations: YamlLocationMap = new Map();
       yamlLocationMaps.set(filePath, parseYamlLocations(filePath, content, keyLocations));
+      keyLocationMaps.set(filePath, keyLocations);
       const yaml = parseYaml(content) as Record<string, unknown> | null;
       // With `<<` merge keys resolved, as the CLI does, so jobs built from YAML anchors are found.
       sourceDocuments.push({ file: filePath, doc: parseYaml(content, { merge: true }) });
@@ -1238,7 +1317,7 @@ async function buildSourceIndex(
     await parseResourceFile(p);
   }
 
-  return { resourceSourceMap, yamlLocationMaps, taskPositions, targetTaskPositions, resourceKeyLines, resourceFieldLines, sourceDocuments, sourceTexts };
+  return { resourceSourceMap, yamlLocationMaps, taskPositions, targetTaskPositions, resourceKeyLines, resourceFieldLines, sourceDocuments, sourceTexts, keyLocationMaps };
 }
 
 /**
@@ -1332,6 +1411,7 @@ async function buildBundleGraph(
         yamlLocationMaps: new Map<string, YamlLocationMap>(),
         taskPositions: new Map<string, Map<string, number>>(),
         targetTaskPositions: new Map(),
+        keyLocationMaps: new Map(),
         resourceKeyLines: new Map<string, number>(),
         resourceFieldLines: new Map<string, Record<string, number>>(),
         sourceDocuments: [],
@@ -1375,9 +1455,47 @@ async function buildBundleGraph(
     }
   }
 
+  /** The resource as its own file writes it, and as the picked target's section does, with their files (#777). */
+  const sidesOf = (group: string, key: string) => {
+    const baseFile = resourceSourceMap.get(`${group}.${key}`);
+    const docOf = (file: string | undefined) => sourceIndex.sourceDocuments.find((document) => document.file === file)?.doc;
+    const base = baseFile ? toRecord(toRecord(toRecord(docOf(baseFile)).resources)[group])[key] : undefined;
+    if (options.target === undefined) return { baseFile, base };
+    for (const { file, doc } of sourceIndex.sourceDocuments) {
+      const target = toRecord(toRecord(toRecord(toRecord(toRecord(doc).targets)[options.target]).resources)[group])[key];
+      if (target !== undefined) return { baseFile, base, targetFile: file, target };
+    }
+    return { baseFile, base };
+  };
+  /**
+   * Where a resource's setting is written, given by its path in the CLI's output: in the picked
+   * target's section when it sets it, else in the resource's own file (#777).
+   */
+  const locateSetting = (group: string, key: string, cliResource: unknown, yamlPath: string): YamlLocation | undefined => {
+    const sides = sidesOf(group, key);
+    const paths = sidePaths(group, cliResource, sides.base, sides.target, pathSegments(yamlPath));
+    if (paths.target && sides.targetFile) {
+      const found = yamlLocationMaps.get(sides.targetFile)?.get(`targets.${options.target}.resources.${group}.${key}.${joinPath(paths.target)}`);
+      if (found) return found;
+    }
+    return paths.base && sides.baseFile ? yamlLocationMaps.get(sides.baseFile)?.get(`resources.${group}.${key}.${joinPath(paths.base)}`) : undefined;
+  };
   const fieldLinesFor = (resourceNode: ResourceNode) => {
-    const lines = resourceFieldLines.get(`${resourceNode.resourceGroup}.${resourceNode.resourceKey}`);
-    return lines && Object.keys(lines).length > 0 ? { fieldLines: lines } : {};
+    const own = resourceFieldLines.get(`${resourceNode.resourceGroup}.${resourceNode.resourceKey}`) ?? {};
+    // A field the picked target sets is shown where the target writes it.
+    const sides = sidesOf(resourceNode.resourceGroup, resourceNode.resourceKey);
+    const keyLocations = sides.targetFile ? sourceIndex.keyLocationMaps.get(sides.targetFile) : undefined;
+    const fromTarget = sides.target !== undefined && keyLocations
+      ? fieldLinesOf(sides.target, `targets.${options.target}.resources.${resourceNode.resourceGroup}.${resourceNode.resourceKey}`, keyLocations)
+      : {};
+    const lines = { ...own, ...fromTarget };
+    const fieldFiles = Object.fromEntries(
+      Object.keys(fromTarget).filter(() => sides.targetFile !== sides.baseFile).map((field) => [field, sides.targetFile!]),
+    );
+    return {
+      ...(Object.keys(lines).length > 0 ? { fieldLines: lines } : {}),
+      ...(Object.keys(fieldFiles).length > 0 ? { fieldFiles } : {}),
+    };
   };
   resourceNodes.forEach((resourceNode) => {
     const isJobGroup = resourceNode.resourceGroup === "jobs" || resourceNode.resourceGroup === "job";
@@ -1392,10 +1510,7 @@ async function buildBundleGraph(
               sourceFilePath,
               sourceFilePath ? dirname(sourceFilePath) : bundleRoot,
               bundleRoot,
-              (yamlPath) =>
-                yamlLocationMaps
-                  .get(sourceFilePath)
-                  ?.get(`resources.pipelines.${resourceNode.resourceKey}.${yamlPath}`),
+              (yamlPath) => locateSetting("pipelines", resourceNode.resourceKey, resourceNode.data, yamlPath),
               notebookRule,
             )
           : undefined;
@@ -1507,9 +1622,7 @@ async function buildBundleGraph(
           return sourceLocations?.get(`${taskYamlPrefix}${suffix}`);
         }
         if (yamlPath.startsWith("parameters")) {
-          return sourceLocations?.get(
-            `resources.${resourceNode.resourceGroup}.${resourceNode.resourceKey}.${yamlPath}`,
-          );
+          return locateSetting(resourceNode.resourceGroup, resourceNode.resourceKey, resourceNode.data, yamlPath);
         }
         return undefined;
       };

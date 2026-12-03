@@ -828,7 +828,7 @@ function schemaRenameIssues(graph: BundleGraph, parsedBundle: ParsedBundleConfig
         title: renamed(`Job parameter "${parameter.name}"`, schema),
         resourceId: taskData.parentJobId,
         fixHint: `If you meant the bundle's schema, use \${resources.schemas.${schema.key}.name} as the default.`,
-        ...issueLocation(sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
+        ...issueLocation(parameter.sourceFile || sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
       });
     }
   }
@@ -1545,6 +1545,8 @@ export function buildInspectorIssues(
       // are unknown, so do not also call the existing folder empty or missing.
       if (ref.kind === "glob" && pipeline.scanFailures?.some((failure) =>
         failure.directory && failure.file === ref.resolvedPath)) continue;
+      // The CLI's own "notebook <path> not found" for this file is then left out (#777).
+      if (ref.kind !== "glob" && ref.resolvedPath) missingFileKeys.add(path.resolve(ref.resolvedPath));
       issues.push({
         id: `missing-pipeline-source:${pipeline.id}:${ref.yamlPath}`,
         severity: "error",
@@ -2218,7 +2220,7 @@ function alertColumnIssues(graph: BundleGraph): InspectorIssue[] {
         resourceId: alert.id,
         yamlPath: `${alert.id}.${field}`,
         fixHint: "Use the name of a column the query returns, with the same letter case.",
-        ...issueLocation(alert.sourceFile, alert.fieldLines?.[field] ?? alert.sourceLine),
+        ...issueLocation(alert.fieldLines?.[field] ? alert.fieldFiles?.[field] ?? alert.sourceFile : alert.sourceFile, alert.fieldLines?.[field] ?? alert.sourceLine),
       });
     }
   }

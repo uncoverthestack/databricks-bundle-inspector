@@ -27,6 +27,8 @@ export interface AlsoSetField {
   /** How many entries a list or map has. */
   count?: number;
   line?: number;
+  /** The file `line` is in, when not the settings' `file` (a target's setting, #777). */
+  file?: string;
 }
 
 export interface ComputeSettings {

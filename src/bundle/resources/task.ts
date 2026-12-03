@@ -256,6 +256,8 @@ export interface JobParameterReference {
   default: string | undefined;
   // TODO: Our Databricks Bundle Inspector Comment
   dbiComment: string | undefined;
+  /** The file it is written in, when not the job's own (a target's setting, #777). */
+  sourceFile?: string;
   sourceLine: number;
   sourceColumn?: number;
   referencedByTasks: string[];
@@ -554,7 +556,7 @@ function getTaskType(task: Record<string, unknown>): TaskType {
 }
 
 /** A path as written in a YAML file in `folder`: `./src/a.py`, `../src/a.py`, with `/`. */
-function relativeFrom(folder: string, file: string): string {
+export function relativeFrom(folder: string, file: string): string {
   const shown = relative(folder, file).split(sep).join("/");
   return shown.startsWith("../") || shown === ".." ? shown : `./${shown}`;
 }
@@ -967,6 +969,7 @@ function getJobParameterReferences(
         dbiComment: undefined,
         sourceLine: sourceLocation?.line ?? 0,
         ...(sourceLocation ? { sourceColumn: sourceLocation.column } : {}),
+        ...(sourceLocation?.file ? { sourceFile: sourceLocation.file } : {}),
         referencedByTasks: [taskKey],
         hasRuntimeOnlyUsage: typeof p.default !== "string",
       };

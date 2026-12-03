@@ -23,6 +23,8 @@ export interface FlowTaskParameterReference {
 export interface FlowJobParameterReference {
   name: string;
   default?: string | undefined;
+  /** The file it is written in, when not the job's own (a target's setting, #777). */
+  sourceFile?: string | undefined;
   sourceLine?: number | undefined;
   sourceColumn?: number | undefined;
 }
@@ -71,6 +73,8 @@ export interface ParameterLinkage {
   sourceColumn?: number | undefined;
   jobSourceLine?: number | undefined;
   jobSourceColumn?: number | undefined;
+  /** The file `jobSourceLine` is in, when not the job's own (#777). */
+  jobSourceFile?: string | undefined;
 }
 
 export type ParameterFlowLabel = "JOB" | "TASK" | "SQL" | "NOTEBOOK" | "FILE";
@@ -121,6 +125,7 @@ export function parameterLinkageForName(
       sourceLine: taskParam.sourceLine,
       sourceColumn: taskParam.sourceColumn,
       jobSourceLine: jobParam?.sourceLine,
+      ...(jobParam?.sourceFile ? { jobSourceFile: jobParam.sourceFile } : {}),
       jobSourceColumn: jobParam?.sourceColumn,
     };
   }
@@ -130,6 +135,7 @@ export function parameterLinkageForName(
       kind: "job",
       jobParameterDefault: jobParam.default,
       effectiveValue: jobParam.default,
+      ...(jobParam.sourceFile ? { sourceFile: jobParam.sourceFile } : {}),
       sourceLine: jobParam.sourceLine,
       sourceColumn: jobParam.sourceColumn,
     };
@@ -193,12 +199,12 @@ export function buildParameterFlowsForTask(
     const segments: ParameterFlowSegment[] = [];
     if (linkage.kind === "job_override" && linkage.ignoredByJob) {
       // The task's own value is never used: the job parameter goes straight to the file.
-      segments.push(makeParameterFlowSegment("JOB", name, sourceFile, linkage.jobSourceLine, linkage.jobSourceColumn));
+      segments.push(makeParameterFlowSegment("JOB", name, linkage.jobSourceFile ?? sourceFile, linkage.jobSourceLine, linkage.jobSourceColumn));
     } else if (linkage.kind === "job_override") {
-      segments.push(makeParameterFlowSegment("JOB", linkage.jobParameterName ?? name, sourceFile, linkage.jobSourceLine, linkage.jobSourceColumn));
+      segments.push(makeParameterFlowSegment("JOB", linkage.jobParameterName ?? name, linkage.jobSourceFile ?? sourceFile, linkage.jobSourceLine, linkage.jobSourceColumn));
       segments.push(makeParameterFlowSegment("TASK", name, linkage.sourceFile ?? sourceFile, linkage.sourceLine, linkage.sourceColumn));
     } else if (linkage.kind === "job") {
-      segments.push(makeParameterFlowSegment("JOB", name, sourceFile, linkage.sourceLine, linkage.sourceColumn));
+      segments.push(makeParameterFlowSegment("JOB", name, linkage.sourceFile ?? sourceFile, linkage.sourceLine, linkage.sourceColumn));
     } else if (linkage.kind === "task") {
       segments.push(makeParameterFlowSegment("TASK", name, linkage.sourceFile ?? sourceFile, linkage.sourceLine, linkage.sourceColumn));
     }
