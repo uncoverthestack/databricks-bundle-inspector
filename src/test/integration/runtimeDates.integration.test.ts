@@ -1,3 +1,4 @@
+import { htmlText } from "../../../scripts/html-text.cjs";
 import { describe, expect, test } from "@jest/globals";
 import { RUNTIME_DATES_CHECKED, RUNTIME_RELEASES } from "../../bundle/runtimeSupport.js";
 import { END_OF_LIFE_SENTENCE, RUNTIME_DOCS_PAGES, runtimeReleasesFromDocs } from "./runtimeDocs.js";
@@ -31,7 +32,7 @@ describe(`Databricks Runtime dates (table checked ${RUNTIME_DATES_CHECKED})`, ()
   });
 
   test("Databricks still says 10.4 LTS and earlier are past end of life", async () => {
-    const text = (await page(RUNTIME_DOCS_PAGES.endOfSupport)).replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+    const text = htmlText(await page(RUNTIME_DOCS_PAGES.endOfSupport)).replace(/\s+/g, " ");
     expect(text).toContain(END_OF_LIFE_SENTENCE);
   });
 });

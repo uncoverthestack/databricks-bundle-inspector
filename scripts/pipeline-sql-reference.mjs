@@ -13,6 +13,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { htmlText } from "./html-text.cjs";
 
 const SITE = "https://docs.databricks.com";
 const INDEX = "/gcp/en/ldp/developer/sql-ref";
@@ -37,10 +38,7 @@ async function fetchText(url) {
 }
 
 const decode = (text) =>
-  text
-    .replace(/<br\s*\/?>/g, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")
+  htmlText(text, { lineBreaks: true })
     .replace(/​/g, "")
     .split("\n").map((line) => line.replace(/\s+$/, "")).join("\n")
     .trim();

@@ -125,7 +125,7 @@ export function runtimeSecretsSuite() {
       const lit = () => evaluate(`[...document.querySelectorAll(".react-flow__node")]
         .filter((node) => Number(getComputedStyle(node.firstElementChild ?? node).opacity) > 0.5 && Number(node.style.opacity || 1) > 0.5)
         .map((node) => node.dataset.id.split(".").pop()).sort()`);
-      const pin = (text: string) => evaluate(`[...document.querySelectorAll('[aria-label="What this job uses"] button')].find((chip) => chip.textContent.includes(${JSON.stringify(text)})).click()`);
+      const pin = (text: string) => browser.callFunction(`function(text) { [...document.querySelectorAll('[aria-label="What this job uses"] button')].find(chip => chip.textContent.includes(text)).click(); }`, [text], sessionId, contextId);
       await pin("a_built");
       await waitFor(async () => (await lit()).length === 1, "one task lit");
       assert.deepEqual(await lit(), ["a_built"]);

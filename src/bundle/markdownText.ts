@@ -37,9 +37,13 @@ export function escapeMarkdown(text: string): string {
   );
 }
 
-/** Inline code on one line that survives backticks and `|` inside it. A code span shows its text as it is. */
-export function markdownCode(text: string): string {
-  const flat = text.replace(/\r?\n/g, " ").replace(/\|/g, "\\|");
+/** Inline code on one line. Table cells need a GFM pipe escape; prose code spans do not. */
+export function markdownCode(text: string, { tableCell = true }: { tableCell?: boolean } = {}): string {
+  // GFM consumes a backslash before a table pipe even inside a code span. Other
+  // backslashes are literal code and must remain unchanged (e.g. Windows paths).
+  const flat = Array.from(text.replace(/\r?\n/g, " "), (character) =>
+    tableCell && character === "|" ? "\\|" : character,
+  ).join("");
   const runs = flat.match(/`+/g) ?? [];
   const fence = "`".repeat(Math.max(0, ...runs.map((run) => run.length)) + 1);
   // CommonMark removes one space from both ends when the content is not all spaces.

@@ -144,7 +144,7 @@ export function formatMarkdown(report: CheckReport): string {
       for (const finding of orderFindings(bundle.findings)) {
         const where = location(finding);
         lines.push(
-          `| ${SEVERITY_LABEL[finding.severity]} | ${where ? markdownCode(where) : ""} | ${escapeMarkdown(oneLine(finding.message))}${finding.fix ? `<br>Fix: ${escapeMarkdown(oneLine(finding.fix))}` : ""} | [${finding.code.replace(/_/g, "\\_")}](${finding.docs}) |`,
+          `| ${SEVERITY_LABEL[finding.severity]} | ${where ? markdownCode(where) : ""} | ${escapeMarkdown(oneLine(finding.message))}${finding.fix ? `<br>Fix: ${escapeMarkdown(oneLine(finding.fix))}` : ""} | [${escapeMarkdown(finding.code)}](${finding.docs}) |`,
         );
       }
     }
