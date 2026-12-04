@@ -68,7 +68,8 @@ the target has, a job parameter default and a variable. The preview must use the
 the CLI merges for that target. They also cover a `null` from the target, a target task key
 that differs only in letter case (both tasks run), for-each inputs, a variable built from
 another, and a variable set by `BUNDLE_VAR_` when deploying (`deployEnv` in the cases file) or with `--var` (`deployVars`). With `--var`,
-`BUNDLE_VAR_` and the target all setting one variable, `--var` wins.
+`BUNDLE_VAR_` and the target all setting one variable, `--var` wins; without `--var`,
+`BUNDLE_VAR_` wins over the target.
 
 It exits nonzero when the inspector disagrees. It runs separately
 from `npm run verify` so known misses can be reproduced without blocking unrelated work.

@@ -1314,6 +1314,26 @@
         "runs": 2,
         "warehouse": "Serverless Starter Warehouse"
       }
+    },
+    {
+      "name": "target_variable_env_over_target",
+      "previewOnly": true,
+      "note": "BUNDLE_VAR_ and the target set the same variable, no --var: the docs say BUNDLE_VAR_ wins.",
+      "parameters": {
+        "t_y": "${var.t_et}"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{t_y}} AS y;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
     }
   ],
   "jobParameters": {
@@ -1337,16 +1357,19 @@
     "t_derived": "${var.t_base}_x",
     "t_env": "yaml_env",
     "t_flag": "yaml_flag",
-    "t_all": "yaml_all"
+    "t_all": "yaml_all",
+    "t_et": "yaml_et"
   },
   "targetVariables": {
     "t_cat": "stg_cat",
     "t_base": "stg",
-    "t_all": "target_all"
+    "t_all": "target_all",
+    "t_et": "target_et"
   },
   "deployEnv": {
     "BUNDLE_VAR_t_env": "env_value",
-    "BUNDLE_VAR_t_all": "env_all"
+    "BUNDLE_VAR_t_all": "env_all",
+    "BUNDLE_VAR_t_et": "env_et"
   },
   "deployVars": {
     "t_flag": "flag_value",
