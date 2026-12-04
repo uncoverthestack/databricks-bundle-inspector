@@ -1,0 +1,266 @@
+[
+  {
+    "id": "control",
+    "parameters": {
+      "env": "{{job.parameters.source}}"
+    },
+    "known": {
+      "state": "SUCCESS",
+      "widgets": {
+        "env": "parent-sentinel"
+      }
+    }
+  },
+  {
+    "id": "unknown_key",
+    "parameters": {
+      "evn": "{{job.parameters.source}}"
+    },
+    "known": {
+      "state": "SUCCESS",
+      "widgets": {
+        "env": "child-default",
+        "evn": "parent-sentinel"
+      }
+    }
+  },
+  {
+    "id": "unknown_reference",
+    "parameters": {
+      "env": "{{job.parameters.typo}}"
+    },
+    "known": {
+      "state": "FAILED",
+      "errorContains": "Could not find job parameter 'typo'"
+    }
+  },
+  {
+    "id": "defaults"
+  },
+  {
+    "id": "literal_extra",
+    "parameters": {
+      "new_parameter": "literal-value"
+    }
+  },
+  {
+    "id": "destination_case",
+    "parameters": {
+      "Env": "literal-value"
+    }
+  },
+  {
+    "id": "source_case",
+    "parameters": {
+      "env": "{{job.parameters.Source}}"
+    }
+  },
+  {
+    "id": "embedded_control",
+    "parameters": {
+      "env": "prefix-{{job.parameters.source}}-suffix"
+    }
+  },
+  {
+    "id": "embedded_missing",
+    "parameters": {
+      "env": "prefix-{{job.parameters.typo}}-suffix"
+    }
+  },
+  {
+    "id": "spaced_control",
+    "parameters": {
+      "env": "{{ job.parameters.source }}"
+    }
+  },
+  {
+    "id": "spaced_missing",
+    "parameters": {
+      "env": "{{ job.parameters.typo }}"
+    }
+  },
+  {
+    "id": "bracket_control",
+    "parameters": {
+      "env": "{{job.parameters.[source]}}"
+    }
+  },
+  {
+    "id": "bracket_missing",
+    "parameters": {
+      "env": "{{job.parameters.[typo]}}"
+    }
+  },
+  {
+    "id": "child_only_source",
+    "parameters": {
+      "env": "{{job.parameters.child_only}}"
+    }
+  },
+  {
+    "id": "empty_value",
+    "parameters": {
+      "env": "{{job.parameters.empty}}"
+    }
+  },
+  {
+    "id": "literal_braces",
+    "parameters": {
+      "env": "{{not_a_reference}}"
+    }
+  },
+  {
+    "id": "wrong_namespace",
+    "parameters": {
+      "env": "{{job.parameter.typo}}"
+    }
+  },
+  {
+    "id": "runtime_override",
+    "parameters": {
+      "env": "{{job.parameters.source}}"
+    },
+    "runParameters": {
+      "source": "runtime-sentinel"
+    }
+  },
+  {
+    "id": "plain_child_extra",
+    "parameters": {
+      "env": "{{job.parameters.source}}",
+      "extra": "extra-value"
+    },
+    "child": "plain"
+  },
+  {
+    "id": "plain_child_missing",
+    "parameters": {
+      "env": "{{job.parameters.typo}}"
+    },
+    "child": "plain"
+  },
+  {
+    "id": "no_parent_control",
+    "parameters": {
+      "env": "literal-value"
+    },
+    "parentParameters": {}
+  },
+  {
+    "id": "no_parent_missing",
+    "parameters": {
+      "env": "{{job.parameters.source}}"
+    },
+    "parentParameters": {}
+  },
+  {
+    "id": "precedence",
+    "parameters": {
+      "env": "task-sentinel"
+    },
+    "parentParameters": {
+      "env": "parent-env"
+    }
+  },
+  {
+    "id": "loop_control",
+    "parameters": {
+      "env": "{{job.parameters.source}}",
+      "item": "{{input}}"
+    },
+    "loop": [
+      "one",
+      "two"
+    ]
+  },
+  {
+    "id": "loop_unknown_key",
+    "parameters": {
+      "evn": "{{job.parameters.source}}",
+      "item": "{{input}}"
+    },
+    "loop": [
+      "one",
+      "two"
+    ]
+  },
+  {
+    "id": "loop_unknown_reference",
+    "parameters": {
+      "env": "{{job.parameters.typo}}",
+      "item": "{{input}}"
+    },
+    "loop": [
+      "one",
+      "two"
+    ]
+  },
+  {
+    "id": "loop_input",
+    "parameters": {
+      "env": "{{input.env}}"
+    },
+    "loop": [
+      {
+        "env": "first"
+      },
+      {
+        "env": "second"
+      }
+    ]
+  },
+  {
+    "id": "loop_child_only",
+    "parameters": {
+      "env": "{{job.parameters.child_only}}"
+    },
+    "loop": [
+      "one",
+      "two"
+    ]
+  },
+  {
+    "id": "loop_spaced_missing",
+    "parameters": {
+      "env": "{{ job.parameters.typo }}"
+    },
+    "loop": [
+      "one",
+      "two"
+    ]
+  },
+  {
+    "id": "runtime_added_source",
+    "parentParameters": {},
+    "parameters": {
+      "env": "{{job.parameters.source}}"
+    },
+    "runParameters": {
+      "source": "runtime-added-sentinel"
+    }
+  },
+  {
+    "id": "runtime_added_typo",
+    "parameters": {
+      "env": "{{job.parameters.typo}}"
+    },
+    "runParameters": {
+      "typo": "runtime-added-sentinel"
+    }
+  },
+  {
+    "id": "runtime_added_loop",
+    "parentParameters": {},
+    "parameters": {
+      "env": "{{job.parameters.source}}",
+      "item": "{{input}}"
+    },
+    "runParameters": {
+      "source": "runtime-added-sentinel"
+    },
+    "loop": [
+      "one",
+      "two"
+    ]
+  }
+]
