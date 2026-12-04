@@ -177,6 +177,11 @@ describe("excludesFileSetting", () => {
     expect(excludesFileSetting(`[core]\n\texcludesfile = "${elsewhere}" # mine\n`, home)).toBe(elsewhere);
   });
 
+  test("ignores a core subsection even when it follows a plain core section", () => {
+    expect(excludesFileSetting('[core]\nexcludesfile = ~/keep\n[core "custom"]\nexcludesfile = ~/ignore\n', home))
+      .toBe(path.join(home, "keep"));
+  });
+
   test("ignores other sections and relative paths", () => {
     expect(excludesFileSetting('[remote "origin"]\n\texcludesfile = ~/no\n[user]\n\tname = x\n', home)).toBeUndefined();
     expect(excludesFileSetting("[core]\n\texcludesfile = relative/ignore\n", home)).toBeUndefined();
