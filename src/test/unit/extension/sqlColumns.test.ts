@@ -3,6 +3,7 @@ import { queryOutputColumns } from "../../../bundle/sqlColumns.js";
 
 describe("queryOutputColumns (#572)", () => {
   test.each([
+    ["select id DIV id as ratio from range(1, 3)", ["ratio"]],
     ["select 2 as total", ["total"]],
     ["SELECT 2 AS Total", ["Total"]],
     ["select 2 total", ["total"]],
@@ -30,6 +31,7 @@ describe("queryOutputColumns (#572)", () => {
     "select t.* from t",
     "with d as (select 2 as total) select * from d",
     "select count(*) from range(3)",
+    "select id DIV id from range(1, 3)",
     "select 1 + 1",
     "select 2",
     "select sum(id) from range(3)",
