@@ -1274,6 +1274,46 @@
         "runs": 2,
         "warehouse": "Serverless Starter Warehouse"
       }
+    },
+    {
+      "name": "target_variable_from_flag",
+      "previewOnly": true,
+      "note": "--var t_flag=... on the bundle commands is used over the YAML default.",
+      "parameters": {
+        "t_f": "${var.t_flag}"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{t_f}} AS f;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "target_variable_flag_env_target",
+      "previewOnly": true,
+      "note": "The same variable set by --var, BUNDLE_VAR_ and the target: the docs say --var wins.",
+      "parameters": {
+        "t_x": "${var.t_all}"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{t_x}} AS x;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
     }
   ],
   "jobParameters": {
@@ -1295,13 +1335,21 @@
     "t_cat": "base_cat",
     "t_base": "base",
     "t_derived": "${var.t_base}_x",
-    "t_env": "yaml_env"
+    "t_env": "yaml_env",
+    "t_flag": "yaml_flag",
+    "t_all": "yaml_all"
   },
   "targetVariables": {
     "t_cat": "stg_cat",
-    "t_base": "stg"
+    "t_base": "stg",
+    "t_all": "target_all"
   },
   "deployEnv": {
-    "BUNDLE_VAR_t_env": "env_value"
+    "BUNDLE_VAR_t_env": "env_value",
+    "BUNDLE_VAR_t_all": "env_all"
+  },
+  "deployVars": {
+    "t_flag": "flag_value",
+    "t_all": "flag_all"
   }
 }

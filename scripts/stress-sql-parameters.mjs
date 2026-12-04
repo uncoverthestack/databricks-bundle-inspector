@@ -52,10 +52,10 @@ const json = (text) => JSON.parse(text.slice(text.search(/[[{]/)));
 const taskKey = (c, role) => `${c.name}__${role}`.slice(0, 100);
 const parametersFor = (c, role) => (role === "fix" && c.fixParameters) || (role === "control" && c.controlParameters) || c.parameters;
 
-/** `${var.x}` filled in, following variables built from other variables, and `BUNDLE_VAR_x` over the YAML. */
+/** `${var.x}` filled in, following variables built from other variables; `--var` over `BUNDLE_VAR_x` over the YAML (Databricks docs; checked live by the target_variable_* cases). */
 function resolveVariables(text, variables) {
   const fromEnv = Object.fromEntries(Object.entries(spec.deployEnv ?? {}).filter(([k]) => k.startsWith("BUNDLE_VAR_")).map(([k, v]) => [k.slice(11), v]));
-  const all = { ...variables, ...fromEnv };
+  const all = { ...variables, ...fromEnv, ...spec.deployVars };
   for (let i = 0; i < 10 && /\$\{var\./.test(text); i++) text = text.replace(/\$\{var\.([^}]+)\}/g, (whole, name) => all[name] ?? whole);
   return text;
 }
@@ -235,7 +235,9 @@ function judgeCase(c, byRole) {
 function live() {
   // `skipLive`: deploy rejects the case, so it would stop every other case in the shared job.
   const cases = allCases.filter((c) => !c.skipLive);
-  const cli = (args, cwd) => run(values.cli, [...args, "-p", values.profile], { cwd });
+  // `deployVars` in the cases file: variables set with --var on every bundle command.
+  const varFlags = Object.entries(spec.deployVars ?? {}).map(([k, v]) => `--var=${k}=${v}`);
+  const cli = (args, cwd) => run(values.cli, [...args, ...(args[0] === "bundle" ? varFlags : []), "-p", values.profile], { cwd });
   const me = cli(["current-user", "me", "-o", "json"]);
   if (!me.ok) throw new Error(`Can't sign in with profile ${values.profile}:\n${me.output}`);
   const user = json(me.stdout).userName;
