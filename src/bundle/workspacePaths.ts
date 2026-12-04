@@ -110,7 +110,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 /** The path fields under one `resources` mapping, written or resolved. */
-function slotsIn(resources: unknown): PathSlot[] {
+function slotsIn(resources: unknown, libraryOffset: (pipeline: string) => number = () => 0): PathSlot[] {
   const slots: PathSlot[] = [];
   const add = (id: string, holder: unknown, key: string, kind: PathKind) => {
     const h = record(holder);
@@ -145,13 +145,37 @@ function slotsIn(resources: unknown): PathSlot[] {
     if (!Array.isArray(libraries)) continue;
     libraries.forEach((library, index) => {
       const lib = record(library);
-      const id = `pipelines.${key}.${index}`;
+      const id = `pipelines.${key}.${index + libraryOffset(key)}`;
       add(`${id}.notebook`, lib?.notebook, "path", "notebook");
       add(`${id}.file`, lib?.file, "path", "file");
       add(`${id}.glob`, lib?.glob, "include", "glob");
     });
   }
   return slots;
+}
+
+/**
+ * The paths as written in each source file: the resources' own, then the picked target's.
+ * The CLI adds a target's pipeline libraries after the pipeline's own (#777), so a target's
+ * library is counted on from the number the pipeline itself lists.
+ */
+function writtenSlots(sources: SourceDocument[], target: unknown): Array<{ file: string; anchor: PathSlot }> {
+  const ownLibraries = new Map<string, number>();
+  for (const { doc } of sources) {
+    for (const [key, pipeline] of Object.entries(record(record(record(doc)?.resources)?.pipelines) ?? {})) {
+      const libraries = record(pipeline)?.libraries;
+      if (Array.isArray(libraries)) ownLibraries.set(key, (ownLibraries.get(key) ?? 0) + libraries.length);
+    }
+  }
+  return sources.flatMap(({ file, doc }) => {
+    const d = record(doc);
+    return [
+      ...slotsIn(d?.resources),
+      ...(typeof target === "string"
+        ? slotsIn(record(record(record(d?.targets)?.[target]))?.resources, (key) => ownLibraries.get(key) ?? 0)
+        : []),
+    ].map((anchor) => ({ file, anchor }));
+  });
 }
 
 /**
@@ -261,24 +285,17 @@ export function localizeWorkspacePaths(
   const roots = new Set<string>();
   /** The file each anchored path was written as, which beats guessing a notebook's extension. */
   const writtenFiles = new Map<string, Set<string>>();
-  for (const { file, doc } of sources) {
-    const d = record(doc);
-    const written = [
-      ...slotsIn(d?.resources),
-      ...(typeof target === "string" ? slotsIn(record(record(record(d?.targets)?.[target]))?.resources) : []),
-    ];
-    for (const anchor of written) {
-      const slot = rewritten.get(anchor.id);
-      const value = slot && substituted(anchor.holder[anchor.key] as string, output);
-      if (!slot || !value || value.startsWith("/Workspace/")) continue;
-      const root = rootFromAnchor(value, path.dirname(file), rest(slot), slot.kind);
-      if (!root) continue;
-      roots.add(root);
-      if (slot.kind === "notebook") {
-        const files = writtenFiles.get(slot.id) ?? new Set<string>();
-        files.add(path.resolve(path.dirname(file), value));
-        writtenFiles.set(slot.id, files);
-      }
+  for (const { file, anchor } of writtenSlots(sources, target)) {
+    const slot = rewritten.get(anchor.id);
+    const value = slot && substituted(anchor.holder[anchor.key] as string, output);
+    if (!slot || !value || value.startsWith("/Workspace/")) continue;
+    const root = rootFromAnchor(value, path.dirname(file), rest(slot), slot.kind);
+    if (!root) continue;
+    roots.add(root);
+    if (slot.kind === "notebook") {
+      const files = writtenFiles.get(slot.id) ?? new Set<string>();
+      files.add(path.resolve(path.dirname(file), value));
+      writtenFiles.set(slot.id, files);
     }
   }
   if (roots.size !== 1) return config;
@@ -328,25 +345,18 @@ export function localizeBundleRootPaths(
   const slots = new Map(slotsIn(record(copy)?.resources).map((slot) => [slot.id, slot]));
   const target = record(output?.bundle)?.target;
   let mapped = false;
-  for (const { file, doc } of sources) {
-    const d = record(doc);
-    const written = [
-      ...slotsIn(d?.resources),
-      ...(typeof target === "string" ? slotsIn(record(record(record(d?.targets)?.[target]))?.resources) : []),
-    ];
-    for (const anchor of written) {
-      const slot = slots.get(anchor.id);
-      const value = slot && substituted(anchor.holder[anchor.key] as string, output);
-      const reported = slot?.holder[slot.key] as string | undefined;
-      if (!slot || !value || !reported || reported === value) continue;
-      if (path.isAbsolute(reported) || path.isAbsolute(value) || reported.includes("${")) continue;
-      const local = path.resolve(path.dirname(file), value);
-      if (path.resolve(bundleRoot, reported) !== local) continue;
-      const [group, key] = slot.id.split(".");
-      const relative = path.relative(dirOf(group!, key!), local).split(path.sep).join("/") || ".";
-      slot.holder[slot.key] = relative.startsWith(".") ? relative : `./${relative}`;
-      mapped = true;
-    }
+  for (const { file, anchor } of writtenSlots(sources, target)) {
+    const slot = slots.get(anchor.id);
+    const value = slot && substituted(anchor.holder[anchor.key] as string, output);
+    const reported = slot?.holder[slot.key] as string | undefined;
+    if (!slot || !value || !reported || reported === value) continue;
+    if (path.isAbsolute(reported) || path.isAbsolute(value) || reported.includes("${")) continue;
+    const local = path.resolve(path.dirname(file), value);
+    if (path.resolve(bundleRoot, reported) !== local) continue;
+    const [group, key] = slot.id.split(".");
+    const relative = path.relative(dirOf(group!, key!), local).split(path.sep).join("/") || ".";
+    slot.holder[slot.key] = relative.startsWith(".") ? relative : `./${relative}`;
+    mapped = true;
   }
 
   // Task libraries: the CLI gives them from the bundle root with a real target too, even when

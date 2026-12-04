@@ -28,12 +28,17 @@ export function cliDiagnosticsOf(result: BundleResult): BundleDiagnostic[] {
   return result.error.diagnostics ?? [];
 }
 
-/** The bundle's graph with its files read, as the inspector panel shows it. Throws when a step fails. */
-export async function checkedGraphOf(result: ValidatedBundle, bundleRoot: string): Promise<BundleGraph> {
+/**
+ * The bundle's graph with its files read, as the inspector panel shows it. Throws when a step fails.
+ *
+ * @param target The real target the CLI applied, so a setting it changes is located in its own section (#777).
+ */
+export async function checkedGraphOf(result: ValidatedBundle, bundleRoot: string, target?: string): Promise<BundleGraph> {
   return enrichGraphWithFileContent(
     await extractBundleGraph(result.data, bundleRoot, {
       notebookRule: notebookHeaderRuleFor(result.cliVersion),
       ...(result.cliVersion ? { cliVersion: result.cliVersion } : {}),
+      ...(target ? { target } : {}),
     }),
   );
 }
@@ -101,7 +106,7 @@ export async function inspectorFindingsAt(
   resolutionBundle: ParsedBundleConfig,
   target: string | undefined,
 ): Promise<{ graph: BundleGraph; issues: InspectorIssue[] }> {
-  const graph = await checkedGraphOf(result, bundleRoot);
+  const graph = await checkedGraphOf(result, bundleRoot, target);
   const issues = buildInspectorIssues(
     graph,
     // The whole config, as the Problems panel's check has it: `sync` and `include` decide

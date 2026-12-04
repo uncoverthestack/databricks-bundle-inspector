@@ -644,7 +644,7 @@ function widgetParameterIssues(
         taskName: task.displayName,
         yamlPath: parameter.yamlPath,
         fixHint: `Read it in the notebook, or remove it from base_parameters.`,
-        ...issueLocation(sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
+        ...issueLocation(parameter.sourceFile || sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
       });
     }
   }
@@ -850,7 +850,7 @@ function schemaRenameIssues(graph: BundleGraph, parsedBundle: ParsedBundleConfig
           taskName: task.displayName,
           yamlPath: parameter.yamlPath,
           fixHint: `If you meant the bundle's schema, use \${resources.schemas.${schema.key}.name}.`,
-          ...issueLocation(sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
+          ...issueLocation(parameter.sourceFile || sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
         });
       }
     }
@@ -864,7 +864,7 @@ function schemaRenameIssues(graph: BundleGraph, parsedBundle: ParsedBundleConfig
         title: renamed(`Job parameter "${parameter.name}"`, schema),
         resourceId: taskData.parentJobId,
         fixHint: `If you meant the bundle's schema, use \${resources.schemas.${schema.key}.name} as the default.`,
-        ...issueLocation(sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
+        ...issueLocation(parameter.sourceFile || sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
       });
     }
   }
@@ -1104,6 +1104,9 @@ function issueLocation(file?: string, line?: number, column?: number) {
   };
 }
 
+/** The CLI's "notebook/file/directory <path> not found" (bundle/config/mutator/translate_paths.go). */
+const CLI_NOT_FOUND_RE = /^(?:notebook|file|directory) (.+) not found$/;
+
 function validationDiagnosticIssue(
   issue: ValidationIssue,
   diagnostic: BundleDiagnostic,
@@ -1196,6 +1199,8 @@ export function buildInspectorIssues(
   // modelled. The default ["."], which the CLI fills in for a real target, is the bundle root.
   // Decided once: every check that uses the sync rules asks this.
   const syncRulesApply = syncsFromBundleRoot(bundleRoot, parsedBundle.sync);
+  // The paths missing_file reports, as written and resolved, to drop the CLI's own line for them.
+  const missingFileKeys = new Set<string>();
   const syncExclusionOf = syncRulesApply ? createSyncExclusion(bundleRoot, parsedBundle.sync) : () => undefined;
   // The bundle's files, read once.
   let bundleFileList: FileList | undefined;
@@ -1376,6 +1381,8 @@ export function buildInspectorIssues(
       // A job with a git_source reads its task paths from the repo, which the CLI doesn't check
       // locally, and sets source: GIT on tasks that leave it out (CLI apply_default_task_source.go).
       if (!isMissingLocalPath(ref) || parentJobHasGitSource(graph, task)) continue;
+      missingFileKeys.add(path.posix.normalize(ref.path.replaceAll("\\", "/")));
+      if (ref.resolvedPath) missingFileKeys.add(path.resolve(ref.resolvedPath));
       issues.push({
         id: `missing-file:${task.id}:${ref.yamlPath}:${ref.path}`,
         severity: "error",
@@ -1424,7 +1431,7 @@ export function buildInspectorIssues(
         fixHint:
           `Create the local library artifact or update the library path.${wheelBuildHint(ref.identifier, graph.buildOutputs)}`,
         ...issueLocation(
-          sourceFileForTask(task),
+          ref.sourceFile || sourceFileForTask(task),
           ref.sourceLine || undefined,
           ref.sourceColumn,
         ),
@@ -1574,6 +1581,8 @@ export function buildInspectorIssues(
       // are unknown, so do not also call the existing folder empty or missing.
       if (ref.kind === "glob" && pipeline.scanFailures?.some((failure) =>
         failure.directory && failure.file === ref.resolvedPath)) continue;
+      // The CLI's own "notebook <path> not found" for this file is then left out (#777).
+      if (ref.kind !== "glob" && ref.resolvedPath) missingFileKeys.add(path.resolve(ref.resolvedPath));
       issues.push({
         id: `missing-pipeline-source:${pipeline.id}:${ref.yamlPath}`,
         severity: "error",
@@ -1611,6 +1620,15 @@ export function buildInspectorIssues(
       issue.diagnostics ?? []
     ).entries()) {
       if (issue.code === "AUTH_NOT_CONFIGURED" && isAuthDiagnostic(diagnostic)) continue;
+      // With a real target the CLI says "notebook <path> not found" (translate_paths.go), the
+      // same file a missing_file finding already names, with its line and fix (#777).
+      const notFound = CLI_NOT_FOUND_RE.exec(diagnostic.message ?? "");
+      if (
+        notFound &&
+        (missingFileKeys.has(path.posix.normalize(notFound[1]!)) || missingFileKeys.has(path.resolve(bundleRoot, notFound[1]!)))
+      ) {
+        continue;
+      }
       const normalized = validationDiagnosticIssue(issue, diagnostic);
       const resourceId = resourceIdFromYamlPath(diagnostic.yamlPath);
       issues.push({
@@ -2196,7 +2214,7 @@ function pipelineSelectionIssues(graph: BundleGraph): InspectorIssue[] {
             what === "flow"
               ? `Use the full catalog.schema.flow name of a flow pipeline "${key}" defines, including for a table's own flow.`
               : `Use the name of a table or view pipeline "${key}" creates, written as in its SQL.`,
-          ...issueLocation(task.taskData.sourceFile || undefined, selection.sourceLine || undefined, selection.sourceColumn),
+          ...issueLocation(selection.sourceFile || task.taskData.sourceFile || undefined, selection.sourceLine || undefined, selection.sourceColumn),
         });
       }
     }
@@ -2238,7 +2256,7 @@ function alertColumnIssues(graph: BundleGraph): InspectorIssue[] {
         resourceId: alert.id,
         yamlPath: `${alert.id}.${field}`,
         fixHint: "Use the name of a column the query returns, with the same letter case.",
-        ...issueLocation(alert.sourceFile, alert.fieldLines?.[field] ?? alert.sourceLine),
+        ...issueLocation(alert.fieldLines?.[field] ? alert.fieldFiles?.[field] ?? alert.sourceFile : alert.sourceFile, alert.fieldLines?.[field] ?? alert.sourceLine),
       });
     }
   }
@@ -2327,6 +2345,8 @@ function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         yamlPath?: string;
         /** Where a read written in the YAML is, in the task's own file. */
         yamlLine?: number;
+        /** The file `yamlLine` is in, when not the job's own (#777). */
+        yamlFile?: string;
         yamlColumn?: number;
       }> = [];
       const readerRefs = reader.taskData
@@ -2355,6 +2375,7 @@ function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             key: ref.key,
             yamlPath: ref.yamlPath,
             ...(ref.sourceLine ? { yamlLine: ref.sourceLine } : {}),
+            ...(ref.sourceFile ? { yamlFile: ref.sourceFile } : {}),
             ...(ref.sourceColumn ? { yamlColumn: ref.sourceColumn } : {}),
           });
         }
@@ -2378,7 +2399,7 @@ function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         const location = read.file
           ? issueLocation(read.file, read.line)
           : read.yamlLine
-            ? issueLocation(sourceFileForTask(reader), read.yamlLine, read.yamlColumn)
+            ? issueLocation(read.yamlFile ?? sourceFileForTask(reader), read.yamlLine, read.yamlColumn)
             : issueLocation(sourceFileForTask(reader), reader.taskData?.sourceLine || undefined);
         const base = {
           id,

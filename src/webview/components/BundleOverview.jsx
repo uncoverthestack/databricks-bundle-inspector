@@ -221,13 +221,13 @@ function ComputeSettingsList({ settings, onOpenFile }) {
           <div className="flex flex-wrap gap-x-2.5 gap-y-1">
             {settings.alsoSet.map((field) => {
               const text = `${field.field}${field.count !== undefined ? ` (${field.count})` : ""}`;
-              return field.line && settings.file ? (
+              return field.line && (field.file ?? settings.file) ? (
                 <button
                   key={field.field}
                   type="button"
                   data-overview-also-set={field.field}
                   title={`Open line ${field.line}`}
-                  onClick={() => onOpenFile?.(settings.file, field.line)}
+                  onClick={() => onOpenFile?.(field.file ?? settings.file, field.line)}
                   className="font-mono text-[11px] text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   {text}

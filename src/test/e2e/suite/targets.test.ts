@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import * as vscode from "vscode";
 import { codeValue } from "../../../bundle/issueDocs.js";
+import { connectBrowser, type Browser } from "./browser.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -760,6 +763,113 @@ export function targetsSuite() {
         (vscode.window as any).showInformationMessage = showInformationMessage;
         if (savedConfigFile === undefined) delete process.env.DATABRICKS_CONFIG_FILE;
         else process.env.DATABRICKS_CONFIG_FILE = savedConfigFile;
+        await rm(config, { force: true });
+        await setProfile(undefined);
+      }
+    });
+
+    it("the panel's links open the target's own line in databricks.yml (#777, no login)", async function () {
+      // A local fake workspace answers the CLI's sign-in calls, so the real CLI resolves dev
+      // and nothing reaches a real workspace. The extension starts the CLI from this process.
+      assert.ok(process.env.E2E_CDP_PORT, "run with npm run test:e2e:targets");
+      const bundleFile = path.join(root, "databricks.yml");
+      const originalBundle = await readFile(bundleFile, "utf8");
+      const config = path.join(os.tmpdir(), `bdi-e2e-fake-workspace-${process.pid}.cfg`);
+      const names = ["DATABRICKS_HOST", "DATABRICKS_TOKEN", "DATABRICKS_CONFIG_FILE", "DATABRICKS_CONFIG_PROFILE"];
+      const savedEnv = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+      const server: Server = createServer((request, response) => {
+        const url = request.url?.split("?")[0] ?? "";
+        const body = url.endsWith("/scim/v2/Me")
+          ? { id: "1", userName: "tester@example.com", active: true }
+          : url.endsWith("/workspace/get-status")
+            ? { object_type: "DIRECTORY", path: "/fake" }
+            : {};
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(body));
+      });
+      let browser: Browser | undefined;
+      let sessionId = "";
+      let contextId = 0;
+      const evaluate = async (expression: string) => {
+        const result = await browser!.call("Runtime.evaluate", { expression, contextId, returnByValue: true, awaitPromise: true }, sessionId);
+        assert.ok(!result.exceptionDetails, `panel script must run: ${JSON.stringify(result.exceptionDetails)}`);
+        return result.result?.value;
+      };
+      /** Clicks the first element of `selector` whose text has `text`; false when there is none. */
+      const clickText = (selector: string, text: string) =>
+        evaluate(`(() => {
+          const element = [...document.querySelectorAll(${JSON.stringify(selector)})].find((item) => item.textContent.includes(${JSON.stringify(text)}));
+          element?.click();
+          return Boolean(element);
+        })()`);
+      /** Waits for VS Code to show databricks.yml with the cursor on the line holding `text`. */
+      const openedAt = (text: string) =>
+        waitFor(() => {
+          const editor = vscode.window.activeTextEditor;
+          return Boolean(editor?.document.fileName.endsWith("databricks.yml")) &&
+            editor!.document.lineAt(editor!.selection.active.line).text.includes(text);
+        }, `databricks.yml open on the line with ${text}`);
+      try {
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        await writeFile(config, "");
+        process.env.DATABRICKS_HOST = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        process.env.DATABRICKS_TOKEN = "fake-token";
+        process.env.DATABRICKS_CONFIG_FILE = config;
+        delete process.env.DATABRICKS_CONFIG_PROFILE;
+        await setProfile(undefined);
+
+        const data = await pickTarget("dev");
+        assert.equal(data?.inspectedTargetMode, "target", `dev should be read: ${data?.targetFallbackMessage}`);
+
+        // Attach to the panel on screen (not a hidden copy at 300x150).
+        browser = await connectBrowser(process.env.E2E_CDP_PORT);
+        await waitFor(async () => {
+          const { targetInfos } = await browser!.call("Target.getTargets");
+          for (const target of targetInfos.filter((item: any) => item.type === "iframe" && item.url.startsWith("vscode-webview://"))) {
+            const attached = await browser!.call("Target.attachToTarget", { targetId: target.targetId, flatten: true });
+            const { frameTree } = await browser!.call("Page.getFrameTree", {}, attached.sessionId);
+            const frames: any[] = [];
+            const visit = (node: any) => { frames.push(node.frame); for (const child of node.childFrames ?? []) visit(child); };
+            visit(frameTree);
+            for (const frame of frames) {
+              const world = await browser!.call("Page.createIsolatedWorld", { frameId: frame.id, worldName: "dbi-targets-test" }, attached.sessionId);
+              sessionId = attached.sessionId;
+              contextId = world.executionContextId;
+              if (await evaluate(`(Boolean(document.querySelector('[data-overview-open="resources.jobs.nightly"]')) || document.querySelectorAll(".react-flow__node").length > 0) && !(innerWidth === 300 && innerHeight === 150)`)) return true;
+            }
+            await browser!.call("Target.detachFromTarget", { sessionId: attached.sessionId });
+          }
+          return false;
+        }, "the panel");
+        await evaluate(`document.querySelector('[data-overview-open="resources.jobs.nightly"]')?.click()`);
+        await waitFor(() => clickText(".react-flow__node", "load") as Promise<boolean>, "the load task's box");
+
+        // The parameter only dev passes: its link opens dev's line, not the job file.
+        await waitFor(() => clickText('[role="button"]', "run_date") as Promise<boolean>, "the run_date parameter link");
+        await openedAt("run_date:");
+
+        // dev's notebook path, made wrong: the problem in the panel's list opens dev's line.
+        await writeFile(bundleFile, originalBundle.replace("notebook_path: ./src/load.py", "notebook_path: ./src/lod.py"));
+        await waitFor(
+          async () => ((await graphData())?.inspectorIssues ?? []).some((issue) => issue.kind === "missing_file"),
+          "the missing notebook in dev",
+        );
+        const missing = (await graphData())!.inspectorIssues.filter((issue) => issue.kind === "missing_file");
+        assert.equal(missing.length, 1, JSON.stringify(missing));
+        const cliNotFound = (await graphData())!.inspectorIssues.filter((issue) => issue.kind === "cli_diagnostic" && / not found$/.test(issue.title));
+        assert.deepEqual(cliNotFound, [], "the CLI's own line for the same file is left out");
+        await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(path.join(root, "resources", "job.yml")));
+        await waitFor(() => clickText('[role="button"]', missing[0]!.title) as Promise<boolean>, "the missing notebook in the issue list");
+        await openedAt("notebook_path: ./src/lod.py");
+        noDatabricksFolder();
+      } finally {
+        browser?.close();
+        await writeFile(bundleFile, originalBundle);
+        for (const [name, value] of Object.entries(savedEnv)) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+        }
+        await new Promise<void>((resolve) => server.close(() => resolve()));
         await rm(config, { force: true });
         await setProfile(undefined);
       }

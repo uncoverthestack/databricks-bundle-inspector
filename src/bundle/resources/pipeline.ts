@@ -1,5 +1,5 @@
 import { readdirSync, statSync } from "node:fs";
-import { extname, resolve } from "node:path";
+import { dirname, extname, resolve } from "node:path";
 import {
   checkNotebookPath,
   notebookStartsWithByteOrderMark,
@@ -13,6 +13,7 @@ import {
   type SourceLocationResolver,
   foundOnlyIgnoringCase,
   existsWithCase,
+  relativeFrom,
 } from "./task.js";
 
 /**
@@ -139,15 +140,20 @@ export function getPipelineLibraryReferences(
         kind !== "glob" && result.resolvedPath && !foundOnlyIgnoringCase(result.resolvedPath, result.exists)
           ? checkNotebookPath(rawPath, result.resolvedPath, kind === "notebook" ? "notebook" : "file", notebookRule, bundleRoot)
           : undefined;
+      // Set by a target in another file (#777): shown as written from that file's folder.
+      const shownPath =
+        location?.file && location.file !== sourceFile && kind !== "glob" && result.resolvedPath
+          ? relativeFrom(dirname(location.file), result.resolvedPath)
+          : rawPath;
       refs.push({
         kind,
-        path: rawPath,
+        path: shownPath,
         ...result,
         ...(notebookProblem ? { notebookProblem } : {}),
         ...(kind === "notebook" && result.resolvedPath && !notebookProblem && notebookStartsWithByteOrderMark(result.resolvedPath, notebookRule)
           ? { startsWithByteOrderMark: true as const }
           : {}),
-        sourceFile,
+        sourceFile: location?.file ?? sourceFile,
         sourceLine: location?.line ?? 0,
         ...(location ? { sourceColumn: location.column } : {}),
         yamlPath,
