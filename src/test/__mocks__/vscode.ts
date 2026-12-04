@@ -52,3 +52,28 @@ export const env = {
     throw new Error("replace env.createTelemetryLogger in the test");
   },
 };
+
+export class MarkdownString {
+  value = "";
+  isTrusted: boolean | { enabledCommands: string[] } = false;
+  appendMarkdown(text: string): this {
+    this.value += text;
+    return this;
+  }
+}
+
+export class Range {
+  constructor(
+    public startLine: number,
+    public startCharacter: number,
+    public endLine: number,
+    public endCharacter: number,
+  ) {}
+}
+
+export class Hover {
+  constructor(
+    public contents: MarkdownString,
+    public range?: Range,
+  ) {}
+}

@@ -1118,6 +1118,10 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     const enrichedGraph = inspection.enrichedGraph;
     const inspectorIssues = inspection.inspectorIssues;
     if (!bundleData || !enrichedGraph || !inspectorIssues) return undefined;
+    // The SQL hover follows the target the graph shows, or says why it fell back (#792).
+    sqlPreviewIndex.setPicked(root, inspection.inspectedTargetMode === "target"
+      ? { target: inspection.inspectedTarget, graph: enrichedGraph }
+      : fellBack ? { target: requestedTarget, fellBackCode: inspection.fallbackCode } : undefined);
 
     return {
       parsedBundle: bundleData,
@@ -1598,6 +1602,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         // Only this panel's own close clears it, not an older panel's late one.
         created.onDidDispose(() => {
           if (activePanel === created) activePanel = undefined;
+          // The SQL hover goes back to values outside any target.
+          if (activePanel === undefined) sqlPreviewIndex.setPicked("", undefined);
           // A target picked in a closed graph no longer applies to its bundle's row.
           refreshSidebar?.();
         });

@@ -17,6 +17,12 @@ export const SQL_PREVIEW_COMMAND = "databricksBundleInspector.previewSqlFile";
 /** A task that runs a SQL file, with the values it passes to it. */
 interface SqlFileUse {
   taskName: string;
+  /** The target the values are for: the one picked in the graph. None: values outside any target. */
+  target?: string;
+  /** The target picked in the graph whose check failed, so the values are outside any target. */
+  fellBack?: { target: string; needsSignIn: boolean };
+  /** Parameter names whose value comes from a `${var.x}`, which `--var` or `BUNDLE_VAR_` can change. */
+  fromVariable: Set<string>;
   values: Map<string, SqlPreviewValue>;
   /** One set of values per for-each item, when the inputs are written in the bundle. */
   items?: Array<Map<string, SqlPreviewValue>>;
@@ -46,21 +52,43 @@ function valuesFor(data: TaskNodeData): Map<string, SqlPreviewValue> {
   return values;
 }
 
+/** Why a target picked in the graph fell back, by its fallback code: these need a sign-in. */
+const SIGN_IN_CODES = new Set(["not_logged_in", "no_profile", "several_profiles", "login_expired", "login_other", "login_unreachable"]);
+
+/** What the graph shows for its bundle: the picked target's graph, or why that target fell back. */
+export type PickedTarget =
+  | { target: string; graph: BundleGraph }
+  | { target: string; fellBackCode: string | undefined };
+
 export class SqlPreviewIndex {
+  /** Each bundle's check outside any target, the one the Problems panel uses. */
   private readonly graphs = new Map<string, BundleGraph>();
+  /** The target picked in the graph, for the one bundle the graph shows. */
+  private picked: { bundleRoot: string; picked: PickedTarget } | undefined;
 
   set(bundleRoot: string, graph: BundleGraph | undefined): void {
     if (graph) this.graphs.set(bundleRoot, graph);
   }
 
+  /** The graph's bundle and target. `undefined` when the graph shows no target or is closed. */
+  setPicked(bundleRoot: string, picked: PickedTarget | undefined): void {
+    this.picked = picked ? { bundleRoot, picked } : undefined;
+  }
+
   forget(bundleRoot: string): void {
     this.graphs.delete(bundleRoot);
+    if (this.picked?.bundleRoot === bundleRoot) this.picked = undefined;
   }
 
   /** Every SQL file task that runs this file, in every bundle checked. */
   usesOf(filePath: string): SqlFileUse[] {
     const uses: SqlFileUse[] = [];
-    for (const graph of this.graphs.values()) {
+    for (const [bundleRoot, outside] of this.graphs) {
+      const picked = this.picked?.bundleRoot === bundleRoot ? this.picked.picked : undefined;
+      const graph = picked && "graph" in picked ? picked.graph : outside;
+      const shown = picked && "graph" in picked
+        ? { target: picked.target }
+        : picked ? { fellBack: { target: picked.target, needsSignIn: SIGN_IN_CODES.has(picked.fellBackCode ?? "") } } : {};
       for (const node of graph.nodes) {
         const task = node.taskData;
         if (!task) continue;
@@ -71,7 +99,12 @@ export class SqlPreviewIndex {
           if (!runsFile) continue;
           const values = valuesFor({ ...data, jobParameterReferences: task.jobParameterReferences });
           const items = data === task.nestedTask ? forEachItemValues(values, task.forEachInputs) : undefined;
-          uses.push({ taskName: node.displayName, values, ...(items ? { items } : {}) });
+          const fromVariable = new Set(
+            [...task.variableReferences, ...data.variableReferences]
+              .map((ref) => /(?:^|\.)parameters\.([^.[\]]+)$/.exec(ref.yamlPath)?.[1])
+              .filter((name): name is string => name !== undefined),
+          );
+          uses.push({ taskName: node.displayName, values, fromVariable, ...shown, ...(items ? { items } : {}) });
         }
       }
     }
@@ -104,7 +137,15 @@ export class SqlPreviewHoverProvider implements vscode.HoverProvider {
     } else if (first.kind === "reference_in_file") {
       markdown.appendMarkdown("Not filled in SQL files, stays as written. Pass it in a task parameter to use it.");
     } else {
-      markdown.appendMarkdown("Databricks will run this line as:\n\n");
+      const fellBack = uses[0]!.fellBack;
+      if (fellBack) {
+        const target = escapeMarkdown(fellBack.target);
+        markdown.appendMarkdown(fellBack.needsSignIn
+          ? `Showing values outside any target: ${target} needs a sign-in. Sign in from the graph to see ${target}'s values.\n\n`
+          : `Showing values outside any target: ${target} couldn't be checked. The graph says why.\n\n`);
+      }
+      const target = uses[0]!.target;
+      markdown.appendMarkdown(`Databricks will run this line as${target ? ` (target ${escapeMarkdown(target)})` : ""}:\n\n`);
       for (const use of uses) {
         const who = several ? `${escapeMarkdown(use.taskName)}: ` : "";
         if (use.items) {
@@ -127,8 +168,15 @@ export class SqlPreviewHoverProvider implements vscode.HoverProvider {
         }
       }
       for (const note of notes) markdown.appendMarkdown(`${escapeMarkdown(note)}  \n`);
-      const fromJob = uses.some((use) => placeholdersIn(line).some((p) => !p.badPadding && use.values.get(p.name)?.fromJobParameter));
-      markdown.appendMarkdown(`\nValues as set outside any target; a target can change them.${fromJob ? " Run now can change job parameters." : ""} `);
+      const names = placeholdersIn(line).filter((p) => !p.badPadding).map((p) => p.name);
+      const fromJob = uses.some((use) => names.some((name) => use.values.get(name)?.fromJobParameter));
+      const fromVariable = uses.some((use) => names.some((name) => use.fromVariable.has(name)));
+      const footer = [
+        !target && !fellBack ? "Values as set outside any target; a target can change them." : "",
+        fromVariable ? "Variables can also be set with --var or BUNDLE_VAR_ when deploying." : "",
+        fromJob ? "Run now can change job parameters." : "",
+      ].filter(Boolean).join(" ");
+      markdown.appendMarkdown(`\n${escapeMarkdown(footer)}${footer ? " " : ""}`);
       markdown.appendMarkdown(`[Preview whole file](command:${SQL_PREVIEW_COMMAND}?${encodeURIComponent(JSON.stringify([document.uri.toString()]))})`);
       markdown.isTrusted = { enabledCommands: [SQL_PREVIEW_COMMAND] };
     }
@@ -165,5 +213,6 @@ export async function openSqlPreview(index: SqlPreviewIndex, uriText: unknown): 
   }
   const right = vscode.Uri.from({ scheme: SQL_PREVIEW_SCHEME, path: `/${path.basename(uri.fsPath)} (as run)`, query: String(chosen), fragment: encodeURIComponent(uri.fsPath) });
   const task = uses[chosen]?.taskName;
-  await vscode.commands.executeCommand("vscode.diff", uri, right, `${path.basename(uri.fsPath)} ↔ as run${task ? ` by ${task}` : ""} (preview)`);
+  const target = uses[chosen]?.target;
+  await vscode.commands.executeCommand("vscode.diff", uri, right, `${path.basename(uri.fsPath)} ↔ as run${task ? ` by ${task}` : ""}${target ? ` in ${target}` : ""} (preview)`);
 }
