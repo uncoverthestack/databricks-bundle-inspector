@@ -50,7 +50,45 @@ const json = (text) => JSON.parse(text.slice(text.search(/[[{]/)));
 const taskKey = (c, role) => `${c.name}__${role}`.slice(0, 100);
 const parametersFor = (c, role) => (role === "fix" && c.fixParameters) || (role === "control" && c.controlParameters) || c.parameters;
 
+/** The SQL a role runs: a target can point the variant at another file (`targetFile`). */
+const sqlFor = (c, role) => (role === "variant" && c.targetFile) || c[role];
+const fileFor = (c, role) => `./${c.name}.${role}${role === "variant" && c.targetFile ? ".target" : ""}.sql`;
+
+/**
+ * The probe target's own changes, merged by the CLI: task parameters (`targetParameters`),
+ * another file (`targetFile`), a task only the target has (`targetOnly`), job parameter
+ * defaults (`targetJobParameters`) and variables (`targetVariables`) shared by the cases file.
+ */
+function targetYaml(tasks, warehouse) {
+  const changed = tasks.filter(({ c, role }) => role === "variant" && (c.targetParameters || c.targetFile || c.targetOnly));
+  const jobParams = Object.entries(spec.targetJobParameters ?? {});
+  const usesJob = jobParams.length && tasks.some(({ c }) => c.usesJobParameters);
+  const vars = Object.entries(spec.targetVariables ?? {});
+  const usesVars = vars.length && tasks.some(({ c }) => JSON.stringify(c.parameters ?? {}).includes("${var."));
+  if (!changed.length && !usesJob && !usesVars) return "";
+  let yaml = "";
+  if (usesVars) yaml += `    variables:\n${vars.map(([k, v]) => `      ${k}: ${JSON.stringify(v)}`).join("\n")}\n`;
+  if (changed.length || usesJob) {
+    yaml += "    resources:\n      jobs:\n        probe:\n";
+    if (usesJob) yaml += `          parameters:\n${jobParams.map(([k, v]) => `            - name: ${k}\n              default: ${JSON.stringify(v)}`).join("\n")}\n`;
+    if (changed.length) {
+      yaml += "          tasks:\n";
+      for (const { c, role } of changed) {
+        const params = Object.entries(c.targetOnly ? c.parameters : c.targetParameters ?? {});
+        yaml += `            - task_key: ${taskKey(c, role)}
+              sql_task:
+                warehouse_id: ${warehouse}
+                file:
+                  path: ${fileFor(c, role)}
+${params.length ? `                parameters:\n${params.map(([k, v]) => `                  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join("\n")}\n` : ""}`;
+      }
+    }
+  }
+  return yaml;
+}
+
 function taskYaml(c, role, warehouse) {
+  if (role === "variant" && c.targetOnly) return "";
   const params = Object.entries(parametersFor(c, role));
   const sqlTask = (pad) => `${pad}sql_task:
 ${pad}  warehouse_id: ${warehouse}
@@ -78,7 +116,7 @@ function setupYaml(tasks, warehouse) {
 
 /** Job parameters every case shares (`jobParameters` in the cases file), only in bundles with a case that uses them. */
 function jobParameters(tasks) {
-  const entries = Object.entries(spec.jobParameters ?? {});
+  const entries = Object.entries({ ...spec.jobParameters, ...Object.fromEntries(Object.keys(spec.targetJobParameters ?? {}).map((k) => [k, spec.jobParameters?.[k] ?? "unset"])) });
   if (!entries.length || !tasks.some(({ c }) => c.usesJobParameters)) return "";
   return `      parameters:\n${entries.map(([k, v]) => `        - name: ${k}\n          default: ${JSON.stringify(v)}`).join("\n")}\n`;
 }
@@ -91,27 +129,36 @@ function jobParameters(tasks) {
  * are filled too. Anything else stays as written.
  */
 function preview(c, role, filled = {}) {
-  const values = { ...parametersFor(c, role), ...(c.usesJobParameters ? spec.jobParameters : {}), ...filled };
+  const inTarget = role === "variant" ? c.targetParameters ?? {} : {};
+  const jobValues = c.usesJobParameters ? { ...spec.jobParameters, ...spec.targetJobParameters } : {};
+  const variables = { ...spec.variables, ...spec.targetVariables };
+  const values = Object.fromEntries(Object.entries({ ...parametersFor(c, role), ...inTarget, ...jobValues, ...filled })
+    .map(([k, v]) => [k, String(v).replace(/\$\{var\.([^}]+)\}/g, (whole, name) => variables[name] ?? whole)]));
   const quote = (value) => `'${String(value).replace(/[\\']/g, (ch) => `\\${ch}`)}'`;
-  return (c[role] + "\n").replace(/\{\{ *([^{}\s]+) *\}\}/g, (whole, name) => (name in values ? quote(values[name]) : whole));
+  return (sqlFor(c, role) + "\n").replace(/\{\{ *([^{}\s]+) *\}\}/g, (whole, name) => (name in values ? quote(values[name]) : whole));
 }
 
 function writeBundle(dir, name, warehouse, tasks) {
   mkdirSync(dir, { recursive: true });
-  const lookup = warehouse.startsWith("${") ? `variables:\n  warehouse_id:\n    lookup:\n      warehouse: ${values.warehouse}\n` : "";
+  const lookup = warehouse.startsWith("${") ? `  warehouse_id:\n    lookup:\n      warehouse: ${values.warehouse}\n` : "";
+  const shared = Object.entries(spec.variables ?? {}).map(([k, v]) => `  ${k}:\n    default: ${JSON.stringify(v)}\n`).join("");
+  const variablesYaml = lookup || shared ? `variables:\n${lookup}${shared}` : "";
   writeFileSync(path.join(dir, "databricks.yml"), `bundle:
   name: ${name}
 targets:
   probe:
     mode: development
     default: true
-${lookup}resources:
+${targetYaml(tasks, warehouse)}${variablesYaml}resources:
   jobs:
     probe:
       name: ${name}
 ${jobParameters(tasks)}      tasks:
 ${setupYaml(tasks, warehouse)}${tasks.map(({ c, role }) => taskYaml(c, role, warehouse)).join("")}`);
-  for (const { c, role } of tasks) writeFileSync(path.join(dir, `${c.name}.${role}.sql`), c[role] + "\n");
+  for (const { c, role } of tasks) {
+    writeFileSync(path.join(dir, `${c.name}.${role}.sql`), c[role] + "\n");
+    if (role === "variant" && c.targetFile) writeFileSync(path.join(dir, `${c.name}.variant.target.sql`), c.targetFile + "\n");
+  }
   if (setupYaml(tasks, warehouse)) for (const [file, text] of Object.entries(spec.setup.files)) writeFileSync(path.join(dir, file), text);
 }
 

@@ -1018,10 +1018,146 @@
         "runs": 2,
         "warehouse": "Serverless Starter Warehouse"
       }
+    },
+    {
+      "name": "target_task_parameter_changed",
+      "previewOnly": true,
+      "note": "The probe target changes one task parameter; the others stay.",
+      "parameters": {
+        "t_s": "base",
+        "t_keep": "k"
+      },
+      "targetParameters": {
+        "t_s": "stg"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{t_s}} AS s, {{t_keep}} AS k;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "target_job_parameter_wins",
+      "previewOnly": true,
+      "usesJobParameters": true,
+      "note": "The job parameter is used over the task value the target sets.",
+      "parameters": {
+        "t_schema": "sales"
+      },
+      "targetParameters": {
+        "t_schema": "staging_sales"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{t_schema}} AS s;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "target_job_default_changed",
+      "previewOnly": true,
+      "usesJobParameters": true,
+      "note": "The target changes the job parameter's default.",
+      "parameters": {
+        "t_jdef": "sales"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{t_jdef}} AS s;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "target_file_changed",
+      "previewOnly": true,
+      "note": "The target points the task at another file.",
+      "parameters": {
+        "t_r": "eu"
+      },
+      "targetParameters": {
+        "t_r": "eu"
+      },
+      "targetFile": "SELECT {{t_r}} AS r, 'v2' AS f;",
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{t_r}} AS r, 'v1' AS f;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "target_only_task",
+      "previewOnly": true,
+      "note": "Only the target has this task.",
+      "targetOnly": true,
+      "parameters": {
+        "t_r": "staging_eu"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{t_r}} AS r;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "target_variable",
+      "previewOnly": true,
+      "note": "A task parameter from a variable the target sets.",
+      "parameters": {
+        "t_v": "${var.t_cat}"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{t_v}} AS c;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
     }
   ],
   "jobParameters": {
-    "shared": "from_job"
+    "shared": "from_job",
+    "t_schema": "finance",
+    "t_jdef": "finance"
   },
   "setup": {
     "files": {
@@ -1029,5 +1165,14 @@
       "setup_q.sql": "SELECT 'eu' AS r UNION ALL SELECT 'us' AS r ORDER BY r;\n"
     },
     "tasks": "        - task_key: setup_ingest\n          notebook_task:\n            notebook_path: ./setup_ingest.py\n        - task_key: setup_q\n          sql_task:\n            warehouse_id: __WAREHOUSE__\n            file:\n              path: ./setup_q.sql\n"
+  },
+  "targetJobParameters": {
+    "t_jdef": "stg_finance"
+  },
+  "variables": {
+    "t_cat": "base_cat"
+  },
+  "targetVariables": {
+    "t_cat": "stg_cat"
   }
 }
