@@ -294,7 +294,8 @@ export async function checkBundles(
           message: `Bundle ${shown} has no target "${target}".${known.length ? ` Its targets: ${known.join(", ")}.` : ""}`,
         };
       }
-      if (fallback.code !== "other") {
+      // A host that isn't a web address is a mistake in the bundle, shown with the others.
+      if (fallback.code !== "other" && fallback.code !== "invalid_host") {
         // Signing in, a profile, or the workspace not answering: nothing to do with the bundle.
         return {
           ok: false,
