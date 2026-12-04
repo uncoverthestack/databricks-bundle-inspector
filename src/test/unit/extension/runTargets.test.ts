@@ -82,6 +82,16 @@ describe("%run and dbutils.notebook.run targets", () => {
     }
   });
 
+  test("a path out of the bundle folder may be a workspace notebook the bundle doesn't deploy (#768)", () => {
+    for (const task of ["run_outside_bundle", "nbrun_outside_bundle", "run_outside_on_disk"]) {
+      expect({ task, found: finding(task) }).toEqual({ task, found: [] });
+    }
+  });
+
+  test("near miss (#768): a missing notebook in the bundle's top folder is still reported", () => {
+    expect(finding("run_bundle_top_missing")).toEqual([["run_target_not_found", '%run target "../../missing_top" may not exist.']]);
+  });
+
   test("the finding is at the line in the notebook, with the task", () => {
     const [issue] = issues.filter((i) => i.taskName === "run_missing");
     expect(issue).toMatchObject({ severity: "error", file: path.join(jobs, "run_missing.py"), line: 2 });
@@ -106,6 +116,33 @@ describe("checkRunTarget", () => {
     ["'./missing_helper'", "missing"],
   ])("%s is %s", (target, status) => {
     expect(checkRunTarget(from, target).status).toBe(status);
+  });
+
+  describe("with the bundle folder (#768)", () => {
+    test.each([
+      ["../../../env_config", "outside"],
+      ["../../..", "outside"],
+      ['"../../../env_config"', "outside"],
+      ["../../missing_top", "missing"],
+      ["../../src/jobs/helper_nb", "notebook"],
+      ["../../src/../../run-targets/src/jobs/helper_nb", "notebook"],
+      ["./somefolder", "folder"],
+      ["/Workspace/Shared/x", "unchecked"],
+    ])("%s is %s", (target, status) => {
+      expect(checkRunTarget(from, target, "contains", bundleRoot).status).toBe(status);
+    });
+
+    test("a folder whose name starts with .. is in the bundle", () => {
+      expect(checkRunTarget(path.join(bundleRoot, "x.py"), "./..cache/nb", "contains", bundleRoot).status).toBe("missing");
+    });
+
+    test("the bundle folder itself is in the bundle", () => {
+      expect(checkRunTarget(path.join(jobs, "x.py"), "../..", "contains", bundleRoot).status).toBe("folder");
+    });
+
+    test("without the bundle folder, a path out of it is looked up on disk as before", () => {
+      expect(checkRunTarget(from, "../../../env_config").status).toBe("missing");
+    });
   });
 
   test("a path built at run time is unchecked", () => {

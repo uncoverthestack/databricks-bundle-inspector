@@ -21,6 +21,6 @@ The run results come from deploying this layout to a serverless workspace and ru
 | `nbrun_missing` | `dbutils.notebook.run("./missing_child", 300)` | fails: `Unable to access the notebook` | `run_target_not_found` |
 | `nbrun_plain_file` | `dbutils.notebook.run("./helper_plain", 300)` | fails: `Unable to access the notebook` | `run_target_not_found` |
 
-Not run, the inspector's own cases: `run_typo` (a close name gets "Did you mean"), `run_quoted` and `run_quoted_missing` (`%run "./path"`, as Databricks' own solution notebooks write it), `nbrun_keyword` (`path=`), and the ones it doesn't check: `run_absolute`, `run_bare`, `run_commented` (a comment and a string), `nbrun_dynamic` (an f-string), `nbrun_other_object` (not `dbutils`).
+Not run, the inspector's own cases: `run_typo` (a close name gets "Did you mean"), `run_quoted` and `run_quoted_missing` (`%run "./path"`, as Databricks' own solution notebooks write it), `nbrun_keyword` (`path=`), and the ones it doesn't check: `run_absolute`, `run_bare`, `run_commented` (a comment and a string), `nbrun_dynamic` (an f-string), `nbrun_other_object` (not `dbutils`), and paths that leave the bundle folder (#768): `run_outside_bundle`, `nbrun_outside_bundle` and `run_outside_on_disk` (a folder that exists outside it). `run_bundle_top_missing` is the near miss: a missing notebook in the bundle's top folder, still reported. The live probe `run_target_outside_bundle` runs a `%run` out of the bundle.
 
 Test: `src/test/unit/extension/runTargets.test.ts`.

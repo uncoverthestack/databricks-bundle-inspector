@@ -15,6 +15,9 @@ import { CLI_NOTEBOOK_EXTENSIONS, isNotebookFile, type NotebookHeaderRule } from
  *   a folder, and a notebook `bundle deploy` doesn't upload (gitignored).
  * - The error names the forms Databricks accepts: a relative path (`./x`, `../x`) or an
  *   absolute one. Absolute paths name the workspace and can't be checked offline.
+ * - A relative path that leaves the bundle folder points at a notebook in the workspace that
+ *   the bundle doesn't deploy, kept there by hand or by another bundle (#768). Whether it is
+ *   there can't be told from the local files.
  */
 export type RunTargetCheck =
   | { status: "notebook"; file: string }
@@ -22,7 +25,9 @@ export type RunTargetCheck =
   | { status: "file"; file: string }
   | { status: "folder" }
   /** Not a path the inspector can check: built at run time, absolute, or bare. */
-  | { status: "unchecked" };
+  | { status: "unchecked" }
+  /** A relative path that leads out of the bundle folder (#768). */
+  | { status: "outside" };
 
 /** A path without the quotes around it, if it has a matching pair. */
 export function unquote(value: string): string {
@@ -80,12 +85,22 @@ function notebookNamesIn(folder: string, rule: NotebookHeaderRule): string[] {
  * @param fromFile The notebook the `%run` or `notebook.run` line is in.
  * @param target The path as written, or `null` when it isn't a string literal.
  * @param rule The CLI version's notebook header rule (see notebookFiles.ts).
+ * @param bundleRoot The bundle folder: a path that leads out of it is `outside`, whatever is on disk there.
  */
-export function checkRunTarget(fromFile: string, written: string | null, rule: NotebookHeaderRule = "contains"): RunTargetCheck {
+export function checkRunTarget(
+  fromFile: string,
+  written: string | null,
+  rule: NotebookHeaderRule = "contains",
+  bundleRoot?: string,
+): RunTargetCheck {
   // `%run "./a path"`: Databricks' own solution notebooks quote %run paths.
   const target = written === null ? null : unquote(written);
   if (target === null || !(target.startsWith("./") || target.startsWith("../"))) return { status: "unchecked" };
   const base = path.resolve(path.dirname(fromFile), target);
+  if (bundleRoot !== undefined) {
+    const inBundle = path.relative(path.resolve(bundleRoot), base);
+    if (inBundle === ".." || inBundle.startsWith(`..${path.sep}`) || path.isAbsolute(inBundle)) return { status: "outside" };
+  }
   const extension = path.extname(base).toLowerCase();
   // `./helper.py` names the file itself; `./helper` is a notebook whichever its extension.
   const candidates = CLI_NOTEBOOK_EXTENSIONS.includes(extension)

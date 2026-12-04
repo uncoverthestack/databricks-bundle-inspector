@@ -72,3 +72,15 @@ resources:
         - task_key: run_quoted_missing
           notebook_task:
             notebook_path: ../src/jobs/run_quoted_missing.py
+        - task_key: run_outside_bundle
+          notebook_task:
+            notebook_path: ../src/jobs/run_outside_bundle.py
+        - task_key: nbrun_outside_bundle
+          notebook_task:
+            notebook_path: ../src/jobs/nbrun_outside_bundle.py
+        - task_key: run_outside_on_disk
+          notebook_task:
+            notebook_path: ../src/jobs/run_outside_on_disk.py
+        - task_key: run_bundle_top_missing
+          notebook_task:
+            notebook_path: ../src/jobs/run_bundle_top_missing.py
