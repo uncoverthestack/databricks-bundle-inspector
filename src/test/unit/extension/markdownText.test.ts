@@ -25,6 +25,18 @@ describe("markdownText (#473)", () => {
     expect(markdownCode("a|b\nc")).toBe("`a\\|b c`");
   });
 
+  // Confirmed against GitHub POST /markdown (GFM), 2026-12-04: each output renders
+  // the original backslashes and pipe inside one table cell.
+  test.each([0, 1, 2, 3])("code spans preserve %i backslashes before a pipe (#794)", (count) => {
+    const value = "a" + "\\".repeat(count) + "|b";
+    expect(markdownCode(value)).toBe("`a" + "\\".repeat(count + 1) + "|b`");
+  });
+
+  test("prose code spans keep pipes and backslashes literal (#794)", () => {
+    expect(markdownCode("a|b", { tableCell: false })).toBe("`a|b`");
+    expect(markdownCode("a\\|b", { tableCell: false })).toBe("`a\\|b`");
+  });
+
   test("code spans preserve spaces at both ends without changing one-sided or all-space values (#595)", () => {
     expect(markdownCode(" value ")).toBe("`  value  `");
     expect(markdownCode(" value")).toBe("` value`");

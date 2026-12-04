@@ -53,6 +53,7 @@ export function overviewSuite() {
       assert.ok(!result.exceptionDetails, `overview script must run: ${JSON.stringify(result.exceptionDetails)}`);
       return result.result?.value;
     };
+    const evaluateWithArgs = (code: string, values: unknown[]) => browser.callFunction(code, values, sessionId, contextId);
     type Logged = { event: string; properties: Record<string, unknown> };
     const logged = async () =>
       (await vscode.commands.executeCommand<Logged[]>("databricksBundleInspector.test.telemetryEvents"))!;
@@ -64,16 +65,16 @@ export function overviewSuite() {
       details: string | null;
     }>;
     /** Types into the header's search box as a person would, and leaves focus there. */
-    const typeSearch = (text: string) => evaluate(`(() => {
+    const typeSearch = (text: string) => evaluateWithArgs(`function(text) {
       const input = document.querySelector('header input[aria-label="Find a resource"]');
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(text)});
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, text);
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.focus();
-    })()`);
+    }`, [text]);
     const fadedIds = async () => (await read()).boxes.filter((box) => box.faded).map((box) => box.id);
     const panelSize = () => evaluate("({ width: innerWidth, height: innerHeight })") as Promise<PanelSize>;
     const click = (id: string) =>
-      evaluate(`document.querySelector('[data-overview-item="${id}"]').click()`);
+      evaluateWithArgs(`function(id) { [...document.querySelectorAll("[data-overview-item]")].find(box => box.dataset.overviewItem === id).click(); }`, [id]);
 
     /** Opens the panel and attaches to the frame that renders the overview. */
     const openOverview = async () => {
@@ -140,6 +141,14 @@ export function overviewSuite() {
       await sizer?.release().catch(() => undefined);
       browser?.close();
       await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    });
+
+    it("browser arguments containing JavaScript stay literal (#794)", async () => {
+      const value = "\"'); globalThis.__dbiInjected794 = true; // </script> \\ \u2028";
+      const result = await evaluateWithArgs(`function(value) {
+        return { value, injected: globalThis.__dbiInjected794 === true };
+      }`, [value]);
+      assert.deepEqual(result, { value, injected: false });
     });
 
     it("Copy review copies the whole bundle report directly, including unsupported resources", async () => {
@@ -244,12 +253,7 @@ export function overviewSuite() {
     });
 
     it("typing in the header's search lights the matching box and fades the rest; Esc clears it", async () => {
-      const type = (text: string) => evaluate(`(() => {
-        const input = document.querySelector('header input[aria-label="Find a resource"]');
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(text)});
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.focus();
-      })()`);
+      const type = typeSearch;
       await type("shared");
       await waitFor(async () => (await read()).boxes.filter((box) => box.faded).length === 4, "the search to fade the other boxes");
       const shown = Object.fromEntries((await read()).boxes.map((box) => [box.id, box]));
@@ -456,27 +460,31 @@ export function overviewSuite() {
         await evaluate(`${scroller}.scrollTop = 0`);
         // The lowest box, out of view at the top of a short panel.
         const lowest = await evaluate(`[...document.querySelectorAll("[data-overview-item]")].sort((a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().top)[0].dataset.overviewItem`);
-        const label = await evaluate(`document.querySelector('[data-overview-item="${lowest}"] .truncate').textContent`);
-        const inView = `(() => { const box = document.querySelector('[data-overview-item="${lowest}"]').getBoundingClientRect(); const view = ${scroller}.getBoundingClientRect(); return box.top >= view.top - 1 && box.bottom <= view.bottom + 1; })()`;
-        assert.equal(await evaluate(inView), false, "the box starts out of view, or this proves nothing");
+        const label = await evaluateWithArgs(`function(id) { return [...document.querySelectorAll("[data-overview-item]")].find(box => box.dataset.overviewItem === id).querySelector(".truncate").textContent; }`, [lowest]);
+        const inView = () => evaluateWithArgs(`function(id) {
+          const box = [...document.querySelectorAll("[data-overview-item]")].find(box => box.dataset.overviewItem === id).getBoundingClientRect();
+          const view = document.querySelector("[data-overview-scroller]").getBoundingClientRect();
+          return box.top >= view.top - 1 && box.bottom <= view.bottom + 1;
+        }`, [lowest]);
+        assert.equal(await inView(), false, "the box starts out of view, or this proves nothing");
         const beforeSelections = (await selections()).length;
         await typeSearch(label);
-        await waitFor(async () => await evaluate(`[...document.querySelectorAll("header button")].some((button) => button.textContent.includes(${JSON.stringify(label)}))`), "the search list");
+        await waitFor(async () => await evaluateWithArgs(`function(label) { return [...document.querySelectorAll("header button")].some(button => button.textContent.includes(label)); }`, [label]), "the search list");
         // The result shows the same icon as its box (issue 546).
-        const boxIcon = await evaluate(`document.querySelector('[data-overview-item="${lowest}"] [data-type-icon]')?.dataset.typeIcon ?? null`);
+        const boxIcon = await evaluateWithArgs(`function(id) { return [...document.querySelectorAll("[data-overview-item]")].find(box => box.dataset.overviewItem === id).querySelector("[data-type-icon]")?.dataset.typeIcon ?? null; }`, [lowest]);
         assert.ok(boxIcon, "the box has an icon, or this proves nothing");
         assert.equal(
-          await evaluate(`[...document.querySelectorAll("header button")].find((button) => button.textContent.includes(${JSON.stringify(label)}))?.querySelector("[data-type-icon]")?.dataset.typeIcon ?? null`),
+          await evaluateWithArgs(`function(label) { return [...document.querySelectorAll("header button")].find(button => button.textContent.includes(label))?.querySelector("[data-type-icon]")?.dataset.typeIcon ?? null; }`, [label]),
           boxIcon,
         );
-        await evaluate(`[...document.querySelectorAll("header button")].find((button) => button.textContent.includes(${JSON.stringify(label)})).click()`);
+        await evaluateWithArgs(`function(label) { [...document.querySelectorAll("header button")].find(button => button.textContent.includes(label)).click(); }`, [label]);
         await waitFor(async () => (await read()).details === lowest, "the picked box selected");
         await waitFor(async () => (await selections()).length === beforeSelections + 1, "search resource telemetry");
         const graph = await vscode.commands.executeCommand<any>("databricksBundleInspector.test.graphData");
         const selectedNode = graph.graph.nodes.find((node: any) => node.id === lowest);
         const kind = ({ jobs: "job", pipelines: "pipeline", sql_warehouses: "warehouse", clusters: "cluster", secret_scopes: "secret_scope" } as Record<string, string>)[selectedNode.resourceGroup] ?? selectedNode.resourceGroup;
         assert.deepEqual((await selections()).at(-1)!.properties, { resource_type: kind });
-        await waitFor(async () => (await evaluate(inView)) === true, "the picked box in view");
+        await waitFor(async () => (await inView()) === true, "the picked box in view");
       } finally {
         await typeSearch("");
         await evaluate(`document.querySelector("[data-overview-details] [aria-label='Close details']")?.click()`);

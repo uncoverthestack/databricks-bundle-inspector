@@ -1,3 +1,4 @@
+import { htmlText } from "../../../scripts/html-text.cjs";
 import type { RuntimeRelease } from "../../bundle/runtimeSupport.js";
 
 /**
@@ -16,13 +17,7 @@ export const END_OF_LIFE_SENTENCE = "Databricks Runtime 10.4 LTS and earlier hav
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
-const entities: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", nbsp: " " };
-const text = (cell: string) =>
-  cell
-    .replace(/<[^>]+>/g, "")
-    .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_, name: string) => entities[name]!)
-    .replace(/\s+/g, " ")
-    .trim();
+const text = (cell: string) => htmlText(cell).replace(/\s+/g, " ").trim();
 
 /** "June 10, 2029" or "Sep 11, 2026" as 2029-06-10; anything else (such as "Not yet announced") as undefined. */
 export function docsDate(value: string): string | undefined {
