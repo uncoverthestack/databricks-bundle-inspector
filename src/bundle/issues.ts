@@ -72,6 +72,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "for_each_inputs_not_array",
   "for_each_inputs_too_long",
   "unknown_job_parameter",
+  "run_job_parameter_not_declared",
   "job_parameter_reference_with_dot",
   "job_parameter_in_default",
   "dollar_job_parameter_reference",
@@ -1786,7 +1787,7 @@ function jobStructureIssues(graph: BundleGraph): InspectorIssue[] {
       id: `job-structure:${finding.kind}:${jobId}:${finding.taskKey ?? ""}:${finding.subject}:${file ?? ""}:${line ?? ""}:${column ?? ""}`,
       // Deploy rejects these, or the run fails; duplicates deploy, merged into one.
       severity:
-        finding.kind === "environments_not_checked"
+        finding.kind === "environments_not_checked" || finding.kind === "run_job_parameter_not_declared"
           ? "info"
           : finding.kind === "duplicate_task_key" ||
               finding.kind === "duplicate_job_parameter" ||

@@ -1,0 +1,912 @@
+{
+  "date": "2026-12-04",
+  "cli": "Databricks CLI v1.30.0",
+  "workspace": "Databricks Free Edition (AWS)",
+  "performanceTarget": "PERFORMANCE_OPTIMIZED",
+  "repeats": 2,
+  "deployment": {
+    "validate": "pass",
+    "deploy": "pass"
+  },
+  "cases": [
+    {
+      "id": "control",
+      "parameters": {
+        "env": "{{job.parameters.source}}"
+      },
+      "known": {
+        "state": "SUCCESS",
+        "widgets": {
+          "env": "parent-sentinel"
+        }
+      },
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "parent-sentinel",
+                "source": "parent-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "unknown_key",
+      "parameters": {
+        "evn": "{{job.parameters.source}}"
+      },
+      "known": {
+        "state": "SUCCESS",
+        "widgets": {
+          "env": "child-default",
+          "evn": "parent-sentinel"
+        }
+      },
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "child-default",
+                "evn": "parent-sentinel",
+                "source": "parent-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "unknown_reference",
+      "parameters": {
+        "env": "{{job.parameters.typo}}"
+      },
+      "known": {
+        "state": "FAILED",
+        "errorContains": "Could not find job parameter 'typo'"
+      },
+      "observed": {
+        "parentState": "FAILED",
+        "calls": [
+          {
+            "state": "FAILED",
+            "message": "Could not find job parameter 'typo' referenced in task 'call'."
+          }
+        ]
+      }
+    },
+    {
+      "id": "defaults",
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "child-default",
+                "source": "parent-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "literal_extra",
+      "parameters": {
+        "new_parameter": "literal-value"
+      },
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "child-default",
+                "new_parameter": "literal-value",
+                "source": "parent-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "destination_case",
+      "parameters": {
+        "Env": "literal-value"
+      },
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "Env": "literal-value",
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "child-default",
+                "source": "parent-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "source_case",
+      "parameters": {
+        "env": "{{job.parameters.Source}}"
+      },
+      "observed": {
+        "parentState": "FAILED",
+        "calls": [
+          {
+            "state": "FAILED",
+            "message": "Could not find job parameter 'Source' referenced in task 'call'."
+          }
+        ]
+      }
+    },
+    {
+      "id": "embedded_control",
+      "parameters": {
+        "env": "prefix-{{job.parameters.source}}-suffix"
+      },
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "prefix-parent-sentinel-suffix",
+                "source": "parent-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "embedded_missing",
+      "parameters": {
+        "env": "prefix-{{job.parameters.typo}}-suffix"
+      },
+      "observed": {
+        "parentState": "FAILED",
+        "calls": [
+          {
+            "state": "FAILED",
+            "message": "Could not find job parameter 'typo' referenced in task 'call'."
+          }
+        ]
+      }
+    },
+    {
+      "id": "spaced_control",
+      "parameters": {
+        "env": "{{ job.parameters.source }}"
+      },
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "parent-sentinel",
+                "source": "parent-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "spaced_missing",
+      "parameters": {
+        "env": "{{ job.parameters.typo }}"
+      },
+      "observed": {
+        "parentState": "FAILED",
+        "calls": [
+          {
+            "state": "FAILED",
+            "message": "Could not find job parameter 'typo' referenced in task 'call'."
+          }
+        ]
+      }
+    },
+    {
+      "id": "bracket_control",
+      "parameters": {
+        "env": "{{job.parameters.[source]}}"
+      },
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "parent-sentinel",
+                "source": "parent-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "bracket_missing",
+      "parameters": {
+        "env": "{{job.parameters.[typo]}}"
+      },
+      "observed": {
+        "parentState": "FAILED",
+        "calls": [
+          {
+            "state": "FAILED",
+            "message": "Could not find job parameter 'typo' referenced in task 'call'."
+          }
+        ]
+      }
+    },
+    {
+      "id": "child_only_source",
+      "parameters": {
+        "env": "{{job.parameters.child_only}}"
+      },
+      "observed": {
+        "parentState": "FAILED",
+        "calls": [
+          {
+            "state": "FAILED",
+            "message": "Could not find job parameter 'child_only' referenced in task 'call'."
+          }
+        ]
+      }
+    },
+    {
+      "id": "empty_value",
+      "parameters": {
+        "env": "{{job.parameters.empty}}"
+      },
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "",
+                "source": "parent-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "literal_braces",
+      "parameters": {
+        "env": "{{not_a_reference}}"
+      },
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "{{not_a_reference}}",
+                "source": "parent-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "wrong_namespace",
+      "parameters": {
+        "env": "{{job.parameter.typo}}"
+      },
+      "observed": {
+        "parentState": "FAILED",
+        "calls": [
+          {
+            "state": "FAILED",
+            "message": "Unexpected error while resolving references"
+          }
+        ]
+      }
+    },
+    {
+      "id": "runtime_override",
+      "parameters": {
+        "env": "{{job.parameters.source}}"
+      },
+      "runParameters": {
+        "source": "runtime-sentinel"
+      },
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "runtime-sentinel",
+                "source": "runtime-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "plain_child_extra",
+      "parameters": {
+        "env": "{{job.parameters.source}}",
+        "extra": "extra-value"
+      },
+      "child": "plain",
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "empty": "",
+                "env": "parent-sentinel",
+                "extra": "extra-value",
+                "local": "task-default",
+                "source": "parent-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "plain_child_missing",
+      "parameters": {
+        "env": "{{job.parameters.typo}}"
+      },
+      "child": "plain",
+      "observed": {
+        "parentState": "FAILED",
+        "calls": [
+          {
+            "state": "FAILED",
+            "message": "Could not find job parameter 'typo' referenced in task 'call'."
+          }
+        ]
+      }
+    },
+    {
+      "id": "no_parent_control",
+      "parameters": {
+        "env": "literal-value"
+      },
+      "parentParameters": {},
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "env": "literal-value"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "no_parent_missing",
+      "parameters": {
+        "env": "{{job.parameters.source}}"
+      },
+      "parentParameters": {},
+      "observed": {
+        "parentState": "FAILED",
+        "calls": [
+          {
+            "state": "FAILED",
+            "message": "Could not find job parameter 'source' referenced in task 'call'."
+          }
+        ]
+      }
+    },
+    {
+      "id": "precedence",
+      "parameters": {
+        "env": "task-sentinel"
+      },
+      "parentParameters": {
+        "env": "parent-env"
+      },
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "env": "parent-env"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "loop_control",
+      "parameters": {
+        "env": "{{job.parameters.source}}",
+        "item": "{{input}}"
+      },
+      "loop": [
+        "one",
+        "two"
+      ],
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "parent-sentinel",
+                "item": "one",
+                "source": "parent-sentinel"
+              }
+            ]
+          },
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "parent-sentinel",
+                "item": "two",
+                "source": "parent-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "loop_unknown_key",
+      "parameters": {
+        "evn": "{{job.parameters.source}}",
+        "item": "{{input}}"
+      },
+      "loop": [
+        "one",
+        "two"
+      ],
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "child-default",
+                "evn": "parent-sentinel",
+                "item": "one",
+                "source": "parent-sentinel"
+              }
+            ]
+          },
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "child-default",
+                "evn": "parent-sentinel",
+                "item": "two",
+                "source": "parent-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "loop_unknown_reference",
+      "parameters": {
+        "env": "{{job.parameters.typo}}",
+        "item": "{{input}}"
+      },
+      "loop": [
+        "one",
+        "two"
+      ],
+      "observed": {
+        "parentState": "FAILED",
+        "calls": [
+          {
+            "state": "FAILED",
+            "message": "Could not find job parameter 'typo' referenced in task 'call'."
+          },
+          {
+            "state": "FAILED",
+            "message": "Could not find job parameter 'typo' referenced in task 'call'."
+          }
+        ]
+      }
+    },
+    {
+      "id": "loop_input",
+      "parameters": {
+        "env": "{{input.env}}"
+      },
+      "loop": [
+        {
+          "env": "first"
+        },
+        {
+          "env": "second"
+        }
+      ],
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "first",
+                "source": "parent-sentinel"
+              }
+            ]
+          },
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "second",
+                "source": "parent-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "loop_child_only",
+      "parameters": {
+        "env": "{{job.parameters.child_only}}"
+      },
+      "loop": [
+        "one",
+        "two"
+      ],
+      "observed": {
+        "parentState": "FAILED",
+        "calls": [
+          {
+            "state": "FAILED",
+            "message": "Could not find job parameter 'child_only' referenced in task 'call'."
+          },
+          {
+            "state": "FAILED",
+            "message": "Could not find job parameter 'child_only' referenced in task 'call'."
+          }
+        ]
+      }
+    },
+    {
+      "id": "loop_spaced_missing",
+      "parameters": {
+        "env": "{{ job.parameters.typo }}"
+      },
+      "loop": [
+        "one",
+        "two"
+      ],
+      "observed": {
+        "parentState": "FAILED",
+        "calls": [
+          {
+            "state": "FAILED",
+            "message": "Could not find job parameter 'typo' referenced in task 'call'."
+          },
+          {
+            "state": "FAILED",
+            "message": "Could not find job parameter 'typo' referenced in task 'call'."
+          }
+        ]
+      }
+    },
+    {
+      "id": "runtime_added_source",
+      "parentParameters": {},
+      "parameters": {
+        "env": "{{job.parameters.source}}"
+      },
+      "runParameters": {
+        "source": "runtime-added-sentinel"
+      },
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "env": "runtime-added-sentinel",
+                "source": "runtime-added-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "runtime_added_typo",
+      "parameters": {
+        "env": "{{job.parameters.typo}}"
+      },
+      "runParameters": {
+        "typo": "runtime-added-sentinel"
+      },
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "empty": "",
+                "env": "runtime-added-sentinel",
+                "source": "parent-sentinel",
+                "typo": "runtime-added-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "runtime_added_loop",
+      "parentParameters": {},
+      "parameters": {
+        "env": "{{job.parameters.source}}",
+        "item": "{{input}}"
+      },
+      "runParameters": {
+        "source": "runtime-added-sentinel"
+      },
+      "loop": [
+        "one",
+        "two"
+      ],
+      "observed": {
+        "parentState": "SUCCESS",
+        "calls": [
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "env": "runtime-added-sentinel",
+                "item": "one",
+                "source": "runtime-added-sentinel"
+              }
+            ]
+          },
+          {
+            "state": "SUCCESS",
+            "message": "",
+            "childState": "SUCCESS",
+            "widgets": [
+              {
+                "child_only": "child-only-default",
+                "env": "runtime-added-sentinel",
+                "item": "two",
+                "source": "runtime-added-sentinel"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "cleanup": {
+    "destroy": true,
+    "jobsAbsent": true,
+    "folderAbsent": true
+  },
+  "batches": [
+    {
+      "caseIds": [
+        "control",
+        "unknown_key",
+        "unknown_reference",
+        "defaults",
+        "literal_extra",
+        "destination_case",
+        "source_case",
+        "embedded_control",
+        "embedded_missing",
+        "spaced_control",
+        "spaced_missing",
+        "bracket_control",
+        "bracket_missing",
+        "child_only_source",
+        "empty_value",
+        "literal_braces",
+        "wrong_namespace",
+        "runtime_override",
+        "plain_child_extra",
+        "plain_child_missing",
+        "no_parent_control",
+        "no_parent_missing",
+        "precedence",
+        "loop_control",
+        "loop_unknown_key",
+        "loop_unknown_reference",
+        "loop_input",
+        "loop_child_only",
+        "loop_spaced_missing"
+      ],
+      "repeats": 2,
+      "deployment": {
+        "validate": "pass",
+        "deploy": "pass"
+      },
+      "cleanup": {
+        "destroy": true,
+        "jobsAbsent": true,
+        "folderAbsent": true
+      }
+    },
+    {
+      "caseIds": [
+        "control",
+        "runtime_added_source",
+        "runtime_added_typo",
+        "runtime_added_loop"
+      ],
+      "repeats": 2,
+      "deployment": {
+        "validate": "pass",
+        "deploy": "pass"
+      },
+      "cleanup": {
+        "destroy": true,
+        "jobsAbsent": true,
+        "folderAbsent": true
+      }
+    }
+  ],
+  "replay": {
+    "caseIds": [
+      "control",
+      "unknown_reference",
+      "loop_unknown_reference",
+      "runtime_added_source"
+    ],
+    "repeats": 1,
+    "matchesBaseline": true
+  },
+  "inspector": {
+    "mode": "structural preview",
+    "validated": true,
+    "parameterReferenceFindings": 0,
+    "otherFindingCodes": [
+      "unused_parameter"
+    ],
+    "notCheckedReasons": [
+      "dynamic_widget_names"
+    ]
+  },
+  "totals": {
+    "distinctCases": 32,
+    "callerRuns": 70,
+    "runJobCalls": 85,
+    "successfulChildRuns": 52,
+    "temporaryJobsDeleted": 43,
+    "workspaceFoldersDeleted": 3
+  }
+}

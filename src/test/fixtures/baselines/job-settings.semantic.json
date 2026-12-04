@@ -683,6 +683,15 @@
     },
     {
       "severity": "info",
+      "kind": "run_job_parameter_not_declared",
+      "title": "Job parameter \"not_checked\" is not declared on this job; it may be supplied at runtime.",
+      "taskKey": "run_other",
+      "file": "resources/jobs.yml",
+      "line": 125,
+      "column": 34
+    },
+    {
+      "severity": "info",
       "kind": "unused_parameter",
       "title": "Parameter \"p\" may not be used: the notebook doesn't read a widget with that name.",
       "taskKey": "loop",

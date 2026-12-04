@@ -1,0 +1,1102 @@
+{
+  "bundle": {
+    "name": "run-job-parameters"
+  },
+  "targets": {
+    "probe": {
+      "default": true,
+      "mode": "development"
+    }
+  },
+  "resources": {
+    "jobs": {
+      "child": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-child",
+        "parameters": [
+          {
+            "name": "env",
+            "default": "child-default"
+          },
+          {
+            "name": "child_only",
+            "default": "child-only-default"
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "inspect",
+            "notebook_task": {
+              "notebook_path": "./child.py"
+            }
+          }
+        ]
+      },
+      "plain": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-plain",
+        "tasks": [
+          {
+            "task_key": "inspect",
+            "notebook_task": {
+              "notebook_path": "./child.py",
+              "base_parameters": {
+                "local": "task-default"
+              }
+            }
+          }
+        ]
+      },
+      "control": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-control",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{job.parameters.source}}"
+              }
+            }
+          }
+        ]
+      },
+      "unknown_key": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-unknown_key",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "evn": "{{job.parameters.source}}"
+              }
+            }
+          }
+        ]
+      },
+      "unknown_reference": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-unknown_reference",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{job.parameters.typo}}",
+                "again": "{{job.parameters.typo}}"
+              }
+            }
+          }
+        ]
+      },
+      "defaults": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-defaults",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}"
+            }
+          }
+        ]
+      },
+      "literal_extra": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-literal_extra",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "new_parameter": "literal-value"
+              }
+            }
+          }
+        ]
+      },
+      "destination_case": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-destination_case",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "Env": "literal-value"
+              }
+            }
+          }
+        ]
+      },
+      "source_case": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-source_case",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{job.parameters.Source}}"
+              }
+            }
+          }
+        ]
+      },
+      "embedded_control": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-embedded_control",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "prefix-{{job.parameters.source}}-suffix"
+              }
+            }
+          }
+        ]
+      },
+      "embedded_missing": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-embedded_missing",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "prefix-{{job.parameters.typo}}-suffix"
+              }
+            }
+          }
+        ]
+      },
+      "spaced_control": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-spaced_control",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{ job.parameters.source }}"
+              }
+            }
+          }
+        ]
+      },
+      "spaced_missing": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-spaced_missing",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{ job.parameters.typo }}"
+              }
+            }
+          }
+        ]
+      },
+      "bracket_control": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-bracket_control",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{job.parameters.[source]}}"
+              }
+            }
+          }
+        ]
+      },
+      "bracket_missing": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-bracket_missing",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{job.parameters.[typo]}}"
+              }
+            }
+          }
+        ]
+      },
+      "child_only_source": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-child_only_source",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{job.parameters.child_only}}"
+              }
+            }
+          }
+        ]
+      },
+      "empty_value": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-empty_value",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{job.parameters.empty}}"
+              }
+            }
+          }
+        ]
+      },
+      "literal_braces": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-literal_braces",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{not_a_reference}}"
+              }
+            }
+          }
+        ]
+      },
+      "wrong_namespace": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-wrong_namespace",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{job.parameter.typo}}"
+              }
+            }
+          }
+        ]
+      },
+      "runtime_override": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-runtime_override",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{job.parameters.source}}"
+              }
+            }
+          }
+        ]
+      },
+      "plain_child_extra": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-plain_child_extra",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.plain.id}",
+              "job_parameters": {
+                "env": "{{job.parameters.source}}",
+                "extra": "extra-value"
+              }
+            }
+          }
+        ]
+      },
+      "plain_child_missing": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-plain_child_missing",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.plain.id}",
+              "job_parameters": {
+                "env": "{{job.parameters.typo}}"
+              }
+            }
+          }
+        ]
+      },
+      "no_parent_control": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-no_parent_control",
+        "parameters": [],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "literal-value"
+              }
+            }
+          }
+        ]
+      },
+      "no_parent_missing": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-no_parent_missing",
+        "parameters": [],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{job.parameters.source}}"
+              }
+            }
+          }
+        ]
+      },
+      "precedence": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-precedence",
+        "parameters": [
+          {
+            "name": "env",
+            "default": "parent-env"
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "task-sentinel"
+              }
+            }
+          }
+        ]
+      },
+      "loop_control": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-loop_control",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "loop",
+            "for_each_task": {
+              "inputs": "[\"one\",\"two\"]",
+              "concurrency": 1,
+              "task": {
+                "task_key": "call",
+                "run_job_task": {
+                  "job_id": "${resources.jobs.child.id}",
+                  "job_parameters": {
+                    "env": "{{job.parameters.source}}",
+                    "item": "{{input}}"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "loop_unknown_key": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-loop_unknown_key",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "loop",
+            "for_each_task": {
+              "inputs": "[\"one\",\"two\"]",
+              "concurrency": 1,
+              "task": {
+                "task_key": "call",
+                "run_job_task": {
+                  "job_id": "${resources.jobs.child.id}",
+                  "job_parameters": {
+                    "evn": "{{job.parameters.source}}",
+                    "item": "{{input}}"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "loop_unknown_reference": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-loop_unknown_reference",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "loop",
+            "for_each_task": {
+              "inputs": "[\"one\",\"two\"]",
+              "concurrency": 1,
+              "task": {
+                "task_key": "call",
+                "run_job_task": {
+                  "job_id": "${resources.jobs.child.id}",
+                  "job_parameters": {
+                    "env": "{{job.parameters.typo}}",
+                    "item": "{{input}}"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "loop_input": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-loop_input",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "loop",
+            "for_each_task": {
+              "inputs": "[{\"env\":\"first\"},{\"env\":\"second\"}]",
+              "concurrency": 1,
+              "task": {
+                "task_key": "call",
+                "run_job_task": {
+                  "job_id": "${resources.jobs.child.id}",
+                  "job_parameters": {
+                    "env": "{{input.env}}"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "loop_child_only": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-loop_child_only",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "loop",
+            "for_each_task": {
+              "inputs": "[\"one\",\"two\"]",
+              "concurrency": 1,
+              "task": {
+                "task_key": "call",
+                "run_job_task": {
+                  "job_id": "${resources.jobs.child.id}",
+                  "job_parameters": {
+                    "env": "{{job.parameters.child_only}}"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "loop_spaced_missing": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-loop_spaced_missing",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "loop",
+            "for_each_task": {
+              "inputs": "[\"one\",\"two\"]",
+              "concurrency": 1,
+              "task": {
+                "task_key": "call",
+                "run_job_task": {
+                  "job_id": "${resources.jobs.child.id}",
+                  "job_parameters": {
+                    "env": "{{ job.parameters.typo }}"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "runtime_added_source": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-runtime_added_source",
+        "parameters": [],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{job.parameters.source}}"
+              }
+            }
+          }
+        ]
+      },
+      "runtime_added_typo": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-runtime_added_typo",
+        "parameters": [
+          {
+            "name": "source",
+            "default": "parent-sentinel"
+          },
+          {
+            "name": "empty",
+            "default": ""
+          }
+        ],
+        "tasks": [
+          {
+            "task_key": "call",
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{job.parameters.typo}}"
+              }
+            }
+          }
+        ]
+      },
+      "runtime_added_loop": {
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "max_concurrent_runs": 1,
+        "queue": {
+          "enabled": true
+        },
+        "name": "run-job-parameters-runtime_added_loop",
+        "parameters": [],
+        "tasks": [
+          {
+            "task_key": "loop",
+            "for_each_task": {
+              "inputs": "[\"one\",\"two\"]",
+              "concurrency": 1,
+              "task": {
+                "task_key": "call",
+                "run_job_task": {
+                  "job_id": "${resources.jobs.child.id}",
+                  "job_parameters": {
+                    "env": "{{job.parameters.source}}",
+                    "item": "{{input}}"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}
