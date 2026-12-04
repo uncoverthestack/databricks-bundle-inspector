@@ -35,10 +35,15 @@ describe("jobTriggerWords (#733)", () => {
     expect(short({ continuous: { pause_status: "UNPAUSED" } })).toBe("Continuous");
   });
 
-  test("paused adds a word, in any case", () => {
+  test("only the exact PAUSED value adds a pause label", () => {
     expect(short({ continuous: { pause_status: "PAUSED" } })).toBe("Continuous · Paused");
-    expect(jobTriggerWords({ schedule: { quartz_cron_expression: "0 0 2 * * ?", pause_status: "paused" } })?.full).toBe("Every day at 02:00 (paused)");
+    expect(jobTriggerWords({ schedule: { quartz_cron_expression: "0 0 2 * * ?", pause_status: "PAUSED" } })?.full).toBe("Every day at 02:00 (paused)");
     expect(short({ trigger: { file_arrival: { url: "/Volumes/a/b/c/" }, pause_status: "PAUSED" } })).toBe("On file arrival · Paused");
+  });
+
+  test.each(["paused", "Paused", "UNPAUSED", undefined])("does not show a pause label for %s", (pause_status) => {
+    const schedule = { quartz_cron_expression: "0 0 2 * * ?", ...(pause_status === undefined ? {} : { pause_status }) };
+    expect(jobTriggerWords({ schedule })).toMatchObject({ short: "Every day at 02:00", full: "Every day at 02:00" });
   });
 
   test("triggers never put tables or paths on the box", () => {

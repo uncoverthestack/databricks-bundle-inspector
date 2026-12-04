@@ -72,6 +72,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "for_each_inputs_not_array",
   "for_each_inputs_too_long",
   "unknown_job_parameter",
+  "run_job_parameter_not_declared",
   "job_parameter_reference_with_dot",
   "job_parameter_in_default",
   "dollar_job_parameter_reference",
@@ -81,6 +82,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "runtime_end_of_support",
   "widget_not_set",
   "unused_parameter",
+  "parameter_name_case",
   "sql_parameter_not_set",
   "sql_parameter_quoted",
   "sql_parameter_as_name",
@@ -432,7 +434,7 @@ function runTargetIssues(
       // Only the task's own notebook: how a notebook reached with %run resolves its
       // own %run paths wasn't tested.
       if (ref.resolvedPath && path.resolve(run.file) !== path.resolve(ref.resolvedPath)) continue;
-      const check = checkRunTarget(run.file, run.target, graph.notebookRule);
+      const check = checkRunTarget(run.file, run.target, graph.notebookRule, bundleRoot);
       const how = run.kind === "run" ? "%run" : "dbutils.notebook.run";
       const shown = run.target === null ? "" : unquote(run.target);
       const base = {
@@ -447,7 +449,8 @@ function runTargetIssues(
         if (exclusion) issues.push({ ...base, severity: "warning", ...syncExclusionIssue(shown, exclusion, bundleRoot) });
         continue;
       }
-      if (check.status === "unchecked") continue;
+      // Out of the bundle folder: a notebook in the workspace that may be there (#768).
+      if (check.status === "unchecked" || check.status === "outside") continue;
       const fix =
         "Point it at a notebook in the bundle: a relative path (./name or ../folder/name), with or without the file extension.";
       if (check.status === "missing") {
@@ -527,7 +530,9 @@ function widgetParameterIssues(
     const suggested = new Set<string>();
     const reported = new Set<string>();
 
-    for (const read of usage.reads) {
+    // A widget created by a name we can't know may be any read one, so none is reported
+    // as unset (#767). Parameters the notebook never reads are still checked below.
+    for (const read of usage.hasDynamicCreates ? [] : usage.reads) {
       // getArgument(name, default) returns the default when the widget isn't set.
       if (read.withDefault || passed.has(read.name) || reported.has(read.name)) continue;
       // A default created in the other language's cells doesn't reach this read when
@@ -569,6 +574,38 @@ function widgetParameterIssues(
       });
     }
 
+    // A parameter named like a widget apart from letter case doesn't set it: the run keeps
+    // the widget's default (#769). Only Python widgets were checked live, and only names the
+    // notebook writes out; one with no default already gets widget_not_set with the name.
+    if (!usage.hasDynamicReads) {
+      const pythonWidgets = [
+        ...usage.reads.filter((read) => read.language === "python").map((read) => read.name),
+        ...Object.keys(usage.defaultLanguages).filter((name) => own(usage.defaultLanguages, name)?.includes("python")),
+      ].filter((name) => !passed.has(name)).sort();
+      const jobOnly = [...jobParameterNames].filter((name) => !taskParameters.some((parameter) => parameter.name === name));
+      for (const name of [...taskParameters.map((parameter) => parameter.name), ...jobOnly]) {
+        if (readNames.has(name) || defaults.has(name) || suggested.has(name)) continue;
+        const widget = pythonWidgets.find((candidate) => candidate.toLowerCase() === name.toLowerCase());
+        if (!widget) continue;
+        suggested.add(name);
+        const parameter = taskParameters.find((candidate) => candidate.name === name);
+        const read = usage.reads.find((candidate) => candidate.name === widget);
+        issues.push({
+          id: `parameter-name-case:${task.id}:${ref.resolvedPath}:${name}`,
+          severity: "warning",
+          kind: "parameter_name_case",
+          title: `${parameter ? "Parameter" : "Job parameter"} "${name}" may not set widget "${widget}": widget names are case sensitive.`,
+          taskId: task.id,
+          taskName: task.displayName,
+          yamlPath: parameter?.yamlPath ?? ref.yamlPath,
+          fixHint: `The run keeps the widget's default instead of the value passed. Rename the ${parameter ? "parameter" : "job parameter"} to "${widget}", or the widget to "${name}".`,
+          ...(parameter
+            ? issueLocation(sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn)
+            : issueLocation(ref.resolvedPath, read?.line)),
+        });
+      }
+    }
+
     // Only the task's own parameters: job parameters reach every task, used or not.
     // A widget the notebook defines is meant to be set, even if it's read elsewhere.
     const unread = taskParameters.filter(
@@ -608,7 +645,7 @@ function widgetParameterIssues(
         taskName: task.displayName,
         yamlPath: parameter.yamlPath,
         fixHint: `Read it in the notebook, or remove it from base_parameters.`,
-        ...issueLocation(sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
+        ...issueLocation(parameter.sourceFile || sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
       });
     }
   }
@@ -814,7 +851,7 @@ function schemaRenameIssues(graph: BundleGraph, parsedBundle: ParsedBundleConfig
           taskName: task.displayName,
           yamlPath: parameter.yamlPath,
           fixHint: `If you meant the bundle's schema, use \${resources.schemas.${schema.key}.name}.`,
-          ...issueLocation(sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
+          ...issueLocation(parameter.sourceFile || sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
         });
       }
     }
@@ -828,7 +865,7 @@ function schemaRenameIssues(graph: BundleGraph, parsedBundle: ParsedBundleConfig
         title: renamed(`Job parameter "${parameter.name}"`, schema),
         resourceId: taskData.parentJobId,
         fixHint: `If you meant the bundle's schema, use \${resources.schemas.${schema.key}.name} as the default.`,
-        ...issueLocation(sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
+        ...issueLocation(parameter.sourceFile || sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
       });
     }
   }
@@ -1068,6 +1105,9 @@ function issueLocation(file?: string, line?: number, column?: number) {
   };
 }
 
+/** The CLI's "notebook/file/directory <path> not found" (bundle/config/mutator/translate_paths.go). */
+const CLI_NOT_FOUND_RE = /^(?:notebook|file|directory) (.+) not found$/;
+
 function validationDiagnosticIssue(
   issue: ValidationIssue,
   diagnostic: BundleDiagnostic,
@@ -1160,6 +1200,8 @@ export function buildInspectorIssues(
   // modelled. The default ["."], which the CLI fills in for a real target, is the bundle root.
   // Decided once: every check that uses the sync rules asks this.
   const syncRulesApply = syncsFromBundleRoot(bundleRoot, parsedBundle.sync);
+  // The paths missing_file reports, as written and resolved, to drop the CLI's own line for them.
+  const missingFileKeys = new Set<string>();
   const syncExclusionOf = syncRulesApply ? createSyncExclusion(bundleRoot, parsedBundle.sync) : () => undefined;
   // The bundle's files, read once.
   let bundleFileList: FileList | undefined;
@@ -1340,6 +1382,8 @@ export function buildInspectorIssues(
       // A job with a git_source reads its task paths from the repo, which the CLI doesn't check
       // locally, and sets source: GIT on tasks that leave it out (CLI apply_default_task_source.go).
       if (!isMissingLocalPath(ref) || parentJobHasGitSource(graph, task)) continue;
+      missingFileKeys.add(path.posix.normalize(ref.path.replaceAll("\\", "/")));
+      if (ref.resolvedPath) missingFileKeys.add(path.resolve(ref.resolvedPath));
       issues.push({
         id: `missing-file:${task.id}:${ref.yamlPath}:${ref.path}`,
         severity: "error",
@@ -1388,7 +1432,7 @@ export function buildInspectorIssues(
         fixHint:
           `Create the local library artifact or update the library path.${wheelBuildHint(ref.identifier, graph.buildOutputs)}`,
         ...issueLocation(
-          sourceFileForTask(task),
+          ref.sourceFile || sourceFileForTask(task),
           ref.sourceLine || undefined,
           ref.sourceColumn,
         ),
@@ -1538,6 +1582,8 @@ export function buildInspectorIssues(
       // are unknown, so do not also call the existing folder empty or missing.
       if (ref.kind === "glob" && pipeline.scanFailures?.some((failure) =>
         failure.directory && failure.file === ref.resolvedPath)) continue;
+      // The CLI's own "notebook <path> not found" for this file is then left out (#777).
+      if (ref.kind !== "glob" && ref.resolvedPath) missingFileKeys.add(path.resolve(ref.resolvedPath));
       issues.push({
         id: `missing-pipeline-source:${pipeline.id}:${ref.yamlPath}`,
         severity: "error",
@@ -1575,6 +1621,15 @@ export function buildInspectorIssues(
       issue.diagnostics ?? []
     ).entries()) {
       if (issue.code === "AUTH_NOT_CONFIGURED" && isAuthDiagnostic(diagnostic)) continue;
+      // With a real target the CLI says "notebook <path> not found" (translate_paths.go), the
+      // same file a missing_file finding already names, with its line and fix (#777).
+      const notFound = CLI_NOT_FOUND_RE.exec(diagnostic.message ?? "");
+      if (
+        notFound &&
+        (missingFileKeys.has(path.posix.normalize(notFound[1]!)) || missingFileKeys.has(path.resolve(bundleRoot, notFound[1]!)))
+      ) {
+        continue;
+      }
       const normalized = validationDiagnosticIssue(issue, diagnostic);
       const resourceId = resourceIdFromYamlPath(diagnostic.yamlPath);
       issues.push({
@@ -1732,7 +1787,7 @@ function jobStructureIssues(graph: BundleGraph): InspectorIssue[] {
       id: `job-structure:${finding.kind}:${jobId}:${finding.taskKey ?? ""}:${finding.subject}:${file ?? ""}:${line ?? ""}:${column ?? ""}`,
       // Deploy rejects these, or the run fails; duplicates deploy, merged into one.
       severity:
-        finding.kind === "environments_not_checked"
+        finding.kind === "environments_not_checked" || finding.kind === "run_job_parameter_not_declared"
           ? "info"
           : finding.kind === "duplicate_task_key" ||
               finding.kind === "duplicate_job_parameter" ||
@@ -2160,7 +2215,7 @@ function pipelineSelectionIssues(graph: BundleGraph): InspectorIssue[] {
             what === "flow"
               ? `Use the full catalog.schema.flow name of a flow pipeline "${key}" defines, including for a table's own flow.`
               : `Use the name of a table or view pipeline "${key}" creates, written as in its SQL.`,
-          ...issueLocation(task.taskData.sourceFile || undefined, selection.sourceLine || undefined, selection.sourceColumn),
+          ...issueLocation(selection.sourceFile || task.taskData.sourceFile || undefined, selection.sourceLine || undefined, selection.sourceColumn),
         });
       }
     }
@@ -2202,7 +2257,7 @@ function alertColumnIssues(graph: BundleGraph): InspectorIssue[] {
         resourceId: alert.id,
         yamlPath: `${alert.id}.${field}`,
         fixHint: "Use the name of a column the query returns, with the same letter case.",
-        ...issueLocation(alert.sourceFile, alert.fieldLines?.[field] ?? alert.sourceLine),
+        ...issueLocation(alert.fieldLines?.[field] ? alert.fieldFiles?.[field] ?? alert.sourceFile : alert.sourceFile, alert.fieldLines?.[field] ?? alert.sourceLine),
       });
     }
   }
@@ -2291,6 +2346,8 @@ function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         yamlPath?: string;
         /** Where a read written in the YAML is, in the task's own file. */
         yamlLine?: number;
+        /** The file `yamlLine` is in, when not the job's own (#777). */
+        yamlFile?: string;
         yamlColumn?: number;
       }> = [];
       const readerRefs = reader.taskData
@@ -2319,6 +2376,7 @@ function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             key: ref.key,
             yamlPath: ref.yamlPath,
             ...(ref.sourceLine ? { yamlLine: ref.sourceLine } : {}),
+            ...(ref.sourceFile ? { yamlFile: ref.sourceFile } : {}),
             ...(ref.sourceColumn ? { yamlColumn: ref.sourceColumn } : {}),
           });
         }
@@ -2342,7 +2400,7 @@ function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         const location = read.file
           ? issueLocation(read.file, read.line)
           : read.yamlLine
-            ? issueLocation(sourceFileForTask(reader), read.yamlLine, read.yamlColumn)
+            ? issueLocation(read.yamlFile ?? sourceFileForTask(reader), read.yamlLine, read.yamlColumn)
             : issueLocation(sourceFileForTask(reader), reader.taskData?.sourceLine || undefined);
         const base = {
           id,

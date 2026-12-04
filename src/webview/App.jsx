@@ -1223,7 +1223,7 @@ function DetailPanel({
               canOpenBundleSource && onOpenFile
                 ? () =>
                     onOpenFile(
-                      sourceFile,
+                      linkage.sourceFile ?? sourceFile,
                       linkage.sourceLine,
                       linkage.sourceColumn,
                     )
@@ -1442,7 +1442,7 @@ function DetailPanel({
                         canOpenParameterSource && onOpenFile
                           ? () =>
                               onOpenFile(
-                                sourceFile,
+                                linkage.sourceFile ?? sourceFile,
                                 linkage.sourceLine,
                                 linkage.sourceColumn,
                               )

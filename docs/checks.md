@@ -14,9 +14,9 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 
 - [Files and paths](#files-and-paths): `missing_file`, `notebook_missing_extension`, `missing_pipeline_source`, `unsupported_pipeline_file`, `missing_library`, `not_a_notebook`, `file_is_a_notebook`, `notebook_byte_order_mark`, `path_is_a_folder`, `excluded_from_sync`, `path_not_checked`, `same_workspace_path`, `file_scan_failed`
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`
-- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_task_types`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
+- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_task_types`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
 - [Compute](#compute): `runtime_end_of_support`
-- [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`
+- [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`
 - [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `inspector_check_failed`
 
 ## Files and paths
@@ -379,7 +379,19 @@ A task refers to `{{job.parameters.<name>}}`, and its job has no parameter with 
 - **Example:** `base_parameters: {env: "{{job.parameters.evn}}"}` in a job whose parameter is `env`. Deploy fails with `Reference 'job.parameters.evn' in task 'load' refers to an undefined job parameter 'evn'. Please add this parameter to your job before referencing it in your tasks.` Letter case counts: `{{job.parameters.Env}}` fails the same way. A job with no parameters at all fails too.
 - **Fix:** use the name of one of the job's parameters, or add the parameter. The finding suggests a close match.
 - **Checked fields:** `notebook_task.base_parameters`, `condition_task.left` and `right`, `spark_python_task.parameters`, `python_wheel_task.parameters` and `named_parameters`, `sql_task.parameters`, `dbt_task.commands` and `for_each_task.inputs`, also in a for-each task's inner task. Each was deployed with an unknown name on Databricks CLI v1.28.0 on 2026-11-25 and failed. Spaces inside the braces (`{{ job.parameters.x }}`), brackets (`{{job.parameters.[x]}}`) and a reference inside other text count.
-- **Limits:** a `run_job_task`'s `job_parameters` and a task's `description` deploy with any name, so they are not checked; nor are fields not tested. The job is checked as the CLI resolved it, so a parameter a target adds counts. When a parameter name can't be resolved offline, the job's references aren't judged. The older `${job.parameters.<name>}` form is not this check.
+- **Limits:** a task's `description` deploys with any name, so it is not checked; nor are fields not tested. The job is checked as the CLI resolved it, so a parameter a target adds counts. When a parameter name can't be resolved offline, the job's references aren't judged. The older `${job.parameters.<name>}` form is not this check.
+- **Run Job tasks:** source references in `run_job_task.job_parameters` are informational instead: see `run_job_parameter_not_declared`. Callers can supply undeclared names at runtime.
+
+### `run_job_parameter_not_declared`
+
+A value in `run_job_task.job_parameters` refers to a source parameter not declared on the calling job.
+
+- **Severity:** info. The parameter may be supplied at runtime; this is not a definite failure.
+- **Example:** `env: "{{job.parameters.typo}}"` when the calling job has no declared parameter named `typo`. If it is still missing when the task runs, reference resolution fails. A caller supplying `typo` through `run-now` makes the same reference succeed.
+- **Fix:** check the spelling, declare the parameter, or ensure the caller supplies it when starting the job. A close declared name is suggested when available.
+- **Scope:** direct Run Job tasks and a for-each task's inner Run Job task; spaced, bracketed and embedded source references count. Names are checked against the calling job, including parameters resolved for a selected target. Each missing name is reported once per task. If declared names cannot be resolved offline, the finding is withheld.
+- **Limits:** extra destination keys are valid and are not reported. Runtime-supplied names can still produce this informational finding, because the inspector does not know the eventual invocation parameters. Other namespaces and malformed references are outside this check.
+- **Checked:** Free Edition, CLI v1.30.0, 2026-12-04, twice per case. Validate and deploy accepted missing sources; runs failed without the value and succeeded when it was supplied at runtime, also inside loops. This check is classified as advice because the missing declaration alone does not establish a failure. See [the live matrix and evidence](testing.md#probe-run-job-parameter-passing).
 
 ### `job_parameter_reference_with_dot`
 
@@ -461,6 +473,7 @@ A notebook reads a widget that may have no value when it runs as a job: neither 
 - **Example:** `dbutils.widgets.get("run_date")`, with no `run_date` in `base_parameters` or the job's `parameters`. The run fails with "No input widget named run_date is defined". `getArgument("run_date")` and `dbutils.widgets.getArgument("run_date")` fail the same way.
 - **Not reported:** `getArgument("run_date", "2024-01-01")`, in either spelling, which returns its second argument when the widget isn't set (checked with job runs on Databricks CLI v1.28.0). A default given by keyword is still reported, as only the positional form was checked.
 - **Defaults:** only a widget created on `dbutils` (`dbutils.widgets.text("run_date", "")`, also through a variable or `self.dbutils`) counts. One removed with `remove("run_date")` before it is read doesn't: the read fails with the same error (checked with job runs on Databricks CLI v1.28.0). `removeAll()` is treated the same way.
+- **Not checked:** a notebook that creates a widget by a name that isn't a string literal, such as `dbutils.widgets.text(name, default)` in a helper function or a loop, in that notebook or one it runs with `%run`. That widget may be any of the ones it reads, so none is reported, and the file is listed as not checked (#767).
 - **Fix:** pass it in the task's `base_parameters` or the job's `parameters`, or give the widget a default in the notebook. When the name is close to one that is passed, the warning suggests it.
 
 ### `unused_parameter`
@@ -471,6 +484,17 @@ A task passes a parameter that its notebook never reads as a widget. Often harml
 - **Example:** `base_parameters: { layer: raw }`, and the notebook reads no `layer` widget.
 - **Fix:** read it in the notebook, or remove it from `base_parameters`.
 - **Limits:** when the notebook reads widgets by names only known at runtime (a name from a variable, `dbutils.widgets.getAll()`, or `dbutils.widgets` passed to other code), the inspector says it didn't check instead, under this code.
+
+### `parameter_name_case`
+
+A task's `base_parameters` or the job's `parameters` has a name that matches a Python widget the notebook creates or reads apart from letter case: `catalog` for widget `CATALOG`. Widget names are case sensitive, so the parameter doesn't set the widget. The run uses the widget's default instead of the value passed, and nothing fails.
+
+- **Severity:** warning.
+- **When it goes wrong:** silently, at run time. Checked with job runs (2 each, Databricks CLI v1.30.0, 2026-12-03): `base_parameters: { catalog: prod }` and a job parameter `catalog` with default `prod` both left `dbutils.widgets.text("CATALOG", "dev")` at `dev`. Spelled `CATALOG`, both set it to `prod`.
+- **Example:** `base_parameters: { catalog: prod }`, and the notebook has `dbutils.widgets.text("CATALOG", "dev")` and `dbutils.widgets.get("CATALOG")`.
+- **Fix:** rename the parameter to the widget's name, or the widget to the parameter's.
+- **Not reported:** when both spellings are passed, so the widget is set. A widget with no default gets [`widget_not_set`](#widget_not_set) instead, which already names the parameter.
+- **Limits:** only Python widgets are compared, as only those were checked live; SQL widgets (`CREATE WIDGET`, `:name`) aren't. Not reported when the notebook reads widgets by names only known at run time. A task parameter is shown at its line in the YAML, a job parameter at the widget's read in the notebook, once for each task that runs it.
 
 ### `sql_parameter_not_set`
 
@@ -576,7 +600,7 @@ A notebook that exists but that `bundle deploy` doesn't upload, for example beca
 - **Severity:** error.
 - **Example:** `%run ./shared/helpers`, with no `shared/helpers.py` (or `.sql`, `.scala`, `.r`, `.ipynb`) next to the notebook.
 - **Fix:** point it at a notebook in the bundle, with a relative path (`./name` or `../folder/name`).
-- **Limits:** only paths written out as relative paths are checked, with or without quotes (`%run "./helper"`). Absolute workspace paths (`/Workspace/...`), bare names, and paths built at run time (`dbutils.notebook.run(name, ...)`, f-strings) aren't. Only the task's own notebook is checked, not notebooks it pulls in with `%run`, whose own paths may resolve from the calling notebook's folder. Jobs with a `git_source` aren't checked.
+- **Limits:** only paths written out as relative paths are checked, with or without quotes (`%run "./helper"`). Absolute workspace paths (`/Workspace/...`), bare names, and paths built at run time (`dbutils.notebook.run(name, ...)`, f-strings) aren't. Neither are relative paths that leave the bundle folder (`%run ../../../env_config` from `src/helper/`): they lead to a notebook in the workspace that the bundle doesn't deploy, which the local files can't show (#768). Such a `%run` is listed under "Not checked" as one the widget check couldn't follow, unless a notebook is at that path on this computer; a `dbutils.notebook.run` isn't listed. With `sync.paths` reaching above the bundle folder, a missing notebook in those synced folders isn't reported either. Only the task's own notebook is checked, not notebooks it pulls in with `%run`, whose own paths may resolve from the calling notebook's folder. Jobs with a `git_source` aren't checked.
 
 ## Bundle configuration
 

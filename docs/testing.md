@@ -67,6 +67,65 @@ A case that `bundle deploy` rejects is saved with its error and marked `skipLive
 It exits nonzero when the inspector disagrees. It runs separately
 from `npm run verify` so known misses can be reproduced without blocking unrelated work.
 
+## Probe Run Job parameter passing
+
+```sh
+node scripts/probe-run-job-parameters.mjs --profile <free-edition-profile> --output /tmp/run-job-parameters.json
+```
+
+The [case matrix](../scripts/probe-run-job-parameters.cases.json) covers 32 cases, each
+run twice. Every case has its own caller job, so a task's `INTERNAL_ERROR` cannot stop
+another case from running. Two shared children report their actual widgets without
+assertions: one declares job parameters, and the other has only notebook base parameters.
+Loop cases inspect both iterations and each triggered child's output, not just the
+outer loop's status. Runs are sequential within a matrix to keep workspace load small.
+
+The command validates and deploys the matrix, checks the original controls, checks that
+repeats agree, and compares every observed result with the [recorded evidence](../scripts/probe-run-job-parameters.recorded.json).
+It saves full configuration and run evidence incrementally when `--output` is supplied.
+It destroys the jobs and workspace folder and verifies each is absent. Serverless
+PERFORMANCE_OPTIMIZED keeps the interactive probes from waiting minutes per child.
+
+Use `--case <id>` (repeatable) to select cases and `--runs` to change the repeat count.
+To refresh the full baseline, use `--record` with at least two repeats. To record an
+exploratory subset without replacing the full baseline, also supply `--record-file /tmp/subset.json`.
+Read the received widgets and errors before accepting a changed baseline.
+
+Confirmed on Free Edition with the latest CLI v1.30.0, December 4, 2026. Validation and
+deployment passed. The original 29 cases and three added runtime-injection cases were
+deployed in separate bundles; the latter included an additional repeated control.
+A separate four-case replay passed in baseline-comparison mode. Across these runs there
+were 70 caller runs, 85 Run Job calls and 52 successful child runs. All 43 temporary jobs
+and all three workspace folders were independently confirmed absent after cleanup.
+
+| Case | Runtime behavior |
+| --- | --- |
+| Correct source reference, including spaced and bracketed forms | Resolves the parent's value. Embedded references resolve within the surrounding text. |
+| Unknown passed key, including different letter case | Reaches the child as an extra parameter; the intended parameter keeps its default. |
+| Unknown source reference, including embedded, spaced, bracketed and differently cased names | Fails the caller task when the name is missing at execution time. |
+| Name defined only by the child | Cannot resolve as a parent reference; the caller fails. |
+| Empty parent parameter | Passes an empty string. |
+| `{{not_a_reference}}` | Passes literal text. |
+| `{{job.parameter.typo}}` | Fails with `Unexpected error while resolving references`. |
+| Parent parameter overridden at run time | Uses the override. |
+| Undeclared parent parameter added at run time | Resolves successfully, both directly and inside a loop. |
+| No child job parameters declared | Extra keys still reach notebook widgets; its notebook base parameters remain. |
+| Parent and Run Job task both set `env` | The parent's job parameter wins over the explicit task value. |
+| Loop input references | Resolve each item's value independently. |
+
+Parent job parameters also reach the child automatically. An undeclared destination
+key is valid, and an undeclared source name can be supplied at run time. Neither is
+sufficient evidence for an unconditional error. A missing source at execution time is
+a confirmed runtime failure. The inspector reports undeclared source names as
+`run_job_parameter_not_declared` information, explaining that runtime callers may supply them.
+Before this check was added, the structural preview reported no parameter-reference finding.
+The recorded inspector observation describes that earlier version; the unit fixture now checks
+that missing declarations are informational and valid declared names stay quiet.
+
+These tests cover notebook children, direct calls and two-item sequential loops.
+They do not establish behavior for legacy parameter fields, non-notebook children,
+recursive calls, nesting limits, or cross-workspace IDs.
+
 ## Tests that need a sign-in
 
 CI never signs in, so these only run when you set a profile from your `~/.databrickscfg`. Run them before a release and after changing anything about real targets or sign-in.

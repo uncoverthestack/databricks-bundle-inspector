@@ -36,7 +36,7 @@ function task(key: string, fileReferences: FileReference[], extra: Partial<TaskN
 
 function fileNode(path: string, usage: Partial<WidgetUsage>): BundleGraphNode {
   const widgetUsage: WidgetUsage = {
-    reads: [], defaults: [], defaultLanguages: {}, hasDynamicReads: false, hasUnresolvedRuns: false,
+    reads: [], defaults: [], defaultLanguages: {}, hasDynamicReads: false, hasDynamicCreates: false, hasUnresolvedRuns: false,
     runReadNames: [], unsetRunReads: [], runFiles: [], ...usage,
   };
   return { id: `file:/b/${path}`, kind: "file", nodeType: "file", displayName: path, data: {}, codeFacts: { widgetUsage } };
@@ -83,6 +83,12 @@ describe("notCheckedIn", () => {
   test("a %run that couldn't be followed and widget names set at run time", () => {
     const items = notCheckedIn(graphOf(task("load", [ref("./nb.py")]), fileNode("nb.py", { hasUnresolvedRuns: true, hasDynamicReads: true })));
     expect(items.map((item) => item.reason)).toEqual(["run_not_followed", "dynamic_widget_names"]);
+  });
+
+  test("widgets created by names set at run time (#767)", () => {
+    const [item] = notCheckedIn(graphOf(task("load", [ref("./nb.py")]), fileNode("nb.py", { hasDynamicCreates: true })));
+    expect(item).toMatchObject({ reason: "dynamic_widget_creates", taskId: "resources.jobs.j.tasks.load" });
+    expect(item?.text).toBe("Widgets created by names set at run time, so reads aren't checked for a value: ./nb.py (task load).");
   });
 
   test("a for_each loop's inner task's files belong to the loop's task", () => {

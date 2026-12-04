@@ -202,6 +202,7 @@ interface GraphNode {
   sourceFile?: string;
   sourceLine?: number;
   fieldLines?: Record<string, number>;
+  fieldFiles?: Record<string, string>;
   data?: Record<string, unknown>;
   pipelineRuntimeSecrets?: Array<{ file: string; line: number }>;
 }
@@ -522,12 +523,24 @@ export function buildBundleOverview(
     const settings = settingsOf(item);
     if (settings && (settings.sections.length > 0 || settings.alsoSet.length > 0)) item.settings = settings;
   }
+  /** Each "Also set" field in the file a picked target writes it in, when that's another file (#777). */
+  function withFieldFiles(settings: ComputeSettings | undefined, node: GraphNode | undefined, prefix = ""): ComputeSettings | undefined {
+    const files = node?.fieldFiles;
+    if (!settings || !files) return settings;
+    return {
+      ...settings,
+      alsoSet: settings.alsoSet.map((field) => {
+        const file = files[`${prefix}${field.field}`];
+        return file ? { ...field, file } : field;
+      }),
+    };
+  }
   function settingsOf(item: OverviewItem): ComputeSettings | undefined {
     if (item.source === "bundle") {
       const node = nodeById.get(item.id);
       const config = node?.data ?? {};
-      if (item.resourceGroup === "sql_warehouses") return warehouseSettings(config, resolve, node?.fieldLines, node?.sourceFile);
-      if (item.resourceGroup === "clusters") return clusterSettings(config, resolve, node?.fieldLines, node?.sourceFile);
+      if (item.resourceGroup === "sql_warehouses") return withFieldFiles(warehouseSettings(config, resolve, node?.fieldLines, node?.sourceFile), node);
+      if (item.resourceGroup === "clusters") return withFieldFiles(clusterSettings(config, resolve, node?.fieldLines, node?.sourceFile), node);
       if (item.resourceGroup === "jobs") return jobOwnSettings(config, resolve, node?.fieldLines);
       return undefined;
     }
@@ -539,7 +552,7 @@ export function buildBundleOverview(
         | undefined;
       const newCluster = jobCluster?.new_cluster;
       if (!newCluster || typeof newCluster !== "object") return undefined;
-      return clusterSettings(newCluster as Record<string, unknown>, resolve, job?.fieldLines, job?.sourceFile, `job_clusters.${item.label}.`);
+      return withFieldFiles(clusterSettings(newCluster as Record<string, unknown>, resolve, job?.fieldLines, job?.sourceFile, `job_clusters.${item.label}.`), job, `job_clusters.${item.label}.`);
     }
     if (item.source === "task_cluster" && item.definedIn) {
       const job = nodeById.get(item.definedIn);
@@ -552,7 +565,7 @@ export function buildBundleOverview(
       const task = tasks.find((entry) => entry.task_key === item.label);
       const newCluster = objectValue(task?.new_cluster, resolve);
       if (!newCluster) return undefined;
-      return clusterSettings(newCluster, resolve, job?.fieldLines, job?.sourceFile, `tasks.${item.label}.new_cluster.`);
+      return withFieldFiles(clusterSettings(newCluster, resolve, job?.fieldLines, job?.sourceFile, `tasks.${item.label}.new_cluster.`), job, `tasks.${item.label}.new_cluster.`);
     }
     if (item.source === "default") {
       const jobsUsing = [...links.values()]
@@ -611,7 +624,7 @@ export function resourceScheduleWords(resourceGroup: string, data: Record<string
   const record = (value: unknown): Record<string, unknown> =>
     typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
-  const paused = (value: unknown) => typeof value === "string" && value.toUpperCase() === "PAUSED";
+  const paused = (value: unknown) => value === "PAUSED";
   const schedule =
     resourceGroup === "alerts" || resourceGroup === "quality_monitors"
       ? record(data.schedule)

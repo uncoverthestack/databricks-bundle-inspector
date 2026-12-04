@@ -206,7 +206,8 @@ export function jobParameterReferences(text: string): string[] {
 
 /**
  * The task fields deploy checks for `{{job.parameters.x}}`, as seen live (CLI v1.28.0). A
- * run_job_task's `job_parameters` and a task's `description` deploy with any name, so they,
+ * run_job_task's `job_parameters` are checked separately as information, since callers can
+ * supply names at runtime. A task's `description` deploys with any name, so it,
  * and fields not tested, are left out: a missing finding beats a wrong one.
  */
 function referenceFields(task: Record<string, unknown>): { path: (string | number)[]; text: string }[] {
@@ -558,13 +559,36 @@ export function findJobSettingProblems(
 
       // A for-each task's inner task is checked too; deploy names the inner task.
       const checked = [
-        { prefix: [] as string[], fields: referenceFields(task), name: ownKey ?? taskKey },
+        { prefix: [] as string[], fields: referenceFields(task), runJob: record(task.run_job_task), name: ownKey ?? taskKey },
         ...(Object.keys(inner).length
-          ? [{ prefix: ["for_each_task", "task"], fields: referenceFields(inner).filter((f) => f.path[0] !== "for_each_task"), name: innerKey ?? taskKey }]
+          ? [{ prefix: ["for_each_task", "task"], fields: referenceFields(inner).filter((f) => f.path[0] !== "for_each_task"), runJob: record(inner.run_job_task), name: innerKey ?? taskKey }]
           : []),
       ];
       const reported = new Set<string>();
-      for (const { prefix, fields, name: inTask } of checked) {
+      for (const { prefix, fields, runJob, name: inTask } of checked) {
+        // These references resolve against the caller, whose run can add undeclared names.
+        // Destination keys are unrestricted and are deliberately not checked.
+        if (namesKnown) {
+          for (const [key, value] of Object.entries(record(runJob.job_parameters))) {
+            if (typeof value !== "string") continue;
+            for (const name of jobParameterReferences(value)) {
+              if (known.includes(name)) continue;
+              const identity = `run-job\u0000${name}\u0000${prefix.length}`;
+              if (reported.has(identity)) continue;
+              reported.add(identity);
+              const suggestion = closestName(name, known);
+              findings.push({
+                kind: "run_job_parameter_not_declared",
+                jobKey,
+                taskKey: graphKey,
+                subject: `${name}${prefix.length ? "#inner" : ""}`,
+                title: `Job parameter "${name}" is not declared on this job; it may be supplied at runtime.`,
+                fixHint: `Ensure the caller supplies "${name}" when starting job "${jobKey}", or declare it in this job's parameters. If it is missing when task "${inTask}" runs, the task fails while resolving the reference.${suggestion ? ` Check whether you meant "${suggestion}".` : ""}`,
+                ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "run_job_task", "job_parameters", key], options)),
+              });
+            }
+          }
+        }
         for (const { path, text } of fields) {
           for (const name of jobParameterReferences(text)) {
             const dotted = name.includes(".");

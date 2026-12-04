@@ -1,0 +1,21 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: make_config
+          notebook_task:
+            notebook_path: ./src/make_config.py
+            base_parameters:
+              root: ${workspace.root_path}
+        - task_key: run_outside
+          depends_on:
+            - task_key: make_config
+          notebook_task:
+            notebook_path: ./src/helper/start.py

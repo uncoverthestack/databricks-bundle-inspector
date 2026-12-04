@@ -74,6 +74,7 @@ export const CHECKS = {
   for_each_inputs_not_array: { family: "jobs", stops: "deploy" },
   for_each_inputs_too_long: { family: "jobs", stops: "deploy" },
   unknown_job_parameter: { family: "jobs", stops: "deploy" },
+  run_job_parameter_not_declared: { family: "jobs", stops: "advice" },
   job_parameter_reference_with_dot: { family: "jobs", stops: "deploy" },
   job_parameter_in_default: { family: "jobs", stops: "deploy" },
   dollar_job_parameter_reference: { family: "jobs", stops: "deploy" },
@@ -85,6 +86,7 @@ export const CHECKS = {
   // Code in notebooks and files
   widget_not_set: { family: "code", stops: "run" },
   unused_parameter: { family: "code", stops: "advice" },
+  parameter_name_case: { family: "code", stops: "silent" },
   sql_parameter_not_set: { family: "code", stops: "run" },
   sql_parameter_quoted: { family: "code", stops: "run" },
   sql_parameter_as_name: { family: "code", stops: "run" },

@@ -380,6 +380,20 @@ function factWidgets(facts: PythonFacts, document: string, lineAt: LineAt): Widg
 const WIDGET_CREATE_METHODS = new Set(["text", "dropdown", "combobox", "multiselect"]);
 
 /**
+ * Whether `dbutils` creates a widget whose name isn't a string literal, such as
+ * `dbutils.widgets.text(name, default)` in a helper function or a loop (#767). That widget
+ * may be any of the ones the notebook reads. Only on `dbutils` itself, as for defaults (#602).
+ */
+function factCreatesDynamicWidget(facts: PythonFacts): boolean {
+  return facts.calls.some((call) => {
+    if (call.module !== "widgets" || !call.known || !WIDGET_CREATE_METHODS.has(call.method)) return false;
+    const name = argumentFact(call.args, "name", 0);
+    // No name argument after `*args` means the name is in there; none at all is no widget.
+    return name === undefined ? call.args.some((arg) => arg.splat) : name.value === null;
+  });
+}
+
+/**
  * Widgets created with a default, from facts. Only on `dbutils` itself: an unknown object's
  * `.widgets.text("a")` makes no widget (#602). A widget removed with `remove("a")` or
  * `removeAll()` and then read is left out, as the read fails (live, CLI v1.28.0: "No input
@@ -722,6 +736,14 @@ function scanPythonWidgetDefaults(view: string): string[] {
   ]).flatMap((call) => {
     const name = literalValue(argument(call.args, "name", 0));
     return name ? [name] : [];
+  });
+}
+
+/** {@link factCreatesDynamicWidget} without a syntax tree: a widget created by a name that isn't a string literal. */
+function scanCreatesDynamicWidget(view: string): boolean {
+  return dbutilsCalls(tokenizePython(view), "widgets", [...WIDGET_CREATE_METHODS]).some((call) => {
+    const name = argument(call.args, "name", 0);
+    return name !== undefined && literalValue(name) === null;
   });
 }
 
@@ -1115,6 +1137,12 @@ export interface WidgetUsage {
    */
   hasDynamicReads: boolean;
   /**
+   * A widget created by a name the inspector can't know, such as `dbutils.widgets.text(name, d)`
+   * in a helper or a loop, here or in a notebook this one runs with `%run`. Any read may be of
+   * that widget, so reads aren't reported as unset (#767).
+   */
+  hasDynamicCreates: boolean;
+  /**
    * A `%run` the inspector could not follow: a workspace path, a missing file, or
    * one nested too deep. That notebook can define widgets the inspector does not see.
    */
@@ -1177,6 +1205,7 @@ export async function detectWidgetUsageInFile(
     defaults: [...pythonDefaults, ...sql.defaults],
     defaultLanguages,
     hasDynamicReads: python.some((d) => d.name === null) || (facts ? facts.passesWidgets : passesWidgetsObject(views.python)),
+    hasDynamicCreates: facts ? factCreatesDynamicWidget(facts) : scanCreatesDynamicWidget(views.python),
     hasUnresolvedRuns: false,
     runReadNames: [],
     unsetRunReads: [],
@@ -1203,6 +1232,8 @@ export async function detectWidgetUsageInFile(
     // Widgets the run notebook defines exist for this notebook too.
     usage.defaults.push(...child.defaults);
     usage.hasDynamicReads ||= child.hasDynamicReads;
+    // A widget the run notebook creates by an unknown name exists for this notebook too.
+    usage.hasDynamicCreates ||= child.hasDynamicCreates;
     usage.hasUnresolvedRuns ||= child.hasUnresolvedRuns;
     usage.runReadNames.push(...child.reads.map((read) => read.name), ...child.runReadNames);
     usage.unsetRunReads.push(...child.unsetRunReads);
@@ -1210,7 +1241,8 @@ export async function detectWidgetUsageInFile(
     // A notebook that itself runs one we can't see may get its widgets from there. A read
     // by a name known only at runtime doesn't set a widget, so the child's named reads are
     // still checked, as they are in the task's own notebook (#602).
-    if (child.hasUnresolvedRuns) continue;
+    // Nor are its reads checked when it creates widgets by names we can't know (#767).
+    if (child.hasUnresolvedRuns || child.hasDynamicCreates) continue;
     const childDefaults = new Set(child.defaults);
     const reported = new Set<string>();
     for (const read of child.reads) {

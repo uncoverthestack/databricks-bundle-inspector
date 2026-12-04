@@ -124,6 +124,16 @@ describe("targetFallback: the short reason in the graph's note", () => {
     expect(targetFallback(error).reason).toBe(reason);
   });
 
+  test("invalid_host says which mistake: not a web address, or a variable", () => {
+    const reason = (details: string) => targetFallback({ error: "Failed to validate Databricks bundle.", errorCode: "VALIDATION_FAILED", details }).reason;
+    expect(reason('Error: failed during request visitor: parse "https://not a url": invalid character " " in host name')).toBe(
+      "the bundle's workspace host isn't a valid web address",
+    );
+    expect(reason("the host in the profile (https://x) doesn\u2019t match the host configured in the bundle (${var.h})")).toBe(
+      "the bundle's workspace host is set with a variable, which the Databricks CLI doesn't fill in there",
+    );
+  });
+
   test.each<[string, string, string | undefined, FallbackCode]>([
     ["timeout", "after 15 seconds", "VALIDATION_TIMEOUT", "timeout"],
     ["no login", "x", "AUTH_NOT_CONFIGURED", "not_logged_in"],
@@ -131,6 +141,14 @@ describe("targetFallback: the short reason in the graph's note", () => {
     ["several profiles", "multiple profiles matched: a, b", undefined, "several_profiles"],
     ["another workspace", "the host in the profile (a) doesn't match the host configured in the bundle (b)", undefined, "other_workspace"],
     ["no target", "error: x: no such target", undefined, "no_such_target"],
+    // #770: the bundle's own host isn't a web address. Messages from `bundle validate -t` on CLI v1.30.0.
+    ["host not a web address, no profile", 'Error: failed during request visitor: parse "https://not a url": invalid character " " in host name', undefined, "invalid_host"],
+    ["host not a web address, with a profile", "Error: cannot resolve bundle auth configuration: the host in the profile (https://x.cloud.databricks.com) doesn\u2019t match the host configured in the bundle (not a url)", undefined, "invalid_host"],
+    ["host from a variable, no profile", 'Error: failed during request visitor: parse "https://${var.h}": invalid character "{" in host name', undefined, "invalid_host"],
+    ["host from a variable, with a profile", "Error: cannot resolve bundle auth configuration: the host in the profile (https://x.cloud.databricks.com) doesn\u2019t match the host configured in the bundle (${var.h})", undefined, "invalid_host"],
+    // Near misses: a real web address for another workspace is still other_workspace.
+    ["another workspace, curly apostrophe", "Error: cannot resolve bundle auth configuration: the host in the profile (https://x.cloud.databricks.com) doesn\u2019t match the host configured in the bundle (https://y.cloud.databricks.com)", undefined, "other_workspace"],
+    ["another workspace, written without https://", "the host in the profile (https://x.cloud.databricks.com) doesn't match the host configured in the bundle (adb-123.4.azuredatabricks.net)", undefined, "other_workspace"],
     ["unreachable", 'error getting token: token refresh: Post "https://h/oidc/v1/token": dial tcp', undefined, "login_unreachable"],
     ["expired", "error getting token: token refresh: Refresh token is invalid", undefined, "login_expired"],
     ["no saved login", "error getting token: cache: no cached credentials", undefined, "not_logged_in"],

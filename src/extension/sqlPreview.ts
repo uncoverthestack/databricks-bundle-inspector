@@ -79,7 +79,11 @@ export class SqlPreviewIndex {
   }
 }
 
-const code = (text: string) => "`` " + text.replace(/`/g, "\\`") + " ``";
+/** A Markdown code span: backslashes don't escape inside one, so the fence is longer than any backtick run in the text. */
+const code = (text: string) => {
+  const fence = "`".repeat(Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length)) + 1);
+  return `${fence} ${text} ${fence}`;
+};
 
 export class SqlPreviewHoverProvider implements vscode.HoverProvider {
   constructor(private readonly index: SqlPreviewIndex) {}

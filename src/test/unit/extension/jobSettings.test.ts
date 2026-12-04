@@ -5,7 +5,8 @@ import { parseYamlLocations } from "../../../bundle/sourceLocations.js";
 import type { JobStructureOptions } from "../../../bundle/jobStructure.js";
 
 // Cases from the live tests in #237 (Databricks CLI v1.28.0, 2026-11-25): each passes
-// `bundle validate`; the ones reported fail `bundle deploy`, the others deploy.
+// `bundle validate`; the original error findings fail `bundle deploy`. Run Job information
+// uses the separately recorded CLI v1.30.0 runtime matrix (2026-12-04).
 
 const sourceFile = (text: string, file = "/b/databricks.yml") => ({
   file,
@@ -445,7 +446,6 @@ describe("job parameter references", () => {
   });
 
   test.each([
-    ["a run_job_task's job_parameters (deploys)", `          run_job_task: { job_id: 1, job_parameters: { x: ${REF} } }\n`],
     ["a description (deploys)", `          description: ${REF}\n          ${NB}\n`],
     ["a field not tested live", `          spark_jar_task: { main_class_name: M, parameters: [${REF}] }\n`],
   ])("%s is not reported", (_case, task) => expect(check(job(task))).toEqual([]));
@@ -494,6 +494,13 @@ describe("job parameter references", () => {
     const text = job(`          notebook_task: { notebook_path: ./nb.py, base_parameters: { p: ${REF} } }\n`);
     const resolved = { j: { parameters: [{ name: "env" }, { name: "nope" }], tasks: [{ task_key: "a", notebook_task: { base_parameters: { p: "{{job.parameters.nope}}" } } }] } };
     expect(check(text, { activeTarget: "prod" }, resolved)).toEqual([]);
+  });
+
+  test("Run Job references wait when a declared parameter name cannot be resolved", () => {
+    const task = `          run_job_task: { job_id: 1, job_parameters: { x: ${REF} } }\n`;
+    expect(check(job(task, "[{ name: '${var.p}', default: x }]"))).toEqual([]);
+    expect(kinds(check(job(task, "[{ name: '${var.p}', default: x }]"), { resolve: () => "env" }))).toEqual(["run_job_parameter_not_declared"]);
+    expect(check(job(task, "[{ name: '${var.p}', default: x }]"), { resolve: () => "nope" })).toEqual([]);
   });
 
   test("near miss (unknown_job_parameter): a parameter the job defines deploys", () => {

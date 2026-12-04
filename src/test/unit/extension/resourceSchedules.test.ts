@@ -3,6 +3,12 @@ import { buildBundleOverview, resourceScheduleWords } from "../../../bundle/bund
 import { itemNote } from "../../../webview/lib/overviewView.js";
 
 describe("alert and monitor schedules (#541)", () => {
+  test("a lowercase pause status does not mark an alert as paused", () => {
+    expect(resourceScheduleWords("alerts", {
+      schedule: { quartz_cron_schedule: "0 0 * * * ?", pause_status: "paused" },
+    })).toMatchObject({ short: "Every hour", full: "Every hour" });
+  });
+
   test("an alert: quartz_cron_schedule, time zone and paused", () => {
     expect(
       resourceScheduleWords("alerts", { schedule: { quartz_cron_schedule: "44 19 */1 * * ?", timezone_id: "Europe/Amsterdam", pause_status: "PAUSED" } }),

@@ -1,0 +1,115 @@
+{
+  "bundle": {
+    "name": "widget-dynamic-creates"
+  },
+  "include": [
+    "resources/jobs.yml"
+  ],
+  "resources": {
+    "jobs": {
+      "control_literal_create": {
+        "name": "control_literal_create",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/control_literal_create/parent.py"
+            },
+            "task_key": "t"
+          }
+        ]
+      },
+      "control_unknown_receiver": {
+        "name": "control_unknown_receiver",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/control_unknown_receiver/nb.py"
+            },
+            "task_key": "t"
+          }
+        ]
+      },
+      "grandchild_creates": {
+        "name": "grandchild_creates",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/grandchild_creates/parent.py"
+            },
+            "task_key": "t"
+          }
+        ]
+      },
+      "helper_in_run_child": {
+        "name": "helper_in_run_child",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/helper_in_run_child/parent.py"
+            },
+            "task_key": "a"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "../src/helper_in_run_child/parent.py"
+            },
+            "task_key": "b"
+          }
+        ]
+      },
+      "helper_in_task_notebook": {
+        "name": "helper_in_task_notebook",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "unread_parameter": "1"
+              },
+              "notebook_path": "../src/helper_in_task_notebook/nb.py"
+            },
+            "task_key": "t"
+          }
+        ]
+      },
+      "loop_in_run_child": {
+        "name": "loop_in_run_child",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/loop_in_run_child/parent.py"
+            },
+            "task_key": "t"
+          }
+        ]
+      },
+      "scala_notebook": {
+        "name": "scala_notebook",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/scala_notebook/nb.scala"
+            },
+            "task_key": "t"
+          }
+        ]
+      },
+      "splat_args": {
+        "name": "splat_args",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/splat_args/nb.py"
+            },
+            "task_key": "t"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "mode": "development"
+    }
+  }
+}
