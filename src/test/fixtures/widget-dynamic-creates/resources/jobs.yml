@@ -1,0 +1,55 @@
+resources:
+  jobs:
+    helper_in_run_child:
+      name: helper_in_run_child
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ../src/helper_in_run_child/parent.py
+        - task_key: b
+          notebook_task:
+            notebook_path: ../src/helper_in_run_child/parent.py
+    loop_in_run_child:
+      name: loop_in_run_child
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ../src/loop_in_run_child/parent.py
+    helper_in_task_notebook:
+      name: helper_in_task_notebook
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ../src/helper_in_task_notebook/nb.py
+            base_parameters:
+              unread_parameter: "1"
+    splat_args:
+      name: splat_args
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ../src/splat_args/nb.py
+    grandchild_creates:
+      name: grandchild_creates
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ../src/grandchild_creates/parent.py
+    scala_notebook:
+      name: scala_notebook
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ../src/scala_notebook/nb.scala
+    control_literal_create:
+      name: control_literal_create
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ../src/control_literal_create/parent.py
+    control_unknown_receiver:
+      name: control_unknown_receiver
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ../src/control_unknown_receiver/nb.py

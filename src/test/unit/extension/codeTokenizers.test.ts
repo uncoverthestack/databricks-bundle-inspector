@@ -239,6 +239,7 @@ describe("dbutils under other names", () => {
       defaultLanguages: { run_date: ["python"] },
       // `w = dbutils.widgets` is followed, not treated as passing the widgets on.
       hasDynamicReads: false,
+      hasDynamicCreates: false,
       hasUnresolvedRuns: false,
       runReadNames: [],
       unsetRunReads: [],
