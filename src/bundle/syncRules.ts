@@ -106,7 +106,7 @@ export function excludesFileSetting(configText: string, home: string): string | 
   for (const raw of configText.split(/\r?\n/)) {
     const line = raw.trim();
     if (line.startsWith("[")) {
-      section = /^\[\s*([^\s\]"]+)/.exec(line)?.[1]?.toLowerCase() ?? "";
+      section = /^\[\s*core\s*\]\s*(?:[#;].*)?$/i.test(line) ? "core" : "";
       continue;
     }
     if (section !== "core") continue;
