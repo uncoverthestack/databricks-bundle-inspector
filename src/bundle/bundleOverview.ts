@@ -624,7 +624,7 @@ export function resourceScheduleWords(resourceGroup: string, data: Record<string
   const record = (value: unknown): Record<string, unknown> =>
     typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
-  const paused = (value: unknown) => typeof value === "string" && value.toUpperCase() === "PAUSED";
+  const paused = (value: unknown) => value === "PAUSED";
   const schedule =
     resourceGroup === "alerts" || resourceGroup === "quality_monitors"
       ? record(data.schedule)
