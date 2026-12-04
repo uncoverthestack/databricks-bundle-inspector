@@ -41,6 +41,32 @@ None of them signs in to a Databricks workspace.
 | The command-line tool (`src/cli/`) | `npm run build:cli`, then `node cli/dist/cli.cjs check <folder>` |
 | A recorded fixture's bundle | `npm run fixtures:update:validated-bundle -- --fixture <folder>` |
 
+## Stress test SQL file parameters
+
+`npm run test:sql-parameters` covers `{{name}}` parameters in SQL file tasks. Each case
+in `scripts/stress-sql-parameters.cases.json` has three queries: a valid literal query
+(the control), the same query with `{{name}}`, and the inspector's suggested fix. Without
+a profile, it compares the inspector with the recorded live results. The control and the
+fix should stay quiet. The `{{name}}` query should warn when it broke, stay quiet when it
+ran, and say "Not checked" when the case says the inspector can't tell.
+Add `-- --profile <free-edition-profile>` to run every case first. This runs one job
+with a task for each query on the `Serverless Starter Warehouse` (`--warehouse` to
+change it), twice (`--runs`). Each task's run output gives the exact error or the result
+rows. A `{{name}}` query that runs but returns other rows than its control counts as
+broken. A fix that fails or returns other rows marks the case invalid. Add `--record` to
+save the results when every run agrees. Add new variations without `recorded` first:
+they fail as `UNRECORDED` until a live run records them. Run with a profile before each
+release. Recorded on Free Edition with CLI v1.30.0, December 4, 2026.
+Live runs also compare each query Databricks ran with what a hover preview would show:
+every passed `{{name}}` replaced by its value in quotes. Cases marked `previewOnly` check
+only that. They cover escaping, job parameters over task parameters, and values only
+known at run time. Those come from setup tasks (a notebook that sets task values, a SQL
+task whose first row is read) or for-each loops, where every item's query is compared.
+A case that `bundle deploy` rejects is saved with its error and marked `skipLive`.
+
+It exits nonzero when the inspector disagrees. It runs separately
+from `npm run verify` so known misses can be reproduced without blocking unrelated work.
+
 ## Tests that need a sign-in
 
 CI never signs in, so these only run when you set a profile from your `~/.databrickscfg`. Run them before a release and after changing anything about real targets or sign-in.

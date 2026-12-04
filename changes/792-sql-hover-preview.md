@@ -1,0 +1,3 @@
+Added
+
+- **See a SQL file as Databricks will run it** ([#792](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/792)). In a SQL file run by a SQL file task, hover a `{{name}}` parameter to see the line with each value filled in, as Databricks pastes it (in quotes, with `'` and `\` escaped), and where each value comes from. A job parameter's value is shown over a task parameter's of the same name. Values only known when the job runs, such as `{{job.start_time.iso_date}}` or a task value, show as a placeholder like `‹job start time›`, never a guess. For-each tasks show one line per item when the inputs are written in the bundle. "Preview whole file" opens the file beside the text Databricks will run. Checked against the query text of live job runs.

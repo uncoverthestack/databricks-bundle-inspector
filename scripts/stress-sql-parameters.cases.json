@@ -1,0 +1,1033 @@
+{
+  "about": "SQL file task {{name}} variations for scripts/stress-sql-parameters.mjs. Each case has a control (valid literal SQL), a variant (the same query with {{name}}) and, when the inspector suggests one, the fix. `parameters` go in the task's sql_task.parameters; `fixParameters` replaces them for the fix. `recorded` is written by --record after every live run agreed. `inspector` overrides the expected outcome: \"notChecked\" when the inspector can't tell.",
+  "table": "system.information_schema.catalogs",
+  "cases": [
+    {
+      "name": "from_dotted",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT count(*) AS n FROM system.information_schema.catalogs;",
+      "variant": "SELECT count(*) AS n FROM {{cat}}.information_schema.catalogs;",
+      "fix": "SELECT count(*) AS n FROM IDENTIFIER({{cat}} || '.information_schema.catalogs');",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''system''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "from_whole_name",
+      "parameters": {
+        "t": "system.information_schema.catalogs"
+      },
+      "control": "SELECT count(*) AS n FROM system.information_schema.catalogs;",
+      "variant": "SELECT count(*) AS n FROM {{t}};",
+      "fix": "SELECT count(*) AS n FROM IDENTIFIER({{t}});",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''system.information_schema.catalogs''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "from_in_subquery",
+      "parameters": {
+        "t": "system.information_schema.catalogs"
+      },
+      "control": "SELECT count(*) AS n FROM (SELECT * FROM system.information_schema.catalogs) s;",
+      "variant": "SELECT count(*) AS n FROM (SELECT * FROM {{t}}) s;",
+      "fix": "SELECT count(*) AS n FROM (SELECT * FROM IDENTIFIER({{t}})) s;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''system.information_schema.catalogs''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "from_in_scalar_subquery_argument",
+      "parameters": {
+        "t": "system.information_schema.catalogs"
+      },
+      "control": "SELECT coalesce((SELECT count(*) FROM system.information_schema.catalogs), 0) AS n;",
+      "variant": "SELECT coalesce((SELECT count(*) FROM {{t}}), 0) AS n;",
+      "fix": "SELECT coalesce((SELECT count(*) FROM IDENTIFIER({{t}})), 0) AS n;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near '('. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "from_in_cte",
+      "parameters": {
+        "t": "system.information_schema.catalogs"
+      },
+      "control": "WITH s AS (SELECT * FROM system.information_schema.catalogs) SELECT count(*) AS n FROM s;",
+      "variant": "WITH s AS (SELECT * FROM {{t}}) SELECT count(*) AS n FROM s;",
+      "fix": "WITH s AS (SELECT * FROM IDENTIFIER({{t}})) SELECT count(*) AS n FROM s;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''system.information_schema.catalogs''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "from_in_where_in_subquery",
+      "parameters": {
+        "t": "system.information_schema.catalogs"
+      },
+      "control": "SELECT count(*) AS n FROM system.information_schema.schemata WHERE catalog_name IN (SELECT catalog_name FROM system.information_schema.catalogs);",
+      "variant": "SELECT count(*) AS n FROM system.information_schema.schemata WHERE catalog_name IN (SELECT catalog_name FROM {{t}});",
+      "fix": "SELECT count(*) AS n FROM system.information_schema.schemata WHERE catalog_name IN (SELECT catalog_name FROM IDENTIFIER({{t}}));",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''system.information_schema.catalogs''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "join_name",
+      "parameters": {
+        "t": "system.information_schema.catalogs"
+      },
+      "control": "SELECT count(*) AS n FROM system.information_schema.schemata a JOIN system.information_schema.catalogs b USING (catalog_name);",
+      "variant": "SELECT count(*) AS n FROM system.information_schema.schemata a JOIN {{t}} b USING (catalog_name);",
+      "fix": "SELECT count(*) AS n FROM system.information_schema.schemata a JOIN IDENTIFIER({{t}}) b USING (catalog_name);",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''system.information_schema.catalogs''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "spaced_dots",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT count(*) AS n FROM system . information_schema . catalogs;",
+      "variant": "SELECT count(*) AS n FROM {{cat}} . information_schema . catalogs;",
+      "fix": "SELECT count(*) AS n FROM IDENTIFIER({{cat}} || '.information_schema.catalogs');",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''system''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "spaced_dots_middle",
+      "parameters": {
+        "schema": "information_schema"
+      },
+      "control": "SELECT count(*) AS n FROM system . information_schema . catalogs;",
+      "variant": "SELECT count(*) AS n FROM system . {{schema}} . catalogs;",
+      "fix": "SELECT count(*) AS n FROM IDENTIFIER('system.' || {{schema}} || '.catalogs');",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''information_schema''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "backticked_name",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT count(*) AS n FROM `system`.information_schema.catalogs;",
+      "variant": "SELECT count(*) AS n FROM `{{cat}}`.information_schema.catalogs;",
+      "fix": "SELECT count(*) AS n FROM IDENTIFIER({{cat}} || '.information_schema.catalogs');",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[TABLE_OR_VIEW_NOT_FOUND] The table or view `'system'`.`information_schema`.`catalogs` cannot be found. Verify the spelling and correctness of the schema and catalog.",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "spaced_braces",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT count(*) AS n FROM system.information_schema.catalogs;",
+      "variant": "SELECT count(*) AS n FROM {{ cat }}.information_schema.catalogs;",
+      "fix": "SELECT count(*) AS n FROM IDENTIFIER({{cat}} || '.information_schema.catalogs');",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''system''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "use_schema",
+      "parameters": {
+        "schema": "information_schema"
+      },
+      "control": "USE CATALOG system;\nUSE SCHEMA information_schema;\nSELECT count(*) AS n FROM catalogs;",
+      "variant": "USE CATALOG system;\nUSE SCHEMA {{schema}};\nSELECT count(*) AS n FROM catalogs;",
+      "fix": "USE CATALOG system;\nUSE IDENTIFIER({{schema}});\nSELECT count(*) AS n FROM catalogs;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''information_schema'': extra input ''information_schema''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "use_catalog_plain",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "USE CATALOG system;\nSELECT count(*) AS n FROM information_schema.catalogs;",
+      "variant": "USE CATALOG {{cat}};\nSELECT count(*) AS n FROM information_schema.catalogs;",
+      "recorded": {
+        "variant": {
+          "result": "works",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "value_unquoted",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT count(*) AS n FROM system.information_schema.catalogs WHERE catalog_name = 'system';",
+      "variant": "SELECT count(*) AS n FROM system.information_schema.catalogs WHERE catalog_name = {{cat}};",
+      "recorded": {
+        "variant": {
+          "result": "works",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "value_quoted",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT count(*) AS n FROM system.information_schema.catalogs WHERE catalog_name = 'system';",
+      "variant": "SELECT count(*) AS n FROM system.information_schema.catalogs WHERE catalog_name = '{{cat}}';",
+      "fix": "SELECT count(*) AS n FROM system.information_schema.catalogs WHERE catalog_name = {{cat}};",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near 'system'. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "value_inside_longer_string",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT count(*) AS n FROM system.information_schema.catalogs WHERE catalog_name LIKE '%system%';",
+      "variant": "SELECT count(*) AS n FROM system.information_schema.catalogs WHERE catalog_name LIKE '%{{cat}}%';",
+      "fix": "SELECT count(*) AS n FROM system.information_schema.catalogs WHERE catalog_name LIKE '%' || {{cat}} || '%';",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near 'system'. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "unpassed_in_string",
+      "parameters": {},
+      "control": "SELECT count(*) AS n FROM system.information_schema.catalogs WHERE catalog_name = 'system';",
+      "variant": "SELECT count(*) AS n FROM system.information_schema.catalogs WHERE catalog_name = '{{cat}}';",
+      "fix": "SELECT count(*) AS n FROM system.information_schema.catalogs WHERE catalog_name = {{cat}};",
+      "fixParameters": {
+        "cat": "system"
+      },
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "wrongRows": {
+            "control": [
+              [
+                "1"
+              ]
+            ],
+            "variant": [
+              [
+                "0"
+              ]
+            ]
+          },
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "extract_from_value",
+      "parameters": {
+        "day": "2026-12-04"
+      },
+      "control": "SELECT extract(YEAR FROM DATE'2026-12-04') AS n;",
+      "variant": "SELECT extract(YEAR FROM {{day}}) AS n;",
+      "recorded": {
+        "variant": {
+          "result": "works",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_quote_in_value",
+      "previewOnly": true,
+      "parameters": {
+        "v": "O'Brien"
+      },
+      "control": "SELECT 'O''Brien' AS n;",
+      "variant": "SELECT {{v}} AS n;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_backslash_in_value",
+      "previewOnly": true,
+      "parameters": {
+        "v": "a\\b"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{v}} AS n;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_newline_in_value",
+      "previewOnly": true,
+      "parameters": {
+        "v": "a\nb"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{v}} AS n;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_empty_value",
+      "previewOnly": true,
+      "parameters": {
+        "v": ""
+      },
+      "control": "SELECT '' AS n;",
+      "variant": "SELECT {{v}} AS n;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_number_value",
+      "previewOnly": true,
+      "parameters": {
+        "v": 5
+      },
+      "control": "SELECT '5' AS n;",
+      "variant": "SELECT {{v}} AS n;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_job_beats_task",
+      "previewOnly": true,
+      "parameters": {
+        "shared": "from_task"
+      },
+      "control": "SELECT 'from_task' AS n;",
+      "variant": "SELECT {{shared}} AS n;",
+      "usesJobParameters": true,
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_job_only",
+      "previewOnly": true,
+      "parameters": {},
+      "control": "SELECT 'from_job' AS n;",
+      "variant": "SELECT {{shared}} AS n;",
+      "usesJobParameters": true,
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_dynamic_refs",
+      "previewOnly": true,
+      "parameters": {},
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT '{{job.id}}' AS a, '{{job.start_time.iso_date}}' AS b, '{{task.name}}' AS c;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_in_line_comment",
+      "previewOnly": true,
+      "parameters": {
+        "v": "system"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT 1 AS n; -- uses {{v}}",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_in_block_comment",
+      "previewOnly": true,
+      "parameters": {
+        "v": "system"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "/* uses {{v}} */ SELECT 1 AS n;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_inside_longer_string",
+      "previewOnly": true,
+      "parameters": {
+        "v": "system"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT 'x{{v}}y' AS n;",
+      "recorded": {
+        "variant": {
+          "result": "fails",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''y''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_in_backticks",
+      "previewOnly": true,
+      "parameters": {
+        "v": "system"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT 1 AS `{{v}}`;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_dash_name",
+      "previewOnly": true,
+      "parameters": {
+        "my-cat": "system"
+      },
+      "control": "SELECT 'system' AS n;",
+      "variant": "SELECT {{my-cat}} AS n;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_dot_name",
+      "previewOnly": true,
+      "parameters": {
+        "a.b": "system"
+      },
+      "control": "SELECT 'system' AS n;",
+      "variant": "SELECT {{a.b}} AS n;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_triple_braces",
+      "previewOnly": true,
+      "parameters": {
+        "v": "system"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT '{' || {{{v}}} AS n;",
+      "recorded": {
+        "variant": {
+          "result": "fails",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''system''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_adjacent",
+      "previewOnly": true,
+      "parameters": {
+        "v": "sys",
+        "w": "tem"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{v}}{{w}} AS n;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_tab_inside_braces",
+      "previewOnly": true,
+      "parameters": {
+        "v": "system"
+      },
+      "control": "SELECT 'system' AS n;",
+      "variant": "SELECT {{\tv\t}} AS n;",
+      "recorded": {
+        "variant": {
+          "result": "fails",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near '{'. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_case_differs",
+      "previewOnly": true,
+      "parameters": {
+        "V": "system"
+      },
+      "control": "SELECT '{{v}}' AS n;",
+      "variant": "SELECT '{{v}}' AS n;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_repeated",
+      "previewOnly": true,
+      "parameters": {
+        "v": "system"
+      },
+      "control": "SELECT 'system' AS a, 'system' AS b;",
+      "variant": "SELECT {{v}} AS a, {{v}} AS b;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_param_run_id",
+      "previewOnly": true,
+      "parameters": {
+        "v": "{{job.run_id}}"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{v}} AS n;",
+      "runtime": true,
+      "recorded": {
+        "variant": {
+          "result": "filled at run time",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_param_start_date",
+      "previewOnly": true,
+      "parameters": {
+        "v": "{{job.start_time.iso_date}}"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{v}} AS n;",
+      "runtime": true,
+      "recorded": {
+        "variant": {
+          "result": "filled at run time",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_param_misspelled_ref",
+      "previewOnly": true,
+      "parameters": {
+        "v": "{{job.runid}}"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{v}} AS n;",
+      "skipLive": true,
+      "recorded": {
+        "deploy": "fails",
+        "error": "Invalid reference: 'job.runid'. 'runid' is unknown. (400 INVALID_PARAMETER_VALUE)",
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 1,
+        "note": "Rejected by bundle deploy before any run, so it can't share the sweep's job."
+      }
+    },
+    {
+      "name": "preview_param_job_parameter_ref",
+      "previewOnly": true,
+      "parameters": {
+        "v": "{{job.parameters.shared}}"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{v}} AS n;",
+      "runtime": true,
+      "usesJobParameters": true,
+      "recorded": {
+        "variant": {
+          "result": "filled at run time",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_task_value",
+      "previewOnly": true,
+      "parameters": {
+        "n": "{{tasks.setup_ingest.values.rows}}",
+        "who": "{{tasks.setup_ingest.values.owner}}"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{n}} AS n, {{who}} AS who;",
+      "dependsOn": [
+        "setup_ingest"
+      ],
+      "filledWith": [
+        {
+          "n": "5",
+          "who": "O'Brien"
+        }
+      ],
+      "controlParameters": {},
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_sql_output_first_row",
+      "previewOnly": true,
+      "parameters": {
+        "r": "{{tasks.setup_q.output.first_row.r}}"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{r}} AS r;",
+      "dependsOn": [
+        "setup_q"
+      ],
+      "filledWith": [
+        {
+          "r": "eu"
+        }
+      ],
+      "controlParameters": {},
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_for_each_plain",
+      "previewOnly": true,
+      "parameters": {
+        "region": "{{input}}"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{region}} AS r;",
+      "forEach": "[\"eu\", \"us\"]",
+      "filledWith": [
+        {
+          "region": "eu"
+        },
+        {
+          "region": "us"
+        }
+      ],
+      "controlParameters": {},
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "items": 2,
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_for_each_objects",
+      "previewOnly": true,
+      "parameters": {
+        "region": "{{input.r}}",
+        "num": "{{input.n}}"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{region}} AS r, {{num}} AS n;",
+      "forEach": "[{\"r\": \"eu\", \"n\": 1}, {\"r\": \"us\", \"n\": 2}]",
+      "filledWith": [
+        {
+          "region": "eu",
+          "num": "1.0"
+        },
+        {
+          "region": "us",
+          "num": "2.0"
+        }
+      ],
+      "note": "Whole numbers in the inputs arrive as 1.0 and 2.0.",
+      "controlParameters": {},
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "items": 2,
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "preview_whole_file_mixed",
+      "previewOnly": true,
+      "parameters": {
+        "cat": "prod_analytics",
+        "schema": "sales",
+        "staging_cat": "prod_staging",
+        "staging_schema": "sales",
+        "region": "us",
+        "owner": "data_eng",
+        "run_date": "2026-12-04",
+        "rid": "run_98412",
+        "day": "2026-12-04",
+        "batch_id": "batch_20261204_01",
+        "start_date": "2026-12-01",
+        "end_date": "2026-12-04",
+        "allowed_statuses": "'PENDING', 'SHIPPED'",
+        "partition_col": "order_date",
+        "sort_dir": "DESC",
+        "min_amount": "50.00",
+        "top_k": "100",
+        "min_region_total": "10000.00",
+        "new_amount": "75.50",
+        "actor": "etl_pipeline",
+        "n": "25",
+        "job.id": "1048291"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "-- Parser stress-test query: comments with {{fake_in_line_comment}}, strings with '{{not_a_param}}', and real {{...}} tokens.\n/* Block comment with {{fake_in_block_comment}} and nested-looking {{{triple_brace}}}. */\n\nUSE CATALOG {{cat}};\n\n-- Scalar parameters in identifier, predicate, and function positions\nSELECT count(*) AS total_orders\nFROM {{cat}}.{{schema}}.orders\nWHERE owner = {{owner}}\n  AND order_date BETWEEN {{start_date}} AND {{end_date}}\n  AND status IN ({{allowed_statuses}});\n\n-- Quoted strings vs. unquoted parameter markers, plus whitespace/tabs inside braces\nSELECT\n  'literal {{still_a_string}}' AS literal_col,\n  '{{region}}' AS quoted_region_literal,\n  {{region}} AS unquoted_region_param,\n  {{\tcat\t}} AS tab_padded_param,\n  '{{job.id}}' AS quoted_dotted_literal,\n  {{job.id}} AS unquoted_dotted_param\nFROM {{cat}}.sales.orders\nLIMIT {{n}};\n\n-- CTEs, window functions, QUALIFY, and struct/MAP/JSON-style paths\nWITH ranked_orders AS (\n  SELECT\n    order_id,\n    customer_id,\n    region,\n    amount,\n    order_date,\n    payload:channel AS channel,\n    ROW_NUMBER() OVER (\n      PARTITION BY {{partition_col}}, region\n      ORDER BY amount DESC, order_date {{sort_dir}}\n    ) AS rn\n  FROM {{cat}}.{{schema}}.orders\n  WHERE d = {{day}}\n    AND run_id = {{rid}}\n    AND amount >= {{min_amount}}\n)\nSELECT\n  order_id,\n  customer_id,\n  region,\n  amount,\n  channel\nFROM ranked_orders\nWHERE rn <= {{top_k}}\nQUALIFY SUM(amount) OVER (PARTITION BY region) > {{min_region_total}};\n\n-- DML / MERGE statement introducing source/target aliases and update/insert bindings\nMERGE INTO {{cat}}.{{schema}}.orders AS target\nUSING (\n  SELECT\n    order_id,\n    {{owner}} AS owner,\n    {{run_date}} AS d,\n    {{rid}} AS run,\n    {{new_amount}} AS amount\n  FROM {{staging_cat}}.{{staging_schema}}.orders_stage\n  WHERE batch_id = {{batch_id}}\n) AS source\nON target.order_id = source.order_id\n  AND target.d = source.d\nWHEN MATCHED AND source.amount <> target.amount THEN\n  UPDATE SET\n    target.amount = source.amount,\n    target.updated_by = {{actor}}\nWHEN NOT MATCHED THEN\n  INSERT (order_id, owner, d, run, amount)\n  VALUES (source.order_id, source.owner, source.d, source.run, source.amount);",
+      "note": "A long file mixing names, values, lists, ORDER BY, comments, strings, tabs and a parameter named job.id. Fails at run on its first missing catalog; the query text still covers every line.",
+      "recorded": {
+        "variant": {
+          "result": "fails",
+          "error": "[NO_SUCH_CATALOG_EXCEPTION] Catalog 'prod_analytics' was not found. Please verify the catalog name and then retry the query or command again. SQLSTATE: 42704",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    }
+  ],
+  "jobParameters": {
+    "shared": "from_job"
+  },
+  "setup": {
+    "files": {
+      "setup_ingest.py": "# Databricks notebook source\ndbutils.jobs.taskValues.set(key=\"rows\", value=5)\ndbutils.jobs.taskValues.set(key=\"owner\", value=\"O'Brien\")\n",
+      "setup_q.sql": "SELECT 'eu' AS r UNION ALL SELECT 'us' AS r ORDER BY r;\n"
+    },
+    "tasks": "        - task_key: setup_ingest\n          notebook_task:\n            notebook_path: ./setup_ingest.py\n        - task_key: setup_q\n          sql_task:\n            warehouse_id: __WAREHOUSE__\n            file:\n              path: ./setup_q.sql\n"
+  }
+}
