@@ -13,6 +13,23 @@ Turning it off also deletes any events still waiting to be sent and what is kept
 
 **What we hold about you:** usage events such as which features were used, counts as ranges, task types, and your extension, VS Code and operating system details, linked only by a pseudonymous install ID. Your code, file contents and paths, bundle, job and task names, workspace hosts and error messages are never sent. The full list is below.
 
+<details>
+<summary>See an example</summary>
+
+Some of the fields sent when you inspect a bundle. The values are made up.
+
+| Field | Example |
+| --- | --- |
+| Event | `inspect_bundle` |
+| Install ID | `0123456789abcdef0123456789abcdef` |
+| Outcome | `ok` |
+| Tasks, as a range | `6-20` |
+| Task types | `condition_task,notebook_task` |
+| Extension and VS Code version | `0.10.0`, `1.107.0` |
+| OS and CPU type | `darwin`, `arm64` |
+
+</details>
+
 **Deleting your data:** to ask us to delete the usage data from your install, email [privacy@uncoverthestack.com](mailto:privacy@uncoverthestack.com). We don't know who you are, so we will help you work out your install's ID first.
 
 - **Collected:** that the extension started in a VS Code window, with how many bundles the open folders hold as a range (for example "2-5"), whether one sits at the top of the folder, whether the Databricks CLI could be run, and how many problems the first check found as a range (never which ones). Also which features are used (inspecting a bundle, switching jobs or targets, selecting resources in the overview (only their fixed type, such as warehouse, cluster or schema), opening files from the graph (with the resource type when opening an overview resource definition or its compute settings), whether the graph was opened from a resource file rather than `databricks.yml` (never which file), copying the review summary, applying a suggested fix and which kind of finding it fixed, never the paths or values), how an inspection turned out (for example "Databricks CLI not found"), why a picked target couldn't be checked as one fixed word (for example `login_expired`, never the message), why the Databricks CLI couldn't be used, its major and minor version (for example `1.21`) and whether it is older than the oldest tested version, whether the sign-in terminal was opened for a target and whether the Databricks CLI then saved that profile (never the profile, host or account), which rows and buttons of the sidebar are used, each at most once per window (for example "open graph" or "check again", never which bundle or target or how often) and whether the sidebar was showing, coarse bundle size ranges (for example "6-20 tasks"), which Databricks task types appear (for example `notebook_task`), and a one-time event when the extension is uninstalled.
