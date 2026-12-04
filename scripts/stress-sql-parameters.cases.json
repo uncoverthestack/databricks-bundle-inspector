@@ -1152,6 +1152,128 @@
         "runs": 2,
         "warehouse": "Serverless Starter Warehouse"
       }
+    },
+    {
+      "name": "target_parameter_null",
+      "previewOnly": true,
+      "note": "A null from the target keeps the value set outside it; validate warns 'expected a string value, found null'.",
+      "parameters": {
+        "t_a": "base_a",
+        "t_b": "base_b"
+      },
+      "targetParameters": {
+        "t_a": null
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{t_a}} AS a, {{t_b}} AS b;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "target_task_key_case",
+      "previewOnly": true,
+      "note": "The target's task key differs only in letter case: Databricks keeps both tasks and runs both.",
+      "parameters": {
+        "t_a": "base_a"
+      },
+      "targetParameters": {
+        "t_a": "stg_a"
+      },
+      "targetTaskKey": "TARGET_TASK_KEY_CASE__VARIANT",
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{t_a}} AS a;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "targetCopy": "matches",
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "target_for_each",
+      "previewOnly": true,
+      "note": "The target changes the for-each inputs and one inner parameter; {{input}} stays.",
+      "parameters": {
+        "t_r": "{{input}}",
+        "t_tag": "base_tag"
+      },
+      "forEach": "[\"eu\", \"us\"]",
+      "targetForEach": "[\"stg_eu\"]",
+      "targetParameters": {
+        "t_tag": "stg_tag"
+      },
+      "controlParameters": {},
+      "filledWith": [
+        {
+          "t_r": "stg_eu"
+        }
+      ],
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{t_r}} AS r, {{t_tag}} AS t;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "items": 1,
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "target_variable_nested",
+      "previewOnly": true,
+      "note": "A variable built from another variable that the target changes.",
+      "parameters": {
+        "t_d": "${var.t_derived}"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{t_d}} AS d;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "target_variable_from_environment",
+      "previewOnly": true,
+      "note": "BUNDLE_VAR_t_env set when deploying is used over the YAML default.",
+      "parameters": {
+        "t_e": "${var.t_env}"
+      },
+      "control": "SELECT 1 AS n;",
+      "variant": "SELECT {{t_e}} AS e;",
+      "recorded": {
+        "variant": {
+          "result": "ran",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-04",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
     }
   ],
   "jobParameters": {
@@ -1170,9 +1292,16 @@
     "t_jdef": "stg_finance"
   },
   "variables": {
-    "t_cat": "base_cat"
+    "t_cat": "base_cat",
+    "t_base": "base",
+    "t_derived": "${var.t_base}_x",
+    "t_env": "yaml_env"
   },
   "targetVariables": {
-    "t_cat": "stg_cat"
+    "t_cat": "stg_cat",
+    "t_base": "stg"
+  },
+  "deployEnv": {
+    "BUNDLE_VAR_t_env": "env_value"
   }
 }

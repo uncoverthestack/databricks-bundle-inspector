@@ -65,7 +65,9 @@ task whose first row is read) or for-each loops, where every item's query is com
 A case that `bundle deploy` rejects is saved with its error and marked `skipLive`.
 Cases named `target_*` change the run's target: a task parameter, the file, a task only
 the target has, a job parameter default and a variable. The preview must use the values
-the CLI merges for that target.
+the CLI merges for that target. They also cover a `null` from the target, a target task key
+that differs only in letter case (both tasks run), for-each inputs, a variable built from
+another, and a variable set by `BUNDLE_VAR_` when deploying (`deployEnv` in the cases file).
 
 It exits nonzero when the inspector disagrees. It runs separately
 from `npm run verify` so known misses can be reproduced without blocking unrelated work.

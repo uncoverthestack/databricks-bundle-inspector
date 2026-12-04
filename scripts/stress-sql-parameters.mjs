@@ -43,15 +43,25 @@ const SQL_CODES = /^sql_parameter_/;
 const scratch = mkdtempSync(path.join(tmpdir(), "dbi-sql-parameters-"));
 
 function run(command, args, options = {}) {
-  const result = spawnSync(command, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 30 * 60 * 1000, ...options });
+  // `deployEnv` in the cases file: variables set by environment when deploying (BUNDLE_VAR_<name>).
+  const env = { ...process.env, ...spec.deployEnv };
+  const result = spawnSync(command, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 30 * 60 * 1000, env, ...options });
   return { ok: result.status === 0, stdout: result.stdout ?? "", output: `${result.stdout ?? ""}${result.stderr ?? ""}${result.error ?? ""}` };
 }
 const json = (text) => JSON.parse(text.slice(text.search(/[[{]/)));
 const taskKey = (c, role) => `${c.name}__${role}`.slice(0, 100);
 const parametersFor = (c, role) => (role === "fix" && c.fixParameters) || (role === "control" && c.controlParameters) || c.parameters;
 
+/** `${var.x}` filled in, following variables built from other variables, and `BUNDLE_VAR_x` over the YAML. */
+function resolveVariables(text, variables) {
+  const fromEnv = Object.fromEntries(Object.entries(spec.deployEnv ?? {}).filter(([k]) => k.startsWith("BUNDLE_VAR_")).map(([k, v]) => [k.slice(11), v]));
+  const all = { ...variables, ...fromEnv };
+  for (let i = 0; i < 10 && /\$\{var\./.test(text); i++) text = text.replace(/\$\{var\.([^}]+)\}/g, (whole, name) => all[name] ?? whole);
+  return text;
+}
+
 /** The SQL a role runs: a target can point the variant at another file (`targetFile`). */
-const sqlFor = (c, role) => (role === "variant" && c.targetFile) || c[role];
+const sqlFor = (c, role) => (role === "variant" && c.targetFile) || c[role === "targetCopy" ? "variant" : role];
 const fileFor = (c, role) => `./${c.name}.${role}${role === "variant" && c.targetFile ? ".target" : ""}.sql`;
 
 /**
@@ -75,12 +85,20 @@ function targetYaml(tasks, warehouse) {
       yaml += "          tasks:\n";
       for (const { c, role } of changed) {
         const params = Object.entries(c.targetOnly ? c.parameters : c.targetParameters ?? {});
-        yaml += `            - task_key: ${taskKey(c, role)}
-              sql_task:
-                warehouse_id: ${warehouse}
-                file:
-                  path: ${fileFor(c, role)}
-${params.length ? `                parameters:\n${params.map(([k, v]) => `                  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join("\n")}\n` : ""}`;
+        const key = c.targetTaskKey ?? taskKey(c, role);
+        const sql = (pad) => `${pad}sql_task:
+${pad}  warehouse_id: ${warehouse}
+${pad}  file:
+${pad}    path: ${fileFor(c, role)}
+${params.length ? `${pad}  parameters:\n${params.map(([k, v]) => `${pad}    ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join("\n")}\n` : ""}`;
+        yaml += c.forEach
+          ? `            - task_key: ${key}
+              for_each_task:
+${c.targetForEach ? `                inputs: ${JSON.stringify(c.targetForEach)}\n` : ""}                task:
+                  task_key: ${key}_item
+${sql("                  ")}`
+          : `            - task_key: ${key}
+${sql("              ")}`;
       }
     }
   }
@@ -129,11 +147,14 @@ function jobParameters(tasks) {
  * are filled too. Anything else stays as written.
  */
 function preview(c, role, filled = {}) {
-  const inTarget = role === "variant" ? c.targetParameters ?? {} : {};
+  // A `null` from the target keeps the value set outside it. With `targetTaskKey`, the target's
+  // values go to its own task (role "targetCopy"), not to the one outside the target.
+  const targetValues = Object.fromEntries(Object.entries(c.targetParameters ?? {}).filter(([, v]) => v !== null));
+  const inTarget = (role === "variant" && !c.targetTaskKey) || role === "targetCopy" ? targetValues : {};
   const jobValues = c.usesJobParameters ? { ...spec.jobParameters, ...spec.targetJobParameters } : {};
   const variables = { ...spec.variables, ...spec.targetVariables };
   const values = Object.fromEntries(Object.entries({ ...parametersFor(c, role), ...inTarget, ...jobValues, ...filled })
-    .map(([k, v]) => [k, String(v).replace(/\$\{var\.([^}]+)\}/g, (whole, name) => variables[name] ?? whole)]));
+    .map(([k, v]) => [k, resolveVariables(String(v), variables)]));
   const quote = (value) => `'${String(value).replace(/[\\']/g, (ch) => `\\${ch}`)}'`;
   return (sqlFor(c, role) + "\n").replace(/\{\{ *([^{}\s]+) *\}\}/g, (whole, name) => (name in values ? quote(values[name]) : whole));
 }
@@ -198,6 +219,12 @@ function judgeCase(c, byRole) {
   // Run-time values differ each run (a run ID): keep only whether the preview's shape matched.
   if (c.runtime) { delete variant.wrongRows; variant.result = "filled at run time"; }
   const judged = { variant };
+  if (c.targetTaskKey) {
+    // The target's task key differs only in letter case: Databricks keeps both tasks and runs both.
+    const copy = byRole.targetCopy;
+    const expectedCopy = preview(c, "targetCopy");
+    judged.targetCopy = !copy ? "missing" : copy.queryText === expectedCopy ? "matches" : { ours: expectedCopy, databricks: copy.queryText };
+  }
   if (c.fix) {
     const f = byRole.fix;
     judged.fix = same(f) ? { result: "works" } : { result: "breaks", ...(f.outcome === "fail" ? { error: f.error } : { wrongRows: { control: control.rows, fix: f.rows } }) };
@@ -233,7 +260,10 @@ function live() {
       const outcomes = new Map(tasks.map((t) => [t.task_key, t.for_each_task
         ? { forEach: (json(cli(["jobs", "get-run", String(t.run_id), "-o", "json"]).stdout).iterations ?? []).map((item) => output(item.run_id)) }
         : output(t.run_id)]));
-      perRun.push(new Map(cases.map((c) => [c.name, judgeCase(c, Object.fromEntries(ROLES.filter((r) => c[r]).map((r) => [r, outcomes.get(taskKey(c, r))])))])));
+      perRun.push(new Map(cases.map((c) => [c.name, judgeCase(c, {
+        ...Object.fromEntries(ROLES.filter((r) => c[r]).map((r) => [r, outcomes.get(taskKey(c, r))])),
+        ...(c.targetTaskKey ? { targetCopy: outcomes.get(c.targetTaskKey) } : {}),
+      })])));
     } finally {
       cli(["bundle", "destroy", "-t", "probe", "--auto-approve"], dir);
       const folder = `/Workspace/Users/${user}/.bundle/${name}`;
