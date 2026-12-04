@@ -20,7 +20,7 @@ const LIST_END = new Set([
 /** A column's name can't be one of these: they end an expression, or join a set operation. */
 const NOT_A_NAME = new Set([
   "END", "NULL", "TRUE", "FALSE", "AND", "OR", "NOT", "IS", "IN", "LIKE", "ILIKE", "RLIKE",
-  "BETWEEN", "CASE", "WHEN", "THEN", "ELSE", "DISTINCT", "ALL", "INTERVAL", "COLLATE", "AS",
+  "BETWEEN", "DIV", "CASE", "WHEN", "THEN", "ELSE", "DISTINCT", "ALL", "INTERVAL", "COLLATE", "AS",
   "OVER", "FILTER", "WITHIN", "ESCAPE", "UNION", "INTERSECT", "EXCEPT", "MINUS",
   "YEAR", "YEARS", "MONTH", "MONTHS", "WEEK", "WEEKS", "DAY", "DAYS", "HOUR", "HOURS",
   "MINUTE", "MINUTES", "SECOND", "SECONDS", "MILLISECOND", "MILLISECONDS", "MICROSECOND", "MICROSECONDS", "TO",
