@@ -16,7 +16,7 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`
 - [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_task_types`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
 - [Compute](#compute): `runtime_end_of_support`
-- [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`
+- [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`
 - [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `inspector_check_failed`
 
 ## Files and paths
@@ -472,6 +472,17 @@ A task passes a parameter that its notebook never reads as a widget. Often harml
 - **Example:** `base_parameters: { layer: raw }`, and the notebook reads no `layer` widget.
 - **Fix:** read it in the notebook, or remove it from `base_parameters`.
 - **Limits:** when the notebook reads widgets by names only known at runtime (a name from a variable, `dbutils.widgets.getAll()`, or `dbutils.widgets` passed to other code), the inspector says it didn't check instead, under this code.
+
+### `parameter_name_case`
+
+A task's `base_parameters` or the job's `parameters` has a name that matches a Python widget the notebook creates or reads apart from letter case: `catalog` for widget `CATALOG`. Widget names are case sensitive, so the parameter doesn't set the widget. The run uses the widget's default instead of the value passed, and nothing fails.
+
+- **Severity:** warning.
+- **When it goes wrong:** silently, at run time. Checked with job runs (2 each, Databricks CLI v1.30.0, 2026-12-03): `base_parameters: { catalog: prod }` and a job parameter `catalog` with default `prod` both left `dbutils.widgets.text("CATALOG", "dev")` at `dev`. Spelled `CATALOG`, both set it to `prod`.
+- **Example:** `base_parameters: { catalog: prod }`, and the notebook has `dbutils.widgets.text("CATALOG", "dev")` and `dbutils.widgets.get("CATALOG")`.
+- **Fix:** rename the parameter to the widget's name, or the widget to the parameter's.
+- **Not reported:** when both spellings are passed, so the widget is set. A widget with no default gets [`widget_not_set`](#widget_not_set) instead, which already names the parameter.
+- **Limits:** only Python widgets are compared, as only those were checked live; SQL widgets (`CREATE WIDGET`, `:name`) aren't. Not reported when the notebook reads widgets by names only known at run time. A task parameter is shown at its line in the YAML, a job parameter at the widget's read in the notebook, once for each task that runs it.
 
 ### `sql_parameter_not_set`
 

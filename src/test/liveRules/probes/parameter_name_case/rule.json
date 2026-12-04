@@ -1,0 +1,18 @@
+{
+  "check": "parameter_name_case",
+  "issue": 769,
+  "note": "docs/checks.md#parameter_name_case: base_parameters catalog: prod doesn't set widget CATALOG; the run keeps its default dev (2 runs, CLI v1.30.0, 2026-12-03). The notebook raises WIDGET_KEPT_DEFAULT to make the silent default visible. Control spells it CATALOG and runs.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "WIDGET_KEPT_DEFAULT"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

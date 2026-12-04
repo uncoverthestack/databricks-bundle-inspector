@@ -81,6 +81,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "runtime_end_of_support",
   "widget_not_set",
   "unused_parameter",
+  "parameter_name_case",
   "sql_parameter_not_set",
   "sql_parameter_quoted",
   "sql_parameter_as_name",
@@ -569,6 +570,38 @@ function widgetParameterIssues(
         fixHint: `Pass "${read.name}" in the task's base_parameters or the job's parameters, or give the widget a default in the notebook.`,
         ...issueLocation(ref.resolvedPath, read.line),
       });
+    }
+
+    // A parameter named like a widget apart from letter case doesn't set it: the run keeps
+    // the widget's default (#769). Only Python widgets were checked live, and only names the
+    // notebook writes out; one with no default already gets widget_not_set with the name.
+    if (!usage.hasDynamicReads) {
+      const pythonWidgets = [
+        ...usage.reads.filter((read) => read.language === "python").map((read) => read.name),
+        ...Object.keys(usage.defaultLanguages).filter((name) => own(usage.defaultLanguages, name)?.includes("python")),
+      ].filter((name) => !passed.has(name)).sort();
+      const jobOnly = [...jobParameterNames].filter((name) => !taskParameters.some((parameter) => parameter.name === name));
+      for (const name of [...taskParameters.map((parameter) => parameter.name), ...jobOnly]) {
+        if (readNames.has(name) || defaults.has(name) || suggested.has(name)) continue;
+        const widget = pythonWidgets.find((candidate) => candidate.toLowerCase() === name.toLowerCase());
+        if (!widget) continue;
+        suggested.add(name);
+        const parameter = taskParameters.find((candidate) => candidate.name === name);
+        const read = usage.reads.find((candidate) => candidate.name === widget);
+        issues.push({
+          id: `parameter-name-case:${task.id}:${ref.resolvedPath}:${name}`,
+          severity: "warning",
+          kind: "parameter_name_case",
+          title: `${parameter ? "Parameter" : "Job parameter"} "${name}" may not set widget "${widget}": widget names are case sensitive.`,
+          taskId: task.id,
+          taskName: task.displayName,
+          yamlPath: parameter?.yamlPath ?? ref.yamlPath,
+          fixHint: `The run keeps the widget's default instead of the value passed. Rename the ${parameter ? "parameter" : "job parameter"} to "${widget}", or the widget to "${name}".`,
+          ...(parameter
+            ? issueLocation(sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn)
+            : issueLocation(ref.resolvedPath, read?.line)),
+        });
+      }
     }
 
     // Only the task's own parameters: job parameters reach every task, used or not.

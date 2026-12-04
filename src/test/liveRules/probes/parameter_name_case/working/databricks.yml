@@ -1,0 +1,16 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ./a.py
+            base_parameters:
+              CATALOG: prod
