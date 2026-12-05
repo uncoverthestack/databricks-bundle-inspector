@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { BundleGraph } from "../bundle/graph/bundleGraph.js";
-import type { TaskNodeData } from "../bundle/resources/task.js";
+import { effectiveParameters, valueText, type EffectiveParameter } from "../bundle/parameterValues.js";
 import {
   forEachItemValues,
   isReferenceName,
@@ -31,28 +31,18 @@ interface SqlFileUse {
 const samePath = (a: string, b: string) =>
   process.platform === "win32" || process.platform === "darwin" ? a.toLowerCase() === b.toLowerCase() : a === b;
 
-/** The values a SQL file task passes: the job's parameters, then the task's, the job's winning on a shared name. */
-function valuesFor(data: TaskNodeData): Map<string, SqlPreviewValue> {
-  const values = new Map<string, SqlPreviewValue>();
-  for (const parameter of data.taskParameterReferences) {
-    if (parameter.ignoredByJob) continue;
-    const value = parameter.effectiveValue ?? parameter.value;
-    if (value === undefined) continue;
-    const source = parameter.isOverriddenByJob && parameter.jobParameterName
-      ? `task parameter, from job parameter ${parameter.jobParameterName}`
-      : "task parameter";
-    values.set(parameter.name, { value, source, ...(parameter.isOverriddenByJob ? { fromJobParameter: true } : {}) });
-  }
-  for (const parameter of data.jobParameterReferences) {
-    // Without a default, deploy stores `""` and a task value of the same name is not used (#820).
-    const value = parameter.default ?? "";
-    const task = data.taskParameterReferences.find((p) => p.name === parameter.name);
-    // A task value that only points at this parameter is the same value, not one it replaces.
-    const pointsHere = task?.value?.replace(/^\{\{\s*job\.parameters\.(.*?)\s*\}\}$/, "$1") === parameter.name;
-    const over = task?.value !== undefined && task.value !== value && !pointsHere ? ` (the job's value is used over the task's ${task.value})` : "";
-    values.set(parameter.name, { value, source: `job parameter${over}`, fromJobParameter: true });
-  }
-  return values;
+/** How the preview words each of a task's {@link effectiveParameters}. */
+function previewValues(parameters: ReadonlyMap<string, EffectiveParameter>): Map<string, SqlPreviewValue> {
+  return new Map(
+    [...parameters].map(([name, { value, origin }]) => {
+      const fromJob = origin.jobParameter !== undefined;
+      const replaced = origin.replacedTaskValue !== undefined ? ` (the job's value is used over the task's ${origin.replacedTaskValue})` : "";
+      const source = origin.kind === "job"
+        ? `job parameter${replaced}`
+        : fromJob ? `task parameter, from job parameter ${origin.jobParameter}` : "task parameter";
+      return [name, { value: valueText(value), source, ...(fromJob ? { fromJobParameter: true } : {}) }];
+    }),
+  );
 }
 
 /** Why a target picked in the graph fell back, by its fallback code: these need a sign-in. */
@@ -100,13 +90,14 @@ export class SqlPreviewIndex {
             (ref) => ref.referenceType === "sql" && ref.source !== "GIT" && ref.resolvedPath && samePath(ref.resolvedPath, filePath),
           );
           if (!runsFile) continue;
-          const values = valuesFor({ ...data, jobParameterReferences: task.jobParameterReferences });
+          const parameters = effectiveParameters({
+            taskParameterReferences: data.taskParameterReferences,
+            jobParameterReferences: task.jobParameterReferences,
+            variableReferences: [...task.variableReferences, ...data.variableReferences],
+          });
+          const values = previewValues(parameters);
           const items = data === task.nestedTask ? forEachItemValues(values, task.forEachInputs) : undefined;
-          const fromVariable = new Set(
-            [...task.variableReferences, ...data.variableReferences]
-              .map((ref) => /(?:^|\.)parameters\.([^.[\]]+)$/.exec(ref.yamlPath)?.[1])
-              .filter((name): name is string => name !== undefined),
-          );
+          const fromVariable = new Set([...parameters].filter(([, p]) => p.fromVariable).map(([name]) => name));
           uses.push({ taskName: node.displayName, values, fromVariable, ...shown, ...(items ? { items } : {}) });
         }
       }

@@ -10,6 +10,7 @@
  * - References such as `{{job.id}}` written in the file are not filled. Passed through a
  *   parameter, they are filled when the job runs.
  */
+import { classifyValue } from "./parameterValues.js";
 
 /** One value a task passes to its SQL file. */
 export interface SqlPreviewValue {
@@ -110,11 +111,17 @@ export function previewPlaceholder(placeholder: SqlPlaceholder, values: Readonly
   if (placeholder.badPadding) return { kind: "bad_padding" };
   const value = values.get(placeholder.name);
   if (!value) return isReferenceName(placeholder.name) ? { kind: "reference_in_file" } : { kind: "not_passed" };
-  const variable = /\$\{var\.([^}]+)\}/.exec(value.value);
-  if (variable) return { kind: "variable", text: `‹variable ${variable[1]}›`, value, variable: variable[1]! };
-  const runTime = runTimeReference(value.value);
-  if (runTime) return { kind: "run_time", text: `‹${runTime.label}›`, value, ...runTime };
-  return { kind: "filled", text: quoteValue(value.value), value };
+  const resolved = classifyValue(value.value);
+  switch (resolved.state) {
+    case "unresolved":
+      // Only a variable is read from the text; an unknown job parameter stays a reference.
+      if (resolved.reason === "variable") return { kind: "variable", text: `‹variable ${resolved.variable}›`, value, variable: resolved.variable };
+      break;
+    case "known":
+      return { kind: "filled", text: quoteValue(resolved.value), value };
+  }
+  const runTime = runTimeReference(value.value)!;
+  return { kind: "run_time", text: `‹${runTime.label}›`, value, ...runTime };
 }
 
 /** The text with every `{{name}}` Databricks fills replaced as it would be; the rest as written. */
