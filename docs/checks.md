@@ -541,8 +541,8 @@ Task code or a task's parameters write the name of a schema this bundle defines,
 - **Example:** `spark.table("workspace.sales.orders")` or `base_parameters: { schema: sales }`, with `resources.schemas.x.name: sales` and a `mode: development` target.
 - **Fix:** pass `${resources.schemas.<key>.name}` to the task as a parameter and read it in the code, or use it in place of the written name in YAML.
 - **Limits:**
-  - Checked on the structural preview, where names are still as written. With a target picked, the CLI has already renamed the schemas, so the check doesn't run.
-  - In code, a name counts when it is one part of a dotted name, such as `workspace.sales` or `sales.orders`, in SQL code, SQL strings and Python strings. Comments don't count, and neither does a name on its own.
+  - With a target picked, the written names come from the structural preview, and the finding shows the name that target creates. It is reported when the target adds something in front of the written name; a target that sets another name for the schema is not reported.
+  - In code, a name counts when it sits in the schema's place of a dotted name: the middle of `workspace.sales.orders`, the first of `sales.orders`, or the second of `workspace.sales` when `workspace` is the schema's catalog (or the catalog is a variable). Names are read in SQL code, SQL strings and Python strings, with Python escapes decoded. Comments don't count, and neither does a name on its own.
   - In YAML, task parameter values and job parameter defaults are read. Other places, such as a Python task's command-line `parameters`, are not.
   - Not reported when `experimental.skip_name_prefix_for_schema` is set, or when the schema's name is a variable.
 
