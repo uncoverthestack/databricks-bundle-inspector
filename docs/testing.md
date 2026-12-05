@@ -26,8 +26,9 @@ Databricks CLI v1.30.0, December 5, 2026. Classic compute was not tested.
 
 ## Measure speed on a large bundle
 
-`npm run perf` generates a bundle of 600 tasks and checks it in 5 new processes, twice in
-each. It reports the first and the repeat check, with the Databricks CLI's time apart from
+`npm run perf` generates a bundle of about 700 tasks, with pipelines, targets, variables,
+for-each, run-job and condition tasks and notebooks that use each other, and checks it in 5
+new processes, twice in each. It reports the first and the repeat check, with the Databricks CLI's time apart from
 the inspector's, and the inspector's peak memory. It needs the `databricks` CLI and no
 sign-in, and it is not part of `npm run verify` or CI.
 
@@ -40,6 +41,9 @@ npm run perf -- --compare /tmp/before.json
 
 Times vary between runs, so measure twice before reading a small difference as real.
 `--jobs` and `--tasks` change the size, and `--bundle <folder>` measures your own bundle.
+`--record <version>` adds a row to [performance.md](performance.md): do that at each
+release.
+
 It measures the check itself, not VS Code or the graph on screen.
 
 ## What CI runs for you

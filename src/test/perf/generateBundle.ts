@@ -1,7 +1,7 @@
 /**
  * Writes the large bundle the speed measurement checks (#823). The same size always gives
- * the same files. Some notebooks read a widget nothing passes, so the run can tell that the
- * notebooks were really read.
+ * the same files. It holds a few deliberate mistakes, one kind for each part of the checks,
+ * and the run expects exactly those findings: so it can tell that each part really ran.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -14,13 +14,33 @@ export interface BundleSize {
 
 export const DEFAULT_SIZE: BundleSize = { jobs: 20, tasksPerJob: 30 };
 
-/** One notebook in this many reads a widget that nothing passes. */
-const UNPASSED_EVERY = 10;
+/** Task keys, files and findings repeat at these intervals. */
+const MISTAKE_EVERY_NOTEBOOK = 10;
+const MISTAKE_EVERY_JOB = 5;
+const JOBS_PER_PIPELINE = 4;
+const TABLES_PER_PIPELINE = 6;
 
-export function expectedCounts({ jobs, tasksPerJob }: BundleSize): { tasks: number; unpassedWidgets: number } {
-  const tasks = jobs * tasksPerJob;
-  const notebooks = Math.ceil(tasks / 3);
-  return { tasks, unpassedWidgets: Math.ceil(notebooks / UNPASSED_EVERY) };
+const every = (count: number, interval: number) => Math.ceil(count / interval);
+
+export function expectedCounts({ jobs, tasksPerJob }: BundleSize): { tasks: number; findings: Record<string, number> } {
+  const notebooks = jobs * every(tasksPerJob, 3);
+  const pipelines = every(jobs, JOBS_PER_PIPELINE);
+  // The last job runs no other job.
+  const runJobs = jobs - 1;
+  const findings: Record<string, number> = {
+    widget_not_set: every(notebooks, MISTAKE_EVERY_NOTEBOOK),
+    task_value_key_not_set: every(notebooks - jobs, MISTAKE_EVERY_NOTEBOOK),
+    run_target_not_found: every(notebooks - jobs - 1, MISTAKE_EVERY_NOTEBOOK),
+    invalid_outcome: every(jobs, MISTAKE_EVERY_JOB),
+    run_job_parameter_not_declared: every(runJobs, MISTAKE_EVERY_JOB),
+    pipeline_selection_not_found: 1,
+    schema_renamed_in_target: every(jobs, MISTAKE_EVERY_JOB),
+  };
+  return {
+    // Each job also has a condition, the task behind it and a for-each; each pipeline is run by one task.
+    tasks: jobs * (tasksPerJob + 3) + runJobs + pipelines,
+    findings: Object.fromEntries(Object.entries(findings).filter(([, count]) => count > 0)),
+  };
 }
 
 export function generateBundle(root: string, size: BundleSize): void {
@@ -36,13 +56,79 @@ export function generateBundle(root: string, size: BundleSize): void {
     "variables:",
     "  catalog:",
     "    default: main",
+    "  prefix:",
+    "    default: ${var.catalog}_sales",
+    "  warehouse:",
+    "    default: abc123",
     "targets:",
     "  dev:",
     "    default: true",
+    "    mode: development",
+    "  staging:",
+    "    variables:",
+    "      catalog: staging",
+    "  prod:",
+    "    variables:",
+    "      catalog: prod",
+    "    resources:",
+    "      jobs:",
+    "        job_0:",
+    "          tags:",
+    "            tier: production",
+    "          parameters:",
+    "            - name: run_date",
+    "              default: \"2026-02-01\"",
+  ]);
+  write("resources/schemas.yml", [
+    "resources:",
+    "  schemas:",
+    "    bronze:",
+    "      name: bronze_raw",
+    "      catalog_name: ${var.catalog}",
   ]);
   write("src/lib/common.py", ["def table(name):", "    return f\"main.default.{name}\""]);
+  // Run with %run by every notebook after a job's first.
+  write("src/shared/helpers.py", ["# Databricks notebook source", "def publish():", "    pass"]);
+  write("src/shared/item.py", ["# Databricks notebook source", "item = dbutils.widgets.get(\"item\")", "print(item)"]);
+
+  const pipelines = every(size.jobs, JOBS_PER_PIPELINE);
+  for (let p = 0; p < pipelines; p++) {
+    write(`resources/pipeline_${p}.yml`, [
+      "resources:",
+      "  pipelines:",
+      `    pipeline_${p}:`,
+      `      name: pipeline_${p}`,
+      "      serverless: true",
+      "      catalog: ${var.catalog}",
+      "      schema: default",
+      "      libraries:",
+      "        - glob:",
+      `            include: ../src/pipelines/p_${p}/**`,
+    ]);
+    for (let t = 0; t < TABLES_PER_PIPELINE; t++) {
+      const from = t === 0 ? "samples.nyctaxi.trips" : `p${p}_table_${t - 1}`;
+      // The first pipeline is SQL only: with Python the checks can't know every table, so
+      // they stay quiet about a selection.
+      if (p > 0 && t % 3 === 2) {
+        write(`src/pipelines/p_${p}/table_${t}.py`, [
+          "from pyspark import pipelines as dp",
+          "",
+          "@dp.materialized_view",
+          `def p${p}_table_${t}():`,
+          `    return spark.read.table("${from}")`,
+        ]);
+      } else {
+        write(`src/pipelines/p_${p}/table_${t}.sql`, [
+          `CREATE OR REFRESH MATERIALIZED VIEW p${p}_table_${t} AS`,
+          `WITH base AS (SELECT * FROM ${from})`,
+          "SELECT * FROM base WHERE 1 = 1;",
+        ]);
+      }
+    }
+  }
 
   let notebooks = 0;
+  let readers = 0;
   for (let j = 0; j < size.jobs; j++) {
     const yaml = [
       "resources:",
@@ -54,23 +140,34 @@ export function generateBundle(root: string, size: BundleSize): void {
       "          default: ${var.catalog}",
       "        - name: run_date",
       "          default: \"2026-01-01\"",
+      // Reads the bundle's own schema by its written name, which development mode renames.
+      ...(j % MISTAKE_EVERY_JOB === 0 ? ["        - name: source_schema", "          default: bronze_raw"] : []),
       "      tasks:",
     ];
-    for (let t = 0; t < size.tasksPerJob; t++) {
-      const index = j * size.tasksPerJob + t;
-      const key = `task_${t}`;
+    const task = (key: string, dependsOn: string | undefined, lines: string[], outcome?: string) => {
       yaml.push(`        - task_key: ${key}`);
-      if (t > 0) yaml.push("          depends_on:", `            - task_key: task_${t - 1}`);
-      if (index % 3 === 0) {
-        const unpassed = notebooks++ % UNPASSED_EVERY === 0;
-        yaml.push(
-          "          notebook_task:",
-          `            notebook_path: ../src/notebooks/n_${index}.py`,
-          "            base_parameters:",
-          `              table: orders_${index}`,
-        );
-        write(`src/notebooks/n_${index}.py`, [
+      if (dependsOn) yaml.push("          depends_on:", `            - task_key: ${dependsOn}`, ...(outcome ? [`              outcome: "${outcome}"`] : []));
+      yaml.push(...lines.map((line) => `          ${line}`));
+    };
+    for (let t = 0; t < size.tasksPerJob; t++) {
+      const id = `${j}_${t}`;
+      // A tree below task_0, so tasks branch and every one of them is downstream of it.
+      const parent = t === 0 ? undefined : `task_${Math.floor((t - 1) / 2)}`;
+      if (t % 3 === 0) {
+        const unpassed = notebooks++ % MISTAKE_EVERY_NOTEBOOK === 0;
+        const reader = t > 0 ? readers++ : -1;
+        const missingValue = reader >= 0 && reader % MISTAKE_EVERY_NOTEBOOK === 0;
+        const missingRun = reader >= 0 && reader % MISTAKE_EVERY_NOTEBOOK === 1;
+        task(`task_${t}`, parent, [
+          "notebook_task:",
+          `  notebook_path: ../src/notebooks/n_${id}.py`,
+          "  base_parameters:",
+          `    table: \${var.prefix}_orders_${t}`,
+          "    run_id: \"{{job.run_id}}\"",
+        ]);
+        write(`src/notebooks/n_${id}.py`, [
           "# Databricks notebook source",
+          ...(t > 0 ? [`# MAGIC %run ../shared/${missingRun ? "no_such_helpers" : "helpers"}`, "", "# COMMAND ----------", ""] : []),
           "import sys",
           "sys.path.append(\"../lib\")",
           "from common import table",
@@ -80,34 +177,65 @@ export function generateBundle(root: string, size: BundleSize): void {
           "name = dbutils.widgets.get(\"table\")",
           "catalog = dbutils.widgets.get(\"catalog\")",
           ...(unpassed ? ["region = dbutils.widgets.get(\"region\")"] : []),
+          "run = dbutils.widgets.get(\"run_id\")",
+          ...(t > 0 ? ["rows = dbutils.jobs.taskValues.get(taskKey=\"task_0\", key=\"rows\")"] : []),
+          ...(missingValue ? ["gone = dbutils.jobs.taskValues.get(taskKey=\"task_0\", key=\"never_set\")"] : []),
+          "",
+          "# COMMAND ----------",
+          "",
+          "# MAGIC %sql",
+          "# MAGIC SELECT * FROM samples.nyctaxi.trips LIMIT 10",
           "",
           "# COMMAND ----------",
           "",
           ...Array.from({ length: 40 }, (_, i) => `df_${i} = spark.table(table(name)).where("id > ${i}")`),
-          `dbutils.jobs.taskValues.set(key="rows", value=df_0.count())`,
+          "dbutils.jobs.taskValues.set(key=\"rows\", value=df_0.count())",
         ]);
-      } else if (index % 3 === 1) {
-        yaml.push(
-          "          sql_task:",
-          "            warehouse_id: abc123",
-          "            file:",
-          `              path: ../src/sql/q_${index}.sql`,
-          "            parameters:",
-          `              table: orders_${index}`,
-        );
-        write(`src/sql/q_${index}.sql`, Array.from({ length: 20 }, (_, i) =>
+      } else if (t % 3 === 1) {
+        task(`task_${t}`, parent, [
+          "sql_task:",
+          "  warehouse_id: ${var.warehouse}",
+          "  file:",
+          `    path: ../src/sql/q_${id}.sql`,
+          "  parameters:",
+          `    table: orders_${t}`,
+        ]);
+        write(`src/sql/q_${id}.sql`, Array.from({ length: 20 }, (_, i) =>
           `SELECT * FROM IDENTIFIER({{catalog}} || '.default.' || {{table}}) WHERE id > ${i} AND day = {{run_date}};`));
       } else {
-        yaml.push(
-          "          spark_python_task:",
-          `            python_file: ../src/scripts/s_${index}.py`,
-          "          environment_key: default",
-        );
-        write(`src/scripts/s_${index}.py`, [
-          "import sys",
-          ...Array.from({ length: 40 }, (_, i) => `value_${i} = len(sys.argv) + ${i}`),
-        ]);
+        task(`task_${t}`, parent, ["spark_python_task:", `  python_file: ../src/scripts/s_${id}.py`, "environment_key: default"]);
+        write(`src/scripts/s_${id}.py`, ["import sys", ...Array.from({ length: 40 }, (_, i) => `value_${i} = len(sys.argv) + ${i}`)]);
       }
+    }
+    task("gate", "task_0", ["condition_task:", "  op: EQUAL_TO", "  left: \"{{job.parameters.catalog}}\"", "  right: main"]);
+    task("after_gate", "gate", ["notebook_task:", "  notebook_path: ../src/shared/item.py", "  base_parameters:", "    item: gated"],
+      j % MISTAKE_EVERY_JOB === 0 ? "yes" : "true");
+    task("each", "task_0", [
+      "for_each_task:",
+      "  inputs: '[\"a\", \"b\", \"c\"]'",
+      "  task:",
+      "    task_key: each_item",
+      "    notebook_task:",
+      "      notebook_path: ../src/shared/item.py",
+      "      base_parameters:",
+      "        item: \"{{input}}\"",
+    ]);
+    if (j < size.jobs - 1) {
+      task("next_job", "each", [
+        "run_job_task:",
+        `  job_id: \${resources.jobs.job_${j + 1}.id}`,
+        "  job_parameters:",
+        `    run_date: "{{job.parameters.${j % MISTAKE_EVERY_JOB === 0 ? "run_dat" : "run_date"}}}"`,
+      ]);
+    }
+    if (j % JOBS_PER_PIPELINE === 0) {
+      const p = j / JOBS_PER_PIPELINE;
+      task("refresh", "task_0", [
+        "pipeline_task:",
+        `  pipeline_id: \${resources.pipelines.pipeline_${p}.id}`,
+        "  refresh_selection:",
+        `    - ${p === 0 ? "p0_no_such_table" : `p${p}_table_1`}`,
+      ]);
     }
     yaml.push("      environments:", "        - environment_key: default", "          spec:", "            environment_version: \"4\"");
     write(`resources/job_${j}.yml`, yaml);

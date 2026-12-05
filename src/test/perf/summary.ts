@@ -15,7 +15,9 @@ export interface Measurement {
   /** What was measured: two measurements compare only when this is the same. */
   bundle: string;
   cliVersion: string;
+  /** Kept in local results only: a recorded row names the platform, not the machine. */
   machine: string;
+  platform: string;
   runs: number;
   tasks: number;
   findings: number;
@@ -54,4 +56,15 @@ export function report(now: Measurement, before?: Measurement): string {
     lines.push(`  ${label.padEnd(30)} ${value} ${unit}${change}`);
   }
   return `${lines.join("\n")}\n`;
+}
+
+export const RECORD_HEADER = [
+  "| Date | Version | Bundle | CLI | Platform | First: inspector | Repeat: inspector | First: CLI | Peak memory |",
+  "|---|---|---|---|---|---|---|---|---|",
+];
+
+/** One row of docs/performance.md. */
+export function recordRow(measurement: Measurement, date: string, version: string): string {
+  const { median: m } = measurement;
+  return `| ${date} | ${version} | ${measurement.bundle.replace(/^generated /, "")} | ${measurement.cliVersion} | ${measurement.platform} | ${m.firstInspectorMs} ms | ${m.repeatInspectorMs} ms | ${m.firstCliMs} ms | ${m.peakMemoryMb} MB |`;
 }
