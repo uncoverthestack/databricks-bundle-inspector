@@ -1801,7 +1801,7 @@ async function buildBundleGraph(
     // The CLI's own output, before the paths are mapped back to local files.
     targetCheckFindings: findTargetCheckProblems(cliOutput, sourceFiles, options.cliVersion),
     resourceKeyFindings: findResourceKeyProblems(cliOutput, sourceFiles),
-    targetOnlyJobs: findTargetOnlyJobs(cliOutput, sourceFiles),
+    targetOnlyJobs: findTargetOnlyJobs(cliOutput, sourceIndex.keyLocationMaps),
   };
 }
 

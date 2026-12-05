@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { buildInspectorIssues } from "../../../bundle/issues.js";
+import { parseYamlLocations, type YamlLocationMap } from "../../../bundle/sourceLocations.js";
 import { findTargetOnlyJobs } from "../../../bundle/targetOnlyJobs.js";
 import { buildIssueItems } from "../../../webview/lib/issueItems.js";
 import { targetOnlyJobNotes } from "../../../webview/lib/targetOnlyJobNotes.js";
@@ -43,12 +44,36 @@ describe("jobs only a target writes, with no target picked", () => {
 
   test("a picked target's output has no targets, so there is no note", () => {
     const picked = { bundle: { target: "prod" }, resources: { jobs: { shared: {}, both: {}, nightly: {} } } };
-    expect(findTargetOnlyJobs(picked, [])).toEqual([]);
+    expect(findTargetOnlyJobs(picked, new Map())).toEqual([]);
   });
 
   test("near miss (job_only_in_target): a job also in the bundle's own resources gets no note", () => {
     const bundle = { resources: { jobs: { shared: {} } }, targets: { dev: { resources: { jobs: { shared: {} } } } } };
-    expect(findTargetOnlyJobs(bundle, [])).toEqual([]);
+    expect(findTargetOnlyJobs(bundle, new Map())).toEqual([]);
+  });
+
+  // The shapes of two Databricks examples (issue 717), where the note had no line.
+  const lineOf = (yaml: string, targets: string[]) => {
+    const keys: YamlLocationMap = new Map();
+    parseYamlLocations("databricks.yml", yaml, keys);
+    const output = { targets: Object.fromEntries(targets.map((name) => [name, { resources: { jobs: { nightly: {} } } }])) };
+    return findTargetOnlyJobs(output, new Map([["databricks.yml", keys]]))[0]?.location?.line;
+  };
+
+  test("a job merged into a target with <<: gets the line where it is written", () => {
+    const yaml = "shared: &shared\n  nightly:\n    name: n\ntargets:\n  dev:\n    resources:\n      jobs:\n        <<: *shared\n";
+    expect(lineOf(yaml, ["dev"])).toBe(2);
+  });
+
+  test("when the first target takes its resources by alias, a target that writes the job gives the line", () => {
+    const yaml = "targets:\n  literal:\n    resources: &r\n      jobs:\n        nightly:\n          name: n\n  complex:\n    resources: *r\n";
+    // The CLI lists targets by name, so the alias comes first.
+    expect(lineOf(yaml, ["complex", "literal"])).toBe(5);
+  });
+
+  test("when no target writes the job's key, the first target's line is used", () => {
+    const yaml = "shared: &r\n  jobs:\n    nightly:\n      name: n\ntargets:\n  dev:\n    resources: *r\n";
+    expect(lineOf(yaml, ["dev"])).toBe(6);
   });
 
   test("three targets are listed in full", () => {
