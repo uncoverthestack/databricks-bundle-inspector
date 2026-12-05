@@ -1159,11 +1159,14 @@ function DetailPanel({
           return {
             name: n.displayName,
             kind: "secret_scope",
-            resolvedPath: primaryFileNode.data?.resolvedPath ?? null,
+            // The file that reads it, which may be a %run notebook (issue 605).
+            resolvedPath: e.data?.file ?? primaryFileNode.data?.resolvedPath ?? null,
             line: e.data?.line ?? null,
           };
         })
         .filter(Boolean)
+        // One row per scope: the task's own read, linked first, else the first %run notebook's.
+        .filter((item, index, all) => all.findIndex((other) => other.name === item.name) === index)
     : [];
   // Secrets in the task's cluster config ({{secrets/scope/key}}): jumps to the YAML line
   const configSecretItems = graph.edges

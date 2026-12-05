@@ -12,6 +12,8 @@
 
 /** A secret read whose scope isn't written in the code, as the graph keeps it on a file. */
 export interface RuntimeSecretRead {
+  /** Set when the read is in a notebook pulled in with %run, not in the task's own file. */
+  file?: string;
   line: number;
   key?: string;
   /** The notebook parameter the scope comes from, when the code shows it. */
@@ -82,9 +84,11 @@ export function taskRuntimeSecrets(
   const taskParams = new Map((task.taskData?.taskParameterReferences ?? []).map((ref) => [ref.name, ref]));
 
   return [...reads]
-    .sort((a, b) => a.line - b.line)
+    // The task's own reads first, then each %run notebook's, in line order.
+    .sort((a, b) => (a.file ?? "").localeCompare(b.file ?? "") || a.line - b.line)
     .map((read) => {
-      const base: TaskRuntimeSecret = { taskId, ...(path ? { file: path } : {}), line: read.line };
+      const readIn = read.file ?? path;
+      const base: TaskRuntimeSecret = { taskId, ...(readIn ? { file: readIn } : {}), line: read.line };
       if (!read.parameter || !notebook) return base;
       const jobParam = jobParams.get(read.parameter);
       const raw = jobParam ? jobParam.default : taskParams.get(read.parameter)?.value;
