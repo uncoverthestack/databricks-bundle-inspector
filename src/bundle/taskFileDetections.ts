@@ -1058,7 +1058,7 @@ export interface SqlTextParameter {
 const NOT_A_FUNCTION = new Set(["AS", "IN", "FROM", "JOIN", "EXISTS", "ON", "AND", "OR", "NOT", "WHERE", "SELECT", "UNION", "ALL", "WITH", "VALUES", "USING", "LATERAL"]);
 
 /** Whether the `{{name}}` whose `{` is `tokens[at]` and last `}` is `tokens[at + 4]` stands where SQL needs a name. */
-function usedAsName(tokens: readonly SqlToken[], at: number, functionDepth: number): boolean {
+function usedAsName(tokens: readonly SqlToken[], at: number, inFunctionCall: boolean): boolean {
   const before = tokens[at - 1];
   const after = tokens[at + 5];
   // Joined to a name by a dot, with nothing between: {{cat}}.sales.orders, system.{{schema}}.t
@@ -1071,7 +1071,7 @@ function usedAsName(tokens: readonly SqlToken[], at: number, functionDepth: numb
   if ((word === "SCHEMA" || word === "DATABASE") && wordBefore === "USE") return true;
   // FROM also comes before values: EXTRACT(YEAR FROM x), a IS DISTINCT FROM x.
   if (word === "JOIN") return true;
-  return word === "FROM" && wordBefore !== "DISTINCT" && functionDepth === 0;
+  return word === "FROM" && wordBefore !== "DISTINCT" && !inFunctionCall;
 }
 
 const TEXT_PARAMETER_NAME = /^[A-Za-z_]\w*$/;
@@ -1096,7 +1096,10 @@ export async function detectSqlTextParametersInFile(filePath: string): Promise<S
     const token = tokens[i]!;
     if (token.kind === "op" && token.value === "(") {
       const before = tokens[i - 1];
-      brackets.push(before?.kind === "word" && !NOT_A_FUNCTION.has(before.value.toUpperCase()));
+      // A bracket that starts a query is a subquery, whatever word comes before it (THEN, BETWEEN).
+      const next = tokens[i + 1];
+      const subquery = next?.kind === "word" && /^(select|with)$/i.test(next.value);
+      brackets.push(!subquery && before?.kind === "word" && !NOT_A_FUNCTION.has(before.value.toUpperCase()));
       continue;
     }
     if (token.kind === "op" && token.value === ")") {
@@ -1134,7 +1137,8 @@ export async function detectSqlTextParametersInFile(filePath: string): Promise<S
       parts.every((part, k) => k === 0 || part.start === parts[k - 1]!.end)
     ) {
       const { line, column } = at(token.start);
-      const asName = usedAsName(tokens, i, brackets.filter(Boolean).length);
+      // Only the closest bracket counts: a subquery inside a function call is not its arguments (#825).
+      const asName = usedAsName(tokens, i, brackets.at(-1) === true);
       found.push({ name: parts[2]!.value, line, column, endColumn: column + (parts[4]!.end - token.start), inString: false, wholeString: false, ...(asName ? { asName } : {}) });
       i += 4;
     }
