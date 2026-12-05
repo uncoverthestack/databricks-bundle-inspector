@@ -8,6 +8,7 @@ import {
   detectSqlTextParametersInFile,
   detectTaskValuesInFile,
   detectRunTargetsInFile,
+  runIncludedFiles,
   detectWidgetUsageInFile,
   detectWidgetsInFile,
 } from "../taskFileDetections.js";
@@ -16,6 +17,7 @@ import { bundleSecretScopes, type BundleGraph, type BundleGraphNode, type FileCo
 import { buildPipelineDataFlow, type DataFlowFile } from "../pipelineDataFlow.js";
 import { readPipelineSql } from "../pipelineSql.js";
 import type { BundleEdge } from "./edges.js";
+import type { RuntimeSecretRead } from "../runtimeSecrets.js";
 import { createSyncExclusion, type SyncExclusion } from "../syncRules.js";
 import { forEachLimited } from "../forEachLimited.js";
 
@@ -134,13 +136,28 @@ export async function enrichGraphWithFileContent(graph: BundleGraph): Promise<Bu
     ]);
     // Secrets whose scope isn't written in the code: kept, so the task never looks like it
     // reads none, with the parameter the scope comes from when the code shows it (issue 535).
-    const runtimeSecrets = secrets
+    const runtimeSecrets: RuntimeSecretRead[] = secrets
       .filter((detection) => !detection.scope)
       .map((detection) => ({
         line: detection.line,
         ...(detection.key ? { key: detection.key } : {}),
         ...(detection.scopeParameter ? { parameter: detection.scopeParameter } : {}),
       }));
+    // Code pulled in with %run runs as part of this notebook, so its reads are the task's too (#605).
+    const included: Array<{ file: string; secrets: typeof secrets }> = [];
+    if (runTargets?.some((run) => run.kind === "run")) {
+      const unread = (file: string) => failed(fileNode.id, file, "secrets");
+      for (const file of await runIncludedFiles(resolvedPath, fileTypeHint, graph.notebookRule ?? "contains", unread)) {
+        const reads = await detectSecretInNotebook(file).catch(() => { unread(file); return []; });
+        included.push({ file, secrets: reads });
+        // The scope's parameter isn't traced across %run, so it only says the scope is set at run time.
+        runtimeSecrets.push(
+          ...reads
+            .filter((detection) => !detection.scope)
+            .map((detection) => ({ file, line: detection.line, ...(detection.key ? { key: detection.key } : {}) })),
+        );
+      }
+    }
     // Set one key at a time: TypeScript checks each key against FileCodeFacts, which it
     // doesn't do for keys spread in from another object.
     const codeFacts: FileCodeFacts = {};
@@ -153,27 +170,29 @@ export async function enrichGraphWithFileContent(graph: BundleGraph): Promise<Bu
     if (runtimeSecrets.length) codeFacts.runtimeSecrets = runtimeSecrets;
     if (Object.keys(codeFacts).length > 0) nodeMap.set(fileNode.id, { ...fileNode, codeFacts });
 
-    // One link per scope, so the graph shows it once, holding every line that names it,
+    // One link per scope and file, so the graph shows it once, holding every line that names it,
     // so each line gets its own finding (#463).
-    const scopeLinks = new Map<string, { line: number; key: string | undefined; lines: number[] }>();
-    for (const detection of secrets) {
-      if (!detection.scope) continue;
-      const nodeId = secretScopeNode(detection.scope);
-      const link = scopeLinks.get(nodeId);
-      if (link) {
-        if (!link.lines.includes(detection.line)) link.lines.push(detection.line);
-        continue;
+    for (const source of [{ file: resolvedPath, secrets }, ...included]) {
+      const scopeLinks = new Map<string, { line: number; key: string | undefined; lines: number[] }>();
+      for (const detection of source.secrets) {
+        if (!detection.scope) continue;
+        const nodeId = secretScopeNode(detection.scope);
+        const link = scopeLinks.get(nodeId);
+        if (link) {
+          if (!link.lines.includes(detection.line)) link.lines.push(detection.line);
+          continue;
+        }
+        scopeLinks.set(nodeId, { line: detection.line, key: detection.key ?? undefined, lines: [detection.line] });
       }
-      scopeLinks.set(nodeId, { line: detection.line, key: detection.key ?? undefined, lines: [detection.line] });
-    }
-    for (const [nodeId, link] of scopeLinks) {
-      addEdge({
-        id: `${fileNode.id}->references->${nodeId}`,
-        source: fileNode.id,
-        target: nodeId,
-        kind: "references",
-        data: { ...link, file: resolvedPath },
-      });
+      for (const [nodeId, link] of scopeLinks) {
+        addEdge({
+          id: `${fileNode.id}->references->${nodeId}${source.file === resolvedPath ? "" : `@${source.file}`}`,
+          source: fileNode.id,
+          target: nodeId,
+          kind: "references",
+          data: { ...link, file: source.file },
+        });
+      }
     }
 
     for (const detection of widgets) {

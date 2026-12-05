@@ -5,6 +5,7 @@ import {
   literalValue,
   readArguments,
   tokenizePython,
+  decodedString,
   type PythonArgument,
   type PythonToken,
 } from "./code/pythonTokenizer.js";
@@ -985,7 +986,16 @@ export async function detectQualifiedNamesInFile(
     i = j;
   }
   for (const token of tokenizePython(views.python)) {
-    if (token.kind === "string") names.push(...dottedNamesIn(token.value, token.start, views.document, (offset) => sourceLineAt(views, offset)));
+    if (token.kind !== "string") continue;
+    // Names are read as Python reads them, escapes decoded (#603). One written line at a
+    // time, so an escaped newline doesn't move the line a name is reported on.
+    const [opening = "", prefix = ""] = /^([A-Za-z]*)("""|'''|"|')/.exec(views.python.slice(token.start, token.start + 5)) ?? [];
+    let offset = token.start + opening.length;
+    for (const written of token.value.split("\n")) {
+      const at = offset;
+      names.push(...dottedNamesIn(decodedString(written, prefix) ?? written, at, views.document, () => sourceLineAt(views, at)));
+      offset += written.length + 1;
+    }
   }
   return names.sort(byLine);
 }
@@ -1318,7 +1328,7 @@ export async function detectTaskValuesInFile(
   const facts = await factsFor(filePath, views, fileTypeHint);
   const calls = facts
     ? facts.calls
-        .filter((call) => call.module === "jobs.taskValues" && (call.method === "set" || call.method === "get"))
+        .filter((call) => call.module === "jobs.taskValues" && !call.inFalseBranch && (call.method === "set" || call.method === "get"))
         .map((call) => ({ method: call.method, offset: call.start, knownReceiver: call.known, arg: (keyword: string, position: number) => argumentFact(call.args, keyword, position) }))
     : taskValueCalls(tokenizePython(views.python)).map((call) => ({
         ...call,
@@ -1388,6 +1398,41 @@ export interface RunTarget {
   line: number;
   /** The notebook containing the call. */
   file: string;
+}
+
+/**
+ * The notebooks a notebook pulls in with `%run`, and the ones those pull in, nearest first.
+ * Their code runs as part of the notebook, so what it reads counts for the task (#605).
+ * Followed the same way as for widgets; `dbutils.notebook.run` starts a run of its own.
+ */
+export async function runIncludedFiles(
+  filePath: string,
+  fileTypeHint: "sql" | "python" | "notebook" | undefined,
+  rule: NotebookHeaderRule,
+  failed: (file: string) => void,
+): Promise<string[]> {
+  const found: string[] = [];
+  const visited = new Set([path.resolve(filePath)]);
+  let level = [filePath];
+  for (let depth = 0; depth < MAX_RUN_DEPTH && level.length > 0; depth++) {
+    const next: string[] = [];
+    for (const file of level) {
+      const runs = await detectRunTargetsInFile(file, depth === 0 ? fileTypeHint : undefined).catch(() => {
+        // The notebook's own failure is recorded where its calls are read.
+        if (depth > 0) failed(file);
+        return [];
+      });
+      for (const run of runs) {
+        const child = run.kind === "run" && run.target ? resolveRunTarget(file, run.target, rule) : undefined;
+        if (!child || visited.has(path.resolve(child))) continue;
+        visited.add(path.resolve(child));
+        next.push(child);
+      }
+    }
+    found.push(...next);
+    level = next;
+  }
+  return found;
 }
 
 /**

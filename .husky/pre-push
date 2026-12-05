@@ -1,4 +1,4 @@
-npm run test:unit
+npm run test:unit:coverage
 
 if ! command -v trufflehog &> /dev/null; then
   echo "trufflehog not installed, skipping secret scan (brew install trufflehog to enable)"

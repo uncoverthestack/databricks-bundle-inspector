@@ -12,6 +12,18 @@ This runs the unit tests, the semantic graph test, the type check, lint and the 
 
 If `verify` fails on a file that isn't in the repository, such as something in a git-ignored folder, that's a bug in the tooling: report it.
 
+## Stress test notebook execution order
+
+`npm run test:widget-order` generates two pairs of bundles. One moves a widget's creation
+across its first read, the other moves the `%run` cell that creates it. The inspector
+should flag the read when it comes first and stay quiet when setup comes first. Both
+read-first variants are [known misses](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/807),
+so the command exits nonzero until they are fixed. It is not part of `npm run verify`.
+
+Add `-- --profile <free-edition-profile>` to deploy and run each variant twice on
+serverless first. The runner cleans up its jobs and files. Recorded on Free Edition with
+Databricks CLI v1.30.0, December 5, 2026. Classic compute was not tested.
+
 ## What CI runs for you
 
 You don't need to run these locally unless one fails on your pull request.
@@ -27,6 +39,17 @@ You don't need to run these locally unless one fails on your pull request.
 | **Databricks Runtime dates** | Runtime end-of-support dates against the Databricks docs | Pull requests that touch them, weekly |
 
 None of them signs in to a Databricks workspace.
+
+## Stress test task values
+
+`npm run test:task-value-execution` starts with a producer that sets a task value and a
+consumer that asserts it. The second bundle puts the same setter inside `if False`,
+keeping the dependency and consumer unchanged. The inspector should stay quiet on the
+first and report `task_value_key_not_set` on the second.
+
+Add `-- --profile <free-edition-profile>` to validate, deploy and run each variant twice
+on serverless first. The runner cleans up its jobs and files. On Free Edition with CLI
+v1.30.0 (December 5, 2026), the working variant passed and the other failed at run time.
 
 ## When you changed something, also run
 
@@ -152,6 +175,13 @@ keeping becomes a saved case, with its `recorded` result, in
 
 Run it before a release, not on every change: it deploys and runs real jobs. Variations
 live in `scripts/variations/`, one file per task type. SQL is the only type so far.
+
+## Stress test sync rules
+
+`npm run test:sync-rules` compares the inspector with the Databricks CLI's upload plan.
+It moves one ignore pattern between Git ignore sources, then tests `sync.include` and
+`sync.exclude`. The CLI uses a local test server and `bundle sync --dry-run`; the command
+needs Git and the Databricks CLI on PATH and uses no real workspace.
 
 ## Tests that need a sign-in
 

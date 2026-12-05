@@ -105,6 +105,7 @@ export async function inspectorFindingsAt(
   bundleRoot: string,
   resolutionBundle: ParsedBundleConfig,
   target: string | undefined,
+  preview?: ParsedBundleConfig,
 ): Promise<{ graph: BundleGraph; issues: InspectorIssue[] }> {
   const graph = await checkedGraphOf(result, bundleRoot, target);
   const issues = buildInspectorIssues(
@@ -115,6 +116,7 @@ export async function inspectorFindingsAt(
     result.issues ?? [],
     bundleRoot,
     target,
+    preview,
   );
   return { graph, issues };
 }

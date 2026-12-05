@@ -14,7 +14,7 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 
 - [Files and paths](#files-and-paths): `missing_file`, `notebook_missing_extension`, `missing_pipeline_source`, `unsupported_pipeline_file`, `missing_library`, `not_a_notebook`, `file_is_a_notebook`, `notebook_byte_order_mark`, `path_is_a_folder`, `excluded_from_sync`, `path_not_checked`, `same_workspace_path`, `file_scan_failed`
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`
-- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_task_types`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
+- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_task_types`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
 - [Compute](#compute): `runtime_end_of_support`
 - [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`
 - [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `inspector_check_failed`
@@ -215,6 +215,16 @@ One `tasks:` list has two tasks with the same `task_key`. The CLI merges them in
 - **Example:** two `- task_key: same` entries, the first with `timeout_seconds: 111`, the second with another notebook. The deployed job has one task `same`, with the timeout from the first and the notebook from the second.
 - **Fix:** give each task its own key, or merge them by hand. The finding gives the line of the first.
 - **Limits:** a target listing a job's task key again is how a target overrides that task, so only repeats within one list are reported. Keys are compared as the CLI reads them: exactly, so `load` and `Load` are two tasks (both deploy), a number as text (`1` and `"1"` are one task), and with `${var...}` resolved, since the CLI merges after resolving. A repeat inside a target's own list names that target.
+
+### `task_key_case_mismatch`
+
+A target's task has a `task_key` that matches one of the job's own task keys only when letter case is ignored, such as `Load` in a target and `load` in the job. Task keys are case sensitive, so the target adds a second task instead of changing the job's.
+
+- **Severity:** warning.
+- **Example:** the job has task `t` running `base.py`, and target `prod` lists `T` with `target.py`. `bundle validate` and `bundle deploy` pass, the job gets two tasks, and a run runs both.
+- **Fix:** in the target, use the job's task key letter for letter.
+- **Checked:** deployed and run with Databricks CLI v1.30.0, 2026-12-05, two runs each, with a control target that uses the same `t`: the control replaced the file and ran only `target.py`; with `T`, `base.py` ran too. A probe runs both.
+- **Limits:** read from the files as written, so every target is checked without signing in. A key that differs in more than letter case is a new task on purpose and stays quiet. Job keys, job parameters and job cluster keys under a target that differ only in letter case weren't tested, so they get no finding.
 
 ### `duplicate_job_parameter`
 
@@ -541,8 +551,8 @@ Task code or a task's parameters write the name of a schema this bundle defines,
 - **Example:** `spark.table("workspace.sales.orders")` or `base_parameters: { schema: sales }`, with `resources.schemas.x.name: sales` and a `mode: development` target.
 - **Fix:** pass `${resources.schemas.<key>.name}` to the task as a parameter and read it in the code, or use it in place of the written name in YAML.
 - **Limits:**
-  - Checked on the structural preview, where names are still as written. With a target picked, the CLI has already renamed the schemas, so the check doesn't run.
-  - In code, a name counts when it is one part of a dotted name, such as `workspace.sales` or `sales.orders`, in SQL code, SQL strings and Python strings. Comments don't count, and neither does a name on its own.
+  - With a target picked, the written names come from the structural preview, and the finding shows the name that target creates. It is reported when the target adds something in front of the written name; a target that sets another name for the schema is not reported.
+  - In code, a name counts when it sits in the schema's place of a dotted name: the middle of `workspace.sales.orders`, the first of `sales.orders`, or the second of `workspace.sales` when `workspace` is the schema's catalog (or the catalog is a variable). Names are read in SQL code, SQL strings and Python strings, with Python escapes decoded. Comments don't count, and neither does a name on its own.
   - In YAML, task parameter values and job parameter defaults are read. Other places, such as a Python task's command-line `parameters`, are not.
   - Not reported when `experimental.skip_name_prefix_for_schema` is set, or when the schema's name is a variable.
 
@@ -565,7 +575,7 @@ A task reads a value from a task that doesn't run before it, so the value may no
 
 ### `task_value_key_not_set`
 
-A task reads a key that the other task's code never sets. Databricks reports a missing key as an error when the job runs.
+A task reads a key that the other task's code never sets. Databricks reports a missing key as an error when the job runs. A Python setter inside a literal `if False` or `elif False` body does not count. Other conditions may run and are not evaluated.
 
 - **Severity:** warning.
 - **Example:** `get(taskKey="ingest", key="row_count")`, while `ingest` only sets `rows`.
@@ -807,6 +817,8 @@ Checks on code (secrets, widgets, task values) read **Python and SQL**:
 - Python is read with a full Python parser ([tree-sitter](https://tree-sitter.github.io/)), so strings, comments, f-strings and calls over several lines are read as Python reads them. A file with a syntax error is still read; calls in the broken part may be missed.
 
 **Scala and R files are read for `dbutils` calls only**, written as they are in Python (`dbutils.widgets.get("x")`), and `%run` lines. Other code in them isn't read. `%scala` and `%r` cells inside a Python or SQL notebook are skipped. Markdown cells and other magic cells (`%md`, `%sh`, `%pip`) are not code and are skipped too.
+
+**`%run` notebooks are read** for a task's widgets and secrets, up to five levels deep. A secret scope such a notebook doesn't name shows as set at run time, without the parameter it comes from. Task values in them aren't read.
 
 **Modules a notebook or file imports aren't read.** With `from utils import get_password` in a notebook, a secret, widget or task value used only inside `utils.py` isn't checked, and isn't listed under **Not checked** below. Such a module gets `dbutils` by importing it (`from databricks.sdk.runtime import dbutils`) or from the notebook as an argument: used without either, the run fails with `NameError: name 'dbutils' is not defined` (checked with job runs on Databricks CLI v1.28.0).
 

@@ -29,6 +29,7 @@ import { findVariableSources, type VariableSources } from "../variableSources.js
 import {
   findDependencyProblems,
   findDuplicateKeys,
+  findTaskKeyCaseMismatches,
   findEnvironmentProblems,
   type JobStructureFinding,
 } from "../jobStructure.js";
@@ -1751,6 +1752,7 @@ async function buildBundleGraph(
     jobStructureFindings: [
       ...findDependencyProblems(toRecord(parsedBundle.resources?.jobs), sourceFiles, jobStructureOptions),
       ...findDuplicateKeys(sourceFiles, jobStructureOptions),
+      ...findTaskKeyCaseMismatches(sourceFiles, jobStructureOptions),
       ...findJobSettingProblems(toRecord(parsedBundle.resources?.jobs), sourceFiles, jobStructureOptions),
       ...findEnvironmentProblems(toRecord(parsedBundle.resources?.jobs), sourceFiles, {
         ...jobStructureOptions,
@@ -1799,7 +1801,7 @@ async function buildBundleGraph(
     // The CLI's own output, before the paths are mapped back to local files.
     targetCheckFindings: findTargetCheckProblems(cliOutput, sourceFiles, options.cliVersion),
     resourceKeyFindings: findResourceKeyProblems(cliOutput, sourceFiles),
-    targetOnlyJobs: findTargetOnlyJobs(cliOutput, sourceFiles),
+    targetOnlyJobs: findTargetOnlyJobs(cliOutput, sourceIndex.keyLocationMaps),
   };
 }
 

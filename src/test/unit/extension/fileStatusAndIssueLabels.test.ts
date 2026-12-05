@@ -71,6 +71,7 @@ describe("problem names and Issues groups (#392)", () => {
       "unknown_task_dependency",
       "task_dependency_loop",
       "duplicate_task_key",
+      "task_key_case_mismatch",
       "duplicate_job_parameter",
       "environment_version_missing",
       "unknown_environment_key",

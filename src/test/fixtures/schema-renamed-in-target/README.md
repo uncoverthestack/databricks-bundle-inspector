@@ -13,3 +13,5 @@ The CLI adds a target's name prefix to every schema the bundle defines (`apply_p
 | `from_git` job | | No issue: the notebook comes from Git |
 
 The `staging` target renames nothing. Without a development or prefixed target, nothing is reported.
+
+`validated-bundle.json` is the structural preview and `validated-bundle.dev.json` is `-t dev`, both from CLI v1.30.0. The dev one is trimmed, with the user replaced by `me`. With a target picked, the same places are reported, with the name the target creates (issue 603).

@@ -167,6 +167,11 @@ function ConfigRow({ label, value, title, detail, tone = "default", onClick, chi
   );
 }
 
+/** An empty value is written as `""`, so it doesn't read as nothing. */
+function shownValue(value) {
+  return value === "" ? '""' : value;
+}
+
 function parameterLinkageLabel(linkage) {
   if (!linkage) return null;
   // Issue 537: a job parameter with the same name wins over the task's value.
@@ -180,13 +185,13 @@ function parameterLinkageLabel(linkage) {
 function parameterLinkageDetail(linkage) {
   if (!linkage) return null;
   if (linkage.ignoredByJob) {
-    return linkage.jobParameterDefault
-      ? `A job parameter with the same name wins, so this value isn't used; job default is ${linkage.jobParameterDefault}`
+    return linkage.jobParameterDefault !== undefined
+      ? `A job parameter with the same name wins, so this value isn't used; job default is ${shownValue(linkage.jobParameterDefault)}`
       : "A job parameter with the same name wins, so this value isn't used";
   }
   if (linkage.kind === "job_override") {
-    return linkage.jobParameterDefault
-      ? `Task value references a job parameter; job default is ${linkage.jobParameterDefault}`
+    return linkage.jobParameterDefault !== undefined
+      ? `Task value references a job parameter; job default is ${shownValue(linkage.jobParameterDefault)}`
       : "Task value references a job parameter";
   }
   if (linkage.kind === "task") return "Inferred from task base_parameters";
@@ -1159,11 +1164,14 @@ function DetailPanel({
           return {
             name: n.displayName,
             kind: "secret_scope",
-            resolvedPath: primaryFileNode.data?.resolvedPath ?? null,
+            // The file that reads it, which may be a %run notebook (issue 605).
+            resolvedPath: e.data?.file ?? primaryFileNode.data?.resolvedPath ?? null,
             line: e.data?.line ?? null,
           };
         })
         .filter(Boolean)
+        // One row per scope: the task's own read, linked first, else the first %run notebook's.
+        .filter((item, index, all) => all.findIndex((other) => other.name === item.name) === index)
     : [];
   // Secrets in the task's cluster config ({{secrets/scope/key}}): jumps to the YAML line
   const configSecretItems = graph.edges
@@ -1411,8 +1419,8 @@ function DetailPanel({
                   );
                   const value =
                     linkage?.kind === "job_override" &&
-                    linkage.effectiveValue
-                      ? `${displayValue} -> ${linkage.effectiveValue}`
+                    linkage.effectiveValue !== undefined
+                      ? `${displayValue} -> ${shownValue(linkage.effectiveValue)}`
                       : displayValue;
                   const titleParts = [
                     p.expression ? `${p.expression} -> ${p.value}` : p.value,
