@@ -1,0 +1,23 @@
+{
+  "bundle": {
+    "name": "run_secrets"
+  },
+  "resources": {
+    "jobs": {
+      "run_secrets": {
+        "name": "run_secrets",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/parent.py"
+            },
+            "task_key": "parent"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "default": {}
+  }
+}
