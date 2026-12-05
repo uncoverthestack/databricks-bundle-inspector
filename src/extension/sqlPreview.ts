@@ -44,10 +44,13 @@ function valuesFor(data: TaskNodeData): Map<string, SqlPreviewValue> {
     values.set(parameter.name, { value, source, ...(parameter.isOverriddenByJob ? { fromJobParameter: true } : {}) });
   }
   for (const parameter of data.jobParameterReferences) {
-    if (parameter.default === undefined) continue;
+    // Without a default, deploy stores `""` and a task value of the same name is not used (#820).
+    const value = parameter.default ?? "";
     const task = data.taskParameterReferences.find((p) => p.name === parameter.name);
-    const over = task?.value !== undefined && task.value !== parameter.default ? ` (the job's value is used over the task's ${task.value})` : "";
-    values.set(parameter.name, { value: parameter.default, source: `job parameter${over}`, fromJobParameter: true });
+    // A task value that only points at this parameter is the same value, not one it replaces.
+    const pointsHere = task?.value?.replace(/^\{\{\s*job\.parameters\.(.*?)\s*\}\}$/, "$1") === parameter.name;
+    const over = task?.value !== undefined && task.value !== value && !pointsHere ? ` (the job's value is used over the task's ${task.value})` : "";
+    values.set(parameter.name, { value, source: `job parameter${over}`, fromJobParameter: true });
   }
   return values;
 }

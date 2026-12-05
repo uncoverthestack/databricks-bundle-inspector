@@ -909,15 +909,15 @@ function getTaskParameterReferences(
     const jobParameterName = ignoredByJob ? paramName : referenced[0];
     const jobDefault = jobParameterName !== undefined ? jobParamDefaults.get(jobParameterName) : undefined;
     // The value the notebook or SQL file gets by default: the job parameter's, or the task's
-    // with each job parameter it names filled in, when every one has a default.
+    // with each job parameter it names filled in. Deploy stores a job parameter written
+    // without a default as `""` (live, CLI v1.30.0, issue 820). Unknown only when the value
+    // names a job parameter the job doesn't have.
     const filled = valueStr.replace(JOB_PARAMETER_REFERENCE, (whole, name: string) =>
-      jobParamDefaults.get(name) ?? whole,
+      jobParamDefaults.has(name) ? jobParamDefaults.get(name) ?? "" : whole,
     );
     const effectiveValue = ignoredByJob
-      ? jobDefault
-      : referenced.length > 0
-        ? JOB_PARAMETER_REFERENCE_TEST.test(filled) ? undefined : filled
-        : valueStr || undefined;
+      ? jobDefault ?? ""
+      : JOB_PARAMETER_REFERENCE_TEST.test(filled) ? undefined : filled;
 
     let confidence: TaskParameterReference["confidence"];
     if (

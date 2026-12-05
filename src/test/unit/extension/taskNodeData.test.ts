@@ -734,7 +734,7 @@ describe("buildTaskNodeData — taskParameterReferences", () => {
       bundleRoot,
     ).taskParameterReferences[0];
     expect(ref).toMatchObject({ isOverriddenByJob: true, ignoredByJob: true, jobParameterName: "env", effectiveValue: "dev" });
-    // A job parameter with no default: the value is only known at run time.
+    // A job parameter with no default is deployed as `""` and still wins (live, issue 820).
     const noDefault = buildTaskNodeData(
       { notebook_task: { base_parameters: { env: "prod" } } },
       rawJob([{ name: "env" }]),
@@ -742,13 +742,13 @@ describe("buildTaskNodeData — taskParameterReferences", () => {
       "t",
       bundleRoot,
     ).taskParameterReferences[0];
-    expect(noDefault).toMatchObject({ ignoredByJob: true, effectiveValue: undefined });
+    expect(noDefault).toMatchObject({ ignoredByJob: true, effectiveValue: "" });
   });
 
   // `bundle validate` keeps `default: ""` and leaves a missing default out (CLI v1.30.0, issue 591).
-  test("an empty job default is a known value, not a missing one", () => {
+  test("an empty or missing job default is a known empty value", () => {
     const refs = buildTaskNodeData(
-      { notebook_task: { base_parameters: { alone: "{{job.parameters.empty}}", joined: "x{{job.parameters.empty}}y", empty: "task value", other: "{{job.parameters.unset}}" } } },
+      { notebook_task: { base_parameters: { alone: "{{job.parameters.empty}}", joined: "x{{job.parameters.empty}}y", empty: "task value", other: "{{job.parameters.unset}}", unknown: "{{job.parameters.nope}}", blank: "" } } },
       rawJob([{ name: "empty", default: "" }, { name: "unset" }]),
       "job-1",
       "t",
@@ -759,7 +759,9 @@ describe("buildTaskNodeData — taskParameterReferences", () => {
       ["joined", "", "xy"],
       // A job parameter with the same name wins, empty or not.
       ["empty", "", ""],
-      ["other", undefined, undefined],
+      ["other", undefined, ""],
+      ["unknown", undefined, undefined],
+      ["blank", undefined, ""],
     ]);
   });
 
