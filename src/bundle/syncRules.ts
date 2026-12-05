@@ -112,8 +112,10 @@ export function excludesFileSetting(configText: string, home: string): string | 
     if (section !== "core") continue;
     const setting = /^excludesfile\s*=\s*(.*)$/i.exec(line);
     if (!setting) continue;
-    let value = setting[1]!.replace(/\s+[#;].*$/, "").trim();
-    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1);
+    // A comment after the closing quote is separate from a # or ; in the filename.
+    const written = setting[1]!.trim();
+    const quoted = /^"((?:\\.|[^"\\])*)"\s*(?:[#;].*)?$/.exec(written);
+    let value = quoted?.[1] ?? written.replace(/\s+[#;].*$/, "").trim();
     if (value.startsWith("~/")) value = join(home, value.slice(2));
     if (isAbsolute(value)) found = value;
   }

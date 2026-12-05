@@ -100,6 +100,13 @@ These tests cover notebook children, direct calls and two-item sequential loops.
 They do not establish behavior for legacy parameter fields, non-notebook children,
 recursive calls, nesting limits, or cross-workspace IDs.
 
+## Stress test sync rules
+
+`npm run test:sync-rules` compares the inspector with the Databricks CLI's upload plan.
+It moves one ignore pattern between Git ignore sources, then tests `sync.include` and
+`sync.exclude`. The CLI uses a local test server and `bundle sync --dry-run`; the command
+needs Git and the Databricks CLI on PATH and uses no real workspace.
+
 ## Tests that need a sign-in
 
 CI never signs in, so these only run when you set a profile from your `~/.databrickscfg`. Run them before a release and after changing anything about real targets or sign-in.

@@ -371,6 +371,7 @@
     "update:pipeline-sql-reference": "node scripts/pipeline-sql-reference.mjs --update",
     "test:notebook-rule:cli": "jest --config jest.notebook-rule.config.cjs",
     "test:recorded-fixtures:cli": "jest --config jest.recorded-fixtures.config.cjs",
+    "test:sync-rules": "node scripts/stress-sync-rules.mjs",
     "verify": "npm run test:unit && npm run test:semantic && npm run typecheck && npm run lint && npm run changelog:check",
     "changelog:check": "node scripts/changelog.mjs check",
     "changelog:preview": "node scripts/changelog.mjs preview",
