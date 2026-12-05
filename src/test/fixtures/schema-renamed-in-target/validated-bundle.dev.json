@@ -1,0 +1,138 @@
+{
+  "bundle": {
+    "mode": "development",
+    "name": "schema_renamed_in_target",
+    "target": "dev"
+  },
+  "include": [
+    "resources/schemas.yml"
+  ],
+  "presets": {
+    "jobs_max_concurrent_runs": 4,
+    "name_prefix": "[dev me] ",
+    "pipelines_development": true,
+    "tags": {
+      "dev": "me"
+    },
+    "trigger_pause_status": "PAUSED"
+  },
+  "resources": {
+    "jobs": {
+      "from_git": {
+        "deployment": {
+          "kind": "BUNDLE",
+          "metadata_file_path": "/Workspace/Users/me@example.com/.bundle/schema_renamed_in_target/dev/state/metadata.json"
+        },
+        "edit_mode": "UI_LOCKED",
+        "format": "MULTI_TASK",
+        "git_source": {
+          "git_branch": "main",
+          "git_provider": "gitHub",
+          "git_url": "https://github.com/databricks/bundle-examples"
+        },
+        "max_concurrent_runs": 4,
+        "name": "[dev me] from_git",
+        "queue": {
+          "enabled": true
+        },
+        "tags": {
+          "dev": "me"
+        },
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "src/writes_table",
+              "source": "GIT"
+            },
+            "task_key": "git_notebook"
+          }
+        ]
+      },
+      "uses_schema": {
+        "deployment": {
+          "kind": "BUNDLE",
+          "metadata_file_path": "/Workspace/Users/me@example.com/.bundle/schema_renamed_in_target/dev/state/metadata.json"
+        },
+        "edit_mode": "UI_LOCKED",
+        "format": "MULTI_TASK",
+        "max_concurrent_runs": 4,
+        "name": "[dev me] uses_schema",
+        "parameters": [
+          {
+            "default": "dbi_sales",
+            "name": "target_schema"
+          }
+        ],
+        "queue": {
+          "enabled": true
+        },
+        "tags": {
+          "dev": "me"
+        },
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "/Workspace/Users/me@example.com/.bundle/schema_renamed_in_target/dev/files/src/comments_only"
+            },
+            "task_key": "comments_only"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "schema": "dbi_sales",
+                "table": "workspace.dbi_sales.orders"
+              },
+              "notebook_path": "/Workspace/Users/me@example.com/.bundle/schema_renamed_in_target/dev/files/src/reads_widget"
+            },
+            "task_key": "literal_parameter"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "/Workspace/Users/me@example.com/.bundle/schema_renamed_in_target/dev/files/src/other_schema.sql"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "other_schema"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "schema": "${resources.schemas.sales.name}"
+              },
+              "notebook_path": "/Workspace/Users/me@example.com/.bundle/schema_renamed_in_target/dev/files/src/writes_table"
+            },
+            "task_key": "python_code"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "/Workspace/Users/me@example.com/.bundle/schema_renamed_in_target/dev/files/src/reads_table.sql"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "sql_code"
+          }
+        ]
+      }
+    },
+    "schemas": {
+      "sales": {
+        "catalog_name": "workspace",
+        "name": "dev_me_dbi_sales"
+      }
+    }
+  },
+  "sync": {
+    "paths": [
+      "."
+    ]
+  },
+  "workspace": {
+    "artifact_path": "/Workspace/Users/me@example.com/.bundle/schema_renamed_in_target/dev/artifacts",
+    "file_path": "/Workspace/Users/me@example.com/.bundle/schema_renamed_in_target/dev/files",
+    "resource_path": "/Workspace/Users/me@example.com/.bundle/schema_renamed_in_target/dev/resources",
+    "root_path": "/Workspace/Users/me@example.com/.bundle/schema_renamed_in_target/dev",
+    "state_path": "/Workspace/Users/me@example.com/.bundle/schema_renamed_in_target/dev/state"
+  }
+}

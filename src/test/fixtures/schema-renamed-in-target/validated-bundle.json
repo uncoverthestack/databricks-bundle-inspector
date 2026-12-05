@@ -1,0 +1,96 @@
+{
+  "bundle": {
+    "name": "schema_renamed_in_target"
+  },
+  "include": [
+    "resources/schemas.yml"
+  ],
+  "resources": {
+    "jobs": {
+      "from_git": {
+        "git_source": {
+          "git_branch": "main",
+          "git_provider": "gitHub",
+          "git_url": "https://github.com/databricks/bundle-examples"
+        },
+        "name": "from_git",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "src/writes_table",
+              "source": "GIT"
+            },
+            "task_key": "git_notebook"
+          }
+        ]
+      },
+      "uses_schema": {
+        "name": "uses_schema",
+        "parameters": [
+          {
+            "default": "dbi_sales",
+            "name": "target_schema"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "schema": "${resources.schemas.sales.name}"
+              },
+              "notebook_path": "../src/writes_table.py"
+            },
+            "task_key": "python_code"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/reads_table.sql"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "sql_code"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "../src/comments_only.py"
+            },
+            "task_key": "comments_only"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "schema": "dbi_sales",
+                "table": "workspace.dbi_sales.orders"
+              },
+              "notebook_path": "../src/reads_widget.py"
+            },
+            "task_key": "literal_parameter"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/other_schema.sql"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "other_schema"
+          }
+        ]
+      }
+    },
+    "schemas": {
+      "sales": {
+        "catalog_name": "workspace",
+        "name": "dbi_sales"
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "mode": "development"
+    },
+    "staging": {}
+  }
+}

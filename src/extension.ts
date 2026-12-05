@@ -1044,6 +1044,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       bundleDir,
       resolutionBundle,
       inspectedTargetMode === "target" ? inspectedTarget : undefined,
+      previousStructuralBundle,
     );
     // With a target the CLI has replaced every ${var...}, so the graph has no variable
     // references: take them from the last structural preview for the Variables lists

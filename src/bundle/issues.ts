@@ -781,19 +781,83 @@ function targetsRenamingSchemas(parsedBundle: ParsedBundleConfig): Array<{ name:
   return renaming;
 }
 
+/** A bundle schema whose written name a target deploys under another one. */
+interface RenamedSchema {
+  key: string;
+  /** The name as written in the bundle's files. */
+  name: string;
+  /** The schema's catalog; undefined when it can't be known from here. */
+  catalog?: string;
+  /** "is created as ..." */
+  becomes: string;
+}
+
+type SchemaMap = Record<string, { name?: unknown; catalog_name?: unknown } | null> | undefined;
+
+function renamedSchema(key: string, name: string, catalog: unknown, becomes: string): RenamedSchema {
+  const known = typeof catalog === "string" && !catalog.includes("${");
+  return { key, name, ...(known ? { catalog } : {}), becomes };
+}
+
+/** In the structural preview names are as written: the targets that would rename them. */
+function schemasRenamedBySomeTarget(parsedBundle: ParsedBundleConfig): { targets: string[]; schemas: RenamedSchema[] } {
+  const renaming = targetsRenamingSchemas(parsedBundle);
+  const development = renaming.length === 1 && renaming[0]!.development;
+  const schemas = renaming.length === 0 ? [] : Object.entries((parsedBundle.resources?.schemas ?? {}) as NonNullable<SchemaMap>)
+    .flatMap(([key, schema]) => {
+      const name = schema?.name;
+      if (typeof name !== "string" || name === "" || name.includes("${")) return [];
+      return [renamedSchema(key, name, schema?.catalog_name, development ? `is created as "dev_<you>_${name}"` : "gets a name prefix")];
+    });
+  return { targets: renaming.map((target) => target.name), schemas };
+}
+
+/**
+ * With a target the CLI has already renamed the schemas, so the written names come from the
+ * structural preview (#603). A schema counts when the target deploys it with something in
+ * front of its written name. The CLI's own result is compared: its prefix rules aren't copied.
+ */
+function schemasRenamedByTarget(parsedBundle: ParsedBundleConfig, preview: ParsedBundleConfig, target: string): { targets: string[]; schemas: RenamedSchema[] } {
+  const inTarget = (preview as unknown as { targets?: Record<string, { resources?: { schemas?: SchemaMap } } | null> })
+    .targets?.[target]?.resources?.schemas;
+  const everywhere = preview.resources?.schemas as SchemaMap;
+  const schemas = Object.entries((parsedBundle.resources?.schemas ?? {}) as NonNullable<SchemaMap>).flatMap(([key, schema]) => {
+    const written = inTarget?.[key]?.name ?? everywhere?.[key]?.name;
+    const deployed = schema?.name;
+    if (typeof written !== "string" || written === "" || written.includes("${") || typeof deployed !== "string") return [];
+    if (deployed === written || !deployed.endsWith(written)) return [];
+    return [renamedSchema(key, written, schema?.catalog_name, `is created as "${deployed}"`)];
+  });
+  return { targets: [target], schemas };
+}
+
+/**
+ * The bundle schema a written name points at. Only the schema's place is compared: the middle
+ * of `catalog.schema.table`, or the first of `schema.table`. Two parts can also be
+ * `catalog.schema`, so the second counts after the schema's own catalog.
+ */
+function schemaNamedIn(text: string, schemas: RenamedSchema[]): RenamedSchema | undefined {
+  // A reference such as `${var.catalog}` is one part, whatever dots it holds.
+  const parts = text.replace(/\$\{[^}]*\}|\{\{[^}]*\}\}/g, "_").split(".").map((part) => part.replace(/`/g, "").toLowerCase());
+  return schemas.find((schema) => {
+    const name = schema.name.toLowerCase();
+    if (parts.length > 2) return parts[1] === name;
+    if (parts[0] === name) return true;
+    return parts[1] === name && (schema.catalog === undefined || schema.catalog.toLowerCase() === parts[0]);
+  });
+}
+
 /**
  * Code or task parameters that write the name of a schema this bundle defines, when a
  * target deploys that schema under a prefixed name: deploy succeeds and the run fails
  * with SCHEMA_NOT_FOUND, because only `${resources.schemas.<key>.name}` follows the rename
- * (tested on a serverless workspace, CLI v1.24.0, issue 235). Checked on the structural
- * preview, where names are still as written.
+ * (tested on a serverless workspace, CLI v1.24.0, issue 235).
  */
-function schemaRenameIssues(graph: BundleGraph, parsedBundle: ParsedBundleConfig, tasks: BundleGraphNode[]): InspectorIssue[] {
-  const renaming = targetsRenamingSchemas(parsedBundle);
-  if (renaming.length === 0) return [];
-  const schemas = Object.entries((parsedBundle.resources?.schemas ?? {}) as Record<string, { name?: unknown } | null>)
-    .map(([key, schema]) => ({ key, name: typeof schema?.name === "string" ? schema.name : "" }))
-    .filter((schema) => schema.name !== "" && !schema.name.includes("${"));
+function schemaRenameIssues(
+  graph: BundleGraph,
+  { targets, schemas }: { targets: string[]; schemas: RenamedSchema[] },
+  tasks: BundleGraphNode[],
+): InspectorIssue[] {
   if (schemas.length === 0) return [];
 
   const list = (names: string[]) => (names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
@@ -802,15 +866,9 @@ function schemaRenameIssues(graph: BundleGraph, parsedBundle: ParsedBundleConfig
    * It doesn't claim the two are the same schema: the written name may be another schema
    * on purpose, so the fix hint starts "If you meant the bundle's schema".
    */
-  const renamed = (reader: string, schema: { name: string }) => {
-    const what =
-      renaming.length === 1 && renaming[0]!.development ? `is created as "dev_<you>_${schema.name}"` : "gets a name prefix";
-    return `${reader} reads "${schema.name}", but in ${list(renaming.map((t) => t.name))}, the bundle's "${schema.name}" schema ${what}.`;
-  };
-  const matching = (text: string) => {
-    const parts = text.split(".").map((part) => part.replace(/`/g, "").toLowerCase());
-    return schemas.find((schema) => parts.includes(schema.name.toLowerCase()));
-  };
+  const renamed = (reader: string, schema: RenamedSchema) =>
+    `${reader} reads "${schema.name}", but in ${list(targets)}, the bundle's "${schema.name}" schema ${schema.becomes}.`;
+  const matching = (text: string) => schemaNamedIn(text, schemas);
   const issues: InspectorIssue[] = [];
   const add = (issue: InspectorIssue) => {
     if (!issues.some((existing) => existing.id === issue.id)) issues.push(issue);
@@ -1176,6 +1234,8 @@ export function buildInspectorIssues(
   validationIssues: ValidationIssue[],
   bundleRoot: string,
   targetName?: string | null,
+  /** With a target, the structural preview of the same bundle: names as written. */
+  preview?: ParsedBundleConfig,
 ): InspectorIssue[] {
   const issues: InspectorIssue[] = [];
   const tasks = graph.nodes.filter((node) => node.nodeType === "task");
@@ -1667,8 +1727,11 @@ export function buildInspectorIssues(
   if (!targetName) issues.push(...emptyBundleNameInRootPathIssues(parsedBundle, bundleRoot));
   // With a target the CLI reports its own "cycle detected" error.
   if (!targetName) issues.push(...variableLoopIssues(parsedBundle, graph.variableSources ?? {}));
-  // With a target the CLI has already renamed the schemas, so the written names are gone.
-  if (!targetName) issues.push(...schemaRenameIssues(graph, parsedBundle, tasks));
+  // With a target the CLI has renamed the schemas, so the preview gives the written names.
+  const renamedSchemas = !targetName
+    ? schemasRenamedBySomeTarget(parsedBundle)
+    : preview ? schemasRenamedByTarget(parsedBundle, preview, targetName) : undefined;
+  if (renamedSchemas) issues.push(...schemaRenameIssues(graph, renamedSchemas, tasks));
   // With a target the CLI runs these checks itself and reports its own errors (#389).
   if (!targetName) issues.push(...targetCheckIssues(graph, bundleRoot));
 
