@@ -22,7 +22,6 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const casesFile = path.join(root, "scripts", "stress-sql-parameters.cases.json");
 const { values } = parseArgs({
   options: {
     profile: { type: "string" },
@@ -31,8 +30,11 @@ const { values } = parseArgs({
     warehouse: { type: "string", default: "Serverless Starter Warehouse" },
     record: { type: "boolean", default: false },
     case: { type: "string", multiple: true },
+    // Another cases file, such as the variations `npm run test:variations` generates (#802).
+    "cases-file": { type: "string" },
   },
 });
+const casesFile = path.resolve(values["cases-file"] ?? path.join(root, "scripts", "stress-sql-parameters.cases.json"));
 if (values.record && !values.profile) throw new Error("--record needs --profile: it saves what live runs did.");
 
 const spec = JSON.parse(readFileSync(casesFile, "utf8"));
