@@ -57,6 +57,7 @@ export const CHECKS = {
   unknown_task_dependency: { family: "jobs", stops: "deploy" },
   task_dependency_loop: { family: "jobs", stops: "deploy" },
   duplicate_task_key: { family: "jobs", stops: "silent" },
+  task_key_case_mismatch: { family: "jobs", stops: "silent" },
   duplicate_job_parameter: { family: "jobs", stops: "silent" },
   environment_version_missing: { family: "jobs", stops: "deploy" },
   unknown_environment_key: { family: "jobs", stops: "deploy" },

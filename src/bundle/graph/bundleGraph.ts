@@ -29,6 +29,7 @@ import { findVariableSources, type VariableSources } from "../variableSources.js
 import {
   findDependencyProblems,
   findDuplicateKeys,
+  findTaskKeyCaseMismatches,
   findEnvironmentProblems,
   type JobStructureFinding,
 } from "../jobStructure.js";
@@ -1751,6 +1752,7 @@ async function buildBundleGraph(
     jobStructureFindings: [
       ...findDependencyProblems(toRecord(parsedBundle.resources?.jobs), sourceFiles, jobStructureOptions),
       ...findDuplicateKeys(sourceFiles, jobStructureOptions),
+      ...findTaskKeyCaseMismatches(sourceFiles, jobStructureOptions),
       ...findJobSettingProblems(toRecord(parsedBundle.resources?.jobs), sourceFiles, jobStructureOptions),
       ...findEnvironmentProblems(toRecord(parsedBundle.resources?.jobs), sourceFiles, {
         ...jobStructureOptions,
