@@ -745,6 +745,24 @@ describe("buildTaskNodeData — taskParameterReferences", () => {
     expect(noDefault).toMatchObject({ ignoredByJob: true, effectiveValue: undefined });
   });
 
+  // `bundle validate` keeps `default: ""` and leaves a missing default out (CLI v1.30.0, issue 591).
+  test("an empty job default is a known value, not a missing one", () => {
+    const refs = buildTaskNodeData(
+      { notebook_task: { base_parameters: { alone: "{{job.parameters.empty}}", joined: "x{{job.parameters.empty}}y", empty: "task value", other: "{{job.parameters.unset}}" } } },
+      rawJob([{ name: "empty", default: "" }, { name: "unset" }]),
+      "job-1",
+      "t",
+      bundleRoot,
+    ).taskParameterReferences;
+    expect(refs.map((ref) => [ref.name, ref.jobParameterDefault, ref.effectiveValue])).toEqual([
+      ["alone", "", ""],
+      ["joined", "", "xy"],
+      // A job parameter with the same name wins, empty or not.
+      ["empty", "", ""],
+      ["other", undefined, undefined],
+    ]);
+  });
+
   test("a value naming another job parameter takes that parameter's default", () => {
     const refs = buildTaskNodeData(
       { notebook_task: { base_parameters: { env: "{{job.parameters.stage}}", path: "/data/{{job.parameters.stage}}/in", other: "{{job.parameters.unset}}" } } },
