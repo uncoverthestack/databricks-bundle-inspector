@@ -9,12 +9,14 @@
  * inspector's. Only `bundle validate` runs, with no target: no sign-in, no bundle code.
  */
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { inspectorFindings } from "../../bundle/inspectBundle.js";
 import { validateBundle } from "../../bundle/validateBundle.js";
+import { privateBundleTempDir } from "../../databricksCli/restrictedExecution.js";
+import { verifyCliPath } from "../../databricksCli/validateDatabricksCli.js";
 import { DEFAULT_SIZE, expectedCounts, generateBundle } from "./generateBundle.js";
 import { median, recordRow, report, type Measurement, type Sample } from "./summary.js";
 
@@ -39,8 +41,14 @@ interface Run {
   cliVersion: string;
   tasks: number;
   findings: number;
-  byCode: Record<string, number>;
+  /** Findings per check, as one comparable line. */
+  byCode: string;
+  datasets: number;
 }
+
+const listed = (counts: Record<string, number>) => Object.entries(counts).sort().map(([code, n]) => `${code} ${n}`).join(", ");
+const countsOf = (issues: Array<{ kind: string }>) =>
+  listed(issues.reduce<Record<string, number>>((counts, issue) => ({ ...counts, [issue.kind]: (counts[issue.kind] ?? 0) + 1 }), {}));
 
 async function check(folder: string) {
   const started = performance.now();
@@ -52,9 +60,11 @@ async function check(folder: string) {
 }
 
 async function child(folder: string): Promise<void> {
+  // The checks log as they go.
+  console.warn = () => {};
   const first = await check(folder);
   const repeat = await check(folder);
-  if (repeat.issues.length !== first.issues.length) throw new Error(`The repeat check found ${repeat.issues.length} findings, the first ${first.issues.length}.`);
+  if (countsOf(repeat.issues) !== countsOf(first.issues)) throw new Error(`The repeat check found: ${countsOf(repeat.issues)}.\nThe first: ${countsOf(first.issues)}.`);
   const run: Run = {
     sample: {
       firstCliMs: first.cliMs,
@@ -66,29 +76,50 @@ async function child(folder: string): Promise<void> {
     cliVersion: first.result.cliVersion?.replace(/^Databricks CLI /, "").trim() ?? "unknown",
     tasks: first.graph.nodes.filter((node) => node.nodeType === "task").length,
     findings: first.issues.length,
-    byCode: first.issues.reduce<Record<string, number>>((counts, issue) => ({ ...counts, [issue.kind]: (counts[issue.kind] ?? 0) + 1 }), {}),
+    byCode: countsOf(first.issues),
+    datasets: first.graph.nodes.reduce((sum, node) => sum + (node.pipelineDataFlow?.nodes.filter((n) => n.kind !== "outside" && n.kind !== "files").length ?? 0), 0),
   };
   // The last line: the checks log to the console as they go.
   process.stdout.write(`\n${JSON.stringify(run)}`);
 }
 
-function main(): void {
+/** The CLI named with --cli, checked: a check would otherwise fall back to another one. */
+async function requestedCli(): Promise<string | undefined> {
+  if (!values.cli) return undefined;
+  // Resolved here: the CLI is run from the bundle's folder.
+  const candidate = /[\\/]/.test(values.cli) ? path.resolve(values.cli) : values.cli;
+  const verified = await verifyCliPath(candidate);
+  if (!verified.ok) throw new Error(`--cli ${values.cli} is not a usable Databricks CLI.`);
+  return candidate;
+}
+
+async function main(): Promise<void> {
   const size = { jobs: Number(values.jobs), tasksPerJob: Number(values.tasks) };
   const count = Number(values.runs);
+  // Everything that can be wrong with the arguments, before any time is spent measuring.
   if (![size.jobs, size.tasksPerJob, count].every((n) => Number.isInteger(n) && n > 0)) throw new Error("--runs, --jobs and --tasks take whole numbers above 0.");
+  if (values.record && values.bundle) throw new Error("--record is for the generated bundle: your own bundle's name and numbers stay local.");
+  if (values.bundle && !["databricks.yml", "databricks.yaml"].some((name) => existsSync(path.join(values.bundle!, name)))) {
+    throw new Error(`--bundle ${values.bundle} has no databricks.yml.`);
+  }
+  if (values.compare && !existsSync(values.compare)) throw new Error(`--compare ${values.compare} doesn't exist.`);
+  const before = values.compare ? (JSON.parse(readFileSync(values.compare, "utf8")) as Measurement) : undefined;
+  if (values.out) mkdirSync(path.dirname(path.resolve(values.out)), { recursive: true });
+  const cli = await requestedCli();
   const generated = values.bundle ? undefined : mkdtempSync(path.join(tmpdir(), "dbi-perf-"));
   try {
     if (generated) generateBundle(generated, size);
     const folder = path.resolve(values.bundle ?? generated!);
     const runs = Array.from({ length: count }, () =>
-      JSON.parse(execFileSync(process.execPath, [process.argv[1]!, "--child", folder, ...(values.cli ? ["--cli", values.cli] : [])], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\n").at(-1)!) as Run);
+      JSON.parse(execFileSync(process.execPath, [process.argv[1]!, "--child", folder, ...(cli ? ["--cli", cli] : [])], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\n").at(-1)!) as Run);
     const [first] = runs;
     if (generated) {
       // A fast run that skipped the files would look like a speed-up.
       const expected = expectedCounts(size);
-      const listed = (counts: Record<string, number>) => Object.entries(counts).sort().map(([code, n]) => `${code} ${n}`).join(", ");
-      if (first!.tasks !== expected.tasks || listed(first!.byCode) !== listed(expected.findings)) {
-        throw new Error(`Expected ${expected.tasks} tasks and: ${listed(expected.findings)}.\nGot ${first!.tasks} tasks and: ${listed(first!.byCode)}.`);
+      const wanted = `${expected.tasks} tasks, ${expected.datasets} pipeline tables and: ${listed(expected.findings)}`;
+      for (const run of runs) {
+        const got = `${run.tasks} tasks, ${run.datasets} pipeline tables and: ${run.byCode}`;
+        if (got !== wanted) throw new Error(`Expected ${wanted}.\nGot ${got}.`);
       }
     }
     const measurement: Measurement = {
@@ -101,23 +132,25 @@ function main(): void {
       findings: first!.findings,
       median: median(runs.map((run) => run.sample)),
     };
-    const before = values.compare ? (JSON.parse(readFileSync(values.compare, "utf8")) as Measurement) : undefined;
     process.stdout.write(report(measurement, before));
     if (values.record) {
-      if (!generated) throw new Error("--record is for the generated bundle: your own bundle's name and numbers stay local.");
-      appendFileSync(RECORD_FILE, `${recordRow(measurement, new Date().toISOString().slice(0, 10), values.record)}\n`);
+      // In the file's own line endings, which a Windows checkout may have changed.
+      const eol = readFileSync(RECORD_FILE, "utf8").includes("\r\n") ? "\r\n" : "\n";
+      appendFileSync(RECORD_FILE, `${recordRow(measurement, new Date().toISOString().slice(0, 10), values.record)}${eol}`);
     }
     if (values.out) writeFileSync(values.out, `${JSON.stringify(measurement, null, 2)}\n`);
   } finally {
-    if (generated) rmSync(generated, { recursive: true, force: true });
+    if (generated) {
+      // The CLI's private working folder for this bundle, which has a new path every time.
+      for (const folder of [privateBundleTempDir(generated), generated]) rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+    }
   }
 }
 
-if (values.child) {
-  child(values.child).catch((error: unknown) => {
-    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-    process.exitCode = 1;
-  });
-} else {
-  main();
+function fail(error: unknown): void {
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  process.exitCode = 1;
 }
+
+if (values.child) child(values.child).catch(fail);
+else main().catch(fail);

@@ -1,7 +1,7 @@
 /** The numbers of a speed measurement (#823), and how two measurements differ. */
 
 export interface Sample {
-  /** `databricks bundle validate`, which is not the inspector's own time. */
+  /** `databricks bundle validate`, and on the first check finding and verifying the CLI. Not the inspector's time. */
   firstCliMs: number;
   /** The inspector's own work after the CLI answered. */
   firstInspectorMs: number;
@@ -45,7 +45,7 @@ export function report(now: Measurement, before?: Measurement): string {
   const lines = [`${now.bundle}: ${now.tasks} tasks, ${now.findings} findings, median of ${now.runs} runs. CLI ${now.cliVersion}, ${now.machine}.`];
   if (before) {
     if (before.bundle !== now.bundle) throw new Error(`Can't compare: measured "${before.bundle}" before and "${now.bundle}" now.`);
-    for (const key of ["cliVersion", "machine", "findings"] as const) {
+    for (const key of ["cliVersion", "machine", "runs", "tasks", "findings"] as const) {
       if (before[key] !== now[key]) lines.push(`Note: ${key} differs: ${before[key]} before, ${now[key]} now.`);
     }
   }

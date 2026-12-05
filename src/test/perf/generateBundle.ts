@@ -16,21 +16,26 @@ export const DEFAULT_SIZE: BundleSize = { jobs: 20, tasksPerJob: 30 };
 
 /** Task keys, files and findings repeat at these intervals. */
 const MISTAKE_EVERY_NOTEBOOK = 10;
+const MISTAKE_EVERY_FILE = 10;
 const MISTAKE_EVERY_JOB = 5;
 const JOBS_PER_PIPELINE = 4;
 const TABLES_PER_PIPELINE = 6;
 
 const every = (count: number, interval: number) => Math.ceil(count / interval);
 
-export function expectedCounts({ jobs, tasksPerJob }: BundleSize): { tasks: number; findings: Record<string, number> } {
+export function expectedCounts({ jobs, tasksPerJob }: BundleSize): { tasks: number; datasets: number; findings: Record<string, number> } {
   const notebooks = jobs * every(tasksPerJob, 3);
   const pipelines = every(jobs, JOBS_PER_PIPELINE);
+  const sqlFiles = jobs * Math.floor((tasksPerJob + 1) / 3);
+  const scripts = jobs * Math.floor(tasksPerJob / 3);
   // The last job runs no other job.
   const runJobs = jobs - 1;
   const findings: Record<string, number> = {
     widget_not_set: every(notebooks, MISTAKE_EVERY_NOTEBOOK),
     task_value_key_not_set: every(notebooks - jobs, MISTAKE_EVERY_NOTEBOOK),
     run_target_not_found: every(notebooks - jobs - 1, MISTAKE_EVERY_NOTEBOOK),
+    sql_parameter_not_set: every(sqlFiles, MISTAKE_EVERY_FILE),
+    task_value_unknown_task: every(scripts, MISTAKE_EVERY_FILE),
     invalid_outcome: every(jobs, MISTAKE_EVERY_JOB),
     run_job_parameter_not_declared: every(runJobs, MISTAKE_EVERY_JOB),
     pipeline_selection_not_found: 1,
@@ -39,6 +44,9 @@ export function expectedCounts({ jobs, tasksPerJob }: BundleSize): { tasks: numb
   return {
     // Each job also has a condition, the task behind it and a for-each; each pipeline is run by one task.
     tasks: jobs * (tasksPerJob + 3) + runJobs + pipelines,
+    // Tables the SQL pipeline files create: all of the first pipeline's, and the two in three
+    // that are SQL in the others. No finding comes from those, so the run counts them.
+    datasets: TABLES_PER_PIPELINE + (pipelines - 1) * (TABLES_PER_PIPELINE - Math.floor(TABLES_PER_PIPELINE / 3)),
     findings: Object.fromEntries(Object.entries(findings).filter(([, count]) => count > 0)),
   };
 }
@@ -86,7 +94,6 @@ export function generateBundle(root: string, size: BundleSize): void {
     "      name: bronze_raw",
     "      catalog_name: ${var.catalog}",
   ]);
-  write("src/lib/common.py", ["def table(name):", "    return f\"main.default.{name}\""]);
   // Run with %run by every notebook after a job's first.
   write("src/shared/helpers.py", ["# Databricks notebook source", "def publish():", "    pass"]);
   write("src/shared/item.py", ["# Databricks notebook source", "item = dbutils.widgets.get(\"item\")", "print(item)"]);
@@ -129,6 +136,8 @@ export function generateBundle(root: string, size: BundleSize): void {
 
   let notebooks = 0;
   let readers = 0;
+  let sqlFiles = 0;
+  let scripts = 0;
   for (let j = 0; j < size.jobs; j++) {
     const yaml = [
       "resources:",
@@ -168,9 +177,8 @@ export function generateBundle(root: string, size: BundleSize): void {
         write(`src/notebooks/n_${id}.py`, [
           "# Databricks notebook source",
           ...(t > 0 ? [`# MAGIC %run ../shared/${missingRun ? "no_such_helpers" : "helpers"}`, "", "# COMMAND ----------", ""] : []),
-          "import sys",
-          "sys.path.append(\"../lib\")",
-          "from common import table",
+          // Every file differs: Python code is read once per distinct text.
+          `notebook = "n_${id}"`,
           "",
           "# COMMAND ----------",
           "",
@@ -188,7 +196,7 @@ export function generateBundle(root: string, size: BundleSize): void {
           "",
           "# COMMAND ----------",
           "",
-          ...Array.from({ length: 40 }, (_, i) => `df_${i} = spark.table(table(name)).where("id > ${i}")`),
+          ...Array.from({ length: 40 }, (_, i) => `df_${i} = spark.table(name).where("id_${id} > ${i}")`),
           "dbutils.jobs.taskValues.set(key=\"rows\", value=df_0.count())",
         ]);
       } else if (t % 3 === 1) {
@@ -200,11 +208,21 @@ export function generateBundle(root: string, size: BundleSize): void {
           "  parameters:",
           `    table: orders_${t}`,
         ]);
-        write(`src/sql/q_${id}.sql`, Array.from({ length: 20 }, (_, i) =>
-          `SELECT * FROM IDENTIFIER({{catalog}} || '.default.' || {{table}}) WHERE id > ${i} AND day = {{run_date}};`));
+        const unset = sqlFiles++ % MISTAKE_EVERY_FILE === 0;
+        write(`src/sql/q_${id}.sql`, [
+          ...Array.from({ length: 20 }, (_, i) =>
+            `SELECT * FROM IDENTIFIER({{catalog}} || '.default.' || {{table}}) WHERE id_${id} > ${i} AND day = {{run_date}};`),
+          ...(unset ? ["SELECT {{never_passed}};"] : []),
+        ]);
       } else {
         task(`task_${t}`, parent, ["spark_python_task:", `  python_file: ../src/scripts/s_${id}.py`, "environment_key: default"]);
-        write(`src/scripts/s_${id}.py`, ["import sys", ...Array.from({ length: 40 }, (_, i) => `value_${i} = len(sys.argv) + ${i}`)]);
+        const unknownTask = scripts++ % MISTAKE_EVERY_FILE === 0;
+        write(`src/scripts/s_${id}.py`, [
+          "import sys",
+          "from databricks.sdk.runtime import dbutils",
+          ...Array.from({ length: 40 }, (_, i) => `value_${id}_${i} = len(sys.argv) + ${i}`),
+          ...(unknownTask ? ["gone = dbutils.jobs.taskValues.get(taskKey=\"no_such_task\", key=\"rows\")"] : []),
+        ]);
       }
     }
     task("gate", "task_0", ["condition_task:", "  op: EQUAL_TO", "  left: \"{{job.parameters.catalog}}\"", "  right: main"]);
