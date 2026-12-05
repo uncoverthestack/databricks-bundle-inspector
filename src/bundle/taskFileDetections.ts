@@ -1,3 +1,4 @@
+import { placeholderAt, placeholdersIn, type SqlPlaceholder } from "./sqlPlaceholders.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { notebookViews, type CodeLanguage, type NotebookViews } from "./code/notebookViews.js";
@@ -1057,12 +1058,12 @@ export interface SqlTextParameter {
 /** Words after which a `(` opens a subquery or a list, not a function call's arguments. */
 const NOT_A_FUNCTION = new Set(["AS", "IN", "FROM", "JOIN", "EXISTS", "ON", "AND", "OR", "NOT", "WHERE", "SELECT", "UNION", "ALL", "WITH", "VALUES", "USING", "LATERAL"]);
 
-/** Whether the `{{name}}` whose `{` is `tokens[at]` and last `}` is `tokens[at + 4]` stands where SQL needs a name. */
-function usedAsName(tokens: readonly SqlToken[], at: number, inFunctionCall: boolean): boolean {
+/** Whether the `{{name}}` made of the tokens from `tokens[at]` to `tokens[last]` stands where SQL needs a name. */
+function usedAsName(tokens: readonly SqlToken[], at: number, last: number, inFunctionCall: boolean): boolean {
   const before = tokens[at - 1];
-  const after = tokens[at + 5];
+  const after = tokens[last + 1];
   // Joined to a name by a dot, with nothing between: {{cat}}.sales.orders, system.{{schema}}.t
-  if (after?.kind === "op" && after.value === "." && after.start === tokens[at + 4]!.end) return true;
+  if (after?.kind === "op" && after.value === "." && after.start === tokens[last]!.end) return true;
   if (before?.kind === "op" && before.value === "." && before.end === tokens[at]!.start) return true;
   if (before?.kind !== "word") return false;
   const word = before.value.toUpperCase();
@@ -1075,7 +1076,10 @@ function usedAsName(tokens: readonly SqlToken[], at: number, inFunctionCall: boo
 }
 
 const TEXT_PARAMETER_NAME = /^[A-Za-z_]\w*$/;
-const TEXT_PARAMETER_IN_STRING = /\{\{([A-Za-z_]\w*)\}\}/g;
+
+/** The placeholders the checks report on: written without spaces, with a plain name. */
+const isChecked = (found: SqlPlaceholder): boolean =>
+  found.end - found.start === found.name.length + 4 && TEXT_PARAMETER_NAME.test(found.name);
 
 /**
  * The `{{name}}` text parameters a SQL file run by a SQL file task uses, in order, one per
@@ -1111,36 +1115,32 @@ export async function detectSqlTextParametersInFile(filePath: string): Promise<S
     // stays as written. The run fails either way (#707).
     if (token.kind === "quoted_identifier") {
       const body = token.bodyStart ?? token.start;
-      for (const match of token.value.matchAll(TEXT_PARAMETER_IN_STRING)) {
-        const { line, column } = at(body + match.index!);
-        found.push({ name: match[1]!, line, column, endColumn: column + match[0].length, inString: false, wholeString: false, asName: true });
+      for (const inside of placeholdersIn(token.value).filter(isChecked)) {
+        const { line, column } = at(body + inside.start);
+        found.push({ name: inside.name, line, column, endColumn: column + (inside.end - inside.start), inString: false, wholeString: false, asName: true });
       }
       continue;
     }
     if (token.kind === "string") {
       const body = token.bodyStart ?? token.start;
       // A plain quoted string (not r'...' or $$...$$) that holds only the parameter.
-      const wholeString = token.end - token.start === token.value.length + 2 && /^\{\{[A-Za-z_]\w*\}\}$/.test(token.value);
-      for (const match of token.value.matchAll(TEXT_PARAMETER_IN_STRING)) {
-        const { line, column } = at(body + match.index!);
-        found.push({ name: match[1]!, line, column, endColumn: column + match[0].length, inString: true, wholeString });
+      const plainQuotes = token.end - token.start === token.value.length + 2;
+      for (const inside of placeholdersIn(token.value).filter(isChecked)) {
+        const { line, column } = at(body + inside.start);
+        const wholeString = plainQuotes && inside.start === 0 && inside.end === token.value.length;
+        found.push({ name: inside.name, line, column, endColumn: column + (inside.end - inside.start), inString: true, wholeString });
       }
       continue;
     }
-    // In code: `{` `{` name `}` `}`, written with nothing between them.
-    const parts = tokens.slice(i, i + 5);
-    if (
-      parts.length === 5 &&
-      parts[0]!.value === "{" && parts[1]!.value === "{" && parts[3]!.value === "}" && parts[4]!.value === "}" &&
-      parts.slice(0, 4).every((part) => part.kind === "op" || part.kind === "word") &&
-      parts[2]!.kind === "word" && TEXT_PARAMETER_NAME.test(parts[2]!.value) &&
-      parts.every((part, k) => k === 0 || part.start === parts[k - 1]!.end)
-    ) {
+    // In code.
+    const here = token.value === "{" ? placeholderAt(views.sql, token.start) : undefined;
+    if (here && isChecked(here)) {
+      let last = i;
+      while (tokens[last + 1] && tokens[last + 1]!.start < here.end) last++;
       const { line, column } = at(token.start);
-      // Only the closest bracket counts: a subquery inside a function call is not its arguments (#825).
-      const asName = usedAsName(tokens, i, brackets.at(-1) === true);
-      found.push({ name: parts[2]!.value, line, column, endColumn: column + (parts[4]!.end - token.start), inString: false, wholeString: false, ...(asName ? { asName } : {}) });
-      i += 4;
+      const asName = usedAsName(tokens, i, last, brackets.at(-1) === true);
+      found.push({ name: here.name, line, column, endColumn: column + (here.end - here.start), inString: false, wholeString: false, ...(asName ? { asName } : {}) });
+      i = last;
     }
   }
   return found;
