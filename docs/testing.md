@@ -12,6 +12,18 @@ This runs the unit tests, the semantic graph test, the type check, lint and the 
 
 If `verify` fails on a file that isn't in the repository, such as something in a git-ignored folder, that's a bug in the tooling: report it.
 
+## Stress test notebook execution order
+
+`npm run test:widget-order` generates two pairs of bundles. One moves a widget's creation
+across its first read, the other moves the `%run` cell that creates it. The inspector
+should flag the read when it comes first and stay quiet when setup comes first. Both
+read-first variants are [known misses](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/807),
+so the command exits nonzero until they are fixed. It is not part of `npm run verify`.
+
+Add `-- --profile <free-edition-profile>` to deploy and run each variant twice on
+serverless first. The runner cleans up its jobs and files. Recorded on Free Edition with
+Databricks CLI v1.30.0, December 5, 2026. Classic compute was not tested.
+
 ## What CI runs for you
 
 You don't need to run these locally unless one fails on your pull request.
