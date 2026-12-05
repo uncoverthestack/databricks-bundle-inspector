@@ -24,6 +24,24 @@ Add `-- --profile <free-edition-profile>` to deploy and run each variant twice o
 serverless first. The runner cleans up its jobs and files. Recorded on Free Edition with
 Databricks CLI v1.30.0, December 5, 2026. Classic compute was not tested.
 
+## Measure speed on a large bundle
+
+`npm run perf` generates a bundle of 600 tasks and checks it in 5 new processes, twice in
+each. It reports the first and the repeat check, with the Databricks CLI's time apart from
+the inspector's, and the inspector's peak memory. It needs the `databricks` CLI and no
+sign-in, and it is not part of `npm run verify` or CI.
+
+To compare a change, save the numbers before it and compare after it, on the same machine:
+
+```sh
+npm run perf -- --out /tmp/before.json
+npm run perf -- --compare /tmp/before.json
+```
+
+Times vary between runs, so measure twice before reading a small difference as real.
+`--jobs` and `--tasks` change the size, and `--bundle <folder>` measures your own bundle.
+It measures the check itself, not VS Code or the graph on screen.
+
 ## What CI runs for you
 
 You don't need to run these locally unless one fails on your pull request.
