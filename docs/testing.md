@@ -28,6 +28,17 @@ You don't need to run these locally unless one fails on your pull request.
 
 None of them signs in to a Databricks workspace.
 
+## Stress test task values
+
+`npm run test:task-value-execution` starts with a producer that sets a task value and a
+consumer that asserts it. The second bundle puts the same setter inside `if False`,
+keeping the dependency and consumer unchanged. The inspector should stay quiet on the
+first and report `task_value_key_not_set` on the second.
+
+Add `-- --profile <free-edition-profile>` to validate, deploy and run each variant twice
+on serverless first. The runner cleans up its jobs and files. On Free Edition with CLI
+v1.30.0 (December 5, 2026), the working variant passed and the other failed at run time.
+
 ## When you changed something, also run
 
 | You changed | Run |
@@ -40,17 +51,6 @@ None of them signs in to a Databricks workspace.
 | A check | Follow [Adding a check](adding-a-check.md): live probe with `npm run live-rules`, near-miss test, corpus check |
 | The command-line tool (`src/cli/`) | `npm run build:cli`, then `node cli/dist/cli.cjs check <folder>` |
 | A recorded fixture's bundle | `npm run fixtures:update:validated-bundle -- --fixture <folder>` |
-
-## Stress test task values
-
-`npm run test:task-value-execution` starts with a producer that sets a task value and a
-consumer that asserts it. The second bundle puts the same setter inside `if False`,
-keeping the dependency and consumer unchanged. The inspector should stay quiet on the
-first and report `task_value_key_not_set` on the second.
-
-Add `-- --profile <free-edition-profile>` to validate, deploy and run each variant twice
-on serverless first. The runner cleans up its jobs and files. On Free Edition with CLI
-v1.30.0 (December 5, 2026), the working variant passed and the other failed at run time.
 
 ## Probe Run Job parameter passing
 
