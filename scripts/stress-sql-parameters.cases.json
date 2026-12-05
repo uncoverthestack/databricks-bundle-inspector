@@ -1340,6 +1340,121 @@
         "runs": 2,
         "warehouse": "Serverless Starter Warehouse"
       }
+    },
+    {
+      "name": "subquery_case_then",
+      "parameters": {
+        "t": "system.information_schema.catalogs"
+      },
+      "control": "SELECT CASE WHEN 1 = 1 THEN (SELECT count(*) FROM system.information_schema.catalogs) END AS n;",
+      "variant": "SELECT CASE WHEN 1 = 1 THEN (SELECT count(*) FROM {{t}}) END AS n;",
+      "fix": "SELECT CASE WHEN 1 = 1 THEN (SELECT count(*) FROM IDENTIFIER({{t}})) END AS n;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near '1'. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "subquery_case_else",
+      "parameters": {
+        "t": "system.information_schema.catalogs"
+      },
+      "control": "SELECT CASE WHEN 1 = 0 THEN 0 ELSE (SELECT count(*) FROM system.information_schema.catalogs) END AS n;",
+      "variant": "SELECT CASE WHEN 1 = 0 THEN 0 ELSE (SELECT count(*) FROM {{t}}) END AS n;",
+      "fix": "SELECT CASE WHEN 1 = 0 THEN 0 ELSE (SELECT count(*) FROM IDENTIFIER({{t}})) END AS n;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near '1'. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "subquery_case_when",
+      "parameters": {
+        "t": "system.information_schema.catalogs"
+      },
+      "control": "SELECT CASE WHEN (SELECT count(*) FROM system.information_schema.catalogs) > 0 THEN 1 END AS n;",
+      "variant": "SELECT CASE WHEN (SELECT count(*) FROM {{t}}) > 0 THEN 1 END AS n;",
+      "fix": "SELECT CASE WHEN (SELECT count(*) FROM IDENTIFIER({{t}})) > 0 THEN 1 END AS n;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near '('. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "subquery_intersect",
+      "parameters": {
+        "t": "system.information_schema.catalogs"
+      },
+      "control": "SELECT count(*) AS n FROM (SELECT 'system' AS c INTERSECT (SELECT catalog_name FROM system.information_schema.catalogs)) x;",
+      "variant": "SELECT count(*) AS n FROM (SELECT 'system' AS c INTERSECT (SELECT catalog_name FROM {{t}})) x;",
+      "fix": "SELECT count(*) AS n FROM (SELECT 'system' AS c INTERSECT (SELECT catalog_name FROM IDENTIFIER({{t}}))) x;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''system.information_schema.catalogs''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "subquery_between",
+      "parameters": {
+        "t": "system.information_schema.catalogs"
+      },
+      "control": "SELECT 1 BETWEEN 0 AND 2 AS a, 5 BETWEEN (SELECT count(*) FROM system.information_schema.catalogs) AND 100000 AS n;",
+      "variant": "SELECT 1 BETWEEN 0 AND 2 AS a, 5 BETWEEN (SELECT count(*) FROM {{t}}) AND 100000 AS n;",
+      "fix": "SELECT 1 BETWEEN 0 AND 2 AS a, 5 BETWEEN (SELECT count(*) FROM IDENTIFIER({{t}})) AND 100000 AS n;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''system.information_schema.catalogs''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
     }
   ],
   "jobParameters": {

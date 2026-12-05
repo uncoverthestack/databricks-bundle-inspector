@@ -88,7 +88,14 @@ describe("FROM {{name}} and the closest bracket (#825)", () => {
   test.each([
     "SELECT coalesce((SELECT count(*) FROM {{t}}), 0) AS n;",
     "SELECT coalesce(abs((SELECT count(*) FROM {{t}})), 0) AS n;",
-  ])("a subquery inside a function call warns: %s", async (sql) => {
+    // Live too (subquery_* cases in the SQL sweep).
+    "SELECT CASE WHEN (SELECT count(*) FROM {{t}}) > 0 THEN 1 END AS n;",
+    "SELECT CASE WHEN 1 = 1 THEN (SELECT count(*) FROM {{t}}) END AS n;",
+    "SELECT CASE WHEN 1 = 0 THEN 0 ELSE (SELECT count(*) FROM {{t}}) END AS n;",
+    "SELECT 'a' AS c INTERSECT (select catalog_name FROM {{t}});",
+    "SELECT 5 BETWEEN (\n  SELECT count(*) FROM {{t}}) AND 9 AS n;",
+    "SELECT 5 BETWEEN (WITH x AS (SELECT 1) SELECT count(*) FROM {{t}}) AND 9 AS n;",
+  ])("FROM in a subquery warns: %s", async (sql) => {
     expect(await asName(sql)).toEqual([true]);
   });
 
@@ -97,6 +104,7 @@ describe("FROM {{name}} and the closest bracket (#825)", () => {
     "SELECT coalesce((SELECT EXTRACT(YEAR FROM {{day}})), 0);",
     "SELECT coalesce(trim(BOTH ' ' FROM {{value}}), '');",
     "SELECT EXTRACT(YEAR FROM ({{day}}));",
+    "SELECT if(true, EXTRACT(YEAR FROM {{day}}), 0);",
   ])("near miss (sql_parameter_as_name): FROM that belongs to a function stays quiet: %s", async (sql) => {
     expect(await asName(sql)).toEqual([false]);
   });

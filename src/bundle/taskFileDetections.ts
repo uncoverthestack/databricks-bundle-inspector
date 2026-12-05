@@ -1096,7 +1096,10 @@ export async function detectSqlTextParametersInFile(filePath: string): Promise<S
     const token = tokens[i]!;
     if (token.kind === "op" && token.value === "(") {
       const before = tokens[i - 1];
-      brackets.push(before?.kind === "word" && !NOT_A_FUNCTION.has(before.value.toUpperCase()));
+      // A bracket that starts a query is a subquery, whatever word comes before it (THEN, BETWEEN).
+      const next = tokens[i + 1];
+      const subquery = next?.kind === "word" && /^(select|with)$/i.test(next.value);
+      brackets.push(!subquery && before?.kind === "word" && !NOT_A_FUNCTION.has(before.value.toUpperCase()));
       continue;
     }
     if (token.kind === "op" && token.value === ")") {
