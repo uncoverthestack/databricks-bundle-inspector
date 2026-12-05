@@ -66,6 +66,7 @@ import {
   type CheckObservation,
 } from "./telemetry/bundleProgress.js";
 import { InspectorQuickFixProvider, QUICK_FIX_APPLIED_COMMAND } from "./extension/quickFixes.js";
+import { openSqlPreview, SQL_PREVIEW_COMMAND, SQL_PREVIEW_SCHEME, SqlPreviewContentProvider, SqlPreviewHoverProvider, SqlPreviewIndex } from "./extension/sqlPreview.js";
 import {
   countBucket,
   fileKind,
@@ -211,6 +212,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   statusBarItem.command = STATUS_BAR_COMMAND;
   extensionContext.subscriptions.push(statusBarItem);
   const checkStates = new Map<string, BundleCheckState>();
+  /** Each bundle's last graph, for the SQL parameter hover. */
+  const sqlPreviewIndex = new SqlPreviewIndex();
   /** Why the CLI could not be used, for bundles whose last check ended that way. */
   const cliIssues = new Map<string, CliIssue>();
   /** What the last check of each bundle covered, when it built a graph. */
@@ -401,6 +404,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       void updateSidebarCli();
     }
     if (result.ok && graph) {
+      sqlPreviewIndex.set(bundleRoot, graph);
       bundleContentsByRoot.set(bundleRoot, bundleContents(graph));
     } else {
       bundleContentsByRoot.delete(bundleRoot);
@@ -720,6 +724,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   function forgetBundle(bundleRoot: string): void {
     bundleGenerations.set(bundleRoot, generationOf(bundleRoot) + 1);
     forgetBundleDiagnostics(bundleRoot, diagnosticCollection);
+    sqlPreviewIndex.forget(bundleRoot);
     const watch = bundleWatches.get(bundleRoot);
     watch?.rootWatcher.dispose();
     watch?.outsideWatchers.forEach((watcher) => watcher.dispose());
@@ -1113,6 +1118,10 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     const enrichedGraph = inspection.enrichedGraph;
     const inspectorIssues = inspection.inspectorIssues;
     if (!bundleData || !enrichedGraph || !inspectorIssues) return undefined;
+    // The SQL hover follows the target the graph shows, or says why it fell back (#792).
+    sqlPreviewIndex.setPicked(root, inspection.inspectedTargetMode === "target"
+      ? { target: inspection.inspectedTarget, graph: enrichedGraph }
+      : fellBack ? { target: requestedTarget, fellBackCode: inspection.fallbackCode } : undefined);
 
     return {
       parsedBundle: bundleData,
@@ -1593,6 +1602,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         // Only this panel's own close clears it, not an older panel's late one.
         created.onDidDispose(() => {
           if (activePanel === created) activePanel = undefined;
+          // The SQL hover goes back to values outside any target.
+          if (activePanel === undefined) sqlPreviewIndex.setPicked("", undefined);
           // A target picked in a closed graph no longer applies to its bundle's row.
           refreshSidebar?.();
         });
@@ -2188,6 +2199,9 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   // issues, or says what is wrong (for a missing CLI, with the install guide button).
   // With several bundles in the folder it first asks which one, the one in view on top.
   extensionContext.subscriptions.push(
+    vscode.languages.registerHoverProvider([{ scheme: "file", pattern: "**/*.sql" }, { scheme: "file", language: "sql" }], new SqlPreviewHoverProvider(sqlPreviewIndex)),
+    vscode.workspace.registerTextDocumentContentProvider(SQL_PREVIEW_SCHEME, new SqlPreviewContentProvider(sqlPreviewIndex)),
+    vscode.commands.registerCommand(SQL_PREVIEW_COMMAND, (uri?: unknown) => openSqlPreview(sqlPreviewIndex, uri)),
     vscode.languages.registerCodeActionsProvider(
       [{ scheme: "file", language: "yaml" }],
       new InspectorQuickFixProvider(),

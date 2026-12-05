@@ -12,7 +12,8 @@ export const workspace = {
 
 export const Uri = {
   file: (p: string) => ({ fsPath: p, toString: () => `file://${p}` }),
-  parse: (value: string) => ({ toString: () => value }),
+  parse: (value: string) => ({ toString: () => value, ...(value.startsWith("file://") ? { fsPath: value.slice(7) } : {}) }),
+  from: (parts: { scheme: string; path: string; query?: string; fragment?: string }) => ({ ...parts, toString: () => `${parts.scheme}:${parts.path}` }),
   joinPath: (...args: { fsPath: string }[]) => ({
     fsPath: args.map((a) => a.fsPath).join("/"),
   }),
@@ -51,4 +52,33 @@ export const env = {
   createTelemetryLogger: () => {
     throw new Error("replace env.createTelemetryLogger in the test");
   },
+};
+
+export class MarkdownString {
+  value = "";
+  isTrusted: boolean | { enabledCommands: string[] } = false;
+  appendMarkdown(text: string): this {
+    this.value += text;
+    return this;
+  }
+}
+
+export class Range {
+  constructor(
+    public startLine: number,
+    public startCharacter: number,
+    public endLine: number,
+    public endCharacter: number,
+  ) {}
+}
+
+export class Hover {
+  constructor(
+    public contents: MarkdownString,
+    public range?: Range,
+  ) {}
+}
+
+export const commands = {
+  executeCommand: async (..._args: unknown[]): Promise<unknown> => undefined,
 };

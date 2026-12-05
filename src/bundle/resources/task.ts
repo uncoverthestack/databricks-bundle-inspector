@@ -34,6 +34,8 @@ export interface TaskNodeData {
   // TODO: Our Databricks Bundle Inspector Comment
   dbiComment: string | undefined;
   nestedTask: TaskNodeData | undefined;
+  /** A for-each task's `inputs`, as written, when it is text (a JSON list or a reference). */
+  forEachInputs?: string;
 }
 
 /** A `{{tasks.<task>.values.<key>}}` in a task's settings, and where it is written. */
@@ -1048,10 +1050,12 @@ export function buildTaskNodeData(
   const taskSourceLocation = resolveSourceLocation?.(`tasks.${taskKey}`);
 
   let nestedTask: TaskNodeData | undefined;
+  let forEachInputs: string | undefined;
   if (taskType === "for_each") {
     const forEachPayload = rawTask.for_each_task as
       | Record<string, unknown>
       | undefined;
+    if (typeof forEachPayload?.inputs === "string") forEachInputs = forEachPayload.inputs;
     const nestedRaw = forEachPayload?.task;
     if (
       typeof nestedRaw === "object" &&
@@ -1092,5 +1096,6 @@ export function buildTaskNodeData(
     runIf,
     dbiComment: undefined,
     nestedTask,
+    ...(forEachInputs !== undefined ? { forEachInputs } : {}),
   };
 }
