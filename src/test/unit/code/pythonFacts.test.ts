@@ -124,6 +124,22 @@ describe("task values through an alias (#601)", () => {
     expect(usage.gets).toEqual([{ taskKey: "t", key: "k", hasDefault: true, line: 2 }]);
   });
 
+  test("skips task value calls inside literal False bodies and keeps possible branches", async () => {
+    const usage = await detectTaskValuesInFile(await file("branches.py", `tv = dbutils.jobs.taskValues
+if (False):
+    tv.set("dead", 1)
+    tv.get("unused", "dead")
+else:
+    tv.set("else", 1)
+if unknown:
+    tv.set("possible", 1)
+elif False:
+    tv.set("dead_elif", 1)
+`));
+    expect(usage.sets).toEqual([{ key: "else", line: 6 }, { key: "possible", line: 8 }]);
+    expect(usage.gets).toEqual([]);
+  });
+
   test("control: an unknown object's taskValues.get is not a read", async () => {
     const usage = await detectTaskValuesInFile(await file("unknown.py", 'x = other.jobs.taskValues.get("t", "k")\n'));
     expect(usage.gets).toEqual([]);

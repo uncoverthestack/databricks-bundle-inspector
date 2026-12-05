@@ -45,6 +45,8 @@ export interface PythonCallFact {
   end: number;
   /** Whether the receiver is known to be `dbutils` (or, for `sdk.secrets`, a `WorkspaceClient`). */
   known: boolean;
+  /** The call is in the body of an if or elif with a literal False condition. */
+  inFalseBranch?: true;
 }
 
 export interface PythonFacts {
@@ -242,6 +244,21 @@ function stringValue(node: SyntaxNode): string | null {
 
 const WIDGET_READS = new Set(["get", "getArgument"]);
 
+/** A literal False skips the body only. Its else and later elif clauses can still run. */
+function inFalseBranch(node: SyntaxNode): boolean {
+  for (let part = node, parent = node.parent; parent; part = parent, parent = parent.parent) {
+    if (parent.type !== "if_statement" && parent.type !== "elif_clause") continue;
+    if (child(parent, "consequence")?.id !== part.id) continue;
+    let condition = child(parent, "condition");
+    while (condition?.type === "parenthesized_expression") {
+      const parts = namedChildren(condition).filter((item) => item.type !== "comment");
+      condition = parts.length === 1 ? parts[0]! : null;
+    }
+    if (condition?.type === "false") return true;
+  }
+  return false;
+}
+
 /** Reads the facts of one Python view. Synchronous: it runs while the tree exists. */
 function readFacts(root: SyntaxNode): PythonFacts {
   const bindings = collectBindings(root);
@@ -360,7 +377,10 @@ function readFacts(root: SyntaxNode): PythonFacts {
         argNodes.push(arg);
       }
     }
-    calls.push({ ...fact, args, start: node.startIndex, end: node.endIndex, node, argNodes });
+    calls.push({
+      ...fact, args, start: node.startIndex, end: node.endIndex, node, argNodes,
+      ...(fact.module === "jobs.taskValues" && inFalseBranch(node) ? { inFalseBranch: true } : {}),
+    });
   }
 
   // #535: the widget an argument's value comes from, when the file shows it plainly.

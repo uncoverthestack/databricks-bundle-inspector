@@ -366,6 +366,7 @@
     "test:variables:cli": "jest --config jest.variables-cli.config.cjs",
     "test:semantic:cli:matrix": "node scripts/run-semantic-cli-matrix.mjs",
     "test:runtime-dates": "jest --config jest.runtime-dates.config.cjs",
+    "test:task-value-execution": "node scripts/stress-task-values.mjs",
     "test:schema-coverage": "jest --config jest.schema-coverage.config.cjs",
     "check:pipeline-sql-reference": "node scripts/pipeline-sql-reference.mjs",
     "update:pipeline-sql-reference": "node scripts/pipeline-sql-reference.mjs --update",

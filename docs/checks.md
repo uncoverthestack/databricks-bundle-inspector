@@ -565,7 +565,7 @@ A task reads a value from a task that doesn't run before it, so the value may no
 
 ### `task_value_key_not_set`
 
-A task reads a key that the other task's code never sets. Databricks reports a missing key as an error when the job runs.
+A task reads a key that the other task's code never sets. Databricks reports a missing key as an error when the job runs. A Python setter inside a literal `if False` or `elif False` body does not count. Other conditions may run and are not evaluated.
 
 - **Severity:** warning.
 - **Example:** `get(taskKey="ingest", key="row_count")`, while `ingest` only sets `rows`.
