@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { forEachItemValues, isReferenceName, placeholdersIn, previewPlaceholder, previewText, quoteValue, type SqlPreviewValue } from "../../../bundle/sqlPreview.js";
+import { forEachItemValues, isReferenceName, runTimeReference, placeholdersIn, previewPlaceholder, previewText, quoteValue, type SqlPreviewValue } from "../../../bundle/sqlPreview.js";
 
 // Each case matches a query text Databricks returned for a job run (Databricks CLI v1.30.0,
 // 2026-12-04, scripts/stress-sql-parameters.cases.json).
@@ -74,5 +74,28 @@ describe("SQL {{name}} preview", () => {
     expect(previewText("{{n}}", partial[0]!)).toBe("‹for-each item›");
     expect(forEachItemValues(values({ n: "{{input}}" }), "{{tasks.a.values.list}}")).toBeUndefined();
     expect(forEachItemValues(values({ n: "{{input}}" }), undefined)).toBeUndefined();
+  });
+
+  it.each([
+    ["{{job.start_time.iso_date}}", "job start time"],
+    ["{{job.trigger.time.iso_date}}", "trigger time"],
+    ["{{job.trigger.type}}", "trigger details"],
+    ["{{job.run_id}}", "job run ID"],
+    ["{{job.repair_count}}", "repair count"],
+    ["{{job.id}}", "job ID"],
+    ["{{job.name}}", "job name"],
+    ["{{job.parameters.day}}", "job parameter day"],
+    ["{{task.run_id}}", "task run ID"],
+    ["{{task.execution_count}}", "execution count"],
+    ["{{task.name}}", "task details"],
+    ["{{tasks.a.output.first_row.c}}", "first row of task a"],
+    ["{{tasks.a.output.rows}}", "output of task a"],
+    ["{{tasks.a.result_state}}", "result of task a"],
+    ["{{backfill.iso_datetime}}", "backfill date"],
+    ["{{workspace.id}}", "workspace details"],
+    ["{{(job.start_time.iso_date | date_add(1))}}", "date calculation"],
+    ["{{something.else}}", "run-time value"],
+  ])("labels %s as %s", (reference, label) => {
+    expect(runTimeReference(reference)?.label).toBe(label);
   });
 });

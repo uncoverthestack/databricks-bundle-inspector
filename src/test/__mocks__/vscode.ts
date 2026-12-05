@@ -12,7 +12,8 @@ export const workspace = {
 
 export const Uri = {
   file: (p: string) => ({ fsPath: p, toString: () => `file://${p}` }),
-  parse: (value: string) => ({ toString: () => value }),
+  parse: (value: string) => ({ toString: () => value, ...(value.startsWith("file://") ? { fsPath: value.slice(7) } : {}) }),
+  from: (parts: { scheme: string; path: string; query?: string; fragment?: string }) => ({ ...parts, toString: () => `${parts.scheme}:${parts.path}` }),
   joinPath: (...args: { fsPath: string }[]) => ({
     fsPath: args.map((a) => a.fsPath).join("/"),
   }),
@@ -77,3 +78,7 @@ export class Hover {
     public range?: Range,
   ) {}
 }
+
+export const commands = {
+  executeCommand: async (..._args: unknown[]): Promise<unknown> => undefined,
+};
