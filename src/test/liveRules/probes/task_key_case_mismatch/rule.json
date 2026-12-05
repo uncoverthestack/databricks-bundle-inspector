@@ -1,0 +1,18 @@
+{
+  "check": "task_key_case_mismatch",
+  "issue": 797,
+  "note": "docs/checks.md#task_key_case_mismatch: a target task key that differs only in letter case adds a second task, and the job's own task runs too. Live on CLI v1.30.0, 2026-12-05, two runs.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "BASE_TASK_RAN"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

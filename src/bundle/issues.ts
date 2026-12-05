@@ -55,6 +55,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "unknown_task_dependency",
   "task_dependency_loop",
   "duplicate_task_key",
+  "task_key_case_mismatch",
   "duplicate_job_parameter",
   "environment_version_missing",
   "unknown_environment_key",
@@ -1790,6 +1791,8 @@ function jobStructureIssues(graph: BundleGraph): InspectorIssue[] {
         finding.kind === "environments_not_checked" || finding.kind === "run_job_parameter_not_declared"
           ? "info"
           : finding.kind === "duplicate_task_key" ||
+              // Both tasks deploy and run (#797).
+              finding.kind === "task_key_case_mismatch" ||
               finding.kind === "duplicate_job_parameter" ||
               finding.kind === "excluded_from_sync" ||
               // The job runs, on other compute than written (#752).
