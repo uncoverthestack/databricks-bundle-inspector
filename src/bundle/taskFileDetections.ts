@@ -1401,6 +1401,41 @@ export interface RunTarget {
 }
 
 /**
+ * The notebooks a notebook pulls in with `%run`, and the ones those pull in, nearest first.
+ * Their code runs as part of the notebook, so what it reads counts for the task (#605).
+ * Followed the same way as for widgets; `dbutils.notebook.run` starts a run of its own.
+ */
+export async function runIncludedFiles(
+  filePath: string,
+  fileTypeHint: "sql" | "python" | "notebook" | undefined,
+  rule: NotebookHeaderRule,
+  failed: (file: string) => void,
+): Promise<string[]> {
+  const found: string[] = [];
+  const visited = new Set([path.resolve(filePath)]);
+  let level = [filePath];
+  for (let depth = 0; depth < MAX_RUN_DEPTH && level.length > 0; depth++) {
+    const next: string[] = [];
+    for (const file of level) {
+      const runs = await detectRunTargetsInFile(file, depth === 0 ? fileTypeHint : undefined).catch(() => {
+        // The notebook's own failure is recorded where its calls are read.
+        if (depth > 0) failed(file);
+        return [];
+      });
+      for (const run of runs) {
+        const child = run.kind === "run" && run.target ? resolveRunTarget(file, run.target, rule) : undefined;
+        if (!child || visited.has(path.resolve(child))) continue;
+        visited.add(path.resolve(child));
+        next.push(child);
+      }
+    }
+    found.push(...next);
+    level = next;
+  }
+  return found;
+}
+
+/**
  * Every `%run` and `dbutils.notebook.run` in this notebook. Child notebooks are not
  * scanned: their relative run paths may depend on the calling context, and the
  * run-target check only reports findings in the task's own notebook. Calls on

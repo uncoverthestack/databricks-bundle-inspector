@@ -1,0 +1,10 @@
+bundle:
+  name: run_secrets
+resources:
+  jobs:
+    run_secrets:
+      name: run_secrets
+      tasks:
+        - task_key: parent
+          notebook_task:
+            notebook_path: ./src/parent.py
