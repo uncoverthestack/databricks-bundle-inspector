@@ -182,6 +182,11 @@ describe("excludesFileSetting", () => {
       .toBe(path.join(home, "keep"));
   });
 
+  test("keeps comment characters in a quoted path and ignores the trailing comment", () => {
+    const filename = path.join(home, "ignore #local ; copy");
+    expect(excludesFileSetting(`[core]\nexcludesfile = "${filename}" # shared comment\n`, home)).toBe(filename);
+  });
+
   test("ignores other sections and relative paths", () => {
     expect(excludesFileSetting('[remote "origin"]\n\texcludesfile = ~/no\n[user]\n\tname = x\n', home)).toBeUndefined();
     expect(excludesFileSetting("[core]\n\texcludesfile = relative/ignore\n", home)).toBeUndefined();
