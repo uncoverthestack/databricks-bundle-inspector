@@ -23,7 +23,7 @@ const TABLES_PER_PIPELINE = 6;
 
 const every = (count: number, interval: number) => Math.ceil(count / interval);
 
-export function expectedCounts({ jobs, tasksPerJob }: BundleSize): { tasks: number; datasets: number; findings: Record<string, number> } {
+export function expectedCounts({ jobs, tasksPerJob }: BundleSize): { tasks: number; datasets: number; pythonSecrets: number; findings: Record<string, number> } {
   const notebooks = jobs * every(tasksPerJob, 3);
   const pipelines = every(jobs, JOBS_PER_PIPELINE);
   const sqlFiles = jobs * Math.floor((tasksPerJob + 1) / 3);
@@ -47,6 +47,7 @@ export function expectedCounts({ jobs, tasksPerJob }: BundleSize): { tasks: numb
     // Tables the SQL pipeline files create: all of the first pipeline's, and the two in three
     // that are SQL in the others. No finding comes from those, so the run counts them.
     datasets: TABLES_PER_PIPELINE + (pipelines - 1) * (TABLES_PER_PIPELINE - Math.floor(TABLES_PER_PIPELINE / 3)),
+    pythonSecrets: (pipelines - 1) * Math.floor(TABLES_PER_PIPELINE / 3),
     findings: Object.fromEntries(Object.entries(findings).filter(([, count]) => count > 0)),
   };
 }
@@ -122,6 +123,8 @@ export function generateBundle(root: string, size: BundleSize): void {
           "",
           "@dp.materialized_view",
           `def p${p}_table_${t}():`,
+          // Only the secret scan reads a pipeline's Python, so the run counts these reads.
+          `    token = dbutils.secrets.get(scope="perf", key="p${p}_${t}")`,
           `    return spark.read.table("${from}")`,
         ]);
       } else {

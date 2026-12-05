@@ -9,7 +9,7 @@
  * inspector's. Only `bundle validate` runs, with no target: no sign-in, no bundle code.
  */
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { cpus, tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -44,6 +44,7 @@ interface Run {
   /** Findings per check, as one comparable line. */
   byCode: string;
   datasets: number;
+  pythonSecrets: number;
 }
 
 const listed = (counts: Record<string, number>) => Object.entries(counts).sort().map(([code, n]) => `${code} ${n}`).join(", ");
@@ -76,6 +77,7 @@ async function child(folder: string): Promise<void> {
     cliVersion: first.result.cliVersion?.replace(/^Databricks CLI /, "").trim() ?? "unknown",
     tasks: first.graph.nodes.filter((node) => node.nodeType === "task").length,
     findings: first.issues.length,
+    pythonSecrets: first.graph.edges.filter((edge) => edge.source.startsWith("resources.pipelines.") && String(edge.data?.file).endsWith(".py")).length,
     byCode: countsOf(first.issues),
     datasets: first.graph.nodes.reduce((sum, node) => sum + (node.pipelineDataFlow?.nodes.filter((n) => n.kind !== "outside" && n.kind !== "files").length ?? 0), 0),
   };
@@ -88,7 +90,10 @@ async function requestedCli(): Promise<string | undefined> {
   if (!values.cli) return undefined;
   // Resolved here: the CLI is run from the bundle's folder.
   const candidate = /[\\/]/.test(values.cli) ? path.resolve(values.cli) : values.cli;
-  const verified = await verifyCliPath(candidate);
+  // Its own log of why is a stack trace; the message below says what to do.
+  const { log, warn, error } = console;
+  console.log = console.warn = console.error = () => {};
+  const verified = await verifyCliPath(candidate).finally(() => Object.assign(console, { log, warn, error }));
   if (!verified.ok) throw new Error(`--cli ${values.cli} is not a usable Databricks CLI.`);
   return candidate;
 }
@@ -104,6 +109,7 @@ async function main(): Promise<void> {
   }
   if (values.compare && !existsSync(values.compare)) throw new Error(`--compare ${values.compare} doesn't exist.`);
   const before = values.compare ? (JSON.parse(readFileSync(values.compare, "utf8")) as Measurement) : undefined;
+  if (values.out && existsSync(values.out) && statSync(values.out).isDirectory()) throw new Error(`--out ${values.out} is a folder: give a file.`);
   if (values.out) mkdirSync(path.dirname(path.resolve(values.out)), { recursive: true });
   const cli = await requestedCli();
   const generated = values.bundle ? undefined : mkdtempSync(path.join(tmpdir(), "dbi-perf-"));
@@ -116,9 +122,9 @@ async function main(): Promise<void> {
     if (generated) {
       // A fast run that skipped the files would look like a speed-up.
       const expected = expectedCounts(size);
-      const wanted = `${expected.tasks} tasks, ${expected.datasets} pipeline tables and: ${listed(expected.findings)}`;
+      const wanted = `${expected.tasks} tasks, ${expected.datasets} pipeline tables, ${expected.pythonSecrets} secret reads in pipeline Python and: ${listed(expected.findings)}`;
       for (const run of runs) {
-        const got = `${run.tasks} tasks, ${run.datasets} pipeline tables and: ${run.byCode}`;
+        const got = `${run.tasks} tasks, ${run.datasets} pipeline tables, ${run.pythonSecrets} secret reads in pipeline Python and: ${run.byCode}`;
         if (got !== wanted) throw new Error(`Expected ${wanted}.\nGot ${got}.`);
       }
     }
