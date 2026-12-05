@@ -862,9 +862,10 @@ function getTaskBaseParameters(
   return null;
 }
 
+/** Each job parameter's default; `undefined` when it has none. `""` is a default (#591). */
 function getJobParamDefaults(
   rawJob: Record<string, unknown>,
-): Map<string, string> {
+): Map<string, string | undefined> {
   const jobParameters = Array.isArray(rawJob.parameters)
     ? rawJob.parameters
     : [];
@@ -873,7 +874,7 @@ function getJobParamDefaults(
       .filter((p) => typeof p.name === "string")
       .map((p) => [
         p.name as string,
-        typeof p.default === "string" ? p.default : "",
+        typeof p.default === "string" ? p.default : undefined,
       ]),
   );
 }
@@ -910,12 +911,12 @@ function getTaskParameterReferences(
     // The value the notebook or SQL file gets by default: the job parameter's, or the task's
     // with each job parameter it names filled in, when every one has a default.
     const filled = valueStr.replace(JOB_PARAMETER_REFERENCE, (whole, name: string) =>
-      jobParamDefaults.get(name) || whole,
+      jobParamDefaults.get(name) ?? whole,
     );
     const effectiveValue = ignoredByJob
-      ? jobDefault || undefined
+      ? jobDefault
       : referenced.length > 0
-        ? JOB_PARAMETER_REFERENCE_TEST.test(filled) ? undefined : filled || undefined
+        ? JOB_PARAMETER_REFERENCE_TEST.test(filled) ? undefined : filled
         : valueStr || undefined;
 
     let confidence: TaskParameterReference["confidence"];
