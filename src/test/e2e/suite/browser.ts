@@ -30,6 +30,18 @@ export class Browser {
       throw new Error(`${method}: ${error instanceof Error ? error.message : String(error)}`);
     });
   }
+  /** The function is fixed test code; values travel as CDP arguments, never JavaScript source. */
+  async callFunction(functionDeclaration: string, values: readonly unknown[], sessionId: string, contextId: number): Promise<any> {
+    const result = await this.call("Runtime.callFunctionOn", {
+      functionDeclaration,
+      arguments: values.map((value) => ({ value })),
+      executionContextId: contextId,
+      returnByValue: true,
+      awaitPromise: true,
+    }, sessionId);
+    if (result.exceptionDetails) throw new Error(`Browser function failed: ${JSON.stringify(result.exceptionDetails)}`);
+    return result.result?.value;
+  }
   close(): void {
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer);

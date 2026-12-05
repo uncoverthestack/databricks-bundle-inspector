@@ -797,11 +797,11 @@ export function targetsSuite() {
       };
       /** Clicks the first element of `selector` whose text has `text`; false when there is none. */
       const clickText = (selector: string, text: string) =>
-        evaluate(`(() => {
-          const element = [...document.querySelectorAll(${JSON.stringify(selector)})].find((item) => item.textContent.includes(${JSON.stringify(text)}));
+        browser!.callFunction(`function(selector, text) {
+          const element = [...document.querySelectorAll(selector)].find(item => item.textContent.includes(text));
           element?.click();
           return Boolean(element);
-        })()`);
+        }`, [selector, text], sessionId, contextId);
       /** Waits for VS Code to show databricks.yml with the cursor on the line holding `text`. */
       const openedAt = (text: string) =>
         waitFor(() => {

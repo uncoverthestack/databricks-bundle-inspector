@@ -5,7 +5,6 @@ import * as vscode from "vscode";
 import { connectBrowser, panelSizer, STANDARD_PANEL, type PanelSizer } from "./browser.js";
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const jobSelector = 'header select:not([aria-label="Target"])';
 
 async function waitFor(check: () => Promise<boolean>, label: string): Promise<void> {
   const deadline = Date.now() + 20_000;
@@ -47,7 +46,7 @@ export function graphRefreshSuite() {
 
       const browser = await connectBrowser(process.env.E2E_CDP_PORT);
       let graph: { sessionId: string; contextId: number } | undefined;
-      const select = `document.querySelector(${JSON.stringify(jobSelector)})`;
+      const select = `document.querySelector('header select:not([aria-label="Target"])')`;
       const evaluate = async (expression: string, sessionId: string, contextId: number) => {
         const result = await browser.call("Runtime.evaluate", { expression, contextId, returnByValue: true }, sessionId);
         assert.ok(!result.exceptionDetails, "graph script must execute");
@@ -184,7 +183,7 @@ export function graphRefreshSuite() {
           assert.ok(!result.exceptionDetails, "graph script must execute");
           return result.result?.value;
         };
-        const select = `document.querySelector(${JSON.stringify(jobSelector)})`;
+        const select = `document.querySelector('header select:not([aria-label="Target"])')`;
         // A pipeline's details are in the overview's side panel (issue 436).
         const details = `document.querySelector('[data-pipeline-details="alpha_pipeline"]')`;
         const selected = `document.querySelector('[data-overview-item="resources.pipelines.alpha_pipeline"][aria-pressed="true"]')`;
@@ -331,7 +330,7 @@ export function graphRefreshSuite() {
           assert.ok(!result.exceptionDetails, "graph script must execute");
           return result.result?.value;
         };
-        const select = `document.querySelector(${JSON.stringify(jobSelector)})`;
+        const select = `document.querySelector('header select:not([aria-label="Target"])')`;
         const JOB = "resources.jobs.alpha_second";
         const PIPELINE = "resources.pipelines.alpha_pipeline";
         const read = () => evaluate(`({
