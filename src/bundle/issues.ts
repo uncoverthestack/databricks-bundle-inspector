@@ -516,7 +516,9 @@ function widgetParameterIssues(
         taskId: task.id,
         taskName: task.displayName,
         yamlPath: ref.yamlPath,
-        fixHint: `%run runs a notebook with its own widget defaults and the values on the %run line. Pass it with %run ${unset.target} $${unset.name}="<value>", or give the widget a default in that notebook.`,
+        fixHint: unset.beforeCreate
+          ? `That notebook reads the widget before creating it. Move the line that creates it above the read, or pass it with %run ${unset.target} $${unset.name}="<value>".`
+          : `%run runs a notebook with its own widget defaults and the values on the %run line. Pass it with %run ${unset.target} $${unset.name}="<value>", or give the widget a default in that notebook.`,
         ...issueLocation(unset.file, unset.line),
       });
     }
@@ -556,7 +558,7 @@ function widgetParameterIssues(
         });
         continue;
       }
-      if (defaults.has(read.name)) continue;
+      if (defaults.has(read.name) && !read.beforeCreate) continue;
       reported.add(read.name);
       const suggestion = closestName(read.name, unreadParameters);
       if (suggestion) suggested.add(suggestion);
@@ -570,7 +572,9 @@ function widgetParameterIssues(
         taskId: task.id,
         taskName: task.displayName,
         yamlPath: ref.yamlPath,
-        fixHint: `Pass "${read.name}" in the task's base_parameters or the job's parameters, or give the widget a default in the notebook.`,
+        fixHint: read.beforeCreate
+          ? `The notebook reads this widget before creating it. Move the line that creates it above the read, or pass "${read.name}" in the task's base_parameters or the job's parameters.`
+          : `Pass "${read.name}" in the task's base_parameters or the job's parameters, or give the widget a default in the notebook.`,
         ...issueLocation(ref.resolvedPath, read.line),
       });
     }

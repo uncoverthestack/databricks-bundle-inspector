@@ -477,7 +477,7 @@ These read the code tasks run. See [Code it reads](#code-it-reads) for which lan
 
 ### `widget_not_set`
 
-A notebook reads a widget that may have no value when it runs as a job: neither the task nor the job passes it, and it has no default. Also reported for a widget created in a cell of the other language (Python and SQL), and for a notebook run with `%run` that reads a widget the `%run` line doesn't pass. Reads by a name known only at runtime, such as `get(name)`, don't hide that notebook's reads by name (checked with job runs on Databricks CLI v1.28.0).
+A notebook reads a widget that may have no value when it runs as a job: neither the task nor the job passes it, and it has no default. Also reported for a Python read that runs before the notebook creates the widget, by a line or a `%run` below it (job runs, serverless, CLI v1.30.0, 2026-12-05); reads inside a function, branch, loop or `try` aren't judged for order. Also reported for a widget created in a cell of the other language (Python and SQL), and for a notebook run with `%run` that reads a widget the `%run` line doesn't pass. Reads by a name known only at runtime, such as `get(name)`, don't hide that notebook's reads by name (checked with job runs on Databricks CLI v1.28.0).
 
 - **Severity:** warning.
 - **Example:** `dbutils.widgets.get("run_date")`, with no `run_date` in `base_parameters` or the job's `parameters`. The run fails with "No input widget named run_date is defined". `getArgument("run_date")` and `dbutils.widgets.getArgument("run_date")` fail the same way.

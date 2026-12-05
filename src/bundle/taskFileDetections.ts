@@ -424,6 +424,26 @@ function factWidgetDefaults(facts: PythonFacts): string[] {
 
 const WIDGET_READS = new Set(["get", "getArgument"]);
 
+/**
+ * Python widget reads that run before anything creates their widget, though the notebook
+ * creates it later: below the read, or by a `%run` below it. The read fails when the
+ * widget isn't passed (#807). Only reads certain to run where they are written.
+ */
+function readsBeforeCreate(facts: PythonFacts, document: string, runs: Array<{ line: number; creates: ReadonlySet<string> }>): Array<{ name: string; offset: number }> {
+  const widgets = facts.calls.filter((call) => call.module === "widgets" && call.known);
+  const nameOf = (call: (typeof widgets)[number]) => argumentFact(call.args, "name", 0)?.value ?? null;
+  return widgets.flatMap((read) => {
+    const name = nameOf(read);
+    if (!read.unconditional || name === null) return [];
+    const created = widgets.filter((call) => WIDGET_CREATE_METHODS.has(call.method) && nameOf(call) === name);
+    const creatingRuns = runs.filter((run) => run.creates.has(name));
+    if (!created.length && !creatingRuns.length) return [];
+    const line = getStartLine(document, read.start);
+    if (created.some((call) => call.start < read.start) || creatingRuns.some((run) => run.line < line)) return [];
+    return [{ name, offset: read.start }];
+  });
+}
+
 const sourceLine = (views: NotebookViews, line: number): number => views.sourceLines?.[line - 1] ?? line;
 const sourceLineAt = (views: NotebookViews, offset: number): number => {
   const spans = views.sourceSpans;
@@ -1129,7 +1149,7 @@ export async function detectSqlTextParametersInFile(filePath: string): Promise<S
  */
 export interface WidgetUsage {
   /** `withDefault`: `getArgument(name, default)`, which works whether or not the widget is set. */
-  reads: Array<{ name: string; line: number; language: CodeLanguage; withDefault?: true }>;
+  reads: Array<{ name: string; line: number; language: CodeLanguage; withDefault?: true; beforeCreate?: true }>;
   /**
    * Widgets created with a default: `text`, `dropdown`, `combobox`, `multiselect` in
    * Python, `CREATE WIDGET` in SQL. Includes widgets created by notebooks run with `%run`.
@@ -1164,7 +1184,7 @@ export interface WidgetUsage {
    * (`$name="value"`) nor that notebook gives a default. `%run` runs a notebook with
    * its own widget defaults (https://docs.databricks.com/aws/en/notebooks/widgets).
    */
-  unsetRunReads: Array<{ name: string; line: number; file: string; target: string }>;
+  unsetRunReads: Array<{ name: string; line: number; file: string; target: string; beforeCreate?: true }>;
   /**
    * The local notebooks this one's `%run` lines point at, at any depth, found or not: each as
    * the path written (`./child` → `<folder>/child`) and, when found, the file itself. Saving,
@@ -1222,6 +1242,7 @@ export async function detectWidgetUsageInFile(
     runFiles: [],
   };
 
+  const runCreates: Array<{ line: number; creates: ReadonlySet<string> }> = [];
   for (const run of views.runs) {
     const written = unquote(run.target);
     if (written.startsWith("./") || written.startsWith("../")) usage.runFiles.push(path.resolve(path.dirname(filePath), written));
@@ -1239,6 +1260,7 @@ export async function detectWidgetUsageInFile(
       usage.hasUnresolvedRuns = true;
       continue;
     }
+    runCreates.push({ line: run.line, creates: new Set(child.defaults) });
     // Widgets the run notebook defines exist for this notebook too.
     usage.defaults.push(...child.defaults);
     usage.hasDynamicReads ||= child.hasDynamicReads;
@@ -1256,10 +1278,20 @@ export async function detectWidgetUsageInFile(
     const childDefaults = new Set(child.defaults);
     const reported = new Set<string>();
     for (const read of child.reads) {
-      if (read.withDefault || hasOwnKey(run.args, read.name) || childDefaults.has(read.name) || reported.has(read.name)) continue;
+      // A read before the run notebook creates its widget fails too, unless this one made it.
+      const early = read.beforeCreate === true && !pythonDefaults.includes(read.name);
+      if (read.withDefault || hasOwnKey(run.args, read.name) || (childDefaults.has(read.name) && !early) || reported.has(read.name)) continue;
       reported.add(read.name);
-      usage.unsetRunReads.push({ name: read.name, line: read.line, file: target, target: run.target });
+      usage.unsetRunReads.push({ name: read.name, line: read.line, file: target, target: run.target, ...(early ? { beforeCreate: true as const } : {}) });
     }
+  }
+  // Marked after the loop, which tells what each %run creates. A widget a SQL cell creates
+  // is left to the other-language warning.
+  for (const early of facts ? readsBeforeCreate(facts, views.document, runCreates) : []) {
+    if (sql.defaults.includes(early.name)) continue;
+    const line = lineAt(early.offset);
+    const read = usage.reads.find((candidate) => candidate.language === "python" && candidate.name === early.name && candidate.line === line);
+    if (read) read.beforeCreate = true;
   }
   return usage;
 }

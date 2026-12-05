@@ -30,6 +30,13 @@ const header = "# Databricks notebook source\n";
 const pairs = [
   { name: "widget_create_order", setup: create, separator: "\n" },
   { name: "widget_run_order", setup: "# MAGIC %run ./setup", separator: cell, child: create },
+  // The run notebook reads before it creates. It works only when the caller made the widget first.
+  {
+    name: "widget_child_order",
+    child: `${read}\n${create}`,
+    variants: { working: [create, "# MAGIC %run ./setup"], broken: ["# MAGIC %run ./setup"] },
+    separator: cell,
+  },
 ];
 
 function runNode(args, options = {}) {
@@ -38,7 +45,7 @@ function runNode(args, options = {}) {
 
 function makePair(pair) {
   const dir = path.join(scratch, pair.name);
-  for (const [variant, statements] of Object.entries({ working: [pair.setup, read], broken: [read, pair.setup] })) {
+  for (const [variant, statements] of Object.entries(pair.variants ?? { working: [pair.setup, read], broken: [read, pair.setup] })) {
     const bundle = path.join(dir, variant);
     mkdirSync(bundle, { recursive: true });
     writeFileSync(path.join(bundle, "databricks.yml"), config);
