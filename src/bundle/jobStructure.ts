@@ -36,7 +36,8 @@ export interface JobStructureFinding {
     | "job_parameter_in_default"
     | "dollar_job_parameter_reference"
     | "multiple_task_types"
-    | "cluster_setting_dropped";
+    | "cluster_setting_dropped"
+    | "task_key_case_mismatch";
   /** The job's resource key, e.g. `nightly` for `resources.jobs.nightly`. */
   jobKey: string;
   /** The task the finding belongs to; none for a job parameter. */
@@ -447,6 +448,50 @@ export function findDuplicateKeys(files: SourceFile[], options: JobStructureOpti
         });
       }
     }
+  }
+  return findings;
+}
+
+/**
+ * A target's task whose key matches one of the job's own task keys only when letter case is
+ * ignored (#797). Task keys are case sensitive, so the target adds a second task instead of
+ * changing the job's: live on CLI v1.30.0 (2026-12-05, two runs, probe
+ * task_key_case_mismatch), deploy passes and the run runs both. Read from the files as
+ * written, so every target is checked without signing in.
+ */
+export function findTaskKeyCaseMismatches(files: SourceFile[], options: JobStructureOptions = {}): JobStructureFinding[] {
+  const own = new Map<string, Set<string>>();
+  const fromTargets: Array<{ jobKey: string; target: string; key: string; location: YamlLocation | undefined }> = [];
+  for (const file of files) {
+    const locate = locator(file);
+    for (const { jobKey, items, path, target } of jobLists(file.doc, "tasks")) {
+      items.forEach((item, position) => {
+        const key = keyOf(record(item).task_key, target ?? options.activeTarget, options);
+        if (key === undefined) return;
+        if (target === undefined) {
+          if (!own.has(jobKey)) own.set(jobKey, new Set());
+          own.get(jobKey)!.add(key);
+        } else {
+          fromTargets.push({ jobKey, target, key, location: locate([...path, position, "task_key"]) });
+        }
+      });
+    }
+  }
+  const findings: JobStructureFinding[] = [];
+  for (const { jobKey, target, key, location } of fromTargets) {
+    const keys = own.get(jobKey);
+    if (!keys || keys.has(key)) continue;
+    const meant = [...keys].find((k) => k.toLowerCase() === key.toLowerCase());
+    if (meant === undefined) continue;
+    findings.push({
+      kind: "task_key_case_mismatch",
+      jobKey,
+      taskKey: key,
+      subject: `${target}:${key}`,
+      title: `Target "${target}" adds task "${key}" beside "${meant}": task keys are case sensitive, so both may run. Did you mean "${meant}"?`,
+      fixHint: `Deploy passes and the job runs both tasks. To change task "${meant}" in this target, use the same task_key, letter for letter.`,
+      ...located(location),
+    });
   }
   return findings;
 }

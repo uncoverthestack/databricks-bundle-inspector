@@ -1,6 +1,6 @@
 import { describe, expect, test } from "@jest/globals";
 import { parse } from "yaml";
-import { findDependencyProblems, findDuplicateKeys } from "../../../bundle/jobStructure.js";
+import { findDependencyProblems, findDuplicateKeys, findTaskKeyCaseMismatches } from "../../../bundle/jobStructure.js";
 import { parseYamlLocations } from "../../../bundle/sourceLocations.js";
 
 const task = (key: string, ...upstream: string[]) => ({
@@ -217,5 +217,36 @@ describe("review findings", () => {
     const findings = findDependencyProblems({ loop: job(...loop) }, []);
     expect(findings[0]!.title).toBe('Tasks "t0", "t1", "t2" and 997 others depend on each other in a loop, so none of them can start.');
     expect(JSON.stringify(findings).length).toBeLessThan(400_000);
+  });
+});
+
+describe("task_key_case_mismatch", () => {
+  // Live on CLI v1.30.0, 2026-12-05, two runs (probe task_key_case_mismatch, #797): a target's
+  // `T` beside the job's `t` deploys as a second task, and a run runs both.
+  const files = (...texts: string[]) =>
+    texts.map((text, i) => ({ file: `/b/f${i}.yml`, doc: parse(text), text, locations: parseYamlLocations(`/b/f${i}.yml`, text) }));
+  const bundle = (targetKey: string, ownKey = "load") =>
+    ["resources:", "  jobs:", "    j:", "      tasks:", `        - task_key: ${ownKey}`, "targets:", "  prod:", "    resources:", "      jobs:", "        j:", "          tasks:", `            - task_key: ${targetKey}`].join("\n");
+
+  test("a target key that differs only in letter case, at the target's line, with the key it may mean", () => {
+    const [finding] = findTaskKeyCaseMismatches(files(bundle("Load")));
+    expect(finding).toMatchObject({ kind: "task_key_case_mismatch", jobKey: "j", taskKey: "Load", location: { line: 12 } });
+    expect(finding!.title).toBe('Target "prod" adds task "Load" beside "load": task keys are case sensitive, so both may run. Did you mean "load"?');
+  });
+
+  test("the job and the target in different files", () => {
+    const job = ["resources:", "  jobs:", "    j:", "      tasks:", "        - task_key: load"].join("\n");
+    const target = ["targets:", "  prod:", "    resources:", "      jobs:", "        j:", "          tasks:", "            - task_key: LOAD"].join("\n");
+    expect(kinds(findTaskKeyCaseMismatches(files(job, target)))).toEqual(["task_key_case_mismatch:LOAD"]);
+  });
+
+  test("near miss (task_key_case_mismatch): the same key, another key, or two cases in the job's own list stay quiet", () => {
+    expect(findTaskKeyCaseMismatches(files(bundle("load")))).toEqual([]);
+    expect(findTaskKeyCaseMismatches(files(bundle("load2")))).toEqual([]);
+    expect(findTaskKeyCaseMismatches(files(["resources:", "  jobs:", "    j:", "      tasks:", "        - task_key: load", "        - task_key: Load"].join("\n")))).toEqual([]);
+  });
+
+  test("a target for a job the bundle doesn't define stays quiet", () => {
+    expect(findTaskKeyCaseMismatches(files(bundle("Load").replace("    j:", "    other:")))).toEqual([]);
   });
 });
