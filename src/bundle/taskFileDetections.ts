@@ -1350,7 +1350,7 @@ export async function detectTaskValuesInFile(
   const facts = await factsFor(filePath, views, fileTypeHint);
   const calls = facts
     ? facts.calls
-        .filter((call) => call.module === "jobs.taskValues" && (call.method === "set" || call.method === "get"))
+        .filter((call) => call.module === "jobs.taskValues" && !call.inFalseBranch && (call.method === "set" || call.method === "get"))
         .map((call) => ({ method: call.method, offset: call.start, knownReceiver: call.known, arg: (keyword: string, position: number) => argumentFact(call.args, keyword, position) }))
     : taskValueCalls(tokenizePython(views.python)).map((call) => ({
         ...call,
