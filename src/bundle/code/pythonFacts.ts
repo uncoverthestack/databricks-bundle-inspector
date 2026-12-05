@@ -45,6 +45,8 @@ export interface PythonCallFact {
   end: number;
   /** Whether the receiver is known to be `dbutils` (or, for `sdk.secrets`, a `WorkspaceClient`). */
   known: boolean;
+  /** A widget read that runs whenever the file gets there: no function, branch, loop or `try` around it. */
+  unconditional?: true;
 }
 
 export interface PythonFacts {
@@ -242,6 +244,20 @@ function stringValue(node: SyntaxNode): string | null {
 
 const WIDGET_READS = new Set(["get", "getArgument"]);
 
+/** Parents under which a call still runs as soon as the file reaches it. */
+const ALWAYS_RUN = new Set([
+  "expression_statement", "assignment", "call", "argument_list", "keyword_argument", "attribute",
+  "parenthesized_expression", "string", "interpolation", "binary_operator", "list", "tuple", "dictionary", "pair", "subscript",
+]);
+
+function runsWhenReached(node: SyntaxNode): boolean {
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (parent.type === "module") return true;
+    if (!ALWAYS_RUN.has(parent.type)) return false;
+  }
+  return false;
+}
+
 /** Reads the facts of one Python view. Synchronous: it runs while the tree exists. */
 function readFacts(root: SyntaxNode): PythonFacts {
   const bindings = collectBindings(root);
@@ -360,7 +376,10 @@ function readFacts(root: SyntaxNode): PythonFacts {
         argNodes.push(arg);
       }
     }
-    calls.push({ ...fact, args, start: node.startIndex, end: node.endIndex, node, argNodes });
+    calls.push({
+      ...fact, args, start: node.startIndex, end: node.endIndex, node, argNodes,
+      ...(fact.module === "widgets" && WIDGET_READS.has(fact.method) && runsWhenReached(node) ? { unconditional: true } : {}),
+    });
   }
 
   // #535: the widget an argument's value comes from, when the file shows it plainly.
