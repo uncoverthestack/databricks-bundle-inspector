@@ -1,9 +1,11 @@
 import { beforeAll, describe, expect, test } from "@jest/globals";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
 import { buildInspectorIssues } from "../../../bundle/issues.js";
+import { detectSqlTextParametersInFile } from "../../../bundle/taskFileDetections.js";
 
 /**
  * `{{name}}` used where SQL needs a name (#707), from the sql-parameter-names fixture's
@@ -67,5 +69,35 @@ describe("{{name}} used as a name (#707)", () => {
     ["distinct_from", "IS DISTINCT FROM {{schema}}, a comparison"],
   ])("near miss (sql_parameter_as_name): %s, %s", (job) => {
     expect(findings(job)).toEqual([]);
+  });
+});
+
+// The first query is the `from_in_scalar_subquery_argument` case run live (CLI v1.30.0,
+// 2026-12-05, 2 runs): it fails, and its literal control and IDENTIFIER() fix run.
+describe("FROM {{name}} and the closest bracket (#825)", () => {
+  async function asName(sql: string): Promise<boolean[]> {
+    const dir = mkdtempSync(path.join(tmpdir(), "dbi-from-"));
+    try {
+      writeFileSync(path.join(dir, "q.sql"), sql);
+      return (await detectSqlTextParametersInFile(path.join(dir, "q.sql"))).map((use) => use.asName === true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test.each([
+    "SELECT coalesce((SELECT count(*) FROM {{t}}), 0) AS n;",
+    "SELECT coalesce(abs((SELECT count(*) FROM {{t}})), 0) AS n;",
+  ])("a subquery inside a function call warns: %s", async (sql) => {
+    expect(await asName(sql)).toEqual([true]);
+  });
+
+  test.each([
+    "SELECT EXTRACT(YEAR FROM {{day}});",
+    "SELECT coalesce((SELECT EXTRACT(YEAR FROM {{day}})), 0);",
+    "SELECT coalesce(trim(BOTH ' ' FROM {{value}}), '');",
+    "SELECT EXTRACT(YEAR FROM ({{day}}));",
+  ])("near miss (sql_parameter_as_name): FROM that belongs to a function stays quiet: %s", async (sql) => {
+    expect(await asName(sql)).toEqual([false]);
   });
 });

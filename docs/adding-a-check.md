@@ -18,6 +18,14 @@ The Databricks CLI never reads notebook or SQL code, and `bundle validate` and `
 | `validate` | the CLI's own validate stops, with a real target | Lower: shown before a target is picked |
 | `advice`, `coverage`, `cli` | nothing fails | Lowest, apart from security (for example a runtime past end of support) |
 
+## When a check misses or misfires
+
+The inspector warns about common mistakes. It does not judge whether code is valid. Ask in order:
+
+1. **Is it a false alarm?** Fix it, or narrow the rule.
+2. **Is it something the docs already say we catch?** Fix it, if the fix is small.
+3. **Is it a new way of writing it that we never claimed?** Record it as a known gap in the check's limits (and as `knownGap` in a stress test's cases), and act only when a real bundle needs it.
+
 ## The bar
 
 All four are needed before a check ships. A unit test (`checkList.test.ts`, "the bar every check meets before it ships") fails for any code that isn't in `src/bundle/shippedCodes.json` yet and misses 1, 3 or 4.
