@@ -1,5 +1,6 @@
 import { describe, test, expect } from "@jest/globals";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse } from "yaml";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
@@ -79,13 +80,123 @@ describe("schema names a target renames (issue 235)", () => {
     expect(both?.title).toContain('in dev and qa, the bundle\'s "dbi_sales" schema gets a name prefix.');
   });
 
-  test("is not checked with a target, where the CLI has already renamed the schemas", async () => {
-    expect(await findings(fixtureConfig(FIXTURE_TARGETS), "dev")).toEqual([]);
-  });
-
   test("a schema named by a variable is skipped", async () => {
     const config = fixtureConfig(FIXTURE_TARGETS);
     (config.resources!.schemas as Record<string, { name: string }>).sales!.name = "${var.schema}";
     expect(await findings(config)).toEqual([]);
+  });
+});
+
+// Recorded from this fixture on CLI v1.30.0 (user name replaced): with a target, `bundle validate`
+// renames the schemas, keeps parameters and `${resources...}` references as written, and lists
+// no targets (issue 603).
+const recordedPreview = () => JSON.parse(readFileSync(path.join(bundleRoot, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
+const recordedDev = () => JSON.parse(readFileSync(path.join(bundleRoot, "validated-bundle.dev.json"), "utf8")) as ParsedBundleConfig;
+type Schemas = { schemas?: Record<string, { name: string }> };
+const schemasOf = (config: ParsedBundleConfig) => (config.resources as Schemas).schemas!;
+const targetsOf = (config: ParsedBundleConfig) => (config as { targets: Record<string, { resources?: Schemas }> }).targets;
+
+describe("with a target picked (issue 603)", () => {
+  const atTarget = async (target: string, preview: ParsedBundleConfig | undefined, deployedName?: string) => {
+    const config = recordedDev();
+    if (deployedName) schemasOf(config).sales!.name = deployedName;
+    const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, bundleRoot));
+    return buildInspectorIssues(graph, config, [], bundleRoot, target, preview).filter((issue) => issue.kind === "schema_renamed_in_target");
+  };
+
+  test("reports the same places as the preview, with the name the target creates", async () => {
+    const issues = await atTarget("dev", recordedPreview());
+    expect(issues.map(summary).map((line) => line.split(": ")[0]).sort()).toEqual(
+      ["literal_parameter", "literal_parameter", "python_code", "resources.jobs.uses_schema", "sql_code"],
+    );
+    expect(issues.find((issue) => issue.taskName === "python_code")?.title).toBe(
+      'This code reads "dbi_sales", but in dev, the bundle\'s "dbi_sales" schema is created as "dev_me_dbi_sales".',
+    );
+    // The CLI drops the "_" of a "qa_" prefix (v1.30.0); its own result is shown.
+    expect((await atTarget("qa", recordedPreview(), "qadbi_sales"))[0]?.title).toContain('is created as "qadbi_sales".');
+  });
+
+  test("says nothing when the target keeps the name or sets another one", async () => {
+    expect(await atTarget("staging", recordedPreview(), "dbi_sales")).toEqual([]);
+    const preview = recordedPreview();
+    targetsOf(preview).over = { resources: { schemas: { sales: { name: "other_sales" } } } };
+    expect(await atTarget("over", preview, "other_sales")).toEqual([]);
+  });
+
+  test("reads the written name from the target's own schema settings", async () => {
+    const preview = recordedPreview();
+    targetsOf(preview).dev!.resources = { schemas: { sales: { name: "dbi_sales" } } };
+    delete (preview.resources as Schemas).schemas;
+    expect(await atTarget("dev", preview)).toHaveLength(5);
+  });
+
+  test("says nothing without a preview, as the written names are unknown", async () => {
+    expect(await atTarget("dev", undefined)).toEqual([]);
+  });
+});
+
+describe("only the schema's place in a name counts (issue 603)", () => {
+  const lines = async (code: string, catalog = "main") => {
+    const root = mkdtempSync(path.join(tmpdir(), "schema-place-"));
+    try {
+      writeFileSync(path.join(root, "nb.py"), `# Databricks notebook source\n${code}\n`);
+      const config = recordedPreview();
+      config.resources = {
+        schemas: { s: { name: "old_schema", catalog_name: catalog } },
+        jobs: { j: { name: "j", tasks: [{ task_key: "t", notebook_task: { notebook_path: "./nb.py" } }] } },
+      };
+      const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
+      return buildInspectorIssues(graph, config, [], root).filter((issue) => issue.kind === "schema_renamed_in_target").map((issue) => issue.line);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  test.each([
+    'spark.table("main.old_schema.orders")',
+    'spark.table("old_schema.orders")',
+    'spark.table("`main`.`old_schema`.orders")',
+    'spark.table("main.old_schema")',
+    'spark.table("main.old_schema.orders.id")',
+    'spark.table("main.old\\x5fschema.orders")',
+    'spark.table(f"{catalog}.old_schema.orders")',
+    'spark.sql("SELECT * FROM\\nold_schema.orders")',
+  ])("reports %s", async (code) => {
+    expect(await lines(code)).toEqual([2]);
+  });
+
+  test.each([
+    'spark.table("main.unrelated.old_schema")',
+    'spark.table("unrelated.old_schema")',
+    'spark.table("main.unrelated.orders.old_schema")',
+    'spark.table(r"main.old\\x5fschema.orders")',
+  ])("says nothing about %s", async (code) => {
+    expect(await lines(code)).toEqual([]);
+  });
+
+  // The reference follows the rename, even when the resource key is the schema's name.
+  test.each([
+    'spark.table("${resources.schemas.old_schema.name}")',
+    'spark.table("${resources.schemas.old_schema.name}.orders")',
+  ])("says nothing about %s", async (code) => {
+    expect(await lines(code)).toEqual([]);
+  });
+
+  test("a job parameter that uses the reference is not reported", async () => {
+    const config = recordedPreview();
+    config.resources = {
+      schemas: { dbi_sales: { name: "dbi_sales", catalog_name: "workspace" } },
+      jobs: { j: { name: "j", parameters: [{ name: "schema", default: "${resources.schemas.dbi_sales.name}" }], tasks: [{ task_key: "t", notebook_task: { notebook_path: "../src/comments_only.py" } }] } },
+    };
+    const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, bundleRoot));
+    expect(buildInspectorIssues(graph, config, [], bundleRoot).filter((issue) => issue.kind === "schema_renamed_in_target")).toEqual([]);
+  });
+
+  test("a schema whose catalog is a variable can't rule out catalog.schema", async () => {
+    expect(await lines('spark.table("other.old_schema")', "${var.catalog}")).toEqual([2]);
+  });
+
+  test("a name after an escaped newline or in a long string stays on its written line", async () => {
+    expect(await lines('q = """\nSELECT 1\\n\\n\nFROM main.old_schema.orders\n"""')).toEqual([4]);
   });
 });

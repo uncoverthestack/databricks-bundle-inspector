@@ -316,7 +316,7 @@ export async function checkBundles(
       preview.targetOptions ?? [],
       preview.data,
     );
-    const { graph, issues } = await inspectorFindingsAt(atTarget, root, resolutionBundle, target);
+    const { graph, issues } = await inspectorFindingsAt(atTarget, root, resolutionBundle, target, preview.data);
     bundles.push({
       ...base,
       validated: true,

@@ -5,6 +5,7 @@ import {
   literalValue,
   readArguments,
   tokenizePython,
+  decodedString,
   type PythonArgument,
   type PythonToken,
 } from "./code/pythonTokenizer.js";
@@ -1005,7 +1006,16 @@ export async function detectQualifiedNamesInFile(
     i = j;
   }
   for (const token of tokenizePython(views.python)) {
-    if (token.kind === "string") names.push(...dottedNamesIn(token.value, token.start, views.document, (offset) => sourceLineAt(views, offset)));
+    if (token.kind !== "string") continue;
+    // Names are read as Python reads them, escapes decoded (#603). One written line at a
+    // time, so an escaped newline doesn't move the line a name is reported on.
+    const [opening = "", prefix = ""] = /^([A-Za-z]*)("""|'''|"|')/.exec(views.python.slice(token.start, token.start + 5)) ?? [];
+    let offset = token.start + opening.length;
+    for (const written of token.value.split("\n")) {
+      const at = offset;
+      names.push(...dottedNamesIn(decodedString(written, prefix) ?? written, at, views.document, () => sourceLineAt(views, at)));
+      offset += written.length + 1;
+    }
   }
   return names.sort(byLine);
 }
