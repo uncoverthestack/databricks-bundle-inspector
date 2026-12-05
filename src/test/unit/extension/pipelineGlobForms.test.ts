@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
-import { buildInspectorIssues, unsupportedGlob } from "../../../bundle/issues.js";
+import { buildInspectorIssues } from "../../../bundle/issues.js";
+import { unsupportedGlob } from "../../../bundle/uploadChecks.js";
 
 // #530, live on CLI v1.27.0 (2026-11-24, twice each): `bundle validate` passes every form;
 // deploy refuses all but a plain path and a trailing `/**`.

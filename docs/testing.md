@@ -156,6 +156,26 @@ These tests cover notebook children, direct calls and two-item sequential loops.
 They do not establish behavior for legacy parameter fields, non-notebook children,
 recursive calls, nesting limits, or cross-workspace IDs.
 
+## Variations at release
+
+`npm run test:variations -- --profile <free-edition-profile>` generates variations of a test
+bundle and runs them live, so blind spots show up that no saved case covers. For SQL file
+tasks it moves a `{{name}}` parameter around: a table name in a subquery, a CTE, a JOIN, a
+function, `EXISTS` or `UNION`, written as one part or two, with spaced dots, spaced braces,
+backticks or a line break; and a value in `WHERE`, `IN`, a function, `CASE` or a CTE. Each
+variation has a literal control query on the same warehouse, and runs twice through the SQL
+sweep's runner. It reads `system.information_schema.tables`, which every Unity Catalog
+workspace has.
+
+A fixed seed (today's date by default, `--seed` to repeat one) picks 30 of them (`--count`);
+`--all` runs every one, for a baseline. `--list` prints them and runs nothing. The report
+lists only where the inspector disagrees with what Databricks did. A disagreement worth
+keeping becomes a saved case, with its `recorded` result, in
+`scripts/stress-sql-parameters.cases.json`.
+
+Run it before a release, not on every change: it deploys and runs real jobs. Variations
+live in `scripts/variations/`, one file per task type. SQL is the only type so far.
+
 ## Stress test sync rules
 
 `npm run test:sync-rules` compares the inspector with the Databricks CLI's upload plan.
@@ -216,6 +236,7 @@ Without a profile, these tests are skipped, not failed. They don't deploy anythi
 | `npm run test:runtime-dates` | Runtime dates against the docs (reads the network) |
 | `npm run check:pipeline-sql-reference` | Pipeline SQL reference list against the docs. `update:pipeline-sql-reference` rewrites it |
 | `npm run live-rules -- --profile <p> --probe <code>` | Deploys and runs a check's probe bundles. See the [probes README](../src/test/liveRules/README.md) |
+| `npm run test:variations -- --profile <p>` | Generated variations, run live before a release. See [Variations at release](#variations-at-release) |
 
 ### VS Code end to end
 
