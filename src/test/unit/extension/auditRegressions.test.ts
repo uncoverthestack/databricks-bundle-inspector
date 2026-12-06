@@ -134,7 +134,12 @@ describe("confirmed audit regressions, from CLI v1.30.0 structural previews", ()
     const { issues } = await inspect("sync_subfolder_negation");
     const excluded = issues.filter((issue) => issue.kind === "excluded_from_sync");
     expect(excluded).toHaveLength(1);
-    expect(excluded[0]?.title).toContain("keep.py");
+    expect(excluded[0]?.title).toBe(
+      'Change the sync.exclude pattern "../src/*" in resources/sync.yml: it stops "./src/keep.py" from being deployed, so it may be missing at run time.',
+    );
+    expect(excluded[0]?.fixHint).toBe(
+      "Remove the pattern from sync.exclude in resources/sync.yml (line 3), or change it so it no longer matches this file.",
+    );
   });
 
   test("near miss: a ! sync pattern in the root file still re-includes", async () => {

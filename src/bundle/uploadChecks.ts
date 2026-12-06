@@ -19,6 +19,13 @@ type PipelineLibrary = NonNullable<BundleGraphNode["pipelineLibraries"]>[number]
  * The global git ignore file and `.git/info/exclude` aren't committed, so a deploy from
  * another computer or from CI may not skip the same files (#747).
  */
+/** " in resources/sync.yml (line 3)" for a pattern whose place is known; else nothing. */
+function patternPlace(exclusion: Extract<SyncExclusion, { rule: "sync_exclude" }>): string {
+  const { origin } = exclusion;
+  if (!origin) return "";
+  return ` in ${origin.file}${origin.line !== undefined ? ` (line ${origin.line})` : ""}`;
+}
+
 function uncommittedNote(exclusion: Extract<SyncExclusion, { rule: "gitignore" }>): string {
   return exclusion.source ? " That file isn't committed, so a deploy from another computer may upload it." : "";
 }
@@ -55,10 +62,13 @@ export function syncExclusionIssue(
     };
   }
   if (exclusion.rule === "sync_exclude") {
+    const { origin } = exclusion;
     return {
       kind: "excluded_from_sync",
-      title: `Change the sync.exclude pattern that matches "${filePath}": it stops the file from being deployed, ${missing}.`,
-      fixHint: "Remove the pattern from sync.exclude in databricks.yml, or change it so it no longer matches this file.",
+      title: origin
+        ? `Change the sync.exclude pattern "${origin.written}" in ${origin.file}: it stops "${filePath}" from being deployed, ${missing}.`
+        : `Change the sync.exclude pattern that matches "${filePath}": it stops the file from being deployed, ${missing}.`,
+      fixHint: `Remove the pattern from sync.exclude${patternPlace(exclusion)}, or change it so it no longer matches this file.`,
     };
   }
   const folder = filePath.split(/[\\/]/).includes(".git") ? ".git" : ".databricks";
@@ -129,7 +139,12 @@ function everyFileExcluded(
     exclusion!.rule === first!.rule &&
     (exclusion!.rule !== "gitignore" || first!.rule !== "gitignore" || exclusion!.gitignoreFile === first!.gitignoreFile),
   );
-  return same ? first : { rule: "always" };
+  if (!same) return { rule: "always" };
+  // Files left out by different sync.exclude patterns: name none of them.
+  if (first!.rule === "sync_exclude" && exclusions.some((exclusion) => exclusion?.rule === "sync_exclude" && exclusion.pattern !== first!.pattern)) {
+    return { rule: "sync_exclude" };
+  }
+  return first;
 }
 
 /** The title and fix for a pipeline glob none of whose files is deployed (#526). */
@@ -152,10 +167,13 @@ function globExclusionIssue(
     };
   }
   if (exclusion.rule === "sync_exclude") {
+    const { origin } = exclusion;
     return {
       kind: "excluded_from_sync",
-      title: `Change the sync.exclude pattern that matches the files in "${written}": none of them are deployed, ${missing}.`,
-      fixHint: "Remove the pattern from sync.exclude in databricks.yml, or change it so it no longer matches these files.",
+      title: origin
+        ? `Change the sync.exclude pattern "${origin.written}" in ${origin.file}: no file in "${written}" is deployed, ${missing}.`
+        : `Change the sync.exclude pattern that matches the files in "${written}": none of them are deployed, ${missing}.`,
+      fixHint: `Remove the pattern from sync.exclude${patternPlace(exclusion)}, or change it so it no longer matches these files.`,
     };
   }
   return {

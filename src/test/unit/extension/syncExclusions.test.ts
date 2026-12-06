@@ -71,10 +71,13 @@ describe("files excluded from sync", () => {
 
   test("warns about task and pipeline files skipped by sync.exclude", () => {
     expect(issueAt("tasks.sync_excluded.spark_python_task.python_file")?.title).toBe(
-      'Change the sync.exclude pattern that matches "../src/excluded/e.py": it stops the file from being deployed, so it may be missing at run time.',
+      'Change the sync.exclude pattern "src/excluded/**" in databricks.yml: it stops "../src/excluded/e.py" from being deployed, so it may be missing at run time.',
+    );
+    expect(issueAt("tasks.sync_excluded.spark_python_task.python_file")?.fixHint).toMatch(
+      /^Remove the pattern from sync\.exclude in databricks\.yml \(line \d+\), or change it/,
     );
     expect(issueAt("libraries[0].notebook.path")?.title).toBe(
-      'Change the sync.exclude pattern that matches "../src/excluded/pipeline_nb.py": it stops the file from being deployed, so it may be missing at run time.',
+      'Change the sync.exclude pattern "src/excluded/**" in databricks.yml: it stops "../src/excluded/pipeline_nb.py" from being deployed, so it may be missing at run time.',
     );
   });
 
@@ -168,6 +171,23 @@ describe("a pipeline glob whose files are all left out of the upload (#526)", ()
     // `*.sql` matches in every folder; `src/dlt/*.sql` wouldn't reach src/dlt/sub/.
     expect(await globTitles({ ".gitignore": "*.sql\n", "src/dlt/t.sql": SQL, "src/dlt/sub/u.sql": SQL })).toEqual([
       'warning: Add "src/dlt/**" to sync.include: .gitignore stops every file in "../src/dlt/**" from being deployed, so the pipeline may find no source files at run time.',
+    ]);
+  });
+
+  test("every file matched by one sync.exclude pattern names it and its file (#867)", async () => {
+    const yml = "bundle:\n  name: globs\ninclude:\n  - resources/p.yml\nsync:\n  exclude:\n    - src/dlt/**\n";
+    expect(await globTitles({ "databricks.yml": yml, "src/dlt/t.sql": SQL }, { exclude: ["src/dlt/**"] })).toEqual([
+      'warning: Change the sync.exclude pattern "src/dlt/**" in databricks.yml: no file in "../src/dlt/**" is deployed, so the pipeline may find no source files at run time.',
+    ]);
+  });
+
+  test("files left out by different sync.exclude patterns name none of them (#867)", async () => {
+    const yml = "bundle:\n  name: globs\ninclude:\n  - resources/p.yml\nsync:\n  exclude:\n    - src/dlt/t.sql\n    - src/dlt/sub/*\n";
+    expect(await globTitles(
+      { "databricks.yml": yml, "src/dlt/t.sql": SQL, "src/dlt/sub/u.sql": SQL },
+      { exclude: ["src/dlt/t.sql", "src/dlt/sub/*"] },
+    )).toEqual([
+      'warning: Change the sync.exclude pattern that matches the files in "../src/dlt/**": none of them are deployed, so the pipeline may find no source files at run time.',
     ]);
   });
 
