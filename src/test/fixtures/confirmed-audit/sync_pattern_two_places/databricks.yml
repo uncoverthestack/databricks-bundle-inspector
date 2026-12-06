@@ -1,0 +1,17 @@
+bundle:
+  name: audit_sync_pattern_two_places
+include:
+  - resources/*.yml
+sync:
+  exclude:
+    - "src/*"
+    - "other/*"
+    - "src/*"
+resources:
+  jobs:
+    j:
+      name: audit_sync_pattern_two_places
+      tasks:
+        - task_key: keep
+          notebook_task:
+            notebook_path: ./src/keep.py

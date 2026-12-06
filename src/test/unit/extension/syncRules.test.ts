@@ -123,9 +123,20 @@ describe("createSyncFilter: folders whose name starts with ..", () => {
 describe("the sync.exclude pattern behind an exclusion", () => {
   test("names the last matching pattern, and its origin when known", () => {
     const origin = { written: "../src/*", file: "resources/sync.yml", line: 3 };
-    const exclusionOf = createSyncExclusion(bundleRoot, { exclude: ["src/*", "!src/a.py", "src/a.py", "other/*"] }, { "src/a.py": origin });
+    const exclusionOf = createSyncExclusion(bundleRoot, { exclude: ["src/*", "!src/a.py", "src/a.py", "other/*"] }, { "src/a.py": [origin] });
     expect(exclusionOf(path.join(bundleRoot, "src", "a.py"))).toEqual({ rule: "sync_exclude", pattern: "src/a.py", origin });
     expect(exclusionOf(path.join(bundleRoot, "src", "b.py"))).toEqual({ rule: "sync_exclude", pattern: "src/*" });
+  });
+
+  test("a pattern written in more than one place names the first, and lists the others (#869)", () => {
+    const places = [
+      { written: "../src/*", file: "resources/sync.yml", line: 3 },
+      { written: "src/*", file: "databricks.yml", line: 6 },
+    ];
+    const exclusionOf = createSyncExclusion(bundleRoot, { exclude: ["src/*", "src/*"] }, { "src/*": places });
+    expect(exclusionOf(path.join(bundleRoot, "src", "a.py"))).toEqual({
+      rule: "sync_exclude", pattern: "src/*", origin: places[0], alsoIn: [places[1]],
+    });
   });
 
   test("keys each written pattern by the CLI's join, with its file and line, a picked target's too", () => {
@@ -136,10 +147,10 @@ describe("the sync.exclude pattern behind an exclusion", () => {
     const lines: Record<string, number> = { "sync.exclude[0]": 4, "sync.exclude[1]": 5, "targets.dev.sync.exclude[0]": 9 };
     const origins = syncExcludeOrigins(bundleRoot, files, (file, key) => (file.endsWith("databricks.yml") ? lines[key] : key === "sync.exclude[1]" ? 3 : undefined), "dev");
     expect(origins).toEqual({
-      build: { written: "/build/", file: "databricks.yml", line: 4 },
-      "src/*": { written: "src/*", file: "databricks.yml", line: 5 },
-      tmp: { written: "tmp", file: "databricks.yml", line: 9 },
-      "resources/!../src/keep.py": { written: "!../src/keep.py", file: "resources/sync.yml", line: 3 },
+      build: [{ written: "/build/", file: "databricks.yml", line: 4 }],
+      "src/*": [{ written: "src/*", file: "databricks.yml", line: 5 }, { written: "../src/*", file: "resources/sync.yml" }],
+      tmp: [{ written: "tmp", file: "databricks.yml", line: 9 }],
+      "resources/!../src/keep.py": [{ written: "!../src/keep.py", file: "resources/sync.yml", line: 3 }],
     });
   });
 });
