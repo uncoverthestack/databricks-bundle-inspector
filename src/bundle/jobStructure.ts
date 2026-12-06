@@ -3,6 +3,7 @@ import { parse as parseToml } from "smol-toml";
 import type { Document, Node } from "yaml";
 import { closestName } from "./closestName.js";
 import type { YamlLocation, YamlLocationMap } from "./sourceLocations.js";
+import { requirementsFile } from "./localLibraries.js";
 
 /**
  * Mistakes in a job's task graph and parameter lists that `bundle validate` accepts
@@ -726,7 +727,7 @@ export function findEnvironmentProblems(
         if (typeof dependency !== "string" || dependency.includes("${")) continue;
         // Requirements files are synced as ordinary files, unlike uploaded wheel
         // libraries. Validate checks existence, but ignores do not fail until run.
-        const requirements = /^-r\s+(\.[^\s"']+)$/.exec(dependency)?.[1];
+        const requirements = requirementsFile(dependency);
         if (requirements && options.projectFileExcluded?.(jobKey, requirements)) {findings.push({
           kind: "excluded_from_sync", jobKey, subject: `${key}:${dependency}`,
           title: `Environment "${key}": requirements file "${requirements}" is excluded from upload, so the run may fail.`,

@@ -1,0 +1,89 @@
+{
+  "bundle": {
+    "deployment": {
+      "lock": {
+        "enabled": false
+      }
+    },
+    "environment": "probe",
+    "git": {
+      "bundle_root_path": "."
+    },
+    "mode": "development",
+    "name": "requirements_target",
+    "target": "probe"
+  },
+  "presets": {
+    "jobs_max_concurrent_runs": 4,
+    "name_prefix": "[dev probe] ",
+    "pipelines_development": true,
+    "tags": {
+      "dev": "probe"
+    },
+    "trigger_pause_status": "PAUSED"
+  },
+  "resources": {
+    "jobs": {
+      "probe": {
+        "deployment": {
+          "kind": "BUNDLE",
+          "metadata_file_path": "/Workspace/Users/probe@example.invalid/.bundle/requirements_target/probe/state/metadata.json"
+        },
+        "edit_mode": "UI_LOCKED",
+        "environments": [
+          {
+            "environment_key": "default",
+            "spec": {
+              "dependencies": [
+                "-r /Workspace/Users/probe@example.invalid/.bundle/requirements_target/probe/files/requirements.txt"
+              ],
+              "environment_version": "5"
+            }
+          }
+        ],
+        "format": "MULTI_TASK",
+        "max_concurrent_runs": 4,
+        "name": "[dev probe] requirements_target",
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "queue": {
+          "enabled": true
+        },
+        "tags": {
+          "aidevkit_project": "ai-dev-kit",
+          "dev": "probe"
+        },
+        "tasks": [
+          {
+            "environment_key": "default",
+            "spark_python_task": {
+              "python_file": "/Workspace/Users/probe@example.invalid/.bundle/requirements_target/probe/files/main.py"
+            },
+            "task_key": "check",
+            "timeout_seconds": 300
+          }
+        ],
+        "timeout_seconds": 600
+      }
+    }
+  },
+  "sync": {
+    "paths": [
+      "."
+    ]
+  },
+  "workspace": {
+    "artifact_path": "/Workspace/Users/probe@example.invalid/.bundle/requirements_target/probe/artifacts",
+    "current_user": {
+      "active": true,
+      "displayName": "Probe User",
+      "userName": "probe@example.invalid",
+      "short_name": "probe",
+      "domain_friendly_name": "probe"
+    },
+    "file_path": "/Workspace/Users/probe@example.invalid/.bundle/requirements_target/probe/files",
+    "profile": "DEFAULT",
+    "resource_path": "/Workspace/Users/probe@example.invalid/.bundle/requirements_target/probe/resources",
+    "root_path": "/Workspace/Users/probe@example.invalid/.bundle/requirements_target/probe",
+    "state_path": "/Workspace/Users/probe@example.invalid/.bundle/requirements_target/probe/state"
+  }
+}
