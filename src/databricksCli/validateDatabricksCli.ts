@@ -222,8 +222,9 @@ export async function resolveCurrentDatabricksCli(
   const cacheKey = cliCacheKey(configuredPath);
   const cached = resolveCliPromises.get(cacheKey);
   if (!cached) return resolveDatabricksCli(configuredPath, lookup);
-  const earlier = await cached.catch(() => undefined);
-  if (!earlier?.ok) return resolveDatabricksCli(configuredPath, lookup);
+  // A failed lookup is never kept, so it answers this check as it answers the others.
+  const earlier = await cached;
+  if (!earlier.ok) return earlier;
   const now = await verifyCliPath(earlier.candidate);
   // Cleared or replaced while this ran (a settings change, another check): use that instead.
   if (resolveCliPromises.get(cacheKey) !== cached) return resolveDatabricksCli(configuredPath, lookup);

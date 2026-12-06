@@ -388,6 +388,26 @@ describe("resolveCurrentDatabricksCli asks the cached CLI for its version at eac
     expect(mockRunVersionCommand).toHaveBeenCalledTimes(1);
   });
 
+  test("a lookup still running that fails gives that failure", async () => {
+    mockRunVersionCommand.mockRejectedValueOnce(new Error("ENOENT"));
+    const running = resolveDatabricksCli("/opt/missing/databricks", machine());
+    await expect(resolveCurrentDatabricksCli("/opt/missing/databricks", machine())).resolves.toMatchObject({ ok: false });
+    await running;
+    expect(mockRunVersionCommand).toHaveBeenCalledTimes(1);
+  });
+
+  test("a cache cleared while the version is asked (a settings change) is looked up again", async () => {
+    mockRunVersionCommand.mockResolvedValueOnce(version("1.29.0"));
+    await resolveCurrentDatabricksCli(undefined, machine(ON_PATH));
+    mockRunVersionCommand.mockImplementationOnce(async () => {
+      invalidateDatabricksCliCache();
+      return version("1.29.0");
+    });
+    mockRunVersionCommand.mockResolvedValueOnce(version("1.30.0"));
+    await expect(resolveCurrentDatabricksCli(undefined, machine(ON_PATH))).resolves.toMatchObject({ versionOutput: "v1.30.0" });
+    expect(mockRunVersionCommand).toHaveBeenCalledTimes(3);
+  });
+
   test("a CLI that no longer answers is looked up again", async () => {
     mockRunVersionCommand
       .mockResolvedValueOnce(version("1.30.0"))
