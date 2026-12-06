@@ -175,6 +175,10 @@ export function workspaceChangesSuite(): void {
         (await vscode.commands.executeCommand<{ parsedBundle?: { bundle?: { name?: string } } }>("databricksBundleInspector.test.graphData"))
           ?.parsedBundle?.bundle?.name;
       assert.equal(await graphName(), "alpha");
+      const displayed = () => vscode.commands.executeCommand<{ bundleRoot: string; checkedAt: string }>(
+        "databricksBundleInspector.test.displayedInspection",
+      );
+      const previous = await displayed();
       const original = await readFile(bundleFile("beta"), "utf8");
       const window = vscode.window as Record<string, unknown>;
       const popups = { showErrorMessage: window.showErrorMessage, showWarningMessage: window.showWarningMessage };
@@ -192,6 +196,8 @@ export function workspaceChangesSuite(): void {
         // Clicked again: it checks beta again and says why it fails, not alpha's graph as beta's.
         await vscode.commands.executeCommand("databricksBundleInspector.sidebar.inspect", { kind: "graph", root: folder("beta") });
         assert.ok(shownMessages > afterFirst, "the second click checks beta again");
+        assert.equal(await graphName(), "alpha", "a failed switch keeps the previously published graph");
+        assert.deepEqual(await displayed(), previous, "a failed switch keeps that graph's bundle and checked time");
       } finally {
         Object.assign(window, popups);
         await writeFile(bundleFile("beta"), original);

@@ -141,6 +141,7 @@ import { NEW_ISSUE_URL, usageDocsUrl } from "./bundle/issueDocs.js";
 import { createCheckLimiter } from "./extension/checkLimiter.js";
 import { RequestOwner } from "./extension/requestOwnership.js";
 import { BundleChecks } from "./extension/bundleCheckState.js";
+import { PanelInspectionState } from "./extension/panelInspectionState.js";
 import { SignInFlow, type SignInBanner } from "./extension/signInFlow.js";
 
 // Re-exported so existing imports of it from this module keep working.
@@ -882,17 +883,16 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       return undefined;
     }
   }
-  /** The last bundleData sent to the graph, kept for a panel that opens later and for the review report. */
-  let activeBundleData: BundleData | undefined;
+  /** The last published inspection; pending navigation may refer to a different bundle. */
+  const displayedInspection = new PanelInspectionState();
   /** Every message to the webview goes through here, so it is checked against ExtensionMessage. */
   const send = (webview: vscode.Webview, message: ExtensionMessage) => webview.postMessage(message);
-  /** When the graph's data was last checked, for the review report's Checked row. */
-  let activeBundleCheckedAt = new Date();
 
   /** Copy review, Full report: built from what the graph shows, with the CLI's version. */
   async function reviewReportFor(jobKey?: string): Promise<string | undefined> {
-    const data = activeBundleData;
-    if (!data?.parsedBundle || !data.graph) return undefined;
+    const shown = displayedInspection.current;
+    const data = shown?.data;
+    if (!shown || !data?.parsedBundle || !data.graph) return undefined;
     const cliVersion = data.cliVersion ? /v?(\d+\.\d+\.\d+)/.exec(data.cliVersion)?.[1] : undefined;
     const structuralPreview = data.inspectedTargetMode === "probe";
     const context = {
@@ -900,14 +900,14 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       structuralPreview,
       ...(cliVersion ? { cliVersion } : {}),
       extensionVersion,
-      checkedAt: activeBundleCheckedAt,
-      ...(shownBundleDir ? { bundleRoot: shownBundleDir } : {}),
+      checkedAt: shown.checkedAt,
+      bundleRoot: data.bundleRoot,
     };
     return jobKey === undefined
       ? bundleReviewReport(data.parsedBundle, data.graph, data.inspectorIssues ?? [], {
           ...context,
           ...(data.outsideVariables ? { outsideVariables: data.outsideVariables } : {}),
-          ...(shownBundleDir ? { bundleFiles: [bundleFilePath(shownBundleDir), ...(bundleLoadedFiles().get(shownBundleDir) ?? [])] } : {}),
+          bundleFiles: [bundleFilePath(data.bundleRoot), ...(bundleLoadedFiles().get(data.bundleRoot) ?? [])],
           ...(data.writtenBundle ? { writtenBundle: data.writtenBundle } : {}),
           ...(data.resolutionBundle ? { resolutionBundle: data.resolutionBundle } : {}),
           ...(data.inspectedTarget ? { targetName: data.inspectedTarget } : {}),
@@ -931,8 +931,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       return cli.ok && (cli.candidate.includes("/") || cli.candidate.includes("\\")) ? cli.candidate : undefined;
     },
     changed: (root, banner) => {
-      if (shownBundleDir === root) {
-        activeBundleData = activeBundleData ? { ...activeBundleData, signIn: banner ?? null } : activeBundleData;
+      if (displayedInspection.updateSignIn(root, banner ?? null)) {
         const panel = livePanel();
         if (panel) void send(panel.webview, { type: "signIn", signIn: banner ?? null });
       }
@@ -1054,19 +1053,15 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     activeStructuralResolutionBundle = inspection.structuralResolutionBundle;
   }
 
-  /**
-   * The bundle whose graph the panel holds now. Not {@link activeBundleDir}, which is set
-   * as soon as a bundle is asked for: when that check fails, the panel still shows the
-   * bundle before it.
-   */
-  let shownBundleDir: string | undefined;
+  /** Replaying the retained inspection does not make it a newly checked result. */
+  function sendDisplayedBundleData(panel = livePanel()): void {
+    const shown = displayedInspection.current;
+    if (panel && shown) void send(panel.webview, { type: "bundleData", ...shown.data });
+  }
 
-  function postBundleData(bundleDir: string, data: BundleData) {
-    shownBundleDir = bundleDir;
-    activeBundleData = data;
-    activeBundleCheckedAt = new Date();
-    const panel = livePanel();
-    if (panel) void send(panel.webview, { type: "bundleData", ...data });
+  function postBundleData(data: BundleData): void {
+    displayedInspection.publish(data, new Date());
+    sendDisplayedBundleData();
   }
 
   function bundleMessageDataFromInspection(
@@ -1216,7 +1211,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         if (!requestedTarget) {
           const messageData = bundleMessageDataFromInspection(bundleDir, probeInspection, undefined, { preserveView: true });
           if (messageData) {
-            postBundleData(bundleDir, messageData);
+            postBundleData(messageData);
           }
           return;
         }
@@ -1242,7 +1237,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         { preserveView: true },
       );
       if (messageData) {
-        postBundleData(bundleDir, messageData);
+        postBundleData(messageData);
       }
     } catch (error) {
       if (!isCurrent()) return;
@@ -1402,7 +1397,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
 
     if (!bundleDir) {
       const openPanel = livePanel();
-      if (options?.focusIssues && openPanel && activeBundleData) {
+      if (options?.focusIssues && openPanel && displayedInspection.current) {
         openPanel.reveal(vscode.ViewColumn.One);
         void send(openPanel.webview, { type: "focusIssues" });
         return;
@@ -1551,7 +1546,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       const shown = livePanel();
       if (shown) {
         shown.reveal(vscode.ViewColumn.One);
-        postBundleData(bundleDir, bundleMessageData);
+        postBundleData(bundleMessageData);
       } else {
         const created = vscode.window.createWebviewPanel(
           "bundleInspector",
@@ -1579,7 +1574,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         created.webview.onDidReceiveMessage((message: unknown) => {
           routeWebviewMessage(message, {
             webviewReady: () => {
-              if (activeBundleData) void send(created.webview, { type: "bundleData", ...activeBundleData });
+              sendDisplayedBundleData(created);
             },
             selectTarget: (m) => void selectTarget(m.target ?? undefined),
             chooseProfile: () => void chooseProfileFromGraph(),
@@ -1680,8 +1675,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
 
         // Kept even if the panel closes while its page loads (a quick close, or a close
         // still under way from before): the next panel then gets it on "webviewReady".
-        activeBundleData = bundleMessageData;
-        shownBundleDir = bundleDir;
+        displayedInspection.publish(bundleMessageData, new Date());
         try {
           created.webview.html = await getWebviewContent(
             created.webview,
@@ -1694,7 +1688,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         // Closed while loading: nothing to show it in.
         if (!isCurrent() || livePanel() !== created) return;
 
-        postBundleData(bundleDir, bundleMessageData);
+        sendDisplayedBundleData(created);
       }
     } catch (error) {
       if (!isCurrent()) return;
@@ -1722,7 +1716,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
 
   /** The graph's "Choose profile" button: pick one of the matching profiles, then check the target again. */
   async function chooseProfileFromGraph(): Promise<void> {
-    const match = activeBundleData?.profileChoice;
+    const match = displayedInspection.current?.data.profileChoice;
     if (await chooseProfile(match ?? undefined)) await selectTarget(activeRequestedTarget);
   }
 
@@ -1735,7 +1729,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         "databricksBundleInspector.test.selectTarget",
         async (target?: string) => {
           await selectTarget(target);
-          return activeBundleData;
+          return displayedInspection.current?.data;
         },
       ),
       // The sign-in banner of the bundle in the graph, and its Check again as the graph sends it.
@@ -1744,12 +1738,17 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       ),
       vscode.commands.registerCommand("databricksBundleInspector.test.checkTargetAgain", async (target: string) => {
         if (activeBundleDir) await checkTargetAgain(activeBundleDir, target);
-        return activeBundleData;
+        return displayedInspection.current?.data;
       }),
       vscode.commands.registerCommand(
         "databricksBundleInspector.test.graphData",
-        () => activeBundleData,
+        () => displayedInspection.current?.data,
       ),
+      // Metadata from the same snapshot as graphData, for pending/failed navigation races.
+      vscode.commands.registerCommand("databricksBundleInspector.test.displayedInspection", () => {
+        const shown = displayedInspection.current;
+        return shown ? { bundleRoot: shown.data.bundleRoot, checkedAt: shown.checkedAt.toISOString() } : undefined;
+      }),
       // What the sidebar shows: its rows' text, as the views are built from it.
       vscode.commands.registerCommand("databricksBundleInspector.test.telemetryEvents", () => [...loggedEvents]),
       vscode.commands.registerCommand("databricksBundleInspector.test.sidebar", () => {
@@ -1775,7 +1774,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         "databricksBundleInspector.test.chooseProfileFromGraph",
         async () => {
           await chooseProfileFromGraph();
-          return activeBundleData;
+          return displayedInspection.current?.data;
         },
       ),
     );
@@ -1804,7 +1803,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   }
   function sidebarBundles(): SidebarBundle[] {
     // A target only applies to the row of the bundle the graph shows.
-    const graphBundle = livePanel() !== undefined && shownBundleDir === activeBundleDir ? shownBundleDir : undefined;
+    const shownRoot = displayedInspection.current?.data.bundleRoot;
+    const graphBundle = livePanel() !== undefined && shownRoot === activeBundleDir ? shownRoot : undefined;
     const places = [...foundBundles].map((root) => ({
       root,
       name: path.basename(root),
@@ -1914,7 +1914,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   async function openGraph(root: string): Promise<void> {
     const panel = livePanel();
     // Only a graph that shows this bundle: a failed check of it leaves the one before on screen.
-    if (panel && shownBundleDir === root && activeBundleDir === root) {
+    if (panel && displayedInspection.current?.data.bundleRoot === root && activeBundleDir === root) {
       panel.reveal();
       return;
     }
