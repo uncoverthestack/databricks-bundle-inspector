@@ -11,11 +11,11 @@ import { taskRuntimeSecrets } from "./runtimeSecrets.js";
 import type { ValidationIssue } from "./validateBundle.js";
 import type { FileReference, TaskNodeData } from "./resources/task.js";
 import { FILE_EXTENSIONS, type TaskValueUsage } from "./taskFileDetections.js";
-import { isVariableResolvedForTarget } from "./targetResolution.js";
+import { unresolvedVariableForTarget } from "./targetResolution.js";
 import { notebookHeaderFor, NOTEBOOK_MARKER_RULE_CLI_VERSION, type NotebookHeaderRule, type NotebookPathProblem } from "./notebookFiles.js";
-import { createSyncExclusion, ignoreFileLabel, syncsFromBundleRoot, type SyncExclusion } from "./syncRules.js";
+import { createSyncExclusion, ignoreFileLabel, syncsFromBundleRoot, type SyncExclusion, type UploadSyncLimitation } from "./syncRules.js";
 import { globSync, hasGlobCharacters } from "./goGlob.js";
-import { mayBeBuilt, wheelBuildHint } from "./localLibraries.js";
+import { mayBeBuilt, requirementsFile, wheelBuildHint } from "./localLibraries.js";
 import { findUnloadedResourceFiles, readIncludeEntries } from "./includeFiles.js";
 import { writtenValueAt } from "./quickFix.js";
 import { filesUnder, movedFileSuggestion, type ExpectedFile, type FileList } from "./pathSuggestions.js";
@@ -34,6 +34,9 @@ import { prepareAnalysis } from "./analysis/prepare.js";
 import type { PreparedAnalysis } from "./analysis/snapshot.js";
 import { analysisFactsFromGraph } from "./graph/analysisSnapshot.js";
 import { pipelineGlobIssue, pipelineUploadCheck, syncExclusionIssue, taskUploadIssue } from "./uploadChecks.js";
+import { taskValueIssues } from "./taskValueChecks.js";
+import { alertColumnIssues, pipelineSelectionIssues } from "./pipelineAndAlertChecks.js";
+import { schemaRenameIssues, schemasRenamedBySomeTarget, schemasRenamedByTarget } from "./schemaRenameChecks.js";
 
 import { type InspectorIssue } from "./analysis/findings.js";
 export { INSPECTOR_ISSUE_KINDS } from "./analysis/findings.js";
@@ -44,7 +47,7 @@ export type { InspectorIssue, InspectorIssueKind, InspectorIssueSeverity, IssueF
  * none of the checks that read the file ran. Remote paths are not local files.
  */
 function usesVariable(rawPath: string): boolean {
-  return rawPath.includes("${") && !isRemotePath(rawPath);
+  return /(?:^|[^$])\$\{/.test(rawPath) && !isRemotePath(rawPath);
 }
 
 /**
@@ -321,7 +324,7 @@ function runTargetIssues(
       };
       if (check.status === "notebook") {
         const exclusion = syncExclusionOf(check.file);
-        if (exclusion) issues.push({ ...base, severity: "warning", ...syncExclusionIssue(shown, exclusion, bundleRoot) });
+        if (exclusion) issues.push({ ...base, severity: "warning", ...syncExclusionIssue(shown, exclusion, bundleRoot, check.file) });
         continue;
       }
       // Out of the bundle folder: a notebook in the workspace that may be there (#768).
@@ -513,213 +516,6 @@ function widgetParameterIssues(
 }
 
 /**
- * The targets that deploy the bundle's schemas under another name. The CLI adds the
- * target's name prefix to every schema (`apply_presets.go`, v0.299.2 to v1.25.0): the
- * target's `presets.name_prefix`, else the bundle's, and in development mode
- * `[dev <user>] ` when there is none, shown as `dev_<user>_`. Not when
- * `experimental.skip_name_prefix_for_schema` is set, which targets can't change.
- */
-function targetsRenamingSchemas(parsedBundle: ParsedBundleConfig): Array<{ name: string; development: boolean; prefix: string }> {
-  const root = parsedBundle as unknown as {
-    presets?: { name_prefix?: unknown };
-    experimental?: { skip_name_prefix_for_schema?: unknown };
-    targets?: Record<string, { mode?: unknown; presets?: { name_prefix?: unknown } } | null>;
-  };
-  if (root.experimental?.skip_name_prefix_for_schema === true) return [];
-  const renaming: Array<{ name: string; development: boolean; prefix: string }> = [];
-  for (const [name, target] of Object.entries(root.targets ?? {})) {
-    const own = target?.presets?.name_prefix;
-    const prefix = typeof own === "string" ? own : typeof root.presets?.name_prefix === "string" ? root.presets.name_prefix : "";
-    const development = target?.mode === "development";
-    // The CLI keeps letters and numbers of the prefix; one with neither adds nothing.
-    if ((development && prefix === "") || /[\p{L}\p{N}]/u.test(prefix)) renaming.push({ name, development: development && prefix === "", prefix });
-  }
-  return renaming;
-}
-
-/** A bundle schema whose written name a target deploys under another one. */
-interface RenamedSchema {
-  key: string;
-  /** The name as written in the bundle's files. */
-  name: string;
-  /** The schema's catalog; undefined when it can't be known from here. */
-  catalog?: string;
-  /** "is created as ..." */
-  becomes: string;
-}
-
-type SchemaMap = Record<string, { name?: unknown; catalog_name?: unknown } | null> | undefined;
-
-function renamedSchema(key: string, name: string, catalog: unknown, becomes: string): RenamedSchema {
-  const known = typeof catalog === "string" && !catalog.includes("${");
-  return { key, name, ...(known ? { catalog } : {}), becomes };
-}
-
-/** In the structural preview names are as written: the targets that would rename them. */
-function schemasRenamedBySomeTarget(parsedBundle: ParsedBundleConfig): { targets: string[]; schemas: RenamedSchema[] } {
-  const renaming = targetsRenamingSchemas(parsedBundle);
-  const development = renaming.length === 1 && renaming[0]!.development;
-  const schemas = renaming.length === 0 ? [] : Object.entries((parsedBundle.resources?.schemas ?? {}) as NonNullable<SchemaMap>)
-    .flatMap(([key, schema]) => {
-      const name = schema?.name;
-      if (typeof name !== "string" || name === "" || name.includes("${")) return [];
-      return [renamedSchema(key, name, schema?.catalog_name, development ? `is created as "dev_<you>_${name}"` : "gets a name prefix")];
-    });
-  return { targets: renaming.map((target) => target.name), schemas };
-}
-
-/**
- * With a target the CLI has already renamed the schemas, so the written names come from the
- * structural preview (#603). A schema counts when the target deploys it with something in
- * front of its written name. The CLI's own result is compared: its prefix rules aren't copied.
- */
-function schemasRenamedByTarget(parsedBundle: ParsedBundleConfig, preview: ParsedBundleConfig, target: string): { targets: string[]; schemas: RenamedSchema[] } {
-  const inTarget = (preview as unknown as { targets?: Record<string, { resources?: { schemas?: SchemaMap } } | null> })
-    .targets?.[target]?.resources?.schemas;
-  const everywhere = preview.resources?.schemas as SchemaMap;
-  const schemas = Object.entries((parsedBundle.resources?.schemas ?? {}) as NonNullable<SchemaMap>).flatMap(([key, schema]) => {
-    const written = inTarget?.[key]?.name ?? everywhere?.[key]?.name;
-    const deployed = schema?.name;
-    if (typeof written !== "string" || written === "" || written.includes("${") || typeof deployed !== "string") return [];
-    if (deployed === written || !deployed.endsWith(written)) return [];
-    return [renamedSchema(key, written, schema?.catalog_name, `is created as "${deployed}"`)];
-  });
-  return { targets: [target], schemas };
-}
-
-const DOMAIN_TLDS = new Set(["com", "org", "net", "edu", "gov"]);
-const PYTHON_SDK_ROOTS = new Set([
-  "spark",
-  "pyspark",
-  "databricks",
-  "dbutils",
-  "mlflow",
-  "delta",
-  "sys",
-  "os",
-  "logging",
-  "importlib",
-]);
-
-/**
- * The bundle schema a written name points at. Only the schema's place is compared: the middle
- * of `catalog.schema.table` (when its catalog matches or is unknown), or the first of `schema.table`.
- * Two parts can also be `catalog.schema`, so the second counts after the schema's own catalog.
- */
-function schemaNamedIn(
-  text: string,
-  schemas: RenamedSchema[],
-  options?: { nonSqlString?: boolean },
-): RenamedSchema | undefined {
-  if (/[/\\?#@]/.test(text)) return undefined;
-  // A reference such as `${var.catalog}` is one part, whatever dots it holds.
-  const parts = text.replace(/\$\{[^}]*\}|\{\{[^}]*\}\}/g, "_").split(".").map((part) => part.replace(/`/g, "").toLowerCase());
-  const lastPart = parts[parts.length - 1] ?? "";
-  const tld = lastPart.replace(/:\d+$/, "");
-  if (parts.length >= 2 && DOMAIN_TLDS.has(tld) && (parts[0] === "www" || /:\d+/.test(text) || /:\/\/|[/?#]/.test(text))) {
-    return undefined;
-  }
-  if (options?.nonSqlString && parts.length >= 2 && FILE_EXTENSIONS.has(lastPart)) {
-    return undefined;
-  }
-  return schemas.find((schema) => {
-    if (options?.nonSqlString && schema.catalog === undefined && parts.length >= 2 && PYTHON_SDK_ROOTS.has(parts[0]!)) {
-      return false;
-    }
-    const name = schema.name.toLowerCase();
-    if (parts.length > 2) {
-      return parts[1] === name && (schema.catalog === undefined || parts[0] === "_" || schema.catalog.toLowerCase() === parts[0]);
-    }
-    if (parts[0] === name) return true;
-    return parts[1] === name && (schema.catalog === undefined || schema.catalog.toLowerCase() === parts[0]);
-  });
-}
-
-/**
- * Code or task parameters that write the name of a schema this bundle defines, when a
- * target deploys that schema under a prefixed name: deploy succeeds and the run fails
- * with SCHEMA_NOT_FOUND, because only `${resources.schemas.<key>.name}` follows the rename
- * (tested on a serverless workspace, CLI v1.24.0, issue 235).
- */
-function schemaRenameIssues(
-  graph: BundleGraph,
-  { targets, schemas }: { targets: string[]; schemas: RenamedSchema[] },
-  tasks: BundleGraphNode[],
-): InspectorIssue[] {
-  if (schemas.length === 0) return [];
-
-  const list = (names: string[]) => (names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
-  /**
-   * One plain line: what the code reads, then what the target does to the bundle's schema.
-   * It doesn't claim the two are the same schema: the written name may be another schema
-   * on purpose, so the fix hint starts "If you meant the bundle's schema".
-   */
-  const renamed = (reader: string, schema: RenamedSchema) =>
-    `${reader} reads "${schema.name}", but in ${list(targets)}, the bundle's "${schema.name}" schema ${schema.becomes}.`;
-  const matching = (text: string, options?: { nonSqlString?: boolean }) => schemaNamedIn(text, schemas, options);
-  const issues: InspectorIssue[] = [];
-  const add = (issue: InspectorIssue) => {
-    if (!issues.some((existing) => existing.id === issue.id)) issues.push(issue);
-  };
-
-  for (const task of tasks) {
-    const taskData = task.taskData;
-    if (!taskData || parentJobHasGitSource(graph, task)) continue;
-    for (const data of taskData.nestedTask ? [taskData, taskData.nestedTask] : [taskData]) {
-      for (const ref of data.fileReferences) {
-        if (ref.source === "GIT" || !ref.exists) continue;
-        const fileNode = nodeWithId(graph, `file:${ref.resolvedPath ?? ref.path}`);
-        const names = fileNode?.codeFacts?.qualifiedNames ?? [];
-        for (const written of names) {
-          const schema = matching(written.parts.join("."), { nonSqlString: Boolean(written.fromString) });
-          if (!schema) continue;
-          add({
-            id: `schema-renamed:${task.id}:${ref.resolvedPath}:${schema.key}`,
-            severity: "warning",
-            kind: "schema_renamed_in_target",
-            title: renamed("This code", schema),
-            taskId: task.id,
-            taskName: task.displayName,
-            yamlPath: ref.yamlPath,
-            fixHint: `If you meant the bundle's schema, pass \${resources.schemas.${schema.key}.name} to the task and read it in the code.`,
-            ...issueLocation(ref.resolvedPath, written.line),
-          });
-        }
-      }
-      for (const parameter of data.taskParameterReferences) {
-        const schema = parameter.value ? matching(parameter.value, { nonSqlString: true }) : undefined;
-        if (!schema) continue;
-        add({
-          id: `schema-renamed-parameter:${task.id}:${parameter.yamlPath}`,
-          severity: "warning",
-          kind: "schema_renamed_in_target",
-          title: renamed(`Parameter "${parameter.name}"`, schema),
-          taskId: task.id,
-          taskName: task.displayName,
-          yamlPath: parameter.yamlPath,
-          fixHint: `If you meant the bundle's schema, use \${resources.schemas.${schema.key}.name}.`,
-          ...issueLocation(parameter.sourceFile || sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
-        });
-      }
-    }
-    for (const parameter of taskData.jobParameterReferences) {
-      const schema = parameter.default ? matching(parameter.default, { nonSqlString: true }) : undefined;
-      if (!schema) continue;
-      add({
-        id: `schema-renamed-job-parameter:${taskData.parentJobId}:${parameter.name}`,
-        severity: "warning",
-        kind: "schema_renamed_in_target",
-        title: renamed(`Job parameter "${parameter.name}"`, schema),
-        resourceId: taskData.parentJobId,
-        fixHint: `If you meant the bundle's schema, use \${resources.schemas.${schema.key}.name} as the default.`,
-        ...issueLocation(parameter.sourceFile || sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
-      });
-    }
-  }
-  return issues;
-}
-
-/**
  * The 0-based columns an editor highlights for an issue on its line: from its column to
  * `endColumn` when it has one (a `{{name}}` placeholder, #484), else to the end of the line.
  */
@@ -883,14 +679,28 @@ function buildInspectorIssuesIndexed(
   // modelled. The default ["."], which the CLI fills in for a real target, is the bundle root.
   // Decided once: every check that uses the sync rules asks this.
   const effectiveSync = graph.effectiveSync ?? parsedBundle.sync;
-  const syncRulesApply = !graph.uploadNeedsTarget && syncsFromBundleRoot(bundleRoot, effectiveSync) && syncsFromBundleRoot(bundleRoot, parsedBundle.sync);
+  const syncRulesApply =
+    !graph.uploadNeedsTarget &&
+    !graph.uploadSyncLimitation &&
+    // sync.paths inside the bundle root (read from the YAML files): files outside it are checked.
+    (graph.syncPathFolders !== undefined ||
+      (syncsFromBundleRoot(bundleRoot, effectiveSync) &&
+        (graph.effectiveSync?.paths?.length ? true : syncsFromBundleRoot(bundleRoot, parsedBundle.sync))));
   // The paths missing_file reports, as written and resolved, to drop the CLI's own line for them.
   const missingFileKeys = new Set<string>();
-  const syncExclusionOf = syncRulesApply ? createSyncExclusion(bundleRoot, effectiveSync, graph.syncExcludeOrigins) : () => undefined;
+  const syncExclusionOf = syncRulesApply
+    ? createSyncExclusion(bundleRoot, effectiveSync, graph.syncExcludeOrigins, {
+        ...(graph.syncPathFolders ? { syncPathFolders: graph.syncPathFolders } : {}),
+        ...(graph.uploadSyncLocation ? { syncPathsOrigin: graph.uploadSyncLocation } : {}),
+      })
+    : () => undefined;
   // The bundle's files, read once.
   let bundleFileList: FileList | undefined;
   const bundleFiles = () => (bundleFileList ??= filesUnder(bundleRoot));
   const excludedFromSync = (file: string) => syncExclusionOf(file) !== undefined;
+  if (graph.uploadSyncLimitation && hasSyncAffectedLocalCheck(graph, tasks, bundleRoot, bundleFiles)) {
+    issues.push(syncPathsIncompleteIssue(graph.uploadSyncLimitation, bundleRoot, graph.uploadSyncLocation));
+  }
 
   for (const [taskIndex, task] of tasks.entries()) {
     const taskData = task.taskData;
@@ -1104,19 +914,26 @@ function buildInspectorIssuesIndexed(
     }
 
     for (const ref of checkedTaskData.flatMap((data) => data.variableReferences)) {
-      if (isVariableResolvedForTarget(parsedBundle, ref.variableName, targetName)) {
-        continue;
-      }
+      const unresolved = unresolvedVariableForTarget(parsedBundle, ref.variableName, targetName);
+      if (!unresolved) continue;
+      // Variables that refer back to each other have their own finding (variable_reference_loop),
+      // and with a target the CLI reports the loop itself.
+      if (unresolved.cause?.kind === "loop") continue;
+      // A defined variable whose value uses one that has no value: name that one.
+      const missing = unresolved.cause?.kind === "missing" && unresolved.cause.variable !== ref.variableName
+        ? unresolved.cause.variable : undefined;
       issues.push({
         id: `unresolved-var:${task.id}:${ref.yamlPath}:${ref.variableName}`,
         severity: "error",
         kind: "unresolved_variable",
         title: "Unresolved variable",
-        detail: ref.variableName,
+        detail: missing ? `${ref.variableName} (its value uses ${missing}, which has no value)` : ref.variableName,
         taskId: task.id,
         taskName: task.displayName,
         yamlPath: ref.yamlPath,
-        fixHint: "Define the variable in the bundle or replace the reference.",
+        fixHint: missing
+          ? `Give the variable ${missing} a value in the bundle, or change the value of ${ref.variableName} so it doesn't use it.`
+          : "Define the variable in the bundle or replace the reference.",
         ...issueLocation(
           ref.sourceFile || sourceFileForTask(task),
           ref.sourceLine || undefined,
@@ -1296,6 +1113,78 @@ function buildInspectorIssuesIndexed(
     ...(issue.detail !== undefined ? { detail: withVisibleDirectionControls(issue.detail) } : {}),
     ...(issue.fixHint !== undefined ? { fixHint: withVisibleDirectionControls(issue.fixHint) } : {}),
   }));
+}
+
+function hasSyncAffectedLocalCheck(
+  graph: BundleGraph,
+  tasks: BundleGraphNode[],
+  bundleRoot: string,
+  bundleFiles: () => FileList,
+): boolean {
+  for (const task of tasks) {
+    if (parentJobHasGitSource(graph, task)) continue;
+    const taskData = task.taskData;
+    if (!taskData) continue;
+    const checkedTaskData = taskData.nestedTask ? [taskData, taskData.nestedTask] : [taskData];
+    for (const data of checkedTaskData) {
+      for (const ref of data.fileReferences) {
+        if (ref.source === "GIT" || usesVariable(ref.path) || ref.resolvedPath === undefined) continue;
+        if (ref.referenceType !== "directory" && ref.referenceType !== "dbt_project") return true;
+      }
+    }
+  }
+  for (const node of graph.nodes) {
+    for (const ref of node.pipelineLibraries ?? []) {
+      if (!usesVariable(ref.path) && (ref.resolvedPath !== undefined || ref.checked)) return true;
+    }
+    if (node.nodeType === "job" && Array.isArray(node.data?.environments)) {
+      for (const environment of node.data.environments) {
+        const spec = (environment as { spec?: { project_environment?: unknown; dependencies?: unknown } } | null)?.spec;
+        if (typeof spec?.project_environment === "string" && !/(?:^|[^$])\$\{/.test(spec.project_environment)) return true;
+        if (
+          Array.isArray(spec?.dependencies) &&
+          spec.dependencies.some(
+            (dependency) =>
+              typeof dependency === "string" &&
+              !/(?:^|[^$])\$\{/.test(dependency) &&
+              Boolean(requirementsFile(dependency)),
+          )
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+  return findWorkspacePathClashes(bundleRoot, bundleFiles().files, () => true, graph.notebookRule ?? "contains").length > 0;
+}
+
+function syncPathsIncompleteIssue(
+  limitation: UploadSyncLimitation,
+  bundleRoot: string,
+  location?: { file: string; line?: number },
+): InspectorIssue {
+  const copy: Record<UploadSyncLimitation, { title: string; fixHint: string }> = {
+    outside_bundle_root: {
+      title: "Not checked: upload and sync rules aren't checked because sync.paths includes paths outside the bundle root.",
+      fixHint:
+        "The inspector only checks .gitignore, sync.include, sync.exclude and workspace path clashes when deploy uploads from the bundle root. Check the deployed files separately or remove paths outside the bundle root from sync.paths.",
+    },
+    unresolved_paths: {
+      title: "Not checked: upload and sync rules aren't checked because sync.paths uses an unresolved variable.",
+      fixHint:
+        "Pick a target or resolve the variable in sync.paths so the inspector knows which root deploy uploads from.",
+    },
+  };
+  const bundleEntryFile = location?.file ? undefined : readIncludeEntries(bundleRoot).file;
+  const file = location?.file ?? (bundleEntryFile ? path.join(bundleRoot, bundleEntryFile) : undefined);
+  return {
+    id: "check-incomplete:sync-paths",
+    severity: "info",
+    kind: "check_incomplete",
+    ...copy[limitation],
+    yamlPath: "sync.paths",
+    ...issueLocation(file, location?.line),
+  };
 }
 
 /**
@@ -1704,7 +1593,10 @@ function secretScopeNameIssues(graph: BundleGraph): InspectorIssue[] {
       const id = `secret-scope-name:${scopeNode.id}:${file ?? source.id}:${line ?? 0}`;
       if (issues.has(id)) continue;
 
-      const used = String(scopeNode.data.scope ?? scopeNode.displayName);
+      // As written at this place: one node holds every spelling of a scope name (#605).
+      const byLine = edge.data?.scopeByLine as Record<string, unknown> | undefined;
+      const written = (line !== undefined ? byLine?.[line] : undefined) ?? edge.data?.scope;
+      const used = typeof written === "string" ? written : String(scopeNode.data.scope ?? scopeNode.displayName);
       issues.set(id, {
         id,
         severity: "warning",
@@ -1724,8 +1616,9 @@ function secretScopeNameIssues(graph: BundleGraph): InspectorIssue[] {
   for (const task of graph.nodes) {
     if (task.nodeType !== "task") continue;
     for (const read of taskRuntimeSecrets(graph, task.id, undefined, nodeById, activeIndex?.graph === graph ? activeIndex.referencesBySource : undefined)) {
-      if (!read.scope || scopes.some((scope) => scope.name === read.scope)) continue;
-      const byKey = scopes.find((scope) => scope.resourceKey === read.scope);
+      const targetScope = read.scope?.toLowerCase();
+      if (!targetScope || scopes.some((scope) => scope.name.toLowerCase() === targetScope)) continue;
+      const byKey = scopes.find((scope) => scope.resourceKey.toLowerCase() === targetScope);
       if (!byKey) continue;
       const id = `secret-scope-name:parameter:${task.id}:${read.file ?? ""}:${read.line}`;
       issues.set(id, {
@@ -1741,382 +1634,5 @@ function secretScopeNameIssues(graph: BundleGraph): InspectorIssue[] {
     }
   }
   return [...issues.values()];
-}
-
-const SELECTION_PIPELINE = /^\$\{resources\.pipelines\.([^.}]+)\.id\}$/;
-
-/**
- * Warns where a pipeline task selects a table or flow its pipeline doesn't create (issue 539).
- * `bundle validate` and `bundle deploy` accept any name; the run fails with
- * INVALID_REFRESH_SELECTION, and letter case counts (live, CLI v1.27.0, 2026-11-24). Only
- * checked when the pipeline's data flow lists every name: all its sources are local SQL the
- * inspector read, and no name was left unread.
- */
-function pipelineSelectionIssues(graph: BundleGraph): InspectorIssue[] {
-  const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
-  const issues: InspectorIssue[] = [];
-  const text = (value: unknown) => (typeof value === "string" && value && !value.includes("${") ? value : undefined);
-
-  for (const task of graph.nodes) {
-    if (task.nodeType !== "task" || !task.taskData) continue;
-    const raw = task.data as Record<string, unknown>;
-    const inner = (raw.for_each_task as { task?: Record<string, unknown> } | undefined)?.task;
-    for (const [data, pipelineTask] of [
-      [task.taskData, raw.pipeline_task],
-      [task.taskData.nestedTask, inner?.pipeline_task],
-    ] as const) {
-      const selections = data?.pipelineSelections;
-      const pipelineId = (pipelineTask as { pipeline_id?: unknown } | undefined)?.pipeline_id;
-      const key = typeof pipelineId === "string" ? SELECTION_PIPELINE.exec(pipelineId.trim())?.[1] : undefined;
-      if (!selections?.length || !key) continue;
-      const pipeline = nodeById.get(`resources.pipelines.${key}`);
-      const flow = pipeline?.pipelineDataFlow;
-      const complete =
-        flow &&
-        flow.sqlFiles > 0 &&
-        flow.notRead.length === 0 &&
-        flow.unread.length === 0 &&
-        !flow.incomplete &&
-        (pipeline.pipelineLibraries ?? []).every((library) => library.checked && library.exists);
-      if (!pipeline || !complete) continue;
-
-      const datasets = flow.nodes.filter((node) => node.kind !== "outside" && node.kind !== "files").map((node) => node.name);
-      // A table's own flow has its name; CREATE FLOW and AUTO CDC name theirs.
-      const flows = [...new Set([...datasets, ...(flow.flows?.map((item) => item.name) ??
-        flow.edges.flatMap((edge) => (edge.flow ? [edge.flow] : [])))])];
-      const catalog = text(pipeline.data.catalog);
-      const schema = text(pipeline.data.schema ?? pipeline.data.target);
-      const full = (name: string): string[] | undefined => {
-        const parts = splitName(name);
-        if (parts.length === 3) return parts;
-        if (parts.length === 2) return catalog ? [catalog, ...parts] : undefined;
-        return catalog && schema ? [catalog, schema, ...parts] : undefined;
-      };
-
-      for (const selection of selections) {
-        if (selection.name.includes("${") || selection.name.includes("{{")) continue;
-        const isFlow = selection.field === "refresh_flow_selection";
-        const candidates = isFlow ? flows : datasets;
-        const parts = splitName(selection.name);
-        // Unlike table selections, a flow selection must name catalog.schema.flow,
-        // even for a table's implicit flow (live, CLI v1.28.0, #607).
-        const shortFlow = isFlow && parts.length !== 3;
-        // Compared as written, or as Unity Catalog stores it (lower case); a qualified name
-        // needs the pipeline's catalog and schema to compare.
-        const forms = (name: string) => {
-          if (!isFlow && parts.length === 1) return [splitName(name).at(-1)!];
-          const whole = full(name);
-          return whole ? [whole.join(".")] : [];
-        };
-        // After a USE, a table may live in another schema than the pipeline's, which the
-        // data flow doesn't keep: a full name can't be compared then.
-        const afterUse = flow.nodes.some((node) => node.afterUse) || flow.flows?.some((item) => item.namespace);
-        const wanted = !isFlow && parts.length === 1 ? selection.name : afterUse ? undefined : full(selection.name)?.join(".");
-        if (wanted === undefined && !shortFlow) continue;
-        const known = isFlow && afterUse ? [] : candidates.flatMap(forms);
-        if (!shortFlow && known.some((name) => name === wanted || name.toLowerCase() === wanted)) continue;
-        if (known.length === 0 && !shortFlow) continue;
-        const suggestion = wanted === undefined ? undefined :
-          (shortFlow ? known.find((name) => name === wanted || name.toLowerCase() === wanted) : undefined) ??
-          closestName(wanted, known.map((name) => name.toLowerCase()));
-        const what = isFlow ? "flow" : "table";
-        issues.push({
-          id: `pipeline-selection:${task.id}:${selection.yamlPath}`,
-          severity: "warning",
-          kind: "pipeline_selection_not_found",
-          title: shortFlow && !suggestion
-            ? `Use the full catalog.schema.flow name instead of "${selection.name}" in refresh_flow_selection: the run may fail.`
-            : suggestion
-            ? `Rename "${selection.name}" in ${selection.field}: pipeline "${key}" may not have this ${what}, so the run may fail. Did you mean "${suggestion}"?`
-            : `Remove "${selection.name}" from ${selection.field}: pipeline "${key}" may not have this ${what}, so the run may fail.`,
-          taskId: task.id,
-          taskName: task.displayName,
-          yamlPath: selection.yamlPath,
-          fixHint:
-            what === "flow"
-              ? `Use the full catalog.schema.flow name of a flow pipeline "${key}" defines, including for a table's own flow.`
-              : `Use the name of a table or view pipeline "${key}" creates, written as in its SQL.`,
-          ...issueLocation(selection.sourceFile || task.taskData.sourceFile || undefined, selection.sourceLine || undefined, selection.sourceColumn),
-        });
-      }
-    }
-  }
-  return issues;
-}
-
-/**
- * An alert's condition names a column its query doesn't return (#572). `bundle validate` and
- * `bundle deploy` pass; the alert fails when it runs, with "Incompatible type in alert
- * evaluation" and no column name (live, CLI v1.28.0, 2026-11-29). Names match case
- * sensitively. Judged only when every column the query returns has a name the inspector can
- * read (see sqlColumns.ts); alerts set by `file_path` aren't read yet.
- */
-function alertColumnIssues(graph: BundleGraph): InspectorIssue[] {
-  const issues: InspectorIssue[] = [];
-  for (const alert of graph.nodes) {
-    if (alert.resourceGroup !== "alerts") continue;
-    const data = alert.data as {
-      query_text?: unknown;
-      evaluation?: { source?: { name?: unknown }; threshold?: { column?: { name?: unknown } } };
-    };
-    if (typeof data.query_text !== "string") continue;
-    const columns = queryOutputColumns(data.query_text);
-    if (!columns?.length) continue;
-    const fields = [
-      ["evaluation.source.name", data.evaluation?.source?.name],
-      ["evaluation.threshold.column.name", data.evaluation?.threshold?.column?.name],
-    ] as const;
-    for (const [field, name] of fields) {
-      if (typeof name !== "string" || !name || name.includes("${") || columns.includes(name)) continue;
-      const suggestion = columns.length === 1 ? columns[0] : closestName(name, columns);
-      issues.push({
-        id: `alert-column:${alert.id}:${field}`,
-        severity: "warning",
-        kind: "alert_column_not_found",
-        title: `The alert's query may not return a column named "${name}", so the alert may fail when it runs.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-        detail: `Columns: ${columns.join(", ")}`,
-        resourceId: alert.id,
-        yamlPath: `${alert.id}.${field}`,
-        fixHint: "Use the name of a column the query returns, with the same letter case.",
-        ...issueLocation(alert.fieldLines?.[field] ? alert.fieldFiles?.[field] ?? alert.sourceFile : alert.sourceFile, alert.fieldLines?.[field] ?? alert.sourceLine),
-      });
-    }
-  }
-  return issues;
-}
-
-/** A for-each task's inner task_key, as written in its settings. */
-function innerTaskKey(task: BundleGraphNode): string | undefined {
-  const raw = task.data as { for_each_task?: { task?: { task_key?: unknown } } } | undefined;
-  const key = raw?.for_each_task?.task?.task_key;
-  return typeof key === "string" && key ? key : undefined;
-}
-
-// `{{tasks.<task_key>.values.<key>}}` in task settings.
-const TASK_VALUE_REFERENCE = /\{\{\s*tasks\.(`[\w-]+`|[\w-]+)\.values\.([\w-]+)\s*\}\}/g;
-
-/**
- * Checks task values (https://docs.databricks.com/aws/en/jobs/task-values), read with
- * `dbutils.jobs.taskValues.get(taskKey=..., key=...)` or `{{tasks.<task>.values.<key>}}`:
- * the task must exist in the job, run before the reader (be upstream through
- * `depends_on`), and set the key. Databricks reports a missing key or a wrongly named
- * task as an error when the job runs.
- */
-function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
-  const issues: InspectorIssue[] = [];
-  const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
-  const tasksByJob = new Map<string, Map<string, BundleGraphNode>>();
-  for (const node of graph.nodes) {
-    if (node.nodeType !== "task" || !node.taskData || !node.parentId) continue;
-    const tasks = tasksByJob.get(node.parentId) ?? new Map<string, BundleGraphNode>();
-    tasks.set(node.taskData.taskKey, node);
-    tasksByJob.set(node.parentId, tasks);
-  }
-
-  /**
-   * The keys a task sets, or `undefined` when the inspector can't know them all. With
-   * `innerOnly`, only a for-each task's inner task, which is what sets its values.
-   */
-  const keysSetBy = (task: BundleGraphNode, innerOnly = false): Set<string> | undefined => {
-    const data = task.taskData;
-    const parts = !data ? [] : innerOnly ? (data.nestedTask ? [data.nestedTask] : []) : [data, ...(data.nestedTask ? [data.nestedTask] : [])];
-    const refs = parts.flatMap((d) => d.fileReferences);
-    const scanned = refs.filter((ref) => ref.referenceType === "notebook" || ref.referenceType === "python_script");
-    const usages = refs.flatMap((ref) => {
-      const usage = nodeById.get(`file:${ref.resolvedPath ?? ref.path}`)?.codeFacts?.taskValueUsage;
-      return usage ? [usage] : [];
-    });
-    // Only tasks whose code was all read, with no %run and no key known only at runtime.
-    if (scanned.length === 0 || usages.length !== scanned.length) return undefined;
-    if (usages.some((usage) => usage.runsOtherNotebooks || usage.dynamicSets || usage.sets.some((set) => set.key === null))) {
-      return undefined;
-    }
-    return new Set(usages.flatMap((usage) => usage.sets.map((set) => set.key!)));
-  };
-
-  for (const [, tasks] of tasksByJob) {
-    // A for-each task's values are set by its inner task and read by the inner task's
-    // key, as a list in iteration order (https://docs.databricks.com/aws/en/jobs/tasks/for-each).
-    // The loop's own key has none (#601, CLI v1.28.0, serverless, 2 runs each).
-    const loopOfInner = new Map<string, BundleGraphNode>();
-    for (const task of tasks.values()) {
-      const inner = innerTaskKey(task);
-      if (inner && !tasks.has(inner)) loopOfInner.set(inner, task);
-    }
-    const upstreamCache = new Map<string, Set<string>>();
-    const upstreamOf = (taskKey: string): Set<string> => {
-      const cached = upstreamCache.get(taskKey);
-      if (cached) return cached;
-      const result = new Set<string>();
-      upstreamCache.set(taskKey, result);
-      for (const dependency of tasks.get(taskKey)?.taskData?.dependsOn ?? []) {
-        result.add(dependency);
-        for (const further of upstreamOf(dependency)) result.add(further);
-      }
-      return result;
-    };
-
-    for (const [readerKey, reader] of tasks) {
-      if (parentJobHasGitSource(graph, reader)) continue;
-      const reads: Array<{
-        taskKey: string;
-        key: string | null;
-        hasDefault?: boolean;
-        file?: string;
-        line?: number;
-        yamlPath?: string;
-        /** Where a read written in the YAML is, in the task's own file. */
-        yamlLine?: number;
-        /** The file `yamlLine` is in, when not the job's own (#777). */
-        yamlFile?: string;
-        yamlColumn?: number;
-      }> = [];
-      const readerRefs = reader.taskData
-        ? [reader.taskData, ...(reader.taskData.nestedTask ? [reader.taskData.nestedTask] : [])].flatMap((d) => d.fileReferences)
-        : [];
-      for (const ref of readerRefs) {
-        const usage = nodeById.get(`file:${ref.resolvedPath ?? ref.path}`)?.codeFacts?.taskValueUsage;
-        for (const get of usage?.gets ?? []) {
-          if (!get.taskKey) continue;
-          reads.push({
-            taskKey: get.taskKey,
-            key: get.key,
-            line: get.line,
-            hasDefault: get.hasDefault,
-            ...(ref.resolvedPath ? { file: ref.resolvedPath } : {}),
-          });
-        }
-      }
-      // Each {{tasks.<task>.values.<key>}} where it is written in the YAML (#17 of the
-      // 2026-11-25 bug hunt). Without file locations, the settings' text as before.
-      const written = reader.taskData?.taskValueReferences;
-      if (written) {
-        for (const ref of written) {
-          reads.push({
-            taskKey: ref.taskKey,
-            key: ref.key,
-            yamlPath: ref.yamlPath,
-            ...(ref.sourceLine ? { yamlLine: ref.sourceLine } : {}),
-            ...(ref.sourceFile ? { yamlFile: ref.sourceFile } : {}),
-            ...(ref.sourceColumn ? { yamlColumn: ref.sourceColumn } : {}),
-          });
-        }
-      } else {
-        const settings = JSON.stringify(reader.data ?? {});
-        for (const match of settings.matchAll(TASK_VALUE_REFERENCE)) {
-          reads.push({ taskKey: match[1]!.replace(/^`|`$/g, ""), key: match[2]!, yamlPath: `tasks.${readerKey}` });
-        }
-      }
-
-      const reported = new Set<string>();
-      // Each key is reported once: check reads without a default first, so a later
-      // read that can fail still gets its warning (#586).
-      reads.sort((a, b) => Number(Boolean(a.hasDefault)) - Number(Boolean(b.hasDefault)));
-      for (const read of reads) {
-        const id = `task-value:${reader.id}:${read.taskKey}:${read.key ?? ""}`;
-        if (reported.has(id)) continue;
-        // A loop's code reading by its own loop or inner key: not confirmed live, left alone.
-        if (reader.taskData?.nestedTask && (read.taskKey === readerKey || read.taskKey === innerTaskKey(reader))) continue;
-        reported.add(id);
-        const location = read.file
-          ? issueLocation(read.file, read.line)
-          : read.yamlLine
-            ? issueLocation(read.yamlFile ?? sourceFileForTask(reader), read.yamlLine, read.yamlColumn)
-            : issueLocation(sourceFileForTask(reader), reader.taskData?.sourceLine || undefined);
-        const base = {
-          id,
-          severity: "warning" as const,
-          taskId: reader.id,
-          taskName: reader.displayName,
-          yamlPath: read.yamlPath ?? `tasks.${readerKey}`,
-          ...location,
-        };
-        const valueName = read.key ? `"${read.key}"` : "a value";
-        // A task reading a value it sets itself: no wait needed, but the key must be set (#601).
-        if (read.taskKey === readerKey) {
-          const own = read.key ? keysSetBy(reader) : undefined;
-          if (own && read.key && !read.hasDefault && !own.has(read.key)) {
-            const suggestion = closestName(read.key, [...own]);
-            issues.push({
-              ...base,
-              kind: "task_value_key_not_set",
-              title: `This task reads its own value "${read.key}", which it may not set.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-              fixHint: `The task's code has no dbutils.jobs.taskValues.set(key="${read.key}", ...). Databricks reports a missing key as an error when the job runs.`,
-            });
-          }
-          continue;
-        }
-        const loopForInner = loopOfInner.get(read.taskKey);
-        if (loopForInner) {
-          const loopKey = loopForInner.taskData!.taskKey;
-          if (!upstreamOf(readerKey).has(loopKey)) {
-            issues.push({
-              ...base,
-              kind: "task_value_not_upstream",
-              title: `Add "${loopKey}" to this task's depends_on: reading values of its inner task "${read.taskKey}" doesn't make this task wait, so they may not be set yet.`,
-              fixHint: `Add the for-each task "${loopKey}" to this task's depends_on, directly or through another dependency, so it runs first.`,
-            });
-            continue;
-          }
-          const keys = read.key ? keysSetBy(loopForInner, true) : undefined;
-          if (keys && read.key && !read.hasDefault && !keys.has(read.key)) {
-            const suggestion = closestName(read.key, [...keys]);
-            issues.push({
-              ...base,
-              kind: "task_value_key_not_set",
-              title: `Task "${read.taskKey}" may not set value "${read.key}".${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-              fixHint: `The task's code has no dbutils.jobs.taskValues.set(key="${read.key}", ...). Databricks reports a missing key as an error when the job runs.`,
-            });
-          }
-          continue;
-        }
-        const loopTask = tasks.get(read.taskKey);
-        const inner = loopTask ? innerTaskKey(loopTask) : undefined;
-        if (inner && !read.hasDefault) {
-          issues.push({
-            ...base,
-            kind: "task_value_key_not_set",
-            title: `Task value ${valueName} is read from for-each task "${read.taskKey}", which may not set values. Did you mean its inner task "${inner}"?`,
-            fixHint: `Values set inside a for-each loop are read by the inner task's key, as a list with one item per iteration: taskKey="${inner}". Databricks reports a missing key as an error when the job runs.`,
-          });
-          continue;
-        }
-        if (!tasks.has(read.taskKey)) {
-          const suggestion = closestName(read.taskKey, [...tasks.keys()]);
-          issues.push({
-            ...base,
-            kind: "task_value_unknown_task",
-            title: `Task value ${valueName} is read from task "${read.taskKey}", which may not exist.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-            fixHint: "taskKey must be the task_key of a task in the same job. Databricks reports an incorrectly named task as an error when the job runs.",
-          });
-          continue;
-        }
-        if (!upstreamOf(readerKey).has(read.taskKey)) {
-          issues.push({
-            ...base,
-            kind: "task_value_not_upstream",
-            // "Upstream" is graph jargon; the surprise is that reading a value doesn't wait (#516).
-            title: read.key
-              ? `Add "${read.taskKey}" to this task's depends_on: reading its value "${read.key}" doesn't make this task wait, so the value may not be set yet.`
-              : `Add "${read.taskKey}" to this task's depends_on: reading its values doesn't make this task wait, so they may not be set yet.`,
-            fixHint: `Add "${read.taskKey}" to this task's depends_on, directly or through another dependency, so it runs first.`,
-          });
-          continue;
-        }
-        const keys = read.key ? keysSetBy(tasks.get(read.taskKey)!) : undefined;
-        // A read with a default gets that default when the key isn't set, and the run goes on (#586).
-        if (keys && read.key && !read.hasDefault && !keys.has(read.key)) {
-          const suggestion = closestName(read.key, [...keys]);
-          issues.push({
-            ...base,
-            kind: "task_value_key_not_set",
-            title: `Task "${read.taskKey}" may not set value "${read.key}".${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-            fixHint: `The task's code has no dbutils.jobs.taskValues.set(key="${read.key}", ...). Databricks reports a missing key as an error when the job runs.`,
-          });
-        }
-      }
-    }
-  }
-  return issues;
 }
 

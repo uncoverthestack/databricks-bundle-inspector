@@ -1,0 +1,152 @@
+/**
+ * Pipeline refresh selection and alert column checks (#648): extracted from `issues.ts`
+ * preserving exact finding IDs, ordering, severity, and locations.
+ */
+import type { InspectorIssue } from "./analysis/findings.js";
+import { closestName } from "./closestName.js";
+import type { BundleGraph } from "./graph/bundleGraph.js";
+import { issueLocation } from "./issueParts.js";
+import { splitName } from "./pipelineDataFlow.js";
+import { queryOutputColumns } from "./sqlColumns.js";
+
+const SELECTION_PIPELINE = /^\$\{resources\.pipelines\.([^.}]+)\.id\}$/;
+
+/**
+ * Warns where a pipeline task selects a table or flow its pipeline doesn't create (issue 539).
+ * `bundle validate` and `bundle deploy` accept any name; the run fails with
+ * INVALID_REFRESH_SELECTION, and letter case counts (live, CLI v1.27.0, 2026-11-24). Only
+ * checked when the pipeline's data flow lists every name: all its sources are local SQL the
+ * inspector read, and no name was left unread.
+ */
+export function pipelineSelectionIssues(graph: BundleGraph): InspectorIssue[] {
+  const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
+  const issues: InspectorIssue[] = [];
+  const text = (value: unknown) => (typeof value === "string" && value && !value.includes("${") ? value : undefined);
+
+  for (const task of graph.nodes) {
+    if (task.nodeType !== "task" || !task.taskData) continue;
+    const raw = task.data as Record<string, unknown>;
+    const inner = (raw.for_each_task as { task?: Record<string, unknown> } | undefined)?.task;
+    for (const [data, pipelineTask] of [
+      [task.taskData, raw.pipeline_task],
+      [task.taskData.nestedTask, inner?.pipeline_task],
+    ] as const) {
+      const selections = data?.pipelineSelections;
+      const pipelineId = (pipelineTask as { pipeline_id?: unknown } | undefined)?.pipeline_id;
+      const key = typeof pipelineId === "string" ? SELECTION_PIPELINE.exec(pipelineId.trim())?.[1] : undefined;
+      if (!selections?.length || !key) continue;
+      const pipeline = nodeById.get(`resources.pipelines.${key}`);
+      const flow = pipeline?.pipelineDataFlow;
+      const complete =
+        flow &&
+        flow.sqlFiles > 0 &&
+        flow.notRead.length === 0 &&
+        flow.unread.length === 0 &&
+        !flow.incomplete &&
+        (pipeline.pipelineLibraries ?? []).every((library) => library.checked && library.exists);
+      if (!pipeline || !complete) continue;
+
+      const datasets = flow.nodes.filter((node) => node.kind !== "outside" && node.kind !== "files").map((node) => node.name);
+      // A table's own flow has its name; CREATE FLOW and AUTO CDC name theirs.
+      const flows = [...new Set([...datasets, ...(flow.flows?.map((item) => item.name) ??
+        flow.edges.flatMap((edge) => (edge.flow ? [edge.flow] : [])))])];
+      const catalog = text(pipeline.data.catalog);
+      const schema = text(pipeline.data.schema ?? pipeline.data.target);
+      const full = (name: string): string[] | undefined => {
+        const parts = splitName(name);
+        if (parts.length === 3) return parts;
+        if (parts.length === 2) return catalog ? [catalog, ...parts] : undefined;
+        return catalog && schema ? [catalog, schema, ...parts] : undefined;
+      };
+
+      for (const selection of selections) {
+        if (selection.name.includes("${") || selection.name.includes("{{")) continue;
+        const isFlow = selection.field === "refresh_flow_selection";
+        const candidates = isFlow ? flows : datasets;
+        const parts = splitName(selection.name);
+        // Unlike table selections, a flow selection must name catalog.schema.flow,
+        // even for a table's implicit flow (live, CLI v1.28.0, #607).
+        const shortFlow = isFlow && parts.length !== 3;
+        // Compared as written, or as Unity Catalog stores it (lower case); a qualified name
+        // needs the pipeline's catalog and schema to compare.
+        const forms = (name: string) => {
+          if (!isFlow && parts.length === 1) return [splitName(name).at(-1)!];
+          const whole = full(name);
+          return whole ? [whole.join(".")] : [];
+        };
+        // After a USE, a table may live in another schema than the pipeline's, which the
+        // data flow doesn't keep: a full name can't be compared then.
+        const afterUse = flow.nodes.some((node) => node.afterUse) || flow.flows?.some((item) => item.namespace);
+        const wanted = !isFlow && parts.length === 1 ? selection.name : afterUse ? undefined : full(selection.name)?.join(".");
+        if (wanted === undefined && !shortFlow) continue;
+        const known = isFlow && afterUse ? [] : candidates.flatMap(forms);
+        if (!shortFlow && known.some((name) => name === wanted || name.toLowerCase() === wanted)) continue;
+        if (known.length === 0 && !shortFlow) continue;
+        const suggestion = wanted === undefined ? undefined :
+          (shortFlow ? known.find((name) => name === wanted || name.toLowerCase() === wanted) : undefined) ??
+          closestName(wanted, known.map((name) => name.toLowerCase()));
+        const what = isFlow ? "flow" : "table";
+        issues.push({
+          id: `pipeline-selection:${task.id}:${selection.yamlPath}`,
+          severity: "warning",
+          kind: "pipeline_selection_not_found",
+          title: shortFlow && !suggestion
+            ? `Use the full catalog.schema.flow name instead of "${selection.name}" in refresh_flow_selection: the run may fail.`
+            : suggestion
+            ? `Rename "${selection.name}" in ${selection.field}: pipeline "${key}" may not have this ${what}, so the run may fail. Did you mean "${suggestion}"?`
+            : `Remove "${selection.name}" from ${selection.field}: pipeline "${key}" may not have this ${what}, so the run may fail.`,
+          taskId: task.id,
+          taskName: task.displayName,
+          yamlPath: selection.yamlPath,
+          fixHint:
+            what === "flow"
+              ? `Use the full catalog.schema.flow name of a flow pipeline "${key}" defines, including for a table's own flow.`
+              : `Use the name of a table or view pipeline "${key}" creates, written as in its SQL.`,
+          ...issueLocation(selection.sourceFile || task.taskData.sourceFile || undefined, selection.sourceLine || undefined, selection.sourceColumn),
+        });
+      }
+    }
+  }
+  return issues;
+}
+
+/**
+ * An alert's condition names a column its query doesn't return (#572). `bundle validate` and
+ * `bundle deploy` pass; the alert fails when it runs, with "Incompatible type in alert
+ * evaluation" and no column name (live, CLI v1.28.0, 2026-11-29). Names match case
+ * sensitively. Judged only when every column the query returns has a name the inspector can
+ * read (see sqlColumns.ts); alerts set by `file_path` aren't read yet.
+ */
+export function alertColumnIssues(graph: BundleGraph): InspectorIssue[] {
+  const issues: InspectorIssue[] = [];
+  for (const alert of graph.nodes) {
+    if (alert.resourceGroup !== "alerts") continue;
+    const data = alert.data as {
+      query_text?: unknown;
+      evaluation?: { source?: { name?: unknown }; threshold?: { column?: { name?: unknown } } };
+    };
+    if (typeof data.query_text !== "string") continue;
+    const columns = queryOutputColumns(data.query_text);
+    if (!columns?.length) continue;
+    const fields = [
+      ["evaluation.source.name", data.evaluation?.source?.name],
+      ["evaluation.threshold.column.name", data.evaluation?.threshold?.column?.name],
+    ] as const;
+    for (const [field, name] of fields) {
+      if (typeof name !== "string" || !name || name.includes("${") || columns.includes(name)) continue;
+      const suggestion = columns.length === 1 ? columns[0] : closestName(name, columns);
+      issues.push({
+        id: `alert-column:${alert.id}:${field}`,
+        severity: "warning",
+        kind: "alert_column_not_found",
+        title: `The alert's query may not return a column named "${name}", so the alert may fail when it runs.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
+        detail: `Columns: ${columns.join(", ")}`,
+        resourceId: alert.id,
+        yamlPath: `${alert.id}.${field}`,
+        fixHint: "Use the name of a column the query returns, with the same letter case.",
+        ...issueLocation(alert.fieldLines?.[field] ? alert.fieldFiles?.[field] ?? alert.sourceFile : alert.sourceFile, alert.fieldLines?.[field] ?? alert.sourceLine),
+      });
+    }
+  }
+  return issues;
+}

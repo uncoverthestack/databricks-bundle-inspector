@@ -33,6 +33,7 @@ interface GraphNode {
   sourceFile?: string | undefined;
   sourceLine?: number | undefined;
   pipelineDataFlow?: PipelineDataFlow | undefined;
+  pipelineRuntimeSecrets?: Array<{ file: string; line: number }> | undefined;
 }
 
 interface GraphEdge {
@@ -100,6 +101,7 @@ export interface PipelineViewModel {
   sources: PipelineSource[];
   runBy: PipelineRunner[];
   secrets: PipelineSecret[];
+  runtimeSecrets?: Array<{ file: string; line: number }>;
   issues: Issue[];
   /** From the pipeline's SQL sources (issue 398); absent when it has no local sources. */
   dataFlow?: PipelineDataFlow;
@@ -220,6 +222,7 @@ export function buildPipelineView(
     })),
     runBy: pipelineRunners(parsedBundle).get(pipelineKey) ?? [],
     secrets: [...secrets.values()],
+    runtimeSecrets: node?.pipelineRuntimeSecrets ?? [],
     issues: inspectorIssues.filter((issue) => issue.resourceId === id && !issue.taskId),
     ...(node?.pipelineDataFlow ? { dataFlow: node.pipelineDataFlow } : {}),
   };

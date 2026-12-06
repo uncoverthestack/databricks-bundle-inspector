@@ -141,7 +141,7 @@ import {
 import { NEW_ISSUE_URL, usageDocsUrl } from "./bundle/issueDocs.js";
 import { BundleRefreshQueue } from "./extension/bundleRefreshQueue.js";
 import { RequestOwner } from "./extension/requestOwnership.js";
-import { BundleChecks } from "./extension/bundleCheckState.js";
+import { BundleSession } from "./extension/bundleSession.js";
 import { BundleRefreshScheduler, type RefreshFlags } from "./extension/bundleRefreshScheduler.js";
 import { PanelInspectionState } from "./extension/panelInspectionState.js";
 import { PanelNavigationState } from "./extension/panelNavigationState.js";
@@ -222,7 +222,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   statusBarItem.name = "Databricks Bundle Inspector";
   statusBarItem.command = STATUS_BAR_COMMAND;
   extensionContext.subscriptions.push(statusBarItem);
-  const bundleChecks = new BundleChecks();
+  const session = new BundleSession();
+  const bundleChecks = session.checks;
   /** Each bundle's last graph, for the SQL parameter hover. */
   const sqlPreviewIndex = new SqlPreviewIndex();
   /** The Databricks CLI the checks use, for the sidebar's Settings. */
@@ -870,7 +871,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     }
   }
   /** The last published inspection; pending navigation may refer to a different bundle. */
-  const displayedInspection = new PanelInspectionState();
+  const displayedInspection = session.panelInspection;
   /** Every message to the webview goes through here, so it is checked against ExtensionMessage. */
   const send = (webview: vscode.Webview, message: ExtensionMessage) => webview.postMessage(message);
 
@@ -900,7 +901,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         })
       : jobReviewReport(data.parsedBundle, data.graph, jobKey, data.inspectorIssues ?? [], context);
   }
-  const panelNavigation = new PanelNavigationState();
+  const panelNavigation = session.panelNavigation;
   /** Signing in for the target that fell back, shown as the graph's banner (see signInFlow.ts). */
   const signInFlow = new SignInFlow({
     bundleFiles: (root) => [bundleFilePath(root), ...(bundleLoadedFiles().get(root) ?? [])],
@@ -921,7 +922,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   });
   extensionContext.subscriptions.push(signInFlow);
   // The latest user navigation owns the panel, even if an older CLI finishes later.
-  const panelRequests = new RequestOwner();
+  const panelRequests = session.panelRequests;
 
   function fallbackOf(inspection: {
     fallbackMessage?: string | undefined;

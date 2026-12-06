@@ -1,0 +1,4 @@
+Fixed
+
+- **`for_each_task` cluster secret references and case-insensitive secret scope matching** ([#605](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/605)). Cluster `{{secrets/...}}` references in `for_each_task.task` (`job_cluster_key`, `new_cluster`, and `existing_cluster_id` on `resources.clusters`) now link to the task's secret scopes with accurate YAML locations, and secret scope matching across `matchSecretScope`, job `Uses` resolution, and `secret_scope_name_mismatch` checks now matches scope names and resource keys case-insensitively while preserving original display casing.
+- **One workspace secret scope, one entry** ([#605](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/605)). A scope outside the bundle read as `Team` in one place and `team` in another shows once in the job's uses, and `secret_scope_name_mismatch` quotes the name as written at each place.

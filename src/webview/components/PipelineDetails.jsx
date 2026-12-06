@@ -133,6 +133,31 @@ export default function PipelineDetails({ view, panel, onSelectItem, onOpenFile,
         )}
       </div>
 
+      {view.runtimeSecrets && view.runtimeSecrets.length > 0 && (
+        <div className="flex flex-col gap-1.5" data-pipeline-runtime-secrets>
+          <Heading>Runtime secrets</Heading>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            {view.runtimeSecrets.map((secret, index) => (
+              <li
+                key={`${secret.file}:${secret.line}:${index}`}
+                className="flex min-w-0 items-baseline justify-between gap-2 text-xs"
+                title="The code doesn't name the secret scope, so it is set at run time"
+              >
+                <span className="shrink-0 text-fg-soft">Set at run time</span>
+                <button
+                  type="button"
+                  onClick={() => open(secret.file, secret.line)}
+                  title={`Open ${secret.file}:${secret.line}`}
+                  className={`${linkClass} text-[11px]`}
+                >
+                  {fileName(secret.file)}:{secret.line}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {panel.otherIssues.length > 0 && (
         <div className="flex flex-col gap-1.5">
           <Heading>Problems</Heading>

@@ -1,6 +1,6 @@
 import type { BundleGraph, BundleGraphNode, ParsedBundleConfig } from "./graph/bundleGraph.js";
 import type { InspectorIssue } from "./issues.js";
-import { resolveVariableForTarget } from "./targetResolution.js";
+import { resolveExpressionForTarget, resolveVariableForTarget } from "./targetResolution.js";
 import { outsideReportVariables, type OutsideReportVariable } from "./reportVariableSources.js";
 import { reportLocation } from "./reportLocation.js";
 import { REVIEW_REPORT_MAX_CHARACTERS, REVIEW_REPORT_TASK_LIMIT, startsText, type ReviewReportContext } from "./reviewReport.js";
@@ -86,7 +86,8 @@ export function bundleReviewReport(
   const inline = (value: unknown) => markdownText(publicText(value));
   const nodes = new Map(graph.nodes.map(node => [node.id, node]));
   const resources = graph.nodes.filter(node => node.resourceGroup && node.resourceKey && node.id === `resources.${node.resourceGroup}.${node.resourceKey}`);
-  const overview = buildBundleOverview(graph, issues);
+  const resolveLakebase = (value: string) => resolveExpressionForTarget(value, resolution, target).value;
+  const overview = buildBundleOverview(graph, issues, undefined, resolveLakebase);
   const boxes = new Map(overview.groups.flatMap(group => group.items).map(item => [item.id, item]));
   const owner = (issue: InspectorIssue): string | undefined => {
     const task = issue.taskId ? nodes.get(issue.taskId) : undefined;
@@ -154,22 +155,21 @@ export function bundleReviewReport(
     const users: string[] = [];
     for (const [group, values] of Object.entries(written.resources ?? {})) {
       for (const [key, value] of Object.entries(record(values))) {
-        if (new RegExp(`\\$\\{var\\.${escapeRegex(name)}(?:[.\\[]|\\})`).test(JSON.stringify(value))) users.push(`${group}.${key}`);
+        if (hasVariableReference(value, name)) users.push(`${group}.${key}`);
       }
     }
     // The preview does not apply a target's resource overrides. Label those separately
     // rather than pretending to reproduce the CLI's merge and rename rules here.
-    const reference = new RegExp(`\\$\\{var\\.${escapeRegex(name)}(?:[.\\[]|\\})`);
     for (const [group, values] of Object.entries(record(record(written.targets?.[target ?? ""]).resources))) {
       for (const [key, value] of Object.entries(record(values))) {
-        if (reference.test(JSON.stringify(value))) users.push(`${group}.${key} (${target} override)`);
+        if (hasVariableReference(value, name)) users.push(`${group}.${key} (${target} override)`);
       }
     }
     for (const [other, definition] of Object.entries(written.variables ?? {})) {
-      if (reference.test(JSON.stringify(definition))) users.push(`variable ${other}`);
+      if (hasVariableReference(definition, name)) users.push(`variable ${other}`);
     }
     const value = outside ? "omitted" : result.value ?? result.expression;
-    const status = result.status === "resolved" && !value.includes("${") ? "" : context.structuralPreview ? " (as written; unresolved)" : " (unresolved)";
+    const status = result.status === "resolved" && !/(?:^|[^$])\$\{/.test(value) ? "" : context.structuralPreview ? " (as written; unresolved)" : " (unresolved)";
     return { cells: [inline(name), inline(value + status), inline(source), inline(users.join(", ")), summary(own, true)], problems: own.length > 0 || status.length > 0 };
   });
   if (variableRows.length) tables.push({ heading: "Variables", columns: ["Variable", "Value", "Source", "Used by (as written)", "Problems"], rows: variableRows });
@@ -249,6 +249,14 @@ export function bundleReviewReport(
   return report;
 }
 
+function hasVariableReference(value: unknown, name: string): boolean {
+  const serialized = JSON.stringify(value);
+  const pattern = new RegExp(`\\$\\{var\\.${escapeRegex(name)}(?:[.\\[]|\\})`, "g");
+  for (const match of serialized.matchAll(pattern)) {
+    if (match.index === 0 || serialized[match.index - 1] !== "$") return true;
+  }
+  return false;
+}
 function escapeRegex(value: string): string { return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
 function startsTextPlain(value: string): string { return value.replace(/`+/g, "").replace(/\\\|/g, "|"); }
 function tableText(table: Table, showClean: boolean, limit: number): string {

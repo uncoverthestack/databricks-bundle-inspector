@@ -54,9 +54,59 @@ describe("finding bundles (#348)", () => {
     [["missing-folder"], "No such file or folder: missing-folder"],
     [["notes.txt"], "Not a bundle file or a folder: notes.txt"],
     [["node_modules"], "No databricks.yml or databricks.yaml found under: node_modules"],
+    [[".venv"], "No databricks.yml or databricks.yaml found under: .venv"],
+    [[path.join("deep", ".databricks")], "No databricks.yml or databricks.yaml found under: "],
   ])("wrong usage %j", (paths, message) => {
     const found = discoverBundles(paths, dir);
     expect(found).toEqual({ ok: false, message: expect.stringContaining(message) });
+  });
+
+  test("explicitly targeted bundle files or root folders under skipped directories are discovered (#608)", () => {
+    const byManifest = discoverBundles(
+      [
+        path.join("node_modules", "pkg", "databricks.yml"),
+        path.join(".venv", "lib", "databricks.yml"),
+        path.join("deep", ".databricks", "bundle", "databricks.yml"),
+      ],
+      dir,
+    );
+    expect(byManifest.ok).toBe(true);
+    expect(rel((byManifest as { roots: string[] }).roots)).toEqual([
+      ".venv/lib",
+      "node_modules/pkg",
+      "deep/.databricks/bundle",
+    ]);
+
+    const byFolder = discoverBundles(
+      [
+        path.join("node_modules", "pkg"),
+        path.join(".venv", "lib"),
+        path.join("deep", ".databricks", "bundle"),
+      ],
+      dir,
+    );
+    expect(byFolder.ok).toBe(true);
+    expect(rel((byFolder as { roots: string[] }).roots)).toEqual([
+      ".venv/lib",
+      "node_modules/pkg",
+      "deep/.databricks/bundle",
+    ]);
+
+    const combined = discoverBundles([".", path.join("node_modules", "pkg")], dir);
+    expect(combined.ok).toBe(true);
+    expect(rel((combined as { roots: string[] }).roots)).toEqual([
+      ".",
+      "jobs/both",
+      "jobs/nightly",
+      "node_modules/pkg",
+    ]);
+  });
+
+  test("an explicit bundle root inside a skipped folder does not recursively walk nested bundles (#608)", () => {
+    bundle("node_modules", "pkg", "nested", "databricks.yml");
+    const found = discoverBundles([path.join("node_modules", "pkg")], dir);
+    expect(found.ok).toBe(true);
+    expect(rel((found as { roots: string[] }).roots)).toEqual(["node_modules/pkg"]);
   });
 
   test("paths in the report are relative, with / on every OS", () => {

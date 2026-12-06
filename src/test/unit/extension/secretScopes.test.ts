@@ -39,6 +39,97 @@ describe("matchSecretScope", () => {
       matchSecretScope("same", [{ id: "resources.secret_scopes.same", resourceKey: "same", name: "same" }]),
     ).toEqual({ nodeId: "resources.secret_scopes.same" });
   });
+
+  test("matches scope names and resource keys case-insensitively, preferring name over key (#605)", () => {
+    const mixedScopes = [
+      { id: "resources.secret_scopes.app_scope", resourceKey: "App_Scope", name: "App-Secrets" },
+      { id: "resources.secret_scopes.other", resourceKey: "other_key", name: "app_scope" },
+    ];
+    expect(matchSecretScope("APP-SECRETS", mixedScopes)).toEqual({
+      nodeId: "resources.secret_scopes.app_scope",
+    });
+    expect(matchSecretScope("APP_SCOPE", mixedScopes)).toEqual({
+      nodeId: "resources.secret_scopes.other",
+    });
+    expect(
+      matchSecretScope("APP_SCOPE", [
+        { id: "resources.secret_scopes.app_scope", resourceKey: "App_Scope", name: "App-Secrets" },
+      ]),
+    ).toEqual({
+      nodeId: "secret:app_scope",
+      resourceKeyMisuse: { resourceId: "resources.secret_scopes.app_scope", scopeName: "App-Secrets" },
+    });
+    expect(matchSecretScope("Shared-Team-Scope", mixedScopes)).toEqual({
+      nodeId: "secret:shared-team-scope",
+    });
+    // A workspace scope read in two spellings is one scope, so one node.
+    expect(matchSecretScope("shared-team-scope", mixedScopes).nodeId).toBe(
+      matchSecretScope("SHARED-TEAM-SCOPE", mixedScopes).nodeId,
+    );
+  });
+});
+
+describe("case-insensitive secret scope matching in graph and issues (#605)", () => {
+  test("matches mixed-case scope name without false mismatch and flags mixed-case resource key", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "bdi-secret-case-"));
+    try {
+      writeFileSync(
+        path.join(root, "nb.py"),
+        [
+          "# Databricks notebook source",
+          'ok = dbutils.secrets.get(scope="APP-SECRETS", key="a")',
+          'bad = dbutils.secrets.get(scope="APP_SCOPE", key="b")',
+        ].join("\n"),
+      );
+      const config: ParsedBundleConfig = {
+        bundle: { name: "case-bundle" },
+        resources: {
+          secret_scopes: { app_scope: { name: "App-Secrets" } },
+          jobs: {
+            j: {
+              name: "j",
+              tasks: [
+                {
+                  task_key: "t",
+                  notebook_task: { notebook_path: "./nb.py" },
+                  new_cluster: {
+                    spark_version: "15.4.x-scala2.12",
+                    spark_env_vars: { OK: "{{secrets/app-secrets/c}}", BAD: "{{secrets/App_Scope/d}}" },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      };
+      const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
+      const scopeNode = graph.nodes.find((node) => node.id === "resources.secret_scopes.app_scope");
+      expect(scopeNode?.displayName).toBe("App-Secrets");
+
+      // Both notebook and cluster references to App-Secrets (any case) link to the bundle scope node.
+      const bundleScopeEdges = graph.edges.filter((edge) => edge.target === "resources.secret_scopes.app_scope");
+      expect(bundleScopeEdges).toHaveLength(2);
+
+      // Resource key used in any casing triggers secret_scope_name_mismatch preserving original casing.
+      const mismatches = buildInspectorIssues(graph, config, [], root).filter(
+        (issue) => issue.kind === "secret_scope_name_mismatch",
+      );
+      expect(mismatches.map((issue) => ({ title: issue.title, yamlPath: issue.yamlPath, line: issue.line }))).toEqual([
+        {
+          title: 'Secret scope "App_Scope" may not exist. Did you mean "App-Secrets"?',
+          yamlPath: "resources.jobs.j.tasks[0].new_cluster.spark_env_vars.BAD",
+          line: undefined,
+        },
+        {
+          title: 'Secret scope "APP_SCOPE" may not exist. Did you mean "App-Secrets"?',
+          yamlPath: undefined,
+          line: 3,
+        },
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("findClusterSecretReferences", () => {

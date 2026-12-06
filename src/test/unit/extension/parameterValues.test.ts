@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { effectiveParameters } from "../../../bundle/parameterValues.js";
+import { classifyValue, effectiveParameters } from "../../../bundle/parameterValues.js";
 import { buildTaskNodeData } from "../../../bundle/resources/task.js";
 
 type Job = Array<{ name: string; default?: string }>;
@@ -29,5 +29,17 @@ describe.each(["sql_task", "notebook_task"] as const)("effective parameter value
     const own = parameters(kind, { v: "{{job.parameters.p}}" }, [{ name: "p", default: "d" }]).get("v")!.origin;
     expect(own).toMatchObject({ kind: "task", jobParameter: "p" });
     expect(own.yamlPath).toContain(".v");
+  });
+
+  it("treats escaped $${var.x} as a known literal value, while catching unescaped ${var.y} beside it", () => {
+    expect(classifyValue("$${var.x}")).toEqual({ state: "known", value: "$${var.x}" });
+    expect(classifyValue("$${var.x}-${var.y}")).toEqual({
+      state: "unresolved",
+      written: "$${var.x}-${var.y}",
+      reason: "variable",
+      variable: "y",
+    });
+    expect(parameters(kind, { v: "$${var.x}" }).get("v")?.value).toEqual({ state: "known", value: "$${var.x}" });
+    expect(parameters(kind, { v: "$${var.x}" }).get("v")?.fromVariable).toBe(false);
   });
 });

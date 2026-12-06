@@ -1,9 +1,13 @@
 import { describe, test, expect } from "@jest/globals";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   extractBundleGraph,
   extractResourceNodes,
 } from "../../../bundle/graph/bundleGraph.js";
 import type { ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
+import { buildInspectorIssues } from "../../../bundle/issues.js";
 
 function createParsedBundle(): ParsedBundleConfig {
   return {
@@ -863,5 +867,240 @@ describe("extractBundleGraph: unusual but valid bundles", () => {
     expect(task("dbt")?.subtitle).toBeUndefined();
     expect(task("submit")).toMatchObject({ taskTypeLabel: "Spark Submit" });
     expect(graph.nodes.find((node) => node.id === "resources.jobs.old_trigger")?.trigger).toBe("Not specified");
+  });
+});
+
+describe("extractBundleGraph: for_each_task cluster secret references (#605)", () => {
+  test("links secret scopes from job_clusters, new_cluster, and resources.clusters on for_each_task.task", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "bdi-foreach-secrets-"));
+    try {
+      const bundleFile = path.join(root, "databricks.yml");
+      writeFileSync(
+        bundleFile,
+        [
+          "bundle:",
+          "  name: foreach-secrets",
+          "resources:",
+          "  secret_scopes:",
+          "    app_scope:",
+          "      name: app-secrets",
+          "  clusters:",
+          "    shared:",
+          "      spark_version: 15.4.x-scala2.12",
+          "      spark_env_vars:",
+          '        SHARED_TOKEN: "{{secrets/shared-scope/shared_key}}"',
+          "  jobs:",
+          "    j:",
+          "      job_clusters:",
+          "        - job_cluster_key: jc",
+          "          new_cluster:",
+          "            spark_version: 15.4.x-scala2.12",
+          "            spark_conf:",
+          '              spark.jc.secret: "{{secrets/jc-scope/jc_key}}"',
+          "      tasks:",
+          "        - task_key: loop_jc",
+          "          for_each_task:",
+          '            inputs: "[1]"',
+          "            task:",
+          "              task_key: inner_jc",
+          "              job_cluster_key: jc",
+          "              notebook_task:",
+          "                notebook_path: /Workspace/nb",
+          "        - task_key: loop_new",
+          "          for_each_task:",
+          '            inputs: "[1]"',
+          "            task:",
+          "              task_key: inner_new",
+          "              new_cluster:",
+          "                spark_version: 15.4.x-scala2.12",
+          "                spark_env_vars:",
+          '                  DB_PASSWORD: "{{secrets/app_scope/db_pw}}"',
+          "              notebook_task:",
+          "                notebook_path: /Workspace/nb",
+          "        - task_key: loop_existing",
+          "          for_each_task:",
+          '            inputs: "[1]"',
+          "            task:",
+          "              task_key: inner_existing",
+          '              existing_cluster_id: "${resources.clusters.shared.id}"',
+          "              notebook_task:",
+          "                notebook_path: /Workspace/nb",
+          "        - task_key: loop_plain",
+          "          for_each_task:",
+          '            inputs: "[1]"',
+          "            task:",
+          "              task_key: inner_plain",
+          "              notebook_task:",
+          "                notebook_path: /Workspace/nb",
+        ].join("\n"),
+        "utf8",
+      );
+
+      // Reorder tasks relative to YAML to verify sourceIndex lookup in yamlLocationMaps.
+      const config: ParsedBundleConfig = {
+        bundle: { name: "foreach-secrets" },
+        resources: {
+          secret_scopes: { app_scope: { name: "app-secrets" } },
+          clusters: {
+            shared: {
+              spark_version: "15.4.x-scala2.12",
+              spark_env_vars: { SHARED_TOKEN: "{{secrets/shared-scope/shared_key}}" },
+            },
+          },
+          jobs: {
+            j: {
+              job_clusters: [
+                {
+                  job_cluster_key: "jc",
+                  new_cluster: {
+                    spark_version: "15.4.x-scala2.12",
+                    spark_conf: { "spark.jc.secret": "{{secrets/jc-scope/jc_key}}" },
+                  },
+                },
+              ],
+              tasks: [
+                {
+                  task_key: "loop_existing",
+                  for_each_task: Object.assign(
+                    { inputs: "[1]" },
+                    {
+                      task: {
+                        task_key: "inner_existing",
+                        existing_cluster_id: "${resources.clusters.shared.id}",
+                        notebook_task: { notebook_path: "/Workspace/nb" },
+                      },
+                    },
+                  ),
+                },
+                {
+                  task_key: "loop_new",
+                  for_each_task: Object.assign(
+                    { inputs: "[1]" },
+                    {
+                      task: {
+                        task_key: "inner_new",
+                        new_cluster: {
+                          spark_version: "15.4.x-scala2.12",
+                          spark_env_vars: { DB_PASSWORD: "{{secrets/app_scope/db_pw}}" },
+                        },
+                        notebook_task: { notebook_path: "/Workspace/nb" },
+                      },
+                    },
+                  ),
+                },
+                {
+                  task_key: "loop_jc",
+                  for_each_task: Object.assign(
+                    { inputs: "[1]" },
+                    {
+                      task: {
+                        task_key: "inner_jc",
+                        job_cluster_key: "jc",
+                        notebook_task: { notebook_path: "/Workspace/nb" },
+                      },
+                    },
+                  ),
+                },
+                {
+                  task_key: "loop_plain",
+                  for_each_task: Object.assign(
+                    { inputs: "[1]" },
+                    {
+                      task: {
+                        task_key: "inner_plain",
+                        notebook_task: { notebook_path: "/Workspace/nb" },
+                      },
+                    },
+                  ),
+                },
+                {
+                  task_key: "loop_target_only",
+                  for_each_task: Object.assign(
+                    { inputs: "[1]" },
+                    {
+                      task: {
+                        task_key: "inner_target_only",
+                        new_cluster: {
+                          spark_version: "15.4.x-scala2.12",
+                          spark_env_vars: { TARGET_ONLY: "{{secrets/target-only-scope/tok}}" },
+                        },
+                        notebook_task: { notebook_path: "/Workspace/nb" },
+                      },
+                    },
+                  ),
+                },
+              ],
+            },
+          },
+        },
+      };
+
+      const graph = await extractBundleGraph(config, root);
+      const secretEdges = graph.edges.filter((edge) => edge.target.startsWith("secret:") && edge.kind === "references");
+
+      expect(secretEdges).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            source: "resources.jobs.j.tasks.loop_jc",
+            target: "secret:jc-scope",
+            data: expect.objectContaining({
+              key: "jc_key",
+              yamlPath: "resources.jobs.j.job_clusters[0].new_cluster.spark_conf.spark.jc.secret",
+              file: bundleFile,
+              line: 19,
+            }),
+          }),
+          expect.objectContaining({
+            source: "resources.jobs.j.tasks.loop_new",
+            target: "secret:app_scope",
+            data: expect.objectContaining({
+              key: "db_pw",
+              yamlPath: "resources.jobs.j.tasks[1].for_each_task.task.new_cluster.spark_env_vars.DB_PASSWORD",
+              file: bundleFile,
+              line: 37,
+            }),
+          }),
+          expect.objectContaining({
+            source: "resources.jobs.j.tasks.loop_existing",
+            target: "secret:shared-scope",
+            data: expect.objectContaining({
+              key: "shared_key",
+              yamlPath: "resources.clusters.shared.spark_env_vars.SHARED_TOKEN",
+              file: bundleFile,
+              line: 11,
+            }),
+          }),
+          expect.objectContaining({
+            source: "resources.clusters.shared",
+            target: "secret:shared-scope",
+          }),
+        ]),
+      );
+
+      // Target-only for_each_task has sourceIndex === undefined, so it links the secret without a misattributed line.
+      const targetOnlyEdge = secretEdges.find((edge) => edge.source === "resources.jobs.j.tasks.loop_target_only");
+      expect(targetOnlyEdge).toBeDefined();
+      expect(targetOnlyEdge?.target).toBe("secret:target-only-scope");
+      expect(targetOnlyEdge?.data?.line).toBeUndefined();
+
+      // Plain for_each_task produces no secret edges.
+      expect(secretEdges.some((edge) => edge.source === "resources.jobs.j.tasks.loop_plain")).toBe(false);
+
+      // Resource key misuse in for_each_task.task.new_cluster produces the expected warning at the exact yamlPath.
+      const issues = buildInspectorIssues(graph, config, [], root).filter(
+        (issue) => issue.kind === "secret_scope_name_mismatch",
+      );
+      expect(issues).toEqual([
+        expect.objectContaining({
+          taskId: "resources.jobs.j.tasks.loop_new",
+          taskName: "loop_new",
+          yamlPath: "resources.jobs.j.tasks[1].for_each_task.task.new_cluster.spark_env_vars.DB_PASSWORD",
+          file: bundleFile,
+          line: 37,
+        }),
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

@@ -182,6 +182,10 @@ function text(value: unknown): string | undefined {
   return undefined;
 }
 
+function hasUnresolvedTemplate(value: string): boolean {
+  return /(?:^|[^$])\$\{/.test(value);
+}
+
 /** `604800s` → `7 days`, `300s` → `5 min`, `5400s` → `90 min`. Anything else as written. */
 export function durationWords(value: unknown): string | undefined {
   const written = text(value);
@@ -225,17 +229,22 @@ export function cadenceWords(cadence: unknown): string | undefined {
   return kept ? `${when}, kept ${kept}` : when;
 }
 
-function endpointOf(node: LakebaseGraphNode): LakebaseEndpoint {
+function endpointOf(node: LakebaseGraphNode, resolve: (value: string) => string): LakebaseEndpoint {
   const data = node.data ?? {};
-  const type = text(data.endpoint_type) ?? "";
+  const resolved = (value: unknown) => {
+    const raw = text(value);
+    return raw === undefined ? undefined : text(resolve(raw));
+  };
+  const type = resolved(data.endpoint_type) ?? "";
   const readWrite = /READ_WRITE$/.test(type);
-  const min = text(data.autoscaling_limit_min_cu);
-  const max = text(data.autoscaling_limit_max_cu);
+  const min = resolved(data.autoscaling_limit_min_cu);
+  const max = resolved(data.autoscaling_limit_max_cu);
   const capacity = min && max ? `${min} to ${max} CU` : min ? `at least ${min} CU` : max ? `up to ${max} CU` : undefined;
+  const suspendDuration = durationWords(resolved(data.suspend_timeout_duration));
   const suspend = data.no_suspension === true
     ? "never suspends"
-    : durationWords(data.suspend_timeout_duration)
-      ? `suspends after ${durationWords(data.suspend_timeout_duration)}`
+    : suspendDuration
+      ? `suspends after ${suspendDuration}`
       : undefined;
   return {
     id: node.id,
@@ -249,22 +258,29 @@ function endpointOf(node: LakebaseGraphNode): LakebaseEndpoint {
   };
 }
 
-function heldOf(node: LakebaseGraphNode): LakebaseHeld {
+function heldOf(node: LakebaseGraphNode, resolve: (value: string) => string): LakebaseHeld {
   const data = node.data ?? {};
+  const resolved = (value: unknown) => {
+    const raw = text(value);
+    return raw === undefined ? undefined : text(resolve(raw));
+  };
   const group = node.resourceGroup ?? "";
   let detail: string | undefined;
   if (group === "postgres_synced_tables") {
-    const from = text(data.source_table_full_name);
+    const from = resolved(data.source_table_full_name);
     // Its sync mode in a word (issue 737): whether it keeps updating by itself.
-    const mode = text(data.scheduling_policy)?.toLowerCase();
+    const mode = resolved(data.scheduling_policy)?.toLowerCase();
     const known = mode === "continuous" || mode === "triggered" || mode === "snapshot" ? mode : undefined;
     detail = [from ? `synced from ${from}` : "", known ?? ""].filter(Boolean).join(", ") || undefined;
   } else if (group === "postgres_databases") {
-    detail = text(data.postgres_database) ? `database ${text(data.postgres_database)}` : undefined;
+    const db = resolved(data.postgres_database);
+    detail = db ? `database ${db}` : undefined;
   } else if (group === "postgres_roles") {
-    detail = text(data.postgres_role) ? `role ${text(data.postgres_role)}` : undefined;
+    const role = resolved(data.postgres_role);
+    detail = role ? `role ${role}` : undefined;
   } else if (group === "postgres_catalogs") {
-    detail = text(data.catalog_id) ? `catalog ${text(data.catalog_id)}` : undefined;
+    const catalog = resolved(data.catalog_id);
+    detail = catalog ? `catalog ${catalog}` : undefined;
   }
   return {
     id: node.id,
@@ -288,6 +304,10 @@ export function buildLakebaseProjects(
   resolve: (value: string) => string = (value) => value,
 ): LakebaseProject[] {
   const byGroup = (group: string) => nodes.filter((node) => node.resourceGroup === group && node.resourceKey && node.id === `resources.${group}.${node.resourceKey}`);
+  const resolvedText = (value: unknown): string | undefined => {
+    const raw = text(value);
+    return raw === undefined ? undefined : text(resolve(raw));
+  };
   const same = (a: string | undefined, b: string | undefined) => a !== undefined && b !== undefined && resolve(a) === resolve(b);
 
   const projectNodes = byGroup("postgres_projects");
@@ -301,12 +321,17 @@ export function buildLakebaseProjects(
 
   for (const node of projectNodes) {
     const data = node.data ?? {};
-    const defaultPath = parseLakebasePath(data.default_branch);
-    defaultTextOf.set(node.id, defaultPath?.branchText ?? FIRST_BRANCH);
-    const pgVersion = text(data.pg_version);
-    const history = durationWords(data.history_retention_duration);
-    const projectId = text(data.project_id);
-    const displayName = text(data.display_name);
+    const defaultBranchValue = resolvedText(data.default_branch);
+    const defaultPath = parseLakebasePath(defaultBranchValue);
+    const defaultBranchText =
+      defaultPath?.branchText && !hasUnresolvedTemplate(defaultPath.branchText)
+        ? defaultPath.branchText
+        : undefined;
+    defaultTextOf.set(node.id, defaultBranchText ?? FIRST_BRANCH);
+    const pgVersion = resolvedText(data.pg_version);
+    const history = durationWords(resolvedText(data.history_retention_duration));
+    const projectId = resolvedText(data.project_id);
+    const displayName = resolvedText(data.display_name);
     projects.set(node.id, {
       id: node.id,
       key: node.resourceKey!,
@@ -336,7 +361,7 @@ export function buildLakebaseProjects(
     if (parts.branchKey) return branchProject.get(`resources.postgres_branches.${parts.branchKey}`);
     if (parts.databaseKey) {
       const database = databaseNodes.find((node) => node.resourceKey === parts.databaseKey);
-      return projectOf(parseLakebasePath(database?.data?.parent));
+      return projectOf(parseLakebasePath(resolvedText(database?.data?.parent)));
     }
     return undefined;
   };
@@ -344,11 +369,11 @@ export function buildLakebaseProjects(
   // 1. The bundle's branches, each in the project its `parent` names.
   const branchProject = new Map<string, string>();
   for (const node of branchNodes) {
-    const projectId = projectOf(parseLakebasePath(node.data?.parent));
+    const projectId = projectOf(parseLakebasePath(resolvedText(node.data?.parent)));
     if (!projectId) continue;
     branchProject.set(node.id, projectId);
     const data = node.data ?? {};
-    const branchId = text(data.branch_id);
+    const branchId = resolvedText(data.branch_id);
     const branch: LakebaseBranch = {
       id: node.id,
       origin: "bundle",
@@ -364,8 +389,8 @@ export function buildLakebaseProjects(
       ...(node.sourceFile ? { file: node.sourceFile } : {}),
       ...(node.sourceLine ? { line: node.sourceLine } : {}),
     };
-    const ttl = durationWords(data.ttl);
-    const expireTime = text(data.expire_time);
+    const ttl = durationWords(resolvedText(data.ttl));
+    const expireTime = resolvedText(data.expire_time);
     if (ttl) branch.expiry = { kind: "ttl", text: `Expires ${ttl} after it's created` };
     else if (expireTime) branch.expiry = { kind: "time", text: `Expires ${expireTime}` };
     else if (data.no_expiry === true) branch.expiry = { kind: "never", text: "Never expires" };
@@ -408,11 +433,18 @@ export function buildLakebaseProjects(
     }
     if (parts.databaseKey) {
       const database = databaseNodes.find((node) => node.resourceKey === parts.databaseKey);
-      return branchOf(parseLakebasePath(database?.data?.parent));
+      return branchOf(parseLakebasePath(resolvedText(database?.data?.parent)));
     }
     const projectId = projectOf(parts);
     if (!projectId || !parts.branchText) return undefined;
-    return { projectId, branch: branchByText(projectId, parts.branchText) };
+    const resolvedBranch = resolve(parts.branchText);
+    if (hasUnresolvedTemplate(resolvedBranch)) {
+      const existing = [...branchesOf.get(projectId)!.values()].find(
+        (branch) => branch.origin === "bundle" && same(branch.branchId, parts.branchText),
+      );
+      return existing ? { projectId, branch: existing } : undefined;
+    }
+    return { projectId, branch: branchByText(projectId, resolvedBranch) };
   };
 
   // 2. The default branch of each project. It exists even when the bundle doesn't define it.
@@ -426,25 +458,30 @@ export function buildLakebaseProjects(
     if (!projectId) continue;
     const branch = branchesOf.get(projectId)!.get(node.id)!;
     const data = node.data ?? {};
-    const snapshot = parseLakebasePath(data.source_snapshot);
-    if (snapshot?.snapshotText || text(data.source_snapshot)) {
-      branch.source = { kind: "snapshot", label: snapshot?.snapshotText ? resolve(snapshot.snapshotText) : resolve(text(data.source_snapshot)!) };
+    const sourceSnapshot = resolvedText(data.source_snapshot);
+    if (sourceSnapshot) {
+      const snapshot = parseLakebasePath(sourceSnapshot);
+      const snapshotLabel = snapshot?.snapshotText ?? sourceSnapshot;
+      if (!hasUnresolvedTemplate(snapshotLabel)) {
+        branch.source = { kind: "snapshot", label: snapshotLabel };
+      }
       continue;
     }
     if (branch.isDefault) continue;
-    const named = text(data.source_branch) ? branchOf(parseLakebasePath(data.source_branch)) : undefined;
+    const sourceBranch = resolvedText(data.source_branch);
+    const named = sourceBranch ? branchOf(parseLakebasePath(sourceBranch)) : undefined;
     // No `source_branch`: the schema says the branch is made from the project's default branch.
-    const from = named?.projectId === projectId ? named.branch : !text(data.source_branch) ? branchByText(projectId, defaultTextOf.get(projectId)!) : undefined;
+    const from = named?.projectId === projectId ? named.branch : !sourceBranch ? branchByText(projectId, defaultTextOf.get(projectId)!) : undefined;
     if (!from || from.id === branch.id) continue;
-    const lsn = text(data.source_branch_lsn);
-    const time = text(data.source_branch_time);
+    const lsn = resolvedText(data.source_branch_lsn);
+    const time = resolvedText(data.source_branch_time);
     branch.source = {
       kind: "branch",
       branchId: from.id,
       label: from.label,
       ...(lsn ? { lsn } : {}),
       ...(time ? { time } : {}),
-      implicit: !text(data.source_branch),
+      implicit: !sourceBranch,
     };
   }
 
@@ -452,12 +489,12 @@ export function buildLakebaseProjects(
   const owner = new Map<string, LakebaseBranch>();
   for (const { group, field } of ON_BRANCH) {
     for (const node of byGroup(group)) {
-      const found = branchOf(parseLakebasePath(node.data?.[field]));
+      const found = branchOf(parseLakebasePath(resolvedText(node.data?.[field])));
       if (!found) continue;
       const { projectId, branch } = found;
       projects.get(projectId)!.memberIds.push(node.id);
       owner.set(node.id, branch);
-      if (group === "postgres_endpoints") branch.endpoints.push(endpointOf(node));
+      if (group === "postgres_endpoints") branch.endpoints.push(endpointOf(node, resolve));
       else if (group === "postgres_snapshot_schedules") {
         const cadences = (Array.isArray(node.data?.schedule) ? node.data!.schedule : []).map(cadenceWords).filter((words): words is string => Boolean(words));
         branch.schedules.push({
@@ -467,7 +504,7 @@ export function buildLakebaseProjects(
           ...(node.sourceFile ? { file: node.sourceFile } : {}),
           ...(node.sourceLine ? { line: node.sourceLine } : {}),
         });
-      } else branch.held.push(heldOf(node));
+      } else branch.held.push(heldOf(node, resolve));
     }
   }
   for (const [branchId, projectId] of branchProject) owner.set(branchId, branchesOf.get(projectId)!.get(branchId)!);

@@ -4,6 +4,7 @@ import path from "node:path";
 import { parse } from "yaml";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { buildBundleOverview } from "../../../bundle/bundleOverview.js";
+import { resolveExpressionForTarget } from "../../../bundle/targetResolution.js";
 import { itemNote } from "../../../webview/lib/overviewView.js";
 import {
   branchById,
@@ -220,6 +221,105 @@ describe("Lakebase branches (issue 543)", () => {
 
   test("no projects, no model", async () => {
     expect(await projectsFrom("resources:\n  postgres_branches:\n    b:\n      parent: projects/x\n")).toEqual([]);
+  });
+
+  test("resolves variable expressions in parent, default_branch, source_branch, source_snapshot, database parent, and ON_BRANCH fields (#609)", async () => {
+    const yaml = `bundle:
+  name: shop
+variables:
+  env:
+    default: dev
+  proj_path:
+    default: projects/shop-\${var.env}
+  def_branch:
+    default: \${var.proj_path}/branches/main
+  snap_path:
+    default: \${var.proj_path}/snapshots/snap-1
+  src_branch:
+    default: \${var.proj_path}/branches/main
+  ep_parent:
+    default: \${var.proj_path}/branches/feat
+  db_parent:
+    default: \${var.proj_path}/branches/main
+  lsn_val:
+    default: "0/ABCD"
+resources:
+  postgres_projects:
+    p:
+      project_id: shop-\${var.env}
+      default_branch: \${var.def_branch}
+  postgres_branches:
+    feat:
+      parent: \${var.proj_path}
+      branch_id: feat
+      source_branch: \${var.src_branch}
+      source_branch_lsn: \${var.lsn_val}
+    from_snap:
+      parent: \${var.proj_path}
+      branch_id: from_snap
+      source_snapshot: \${var.snap_path}
+  postgres_databases:
+    db:
+      parent: \${var.db_parent}
+      database_id: app_db
+  postgres_endpoints:
+    ep:
+      parent: \${var.ep_parent}
+      endpoint_id: ep
+      endpoint_type: ENDPOINT_TYPE_READ_WRITE
+  postgres_data_apis:
+    api:
+      parent: \${resources.postgres_databases.db.id}
+`;
+    const config: ParsedBundleConfig = parse(yaml);
+    const graph = await extractBundleGraph(config, bundleRoot);
+    const resolve = (value: string) => resolveExpressionForTarget(value, config, null).value;
+    const [project] = buildLakebaseProjects(graph.nodes, graph.edges, resolve);
+
+    expect(project!.projectId).toBe("shop-dev");
+    expect(treeLines(project!)).toEqual([
+      "main <default> | Made with the project | db",
+      "  feat | From main at LSN 0/ABCD | ",
+    ]);
+    expect(branchById(project!, `${project!.id}#branch:main`)!.held.map((held) => held.label)).toEqual(["db", "api"]);
+    expect(project!.fromSnapshot.map((id) => branchById(project!, id)!.label)).toEqual(["from_snap"]);
+    expect(sourceWords(branchById(project!, "resources.postgres_branches.from_snap")!)).toBe("From snapshot snap-1");
+    expect(branchById(project!, "resources.postgres_branches.feat")!.endpoints).toHaveLength(1);
+
+    const overview = buildBundleOverview(graph, [], undefined, resolve);
+    const lakebase = overview.groups.find((group) => group.id === "lakebase")!;
+    expect(lakebase.items.map((item) => item.id)).toEqual(["resources.postgres_projects.p"]);
+    expect(itemNote(overview, lakebase.items[0]!)).toBe("Postgres project · 3 branches");
+  });
+
+  test("rejects unresolved variable placeholders from creating bogus literal project/branch/snapshot IDs (#609)", async () => {
+    const yaml = `resources:
+  postgres_projects:
+    p:
+      project_id: orders
+      default_branch: projects/orders/branches/\${var.missing_default}
+  postgres_branches:
+    b:
+      parent: projects/orders
+      branch_id: dev
+      source_branch: projects/orders/branches/\${var.missing_src}
+    snap_b:
+      parent: projects/orders
+      branch_id: snap_b
+      source_snapshot: projects/orders/snapshots/\${var.missing_snap}
+  postgres_endpoints:
+    ep:
+      parent: projects/orders/branches/\${var.missing_ep_branch}
+      endpoint_id: ep
+      endpoint_type: ENDPOINT_TYPE_READ_WRITE
+`;
+    const [project] = await projectsFrom(yaml);
+    const labels = project!.branches.map((branch) => branch.label);
+    expect(labels).not.toContain("${var.missing_default}");
+    expect(labels).not.toContain("${var.missing_src}");
+    expect(labels).not.toContain("${var.missing_ep_branch}");
+    expect(branchById(project!, "resources.postgres_branches.b")!.source).toEqual({ kind: "none" });
+    expect(branchById(project!, "resources.postgres_branches.snap_b")!.source).toEqual({ kind: "none" });
   });
 });
 

@@ -544,6 +544,53 @@ describe(".sql files — secret()", () => {
     const [result] = await detectSecretInNotebook(file);
     expect(result?.note).toBeUndefined();
   });
+
+  test("decodes doubled quotes and SQL backslash escapes in standard strings (#605)", async () => {
+    const file = await sql(
+      "secret-escapes",
+      [
+        `SELECT secret('it''s-scope', 'my''key'),`,
+        `       secret("dbl""scope", "dbl""key"),`,
+        `       secret('back\\'scope', 'slash\\\\key\\n\\r\\t\\"q'),`,
+        `       secret('keep""dbl', "keep''sgl")`,
+      ].join("\n"),
+    );
+    const results = await detectSecretInNotebook(file);
+    expect(results.map((r) => [r.scope, r.key])).toEqual([
+      ["it's-scope", "my'key"],
+      ['dbl"scope', 'dbl"key'],
+      ["back'scope", 'slash\\key\n\r\t"q'],
+      ['keep""dbl', "keep''sgl"],
+    ]);
+  });
+
+  test("leaves raw r'...' and dollar-quoted $$...$$ strings unescaped (#605)", async () => {
+    const file = await sql(
+      "secret-raw-dollar",
+      [
+        `SELECT secret(r'raw\\nscope', r"raw\\tkey"),`,
+        `       secret($$dollar''\\nscope$$, $tag$tagged""\\tkey$tag$)`,
+      ].join("\n"),
+    );
+    const results = await detectSecretInNotebook(file);
+    expect(results.map((r) => [r.scope, r.key])).toEqual([
+      ["raw\\nscope", "raw\\tkey"],
+      ["dollar''\\nscope", 'tagged""\\tkey'],
+    ]);
+  });
+
+  test("decodes escaped SQL getArgument widget names without breaking plain names", async () => {
+    const file = await sql(
+      "wgt-sql-getarg-escapes",
+      `SELECT getArgument('my''widget'), getArgument("env"), getArgument(r'raw\\name')`,
+    );
+    const results = await detectWidgetsInFile(file);
+    expect(results.map((r) => [r.name, r.method])).toEqual([
+      ["my'widget", "sqlGetArgument"],
+      ["env", "sqlGetArgument"],
+      ["raw\\name", "sqlGetArgument"],
+    ]);
+  });
 });
 
 describe(".sql files — false positive suppression", () => {
@@ -1110,6 +1157,88 @@ describe("widget guards, dead branches, and dynamicWidgetReadLine (Items 3, 4, 8
     expect(nodeFor(varReadFile)?.dynamicWidgetReadLine).toBe(4);
     expect(nodeFor(runParent)?.dynamicWidgetReadLine).toBe(4);
     expect(nodeFor(cleanChild)?.dynamicWidgetReadLine).toBeUndefined();
+  });
+
+  test("preserves cell execution order in minified single-line .ipynb notebooks (#861)", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "dbi-minified-ipynb-"));
+    dirs.push(dir);
+
+    const writeIpynb = async (name: string, cells: Array<string[]>, minified: boolean) => {
+      const file = path.join(dir, name);
+      const nb = {
+        cells: cells.map((source) => ({ cell_type: "code", source })),
+        metadata: {},
+        nbformat: 4,
+        nbformat_minor: 5,
+      };
+      await writeFile(file, minified ? JSON.stringify(nb) : JSON.stringify(nb, null, 2), "utf8");
+      return file;
+    };
+
+    // 1. %sql :env before Python dbutils.widgets.text("env", "dev")
+    const sqlBeforePyCells = [
+      ["%sql\n", "SELECT :env\n"],
+      ['dbutils.widgets.text("env", "dev")\n'],
+    ];
+    const sqlBeforePyMin = await writeIpynb("sql-before-py-min.ipynb", sqlBeforePyCells, true);
+    const sqlBeforePyFmt = await writeIpynb("sql-before-py-fmt.ipynb", sqlBeforePyCells, false);
+    expect((await detectWidgetUsageInFile(sqlBeforePyMin)).reads).toEqual([
+      { name: "env", line: 1, language: "sql", beforeCreate: true },
+    ]);
+    expect((await detectWidgetUsageInFile(sqlBeforePyFmt)).reads.map((r) => ({ ...r, line: 1 }))).toEqual(
+      (await detectWidgetUsageInFile(sqlBeforePyMin)).reads,
+    );
+
+    // 2. Python dbutils.widgets.get("env") before %sql CREATE WIDGET TEXT env DEFAULT 'dev'
+    const pyBeforeSqlCells = [
+      ['v = dbutils.widgets.get("env")\n'],
+      ["%sql\n", "CREATE WIDGET TEXT env DEFAULT 'dev'\n"],
+    ];
+    const pyBeforeSqlMin = await writeIpynb("py-before-sql-min.ipynb", pyBeforeSqlCells, true);
+    expect((await detectWidgetUsageInFile(pyBeforeSqlMin)).reads).toEqual([
+      { name: "env", line: 1, language: "python", beforeCreate: true },
+    ]);
+
+    // 3. Control: Python text("env", "dev") before %sql :env in minified .ipynb
+    const pyCreateBeforeSqlMin = await writeIpynb(
+      "py-create-before-sql-min.ipynb",
+      [['dbutils.widgets.text("env", "dev")\n'], ["%sql\n", "SELECT :env\n"]],
+      true,
+    );
+    expect((await detectWidgetUsageInFile(pyCreateBeforeSqlMin)).reads).toEqual([
+      { name: "env", line: 1, language: "sql" },
+    ]);
+
+    // 4. Conditional vs unconditional read on the same JSON line in minified .ipynb (no collision)
+    const condVsUncondMin = await writeIpynb(
+      "cond-vs-uncond-min.ipynb",
+      [
+        ["if ready:\n", '    x = dbutils.widgets.get("env")\n'],
+        ['y = dbutils.widgets.get("env")\n'],
+        ['dbutils.widgets.text("env", "dev")\n'],
+      ],
+      true,
+    );
+    expect((await detectWidgetUsageInFile(condVsUncondMin)).reads).toEqual([
+      { name: "env", line: 1, language: "python" },
+      { name: "env", line: 1, language: "python", beforeCreate: true },
+    ]);
+
+    // 5. %run after %sql CREATE WIDGET vs before %sql CREATE WIDGET in minified .ipynb
+    const child = path.join(dir, "child_sql_create.py");
+    await writeFile(child, '# Databricks notebook source\nprint(dbutils.widgets.get("env"))\n', "utf8");
+    const runBeforeSqlCreateMin = await writeIpynb(
+      "run-before-sql-create-min.ipynb",
+      [
+        ["# title cell\n"],
+        ["%run ./child_sql_create\n"],
+        ["%sql\n", "CREATE WIDGET TEXT env DEFAULT 'dev'\n"],
+      ],
+      true,
+    );
+    expect((await detectWidgetUsageInFile(runBeforeSqlCreateMin)).unsetRunReads).toMatchObject([
+      { name: "env", line: 2, target: "./child_sql_create" },
+    ]);
   });
 });
 

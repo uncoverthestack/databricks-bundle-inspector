@@ -37,8 +37,10 @@ export interface EffectiveParameter {
 
 /** What a value written in the resolved bundle is: a variable left in it is the first thing unknown. */
 export function classifyValue(text: string): ParameterValue {
-  const variable = /\$\{var\.([^}]+)\}/.exec(text);
-  if (variable) return { state: "unresolved", written: text, reason: "variable", variable: variable[1]! };
+  for (const match of text.matchAll(/\$\{var\.([^}]+)\}/g)) {
+    if (match.index > 0 && text[match.index - 1] === "$") continue;
+    return { state: "unresolved", written: text, reason: "variable", variable: match[1]! };
+  }
   if (/\{\{\s*[^{}]+?\s*\}\}/.test(text)) return { state: "runtime", written: text };
   return { state: "known", value: text };
 }

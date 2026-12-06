@@ -2,7 +2,7 @@ import { describe, test, expect, beforeAll, afterAll } from "@jest/globals";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { buildTaskNodeData } from "../../../bundle/resources/task.js";
+import { buildTaskNodeData, containsTemplate } from "../../../bundle/resources/task.js";
 
 let bundleRoot: string;
 
@@ -1103,6 +1103,92 @@ describe("buildTaskNodeData: workspace paths are not checked locally", () => {
     );
     expect(result.fileReferences).toMatchObject([
       { path: notebookPath, resolvedPath: undefined, exists: false },
+    ]);
+  });
+});
+
+describe("buildTaskNodeData — #609 escaped $${...} and yamlPathSegments", () => {
+  test("skips escaped $${var.x} and $${resources...} while keeping unescaped refs", () => {
+    const result = buildTaskNodeData(
+      {
+        notebook_task: {
+          notebook_path: "$${var.literal}/notebook.py",
+          base_parameters: {
+            escaped_only: "$${var.x}",
+            mixed: "$${var.x}-${var.real}",
+            escaped_resource: "$${resources.pipelines.p.id}",
+            real_resource: "${resources.pipelines.q.id}",
+          },
+        },
+      },
+      rawJob(),
+      "job-1",
+      "t",
+      bundleRoot,
+    );
+
+    expect(result.variableReferences.map((ref) => ref.variableName)).toEqual(["real"]);
+    expect(result.resourceReferences.map((ref) => ref.resourceName)).toEqual(["q"]);
+    expect(result.taskParameterReferences.find((p) => p.name === "escaped_only")?.containsVariableRef).toBe(false);
+    expect(result.taskParameterReferences.find((p) => p.name === "mixed")?.containsVariableRef).toBe(true);
+    expect(containsTemplate("$${var.x}/file.py")).toBe(false);
+    expect(containsTemplate("$${var.x}/${var.y}")).toBe(true);
+    expect(containsTemplate("{{job.parameters.x}}")).toBe(true);
+  });
+
+  test("preserves yamlPathSegments for dotted keys and for_each_task inner tasks without changing yamlPath", () => {
+    const dottedTask = buildTaskNodeData(
+      {
+        notebook_task: {
+          base_parameters: {
+            "outer.key": "${var.outer_val}",
+          },
+        },
+      },
+      rawJob(),
+      "job-1",
+      "dotted",
+      bundleRoot,
+    );
+    expect(dottedTask.variableReferences[0]).toMatchObject({
+      variableName: "outer_val",
+      yamlPath: "tasks.dotted.notebook_task.base_parameters.outer.key",
+      yamlPathSegments: ["tasks", "dotted", "notebook_task", "base_parameters", "outer.key"],
+    });
+
+    const loopTask = buildTaskNodeData(
+      {
+        for_each_task: {
+          inputs: "[1]",
+          task: {
+            notebook_task: {
+              notebook_path: "notebook.py",
+              base_parameters: {
+                "a.b": "${var.dotted_val}",
+              },
+            },
+            spark_conf: {
+              "spark.app.name": "${var.app_name}",
+            },
+          },
+        },
+      },
+      rawJob(),
+      "job-1",
+      "loop",
+      bundleRoot,
+    );
+    expect(loopTask.nestedTask?.variableReferences).toMatchObject([
+      {
+        variableName: "dotted_val",
+        yamlPath: "tasks.loop.for_each_task.task.notebook_task.base_parameters.a.b",
+        yamlPathSegments: ["tasks", "loop", "for_each_task", "task", "notebook_task", "base_parameters", "a.b"],
+      },
+      {
+        variableName: "app_name",
+        yamlPath: "tasks.loop.for_each_task.task.spark_conf.spark.app.name",
+        yamlPathSegments: ["tasks", "loop", "for_each_task", "task", "spark_conf", "spark.app.name"],
+      },
     ]);
   });
 });

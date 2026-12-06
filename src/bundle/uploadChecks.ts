@@ -43,6 +43,18 @@ function andList(items: readonly string[]): string {
   return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
 
+/** `"src"`, `"src" and "lib"`: the folders sync.paths uploads. */
+function syncPathsList(exclusion: Extract<SyncExclusion, { rule: "sync_paths" }>): string {
+  return andList(exclusion.paths.map((entry) => `"${entry}"`));
+}
+
+/** " in databricks.yml (line 5)" where sync.paths is written, when that is known. */
+function syncPathsPlace(exclusion: Extract<SyncExclusion, { rule: "sync_paths" }>): string {
+  const { origin } = exclusion;
+  if (!origin) return "";
+  return ` in ${origin.file}${origin.line !== undefined ? ` (line ${origin.line})` : ""}`;
+}
+
 function uncommittedNote(exclusion: Extract<SyncExclusion, { rule: "gitignore" }>): string {
   return exclusion.source ? " That file isn't committed, so a deploy from another computer may upload it." : "";
 }
@@ -55,17 +67,30 @@ export function syncExclusionIssue(
   filePath: string,
   exclusion: SyncExclusion,
   bundleRoot: string,
+  /** The file itself: a sync.include pattern is read from the bundle root, not where the path is written. */
+  resolvedPath?: string,
 ): Pick<InspectorIssue, "kind" | "title" | "fixHint"> {
   // Action first, then why, then what it means at run time (#514). One line: the second
   // way to fix it goes in the fix hint. Not "this task": pipelines and %run get it too.
   const missing = "so it may be missing at run time";
+  // sync.include reads a pattern from the bundle root, not from where the path is written:
+  // `../helpers/helper` written in src/run.py is `helpers/helper.py` (live, CLI v1.30.0,
+  // bundle sync --dry-run: the written form brought nothing back, this one did).
+  const pattern = resolvedPath ? path.relative(bundleRoot, resolvedPath).split(path.sep).join("/") : filePath;
   if (exclusion.rule === "gitignore") {
     const gitignore = ignoreFileLabel(exclusion, bundleRoot);
     const where = exclusion.source ? `${gitignore} on this computer` : gitignore;
     return {
       kind: "excluded_from_sync",
-      title: `Add "${filePath}" to sync.include: ${where} stops it from being deployed, ${missing}.`,
+      title: `Add "${pattern}" to sync.include: ${where} stops it from being deployed, ${missing}.`,
       fixHint: `Add the file to sync.include in databricks.yml, or remove the rule that matches it from ${gitignore}.${uncommittedNote(exclusion)}`,
+    };
+  }
+  if (exclusion.rule === "sync_paths") {
+    return {
+      kind: "excluded_from_sync",
+      title: `Add "${pattern}" to sync.include: sync.paths only deploys ${syncPathsList(exclusion)}, ${missing}.`,
+      fixHint: `Add the file to sync.include in databricks.yml, or add its folder to sync.paths${syncPathsPlace(exclusion)}.`,
     };
   }
   if (exclusion.rule === "symlink") {
@@ -183,6 +208,13 @@ function globExclusionIssue(
       fixHint: `Add the files to sync.include in databricks.yml, or remove the rule that matches them from ${gitignore}.${uncommittedNote(exclusion)}`,
     };
   }
+  if (exclusion.rule === "sync_paths") {
+    return {
+      kind: "excluded_from_sync",
+      title: `Add "${include}" to sync.include: sync.paths only deploys ${syncPathsList(exclusion)}, ${missing}.`,
+      fixHint: `Add the files to sync.include in databricks.yml, or add their folder to sync.paths${syncPathsPlace(exclusion)}.`,
+    };
+  }
   if (exclusion.rule === "sync_exclude") {
     const { origin } = exclusion;
     return {
@@ -258,7 +290,7 @@ export function taskUploadIssue(
   return {
     id: `excluded-from-sync:${task.id}:${ref.yamlPath}:${ref.path}`,
     severity: "warning",
-    ...syncExclusionIssue(ref.path, exclusion, bundleRoot),
+    ...syncExclusionIssue(ref.path, exclusion, bundleRoot, ref.resolvedPath),
     taskId: task.id,
     taskName: task.displayName,
     yamlPath: ref.yamlPath,
@@ -307,7 +339,7 @@ export function pipelineUploadCheck(
   });
   if (ref.kind !== "glob") {
     const exclusion = exclusionOf(ref.resolvedPath);
-    return result(exclusion ? excluded(syncExclusionIssue(ref.path, exclusion, bundleRoot)) : undefined);
+    return result(exclusion ? excluded(syncExclusionIssue(ref.path, exclusion, bundleRoot, ref.resolvedPath)) : undefined);
   }
   // Only `folder/**`: deploy refuses a `folder/*` glob whatever its files ("Single
   // asterisk glob pattern is not supported", live, CLI 1.27.0).

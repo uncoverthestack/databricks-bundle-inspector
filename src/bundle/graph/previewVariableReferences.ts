@@ -73,9 +73,9 @@ export function withPreviewVariableReferences(target: BundleGraph, preview: Bund
 /** Whether the target deployed what this preview reference's setting resolves to. */
 function agreesWithTarget(ref: VariableReference, taskId: string, check: TargetCheck): boolean {
   const ids = /^resources\.jobs\.([^.]+)\.tasks\.(.+)$/.exec(taskId);
-  const prefix = ids ? `tasks.${ids[2]}.` : undefined;
-  if (!ids || !prefix || !ref.yamlPath.startsWith(prefix)) return true;
-  const steps = pathSteps(ref.yamlPath.slice(prefix.length));
+  if (!ids) return true;
+  const steps = taskStepsForReference(ref, ids[1]!, ids[2]!);
+  if (!steps) return true;
   const written = valueAt(taskOf(check.preview, ids[1]!, ids[2]!), steps);
   // Nothing to compare with: kept, as before.
   if (typeof written !== "string") return true;
@@ -85,6 +85,32 @@ function agreesWithTarget(ref: VariableReference, taskId: string, check: TargetC
   const resolved = resolveExpressionForTarget(written, check.resolution, check.target);
   if (resolved.unresolvedVariables.length > 0) return true;
   return resolved.value === String(deployed);
+}
+
+function taskStepsForReference(
+  ref: VariableReference,
+  jobKey: string,
+  taskKey: string,
+): Array<string | number> | undefined {
+  if (ref.yamlPathSegments) {
+    const segments = ref.yamlPathSegments;
+    if (segments[0] === "tasks" && segments[1] === taskKey) {
+      return [...segments.slice(2)];
+    }
+    if (
+      segments[0] === "resources" &&
+      segments[1] === "jobs" &&
+      segments[2] === jobKey &&
+      segments[3] === "tasks" &&
+      segments[4] === taskKey
+    ) {
+      return [...segments.slice(5)];
+    }
+    return undefined;
+  }
+  const prefix = `tasks.${taskKey}.`;
+  if (!ref.yamlPath.startsWith(prefix)) return undefined;
+  return pathSteps(ref.yamlPath.slice(prefix.length));
 }
 
 function taskOf(bundle: ParsedBundleConfig, jobKey: string, taskKey: string): unknown {
@@ -101,7 +127,13 @@ function valueAt(value: unknown, steps: Array<string | number>): unknown {
   let current = value;
   for (const step of steps) {
     if (current === null || typeof current !== "object") return undefined;
-    current = (current as Record<string | number, unknown>)[step];
+    if (Array.isArray(current)) {
+      if (typeof step !== "number" || step < 0 || step >= current.length) return undefined;
+      current = current[step];
+    } else {
+      if (typeof step !== "string" || !Object.prototype.hasOwnProperty.call(current, step)) return undefined;
+      current = (current as Record<string, unknown>)[step];
+    }
   }
   return current;
 }

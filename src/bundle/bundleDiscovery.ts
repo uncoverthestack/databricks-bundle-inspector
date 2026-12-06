@@ -27,6 +27,13 @@ export const SKIPPED_FOLDERS_GLOB = `**/{${SKIPPED_FOLDERS.join(",")}}/**`;
 /** How many bundles are checked when a folder opens. The rest are checked on save. */
 export const MAX_BUNDLES_CHECKED_ON_OPEN = 10;
 
+export interface SelectBundleRootsOptions {
+  /** When true, keep bundle files even when an ancestor folder matches {@link SKIPPED_FOLDERS}. */
+  includeSkipped?: boolean;
+  /** Bundle files explicitly targeted by the caller; kept even under {@link SKIPPED_FOLDERS}. */
+  explicitFilePaths?: readonly string[];
+}
+
 /**
  * Picks the bundle roots to check from the bundle files found in the open folders.
  *
@@ -37,13 +44,23 @@ export const MAX_BUNDLES_CHECKED_ON_OPEN = 10;
 export function selectBundleRoots(
   bundleFilePaths: readonly string[],
   limit: number = MAX_BUNDLES_CHECKED_ON_OPEN,
+  options: SelectBundleRootsOptions = {},
 ): string[] {
   const depth = (dir: string) => dir.split(/[\\/]+/).length;
   const roots = new Set<string>();
-  for (const filePath of bundleFilePaths) {
+  const includeSkipped = options.includeSkipped ?? false;
+
+  const addIfAllowed = (filePath: string, allowSkipped: boolean) => {
     const dir = path.dirname(filePath);
-    if (dir.split(/[\\/]+/).some((segment) => SKIPPED_FOLDERS.includes(segment))) continue;
+    if (!allowSkipped && dir.split(/[\\/]+/).some((segment) => SKIPPED_FOLDERS.includes(segment))) return;
     roots.add(dir);
+  };
+
+  for (const filePath of bundleFilePaths) {
+    addIfAllowed(filePath, includeSkipped);
+  }
+  for (const filePath of options.explicitFilePaths ?? []) {
+    addIfAllowed(filePath, true);
   }
   return [...roots]
     .sort((a, b) => depth(a) - depth(b) || a.localeCompare(b))
