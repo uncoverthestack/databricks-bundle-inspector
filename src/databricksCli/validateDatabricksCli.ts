@@ -208,6 +208,33 @@ export async function resolveDatabricksCli(
   return resolveCliPromise;
 }
 
+/**
+ * {@link resolveDatabricksCli}, with a CLI found earlier asked for its version again. An
+ * update in a terminal keeps the CLI's path, so only `--version` shows it, and the checks
+ * that depend on the version would otherwise keep the old one's rules until VS Code
+ * reloads (#855). A new version replaces the cached one. A CLI that no longer answers is
+ * looked up again from scratch. A lookup made by this call is not asked twice.
+ */
+export async function resolveCurrentDatabricksCli(
+  configuredPath?: string,
+  lookup: CliLookupEnvironment = realLookupEnvironment(),
+): Promise<VerifiedDatabricksCli | CliResolutionFailure> {
+  const cacheKey = cliCacheKey(configuredPath);
+  const cached = resolveCliPromises.get(cacheKey);
+  if (!cached) return resolveDatabricksCli(configuredPath, lookup);
+  const earlier = await cached.catch(() => undefined);
+  if (!earlier?.ok) return resolveDatabricksCli(configuredPath, lookup);
+  const now = await verifyCliPath(earlier.candidate);
+  // Cleared or replaced while this ran (a settings change, another check): use that instead.
+  if (resolveCliPromises.get(cacheKey) !== cached) return resolveDatabricksCli(configuredPath, lookup);
+  if (!now.ok) {
+    resolveCliPromises.delete(cacheKey);
+    return resolveDatabricksCli(configuredPath, lookup);
+  }
+  if (now.versionOutput !== earlier.versionOutput) resolveCliPromises.set(cacheKey, Promise.resolve(now));
+  return now;
+}
+
 async function resolveCliInternal(
   configuredPath: string | undefined,
   lookup: CliLookupEnvironment,

@@ -3,7 +3,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import type { ParsedBundleConfig } from "./graph/bundleGraph.js";
-import { resolveDatabricksCli } from "../databricksCli/validateDatabricksCli.js";
+import { resolveCurrentDatabricksCli } from "../databricksCli/validateDatabricksCli.js";
 import { bundleCliEnv, explainCodeNotRun, isRestrictedExecutionError, privateBundleTempDir } from "../databricksCli/restrictedExecution.js";
 import type {
   CliProblem,
@@ -281,7 +281,8 @@ export async function validateBundle(
     target,
     {
       execFileAsync,
-      resolveDatabricksCli: () => resolveDatabricksCli(configuredCliPath),
+      // The version asked at each check, so an update in a terminal is seen (#855).
+      resolveDatabricksCli: () => resolveCurrentDatabricksCli(configuredCliPath),
       ...(options.realTargetTimeoutMs !== undefined ? { realTargetTimeoutMs: options.realTargetTimeoutMs } : {}),
     },
     profile,

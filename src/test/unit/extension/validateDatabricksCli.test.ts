@@ -17,6 +17,7 @@ import {
   databricksCliInstallUrl,
   databricksCliUpdateUrl,
   invalidateDatabricksCliCache,
+  resolveCurrentDatabricksCli,
   resolveDatabricksCli,
 } from "../../../databricksCli/validateDatabricksCli.js";
 import type { CliLookupEnvironment } from "../../../databricksCli/cliCandidates.js";
@@ -344,5 +345,69 @@ describe("databricksCliUpdateUrl", () => {
     expect(databricksCliUpdateUrl(platform)).toBe(
       `https://docs.databricks.com/aws/en/dev-tools/cli/install${anchor}`,
     );
+  });
+});
+
+describe("resolveCurrentDatabricksCli asks the cached CLI for its version at each check (#855)", () => {
+  const version = (v: string) => ({ stdout: `Databricks CLI v${v}`, stderr: "" });
+  beforeEach(() => {
+    invalidateDatabricksCliCache();
+    mockRunVersionCommand.mockReset();
+  });
+
+  test("an update in a terminal, same path, is seen at the next check and kept", async () => {
+    mockRunVersionCommand.mockResolvedValueOnce(version("1.23.0")).mockResolvedValueOnce(version("1.30.0"));
+    await expect(resolveCurrentDatabricksCli(undefined, machine(ON_PATH))).resolves.toMatchObject({ versionOutput: "v1.23.0" });
+    await expect(resolveCurrentDatabricksCli(undefined, machine(ON_PATH))).resolves.toMatchObject({
+      ok: true,
+      candidate: "/usr/local/bin/databricks",
+      versionOutput: "v1.30.0",
+    });
+    // Callers that read the cache, such as the "CLI is old" notice, see the new version too.
+    await expect(resolveDatabricksCli(undefined, machine(ON_PATH))).resolves.toMatchObject({ versionOutput: "v1.30.0" });
+    expect(mockRunVersionCommand).toHaveBeenCalledTimes(2);
+  });
+
+  test("a downgrade is seen as well", async () => {
+    mockRunVersionCommand.mockResolvedValueOnce(version("1.30.0")).mockResolvedValueOnce(version("1.23.0"));
+    await resolveCurrentDatabricksCli("/opt/databricks", machine());
+    await expect(resolveCurrentDatabricksCli("/opt/databricks", machine())).resolves.toMatchObject({ versionOutput: "v1.23.0" });
+  });
+
+  test("the same version: one --version call per check, same answer", async () => {
+    mockRunVersionCommand.mockResolvedValue(version("1.30.0"));
+    const first = await resolveCurrentDatabricksCli(undefined, machine(ON_PATH));
+    const second = await resolveCurrentDatabricksCli(undefined, machine(ON_PATH));
+    expect(second).toEqual(first);
+    expect(mockRunVersionCommand).toHaveBeenCalledTimes(2);
+  });
+
+  test("the first lookup isn't asked twice", async () => {
+    mockRunVersionCommand.mockResolvedValue(version("1.30.0"));
+    await resolveCurrentDatabricksCli(undefined, machine(ON_PATH));
+    expect(mockRunVersionCommand).toHaveBeenCalledTimes(1);
+  });
+
+  test("a CLI that no longer answers is looked up again", async () => {
+    mockRunVersionCommand
+      .mockResolvedValueOnce(version("1.30.0"))
+      .mockRejectedValueOnce(new Error("ENOENT"))
+      .mockRejectedValueOnce(new Error("ENOENT"));
+    await resolveCurrentDatabricksCli(undefined, machine(ON_PATH));
+    await expect(resolveCurrentDatabricksCli(undefined, machine(ON_PATH))).resolves.toMatchObject({ ok: false });
+  });
+
+  test("a CLI that no longer answers, with another one now found, uses the other one", async () => {
+    mockRunVersionCommand
+      .mockResolvedValueOnce(version("1.29.0"))
+      .mockRejectedValueOnce(new Error("ENOENT"))
+      .mockResolvedValueOnce(version("1.30.0"));
+    await resolveCurrentDatabricksCli(undefined, machine(ON_PATH));
+    const moved = machine({ pathValue: "/opt/homebrew/bin", files: ["/opt/homebrew/bin/databricks"] });
+    await expect(resolveCurrentDatabricksCli(undefined, moved)).resolves.toMatchObject({
+      ok: true,
+      candidate: "/opt/homebrew/bin/databricks",
+      versionOutput: "v1.30.0",
+    });
   });
 });
