@@ -328,7 +328,48 @@ function inFalseBranch(node: SyntaxNode): boolean {
   return false;
 }
 
-/** Inside a `try` body with at least one `except` block that does not unconditionally end in `raise`. */
+/**
+ * Exception names that catch a missing widget. On serverless job runs (CLI v1.30.0,
+ * 2026-12-06) the read raises `py4j.protocol.Py4JJavaError`, a `Py4JError` and an
+ * `Exception`; `AnalysisException` and `ValueError` don't catch it. Builtins count only when
+ * the file doesn't bind the name itself.
+ */
+const CATCHES_MISSING_WIDGET = new Set(["Exception", "BaseException", "Py4JJavaError", "Py4JError"]);
+const BUILTIN_EXCEPTIONS = new Set(["Exception", "BaseException"]);
+
+/** Whether an `except` header catches a missing widget: bare, one name, or a tuple naming one. */
+function catchesMissingWidget(clause: SyntaxNode, block: SyntaxNode, bindings: ReadonlyMap<string, Binding[]>): boolean {
+  const header = clause.text.slice(0, block.startIndex - clause.startIndex);
+  const match = /^except\s*([\s\S]*?)\s*:\s*$/.exec(header);
+  if (!match) return false;
+  const caught = match[1]!.replace(/\s+as\s+\w+\s*$/, "").trim();
+  if (caught === "") return true;
+  const names = caught.replace(/^\(|\)$/g, "").split(",").map((name) => name.trim()).filter(Boolean);
+  return names.some((written) => {
+    if (!/^[A-Za-z_][\w.]*$/.test(written)) return false;
+    const name = written.split(".").at(-1)!;
+    if (!CATCHES_MISSING_WIDGET.has(name)) return false;
+    return !BUILTIN_EXCEPTIONS.has(written) || !bindings.has(written);
+  });
+}
+
+/** A block that always ends in `raise`: a `raise` statement, or an `if True:` or if/else whose branches all do. */
+function alwaysRaises(block: SyntaxNode | null | undefined): boolean {
+  if (!block) return false;
+  return namedChildren(block).filter((c) => c.type !== "comment").some((statement) => {
+    if (statement.type === "raise_statement") return true;
+    if (statement.type !== "if_statement") return false;
+    const condition = unwrapParens(child(statement, "condition"));
+    if (condition?.type === "true" && alwaysRaises(child(statement, "consequence"))) return true;
+    const alternatives = namedChildren(statement).filter((c) => c.type === "elif_clause" || c.type === "else_clause");
+    const elseClause = alternatives.find((c) => c.type === "else_clause");
+    return elseClause !== undefined &&
+      alwaysRaises(child(statement, "consequence")) &&
+      alternatives.every((c) => alwaysRaises(child(c, c.type === "else_clause" ? "body" : "consequence")));
+  });
+}
+
+/** Inside a `try` body with an `except` that catches a missing widget and doesn't always re-raise. */
 function inTryFallback(node: SyntaxNode, bindings: ReadonlyMap<string, Binding[]>): boolean {
   for (let part = node, parent = node.parent; parent; part = parent, parent = parent.parent) {
     if (parent.type === "function_definition" || parent.type === "class_definition" || parent.type === "lambda") {
@@ -336,13 +377,11 @@ function inTryFallback(node: SyntaxNode, bindings: ReadonlyMap<string, Binding[]
     }
     if (parent.type !== "try_statement") continue;
     if (child(parent, "body")?.id !== part.id) continue;
-    const excepts = namedChildren(parent).filter((c) => c.type === "except_clause" || c.type === "except_group_clause");
-    const handler = excepts.find((clause) => {
-      const match = /^except(?:\s+(Exception|BaseException)(?:\s+as\s+\w+)?)?\s*:/.exec(clause.text);
-      return match !== null && (!match[1] || !bindings.has(match[1]));
+    const hasFallback = namedChildren(parent).some((clause) => {
+      if (clause.type !== "except_clause") return false;
+      const block = namedChildren(clause).find((c) => c.type === "block");
+      return block !== undefined && catchesMissingWidget(clause, block, bindings) && !alwaysRaises(block);
     });
-    const block = handler && namedChildren(handler).find((c) => c.type === "block");
-    const hasFallback = block !== undefined && block !== null && block.descendantsOfType("raise_statement").length === 0;
     if (hasFallback) return true;
   }
   return false;

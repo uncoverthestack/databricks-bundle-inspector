@@ -1,0 +1,4 @@
+sync:
+  exclude:
+    - "../src/*"
+    - "!../src/keep.py"

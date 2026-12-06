@@ -290,6 +290,58 @@ describe("try/except fallbacks and getAll() guards (Item 3)", () => {
     ]);
   });
 
+  test("Py4J handlers catch a missing widget, alone, dotted or in a tuple; others don't", async () => {
+    const guard = (header: string, body = '    v = "dev"') =>
+      ["try:", '    v = dbutils.widgets.get("w")', header, body, ""].join("\n");
+    const cases: Array<[string, boolean]> = [
+      [guard("except Py4JJavaError:"), true],
+      [guard("except Py4JError as err:"), true],
+      [guard("except py4j.protocol.Py4JJavaError:"), true],
+      [guard("except (Py4JJavaError, AnalysisException):"), true],
+      [guard("except (\n    ValueError,\n    Py4JJavaError,\n) as err:"), true],
+      [guard("except:"), true],
+      [guard("except AnalysisException:"), false],
+      [guard("except (AnalysisException,):"), false],
+      [guard("except (ValueError, KeyError):"), false],
+      [guard("except* Exception:"), false],
+    ];
+    for (const [source, guarded] of cases) {
+      const [call] = (await pythonFacts(source)).calls;
+      expect([source, call?.guarded === true]).toEqual([source, guarded]);
+    }
+  });
+
+  test("a raise under a condition leaves a fallback; one that always runs doesn't", async () => {
+    const handler = (...lines: string[]) =>
+      ["try:", '    v = dbutils.widgets.get("w")', "except Exception as e:", ...lines.map((line) => `    ${line}`), ""].join("\n");
+    const cases: Array<[string, boolean]> = [
+      [handler('if "x" in str(e):', "    raise", 'v = "dev"'), true],
+      [handler("if strict:", "    raise", "else:", '    v = "dev"'), true],
+      [handler("if True:", "    raise"), false],
+      [handler("if (True):", "    log(e)", "    raise"), false],
+      [handler("if strict:", "    raise", "else:", "    raise ValueError()"), false],
+      [handler("if a:", "    raise", "elif b:", '    v = "dev"', "else:", "    raise"), true],
+      [handler("log(e)", "raise"), false],
+    ];
+    for (const [source, guarded] of cases) {
+      const [call] = (await pythonFacts(source)).calls;
+      expect([source, call?.guarded === true]).toEqual([source, guarded]);
+    }
+  });
+
+  test("an Exception name the file binds itself is not the builtin", async () => {
+    const facts = await pythonFacts([
+      "class Exception(ValueError):",
+      "    pass",
+      "try:",
+      '    v = dbutils.widgets.get("w")',
+      "except Exception:",
+      '    v = "dev"',
+      "",
+    ].join("\n"));
+    expect(facts.calls.find((call) => call.method === "get")?.guarded).toBeUndefined();
+  });
+
   test("controls: try/except ending in raise, try/finally, reads inside except, or deferred def are not guarded", async () => {
     const facts = await pythonFacts([
       "try:",

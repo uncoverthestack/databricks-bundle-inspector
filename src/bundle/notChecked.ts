@@ -72,7 +72,7 @@ function fileNodeOf(graph: BundleGraph, ref: FileReference): BundleGraphNode | u
 function forTask(graph: BundleGraph, task: BundleGraphNode, data: TaskNodeData, key: string): NotChecked[] {
   const items: NotChecked[] = [];
   const at = { taskId: task.id };
-  if (data.parameterNamesUnknown) items.push({ reason: "parameter_names", text: `Parameter names depend on an unresolved variable (task ${key}); select a target to check parameter reads.`, ...at });
+  if (data.parameterNamesUnknown) items.push({ reason: "parameter_names", text: `Parameter reads aren't checked: a variable sets the parameters (task ${key}).`, ...at });
   const packaged = PACKAGED[data.taskType];
   if (packaged) items.push({ reason: "packaged_code", text: `${packaged} code isn't read (task ${key}).`, ...at });
 
@@ -140,7 +140,7 @@ export function dataFlowNotChecked(flow: PipelineDataFlow, name: string, resourc
  */
 export function notCheckedIn(graph: BundleGraph): NotChecked[] {
   const items: NotChecked[] = [];
-  if (graph.uploadNeedsTarget) items.push({ reason: "sync_rules_in_targets", text: "Upload exclusions depend on target sync settings; select a target to check them." });
+  if (graph.uploadNeedsTarget) items.push({ reason: "sync_rules_in_targets", text: "Excluded files aren't checked: targets change the sync settings." });
   for (const node of graph.nodes) {
     if (node.nodeType === "task" && node.taskData) {
       const key = node.taskKey ?? node.displayName;

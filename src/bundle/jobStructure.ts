@@ -75,6 +75,8 @@ export interface JobStructureOptions {
    * that can't be told offline. The CLI resolves variables before it merges tasks.
    */
   resolve?: (value: string, target: string | undefined) => string | undefined;
+  /** The bundle's `targets` section, read in the structural preview for settings only targets add. */
+  targets?: Record<string, unknown>;
 }
 
 export const record = (value: unknown): Record<string, unknown> =>

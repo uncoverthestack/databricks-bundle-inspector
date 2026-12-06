@@ -1,0 +1,29 @@
+{
+  "bundle": {
+    "name": "audit_sync_root_negation"
+  },
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "audit_sync_root_negation",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/keep.py"
+            },
+            "task_key": "keep"
+          }
+        ]
+      }
+    }
+  },
+  "sync": {
+    "exclude": [
+      "src/*",
+      "!src/keep.py"
+    ]
+  },
+  "targets": {
+    "default": {}
+  }
+}

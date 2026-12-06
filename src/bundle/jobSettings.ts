@@ -272,6 +272,25 @@ function jobValueLocation(
 
 const quotedList = (names: string[]) => names.map((name) => `"${name}"`).join(", ");
 
+/** The fields that put a task on a cluster; with none, a task runs on serverless compute. */
+const TASK_CLUSTER_FIELDS = ["job_cluster_key", "existing_cluster_id", "new_cluster"];
+
+/**
+ * Whether every target puts this task (or its for-each inner task) on a cluster. The structural
+ * preview doesn't apply target settings, so a task that only targets give a cluster looks
+ * serverless there; the CLI merges target tasks into base tasks by key.
+ */
+function everyTargetSetsCluster(options: JobStructureOptions, jobKey: string, taskKey: string, inner: boolean): boolean {
+  const targets = Object.entries(options.targets ?? {});
+  return targets.length > 0 && targets.every(([target, settings]) =>
+    list(record(record(record(record(settings).resources).jobs)[jobKey]).tasks).some((written) => {
+      const task = record(written);
+      if (keyOf(task.task_key, target, options) !== taskKey) return false;
+      const body = inner ? record(record(task.for_each_task).task) : task;
+      return TASK_CLUSTER_FIELDS.some((key) => body[key] !== undefined);
+    }));
+}
+
 export function findJobSettingProblems(
   jobs: Record<string, unknown>,
   files: SourceFile[],
@@ -467,13 +486,13 @@ export function findJobSettingProblems(
         ...(Object.keys(inner).length ? [[["for_each_task", "task"], inner, innerKey ?? taskKey] as const] : []),
       ] as const) {
         const suffix = prefix.length ? "#inner" : "";
-        const clusterKeys = ["job_cluster_key", "existing_cluster_id", "new_cluster"];
-        const onServerless = clusterKeys.every((key) => body[key] === undefined) &&
-          ["notebook_task", "spark_python_task", "python_wheel_task", "spark_jar_task"].some((key) => isMap(body[key]));
+        const onServerless = TASK_CLUSTER_FIELDS.every((key) => body[key] === undefined) &&
+          ["notebook_task", "spark_python_task", "python_wheel_task", "spark_jar_task"].some((key) => isMap(body[key])) &&
+          !(target === undefined && everyTargetSetsCluster(options, jobKey, ownKey ?? taskKey, prefix.length > 0));
         if (onServerless && Array.isArray(body.libraries) && body.libraries.length > 0) {
           findings.push({
             kind: "serverless_task_libraries", jobKey, taskKey: graphKey, subject: `libraries${suffix}`,
-            title: `Move libraries from serverless task "${name}" to an environment: deploy refuses task-level libraries.`,
+            title: `Move the libraries of task "${name}" to an environment: serverless tasks can't have them, so deploy may fail.`,
             fixHint: "Remove the task's libraries list. For Python script or wheel tasks, use an environment's dependencies and environment_key; for notebooks, install dependencies in the notebook environment.",
             ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "libraries"], options)),
           });

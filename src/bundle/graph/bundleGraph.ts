@@ -1724,6 +1724,7 @@ async function buildBundleGraph(
     [...value.matchAll(/\$\{var\.([A-Za-z0-9_-]+)/g)].some((match) => process.env[`BUNDLE_VAR_${match[1]}`] !== undefined);
   const jobStructureOptions = {
     ...(activeTarget ? { activeTarget } : {}),
+    ...(parsedBundle.targets ? { targets: parsedBundle.targets as Record<string, unknown> } : {}),
     resolve: (value: string, target: string | undefined) =>
       setOutsideFiles(value) || (!target && [...value.matchAll(/\$\{var\.([^}]+)\}/g)].some((match) => defaultUnusedByTargets(parsedBundle, match[1]!)))
         ? undefined : resolveExpressionForTarget(value, parsedBundle, target).value,
