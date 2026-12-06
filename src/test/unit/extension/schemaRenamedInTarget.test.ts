@@ -43,7 +43,6 @@ describe("schema names a target renames (issue 235)", () => {
     expect((await findings(fixtureConfig(FIXTURE_TARGETS))).map(summary).sort()).toEqual([
       `literal_parameter: Parameter "schema" ${IN_DEV} @ resources/schemas.yml:30`,
       `literal_parameter: Parameter "table" ${IN_DEV} @ resources/schemas.yml:31`,
-      `python_code: This code ${IN_DEV} @ src/writes_table.py:7`,
       `resources.jobs.uses_schema: Job parameter "target_schema" ${IN_DEV} @ resources/schemas.yml:10`,
       `sql_code: This code ${IN_DEV} @ src/reads_table.sql:2`,
     ]);
@@ -51,7 +50,7 @@ describe("schema names a target renames (issue 235)", () => {
 
   test("says how to fix it with the schema's own reference", async () => {
     const issues = await findings(fixtureConfig(FIXTURE_TARGETS));
-    expect(issues.find((issue) => issue.taskName === "python_code")?.fixHint).toBe(
+    expect(issues.find((issue) => issue.taskName === "sql_code")?.fixHint).toBe(
       "If you meant the bundle's schema, pass ${resources.schemas.sales.name} to the task and read it in the code.",
     );
     expect(issues.find((issue) => issue.taskName === "literal_parameter")?.fixHint).toBe(
@@ -68,7 +67,7 @@ describe("schema names a target renames (issue 235)", () => {
   });
 
   test("names the targets that rename, and doesn't guess a custom prefix's result", async () => {
-    const [qa] = await findings(fixtureConfig({ qa: { presets: { name_prefix: "qa_" } } }));
+    const qa = (await findings(fixtureConfig({ qa: { presets: { name_prefix: "qa_" } } }))).find((issue) => issue.taskName === "sql_code");
     expect(qa?.title).toBe('This code reads "dbi_sales", but in qa, the bundle\'s "dbi_sales" schema gets a name prefix.');
     // Development mode with the bundle's prefix uses that prefix, not dev_<you>_ (CLI v1.25.0).
     const [devRoot] = await findings(fixtureConfig({ dev: { mode: "development" } }, { presets: { name_prefix: "root_" } }));
@@ -107,9 +106,9 @@ describe("with a target picked (issue 603)", () => {
   test("reports the same places as the preview, with the name the target creates", async () => {
     const issues = await atTarget("dev", recordedPreview());
     expect(issues.map(summary).map((line) => line.split(": ")[0]).sort()).toEqual(
-      ["literal_parameter", "literal_parameter", "python_code", "resources.jobs.uses_schema", "sql_code"],
+      ["literal_parameter", "literal_parameter", "resources.jobs.uses_schema", "sql_code"],
     );
-    expect(issues.find((issue) => issue.taskName === "python_code")?.title).toBe(
+    expect(issues.find((issue) => issue.taskName === "sql_code")?.title).toBe(
       'This code reads "dbi_sales", but in dev, the bundle\'s "dbi_sales" schema is created as "dev_me_dbi_sales".',
     );
     // The CLI drops the "_" of a "qa_" prefix (v1.30.0); its own result is shown.
@@ -127,7 +126,7 @@ describe("with a target picked (issue 603)", () => {
     const preview = recordedPreview();
     targetsOf(preview).dev!.resources = { schemas: { sales: { name: "dbi_sales" } } };
     delete (preview.resources as Schemas).schemas;
-    expect(await atTarget("dev", preview)).toHaveLength(5);
+    expect(await atTarget("dev", preview)).toHaveLength(4);
   });
 
   test("says nothing without a preview, as the written names are unknown", async () => {
@@ -139,11 +138,11 @@ describe("only the schema's place in a name counts (issue 603)", () => {
   const lines = async (code: string, catalog = "main") => {
     const root = mkdtempSync(path.join(tmpdir(), "schema-place-"));
     try {
-      writeFileSync(path.join(root, "nb.py"), `# Databricks notebook source\n${code}\n`);
+      writeFileSync(path.join(root, "nb.sql"), `-- Databricks notebook source\n${code}\n`);
       const config = recordedPreview();
       config.resources = {
         schemas: { s: { name: "old_schema", catalog_name: catalog } },
-        jobs: { j: { name: "j", tasks: [{ task_key: "t", notebook_task: { notebook_path: "./nb.py" } }] } },
+        jobs: { j: { name: "j", tasks: [{ task_key: "t", notebook_task: { notebook_path: "./nb.sql" } }] } },
       };
       const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
       return buildInspectorIssues(graph, config, [], root).filter((issue) => issue.kind === "schema_renamed_in_target").map((issue) => issue.line);
@@ -153,31 +152,17 @@ describe("only the schema's place in a name counts (issue 603)", () => {
   };
 
   test.each([
-    'spark.table("main.old_schema.orders")',
-    'spark.table("old_schema.orders")',
-    'spark.table("`main`.`old_schema`.orders")',
-    'spark.table("main.old_schema")',
-    'spark.table("main.old_schema.orders.id")',
-    'spark.table("main.old\\x5fschema.orders")',
-    'spark.table(f"{catalog}.old_schema.orders")',
-    'spark.sql("SELECT * FROM\\nold_schema.orders")',
-  ])("reports %s", async (code) => {
+    "SELECT * FROM main.old_schema.orders",
+    "SELECT * FROM old_schema.orders",
+    "SELECT * FROM `main`.`old_schema`.orders",
+  ])("reports SQL reference %s", async (code) => {
     expect(await lines(code)).toEqual([2]);
   });
 
   test.each([
-    'spark.table("main.unrelated.old_schema")',
-    'spark.table("unrelated.old_schema")',
-    'spark.table("main.unrelated.orders.old_schema")',
-    'spark.table(r"main.old\\x5fschema.orders")',
-  ])("says nothing about %s", async (code) => {
-    expect(await lines(code)).toEqual([]);
-  });
-
-  // The reference follows the rename, even when the resource key is the schema's name.
-  test.each([
-    'spark.table("${resources.schemas.old_schema.name}")',
-    'spark.table("${resources.schemas.old_schema.name}.orders")',
+    "SELECT * FROM main.unrelated.old_schema",
+    "SELECT * FROM unrelated.old_schema",
+    "SELECT * FROM archive.old_schema.orders",
   ])("says nothing about %s", async (code) => {
     expect(await lines(code)).toEqual([]);
   });
@@ -193,11 +178,11 @@ describe("only the schema's place in a name counts (issue 603)", () => {
   });
 
   test("a schema whose catalog is a variable can't rule out catalog.schema", async () => {
-    expect(await lines('spark.table("other.old_schema")', "${var.catalog}")).toEqual([2]);
+    expect(await lines('SELECT * FROM other.old_schema', "${var.catalog}")).toEqual([2]);
   });
 
-  test("a name after an escaped newline or in a long string stays on its written line", async () => {
-    expect(await lines('q = """\nSELECT 1\\n\\n\nFROM main.old_schema.orders\n"""')).toEqual([4]);
+  test("a SQL name stays on its written line", async () => {
+    expect(await lines("SELECT 1;\n\nSELECT * FROM main.old_schema.orders")).toEqual([4]);
   });
 });
 
@@ -242,32 +227,47 @@ describe("different catalog and non-schema dotted strings (Items 1 and 2)", () =
     }
   };
 
+  test.each(["nb.py", "nb.ipynb"])("checks SQL cells but excludes Python strings in %s", async (fileName) => {
+    const python = 'spark.table("main.old_schema.orders")\nspark.sql("SELECT * FROM main.old_schema.orders")';
+    const sql = "SELECT * FROM main.old_schema.orders";
+    const content = fileName.endsWith(".ipynb")
+      ? JSON.stringify({ nbformat: 4, nbformat_minor: 5, metadata: { language_info: { name: "python" } }, cells: [
+        { cell_type: "code", metadata: {}, source: python.split(/(?<=\n)/), outputs: [], execution_count: null },
+        { cell_type: "code", metadata: {}, source: [`%sql\n${sql}`], outputs: [], execution_count: null },
+      ] }, null, 2)
+      : `# Databricks notebook source\n${python}\n# COMMAND ----------\n# MAGIC %sql\n# MAGIC ${sql}\n`;
+    const issues = await inspectNotebook(fileName, content);
+    expect(issues).toHaveLength(1);
+    const expectedLine = content.split("\n").findIndex((line) => fileName.endsWith(".ipynb") ? line.includes("%sql") : line.includes("# MAGIC SELECT")) + 1;
+    expect(issues[0]?.line).toBe(expectedLine);
+  });
+
   test("Item 1: ignores 3-part names in a different catalog when schema catalog is known", async () => {
     expect(
-      await inspectNotebook("nb.py", '# Databricks notebook source\nspark.table("archive.old_schema.orders")\n', { catalog: "main" }),
+      await inspectNotebook("nb.py", '# Databricks notebook source\n# MAGIC %sql\n# MAGIC SELECT * FROM archive.old_schema.orders\n', { catalog: "main" }),
     ).toEqual([]);
     const sameCatalog = await inspectNotebook(
       "nb.py",
-      '# Databricks notebook source\nspark.table("main.old_schema.orders")\n',
+      '# Databricks notebook source\n# MAGIC %sql\n# MAGIC SELECT * FROM main.old_schema.orders\n',
       { catalog: "main" },
     );
-    expect(sameCatalog.map((i) => i.line)).toEqual([2]);
+    expect(sameCatalog.map((i) => i.line)).toEqual([3]);
   });
 
   test("Item 1: still warns on 3-part names when schema catalog is a variable or omitted", async () => {
     const varCatalog = await inspectNotebook(
       "nb.py",
-      '# Databricks notebook source\nspark.table("archive.old_schema.orders")\n',
+      '# Databricks notebook source\n# MAGIC %sql\n# MAGIC SELECT * FROM archive.old_schema.orders\n',
       { catalog: "${var.catalog}" },
     );
-    expect(varCatalog.map((i) => i.line)).toEqual([2]);
+    expect(varCatalog.map((i) => i.line)).toEqual([3]);
 
     const omittedCatalog = await inspectNotebook(
       "nb.py",
-      '# Databricks notebook source\nspark.table("archive.old_schema.orders")\n',
+      '# Databricks notebook source\n# MAGIC %sql\n# MAGIC SELECT * FROM archive.old_schema.orders\n',
       { catalog: undefined },
     );
-    expect(omittedCatalog.map((i) => i.line)).toEqual([2]);
+    expect(omittedCatalog.map((i) => i.line)).toEqual([3]);
   });
 
   test("Item 1: checks catalog on YAML task and job parameters", async () => {
@@ -326,13 +326,13 @@ describe("different catalog and non-schema dotted strings (Items 1 and 2)", () =
     ).toEqual([]);
   });
 
-  test("Item 2: keeps valid backticked spaces, domain-like table names, and SQL identifiers", async () => {
+  test("keeps SQL identifiers while excluding Python table API strings", async () => {
     const spaced = await inspectNotebook(
       "nb.py",
       '# Databricks notebook source\nspark.table("`old_schema`.`my table`")\n',
       { catalog: "main" },
     );
-    expect(spaced.map((i) => i.line)).toEqual([2]);
+    expect(spaced).toEqual([]);
 
     const orgTable = await inspectNotebook(
       "q.sql",
@@ -353,14 +353,14 @@ describe("different catalog and non-schema dotted strings (Items 1 and 2)", () =
       '# Databricks notebook source\nspark.table("spark.old_schema.orders")\n',
       { catalog: "spark" },
     );
-    expect(sparkCatalog.map((i) => i.line)).toEqual([2]);
+    expect(sparkCatalog).toEqual([]);
 
     const sparkSqlTable = await inspectNotebook(
       "nb.py",
       '# Databricks notebook source\nspark.sql("SELECT * FROM spark.old_schema.orders")\n',
       { catalog: undefined },
     );
-    expect(sparkSqlTable.map((i) => i.line)).toEqual([2]);
+    expect(sparkSqlTable).toEqual([]);
   });
 
   test("Item 2: ignores SQL table aliases and CTEs while keeping real table references", async () => {

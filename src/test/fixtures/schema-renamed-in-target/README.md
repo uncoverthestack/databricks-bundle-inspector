@@ -4,7 +4,7 @@ The CLI adds a target's name prefix to every schema the bundle defines (`apply_p
 
 | Task | Writes | Inspector |
 |---|---|---|
-| `python_code` | `spark.table("workspace.dbi_sales.orders")`; also reads `${resources.schemas.sales.name}` from a widget | Warning once for the file, at the first written name. The reference is fine |
+| `python_code` | `spark.table("workspace.dbi_sales.orders")`; also reads `${resources.schemas.sales.name}` from a widget | Not checked for schema references: Python strings are outside coverage |
 | `sql_code` | `` `workspace`.`dbi_sales`.orders ``, `dbi_sales.orders`, and the name in a comment | Warning once for the file. The comment doesn't count |
 | `comments_only` | the name in a comment, a docstring with no dot, a plain string with no dot | No issue: a name on its own is not read as a schema |
 | `literal_parameter` | `schema: dbi_sales`, `table: workspace.dbi_sales.orders` | Warning for each parameter |
