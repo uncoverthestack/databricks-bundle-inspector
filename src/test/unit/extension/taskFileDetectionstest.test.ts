@@ -1114,7 +1114,7 @@ describe("widget guards, dead branches, and dynamicWidgetReadLine (Items 3, 4, 8
 });
 
 describe("qualified name filtering for URLs, paths, Python module calls, and SQL aliases (Item 2)", () => {
-  test("filters filenames, URLs, and paths while preserving domain-like table names without URL cues", async () => {
+  test("does not scan Python strings, including table API arguments", async () => {
     const file = await py(
       "qn-urls-paths",
       [
@@ -1136,14 +1136,10 @@ describe("qualified name filtering for URLs, paths, Python module calls, and SQL
       ].join("\n"),
     );
     const names = await detectQualifiedNamesInFile(file);
-    expect(names).toEqual([
-      { parts: ["sales", "org"], line: 13, fromString: true },
-      { parts: ["main", "sales", "net"], line: 14, fromString: true },
-      { parts: ["main", "sales", "orders"], line: 15, fromString: true },
-    ]);
+    expect(names).toEqual([]);
   });
 
-  test("skips strings inside Python module, logger, and mock calls while keeping nested table calls", async () => {
+  test("does not scan strings nested inside Python calls", async () => {
     const file = await py(
       "qn-py-calls",
       [
@@ -1160,9 +1156,7 @@ describe("qualified name filtering for URLs, paths, Python module calls, and SQL
       ].join("\n"),
     );
     const names = await detectQualifiedNamesInFile(file);
-    expect(names).toEqual([
-      { parts: ["main", "sales", "orders"], line: 10, fromString: true },
-    ]);
+    expect(names).toEqual([]);
   });
 
   test("skips SQL table aliases and CTEs while still detecting table references", async () => {
@@ -1195,7 +1189,7 @@ describe("qualified name filtering for URLs, paths, Python module calls, and SQL
     ]);
   });
 
-  test("handles multi-line SQL inside Python strings with comments and exact source lines", async () => {
+  test("does not scan SQL inside Python strings", async () => {
     const file = await py(
       "qn-py-sql-multiline",
       [
@@ -1212,11 +1206,7 @@ describe("qualified name filtering for URLs, paths, Python module calls, and SQL
       ].join("\n"),
     );
     const names = await detectQualifiedNamesInFile(file);
-    expect(names).toEqual([
-      { parts: ["main", "sales", "orders"], line: 6 },
-      { parts: ["spark", "sales", "enabled"], line: 9, fromString: true },
-      { parts: ["spark", "sales", "orders"], line: 10 },
-    ]);
+    expect(names).toEqual([]);
   });
 
   test("sqlAliasesByStatement splits statements and extracts CTEs and aliases", () => {
