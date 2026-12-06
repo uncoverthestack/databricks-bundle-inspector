@@ -73,6 +73,7 @@ import {
   fileKind,
   parseWebviewTelemetryMessage,
   taskKinds,
+  bundleResourceTypes,
 } from "./telemetry/events.js";
 import { isBundlePath, isOpenFilePathAllowed } from "./extension/paths.js";
 import {
@@ -165,6 +166,15 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     if (sidebarActionsLogged.has(action)) return;
     sidebarActionsLogged.add(action);
     telemetry?.logUsage("sidebar_action", { action });
+  }
+  // Each kind of resource a bundle holds, once per window: what exists, never how many or which.
+  const resourceTypesLogged = new Set<string>();
+  function logBundleResourceTypes(nodes: Parameters<typeof bundleResourceTypes>[0]): void {
+    for (const resourceType of bundleResourceTypes(nodes)) {
+      if (resourceTypesLogged.has(resourceType)) continue;
+      resourceTypesLogged.add(resourceType);
+      telemetry?.logUsage("resource_in_bundle", { resource_type: resourceType });
+    }
   }
   telemetry = createTelemetry(extensionContext);
   // Under test, every event the extension logs, so the e2e can check what is counted.
@@ -1487,6 +1497,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         task_kinds: taskKinds(graphNodes),
         issue_count: countBucket(inspection.inspectorIssues?.length ?? 0),
       });
+      logBundleResourceTypes(graphNodes);
 
       panelNavigation.remember(inspection);
       const bundleMessageData = bundleMessageDataFromInspection(

@@ -7,6 +7,7 @@ import {
   fileKind,
   parseWebviewTelemetryMessage,
   taskKinds,
+  bundleResourceTypes,
 } from "../../../telemetry/events.js";
 import {
   postBatch,
@@ -329,6 +330,49 @@ describe("event helpers", () => {
         { nodeType: "job", data: { name: "nightly" } },
       ]),
     ).toBe("notebook_task,sql_task");
+  });
+});
+
+describe("bundle resource types", () => {
+  const node = (group: string, key: string) => ({ id: `resources.${group}.${key}`, resourceGroup: group, resourceKey: key });
+
+  it("lists each kind once, sorted, from the fixed list", () => {
+    expect(
+      bundleResourceTypes([node("jobs", "a"), node("jobs", "b"), node("schemas", "s"), node("apps", "x")]),
+    ).toEqual(["apps", "job", "schemas"]);
+  });
+
+  it("sends anything off the list, or hostile, as other and never the text", () => {
+    const types = bundleResourceTypes([
+      node("/home/me/secret", "k"),
+      node("__proto__", "k"),
+      node("constructor", "k"),
+      node("my_private_project", "k"),
+      node("a".repeat(5000), "k"),
+    ]);
+    expect(types).toEqual(["other"]);
+  });
+
+  it("ignores boxes that are not a resource the bundle defines", () => {
+    expect(bundleResourceTypes([{ id: "task-1" }, { id: "resources.jobs.a.tasks", resourceGroup: "jobs", resourceKey: "a" }])).toEqual([]);
+  });
+
+  it("is accepted by the event schema and rejects a free-text value", () => {
+    expect(validateProperties("resource_in_bundle", { resource_type: "schemas" })).toEqual({ resource_type: "schemas" });
+    expect(validateProperties("resource_in_bundle", { resource_type: "/home/me/secret" })).toEqual({});
+  });
+});
+
+describe("telemetry docs", () => {
+  it("shows a valid example for every event, and only for real events", async () => {
+    const docs = await readFile(path.resolve(process.cwd(), "docs/telemetry.md"), "utf8");
+    const block = docs.slice(docs.indexOf("<!-- event-examples -->"), docs.indexOf("<!-- /event-examples -->"));
+    const examples = [...block.matchAll(/^\| `(\w+)` \| [^|]+ \| `(\{.*\})` \|$/gm)];
+    expect(examples.map((match) => match[1]).sort()).toEqual(Object.keys(EVENT_SCHEMA).sort());
+    for (const [, event, json] of examples) {
+      const properties = JSON.parse(json!);
+      expect(validateProperties(event!, properties)).toEqual(properties);
+    }
   });
 });
 
