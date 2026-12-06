@@ -61,6 +61,11 @@ describe("SQL parameter rule boundary", () => {
   test("unpassed references retain main's explanation, and same-named parameters are checked", async () => {
     expect((await check("SELECT '{{job.id}}'")).issues).toMatchObject([{ kind: "sql_parameter_not_set", fixHint: "Add a task parameter whose value is {{job.id}}, and write that parameter's name in the file." }]);
     expect((await check("SELECT '{{job.id}}'", { "job.id": "123" })).issues.map(issue => issue.kind)).toEqual(["sql_parameter_quoted"]);
+    // Deprecated dot-less references like {{job_id}} get the same unfilled-reference explanation, not IDENTIFIER().
+    expect((await check("SELECT * FROM {{job_id}}")).issues).toMatchObject([{
+      kind: "sql_parameter_not_set",
+      fixHint: "Add a task parameter whose value is {{job_id}}, and write that parameter's name in the file.",
+    }]);
   });
 
   test.each([

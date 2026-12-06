@@ -44,9 +44,11 @@ describe("widget reads before the widget is created (#807)", () => {
     expect(await early(`# MAGIC %run ./setup${CELL}${READ}`, CREATE)).toBe(0);
   });
 
-  test("reports a run notebook that reads before it creates, unless the caller made the widget", async () => {
+  test("reports a run notebook that reads before it creates, unless the caller made the widget before %run", async () => {
     const child = `${READ}\n${CREATE}`;
     expect((await usage("# MAGIC %run ./setup", child)).unsetRunReads).toMatchObject([{ name: "region", beforeCreate: true }]);
     expect((await usage(`${CREATE}${CELL}# MAGIC %run ./setup`, child)).unsetRunReads).toEqual([]);
+    // Creating the widget below %run is too late for the child's read.
+    expect((await usage(`# MAGIC %run ./setup${CELL}${CREATE}`, child)).unsetRunReads).toMatchObject([{ name: "region", beforeCreate: true }]);
   });
 });

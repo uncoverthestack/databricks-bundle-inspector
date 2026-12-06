@@ -154,5 +154,46 @@ describe("SQL hover cases and the whole-file preview", () => {
     (vscode.window as Record<string, unknown>).showQuickPick = async () => undefined;
     await openSqlPreview(i, `file://${FILE}`);
     expect(opened).toHaveLength(1);
+    provider.dispose();
+  });
+
+  it("refreshes open preview tabs when the bundle graph, target, or SQL file changes", async () => {
+    const vscode = await import("vscode");
+    const previewUri = { scheme: "dbi-sql-preview", fragment: encodeURIComponent(FILE), query: "0" };
+    (vscode.workspace as unknown as { textDocuments: unknown[] }).textDocuments = [{ uri: previewUri }];
+    const i = new SqlPreviewIndex();
+    const provider = new SqlPreviewContentProvider(i);
+    const fired: unknown[] = [];
+    const sub = provider.onDidChange((uri) => fired.push(uri));
+
+    i.set("/b", graph([{ name: "q", parameters: { schema: "sales" } }]));
+    i.setPicked("/b", { target: "staging", graph: graph([{ name: "q", parameters: { schema: "staging_sales" } }]) });
+    provider.refresh(FILE);
+    i.forget("/b");
+
+    expect(fired).toEqual([previewUri, previewUri, previewUri, previewUri]);
+    sub.dispose();
+    provider.dispose();
+    (vscode.workspace as unknown as { textDocuments: unknown[] }).textDocuments = [];
+  });
+
+  it("shows hover for a picked target even when no outside-target graph exists yet", () => {
+    const i = new SqlPreviewIndex();
+    i.setPicked("/b", { target: "staging", graph: graph([{ name: "q", parameters: { schema: "staging_sales" } }]) });
+    const text = hover(i, "SELECT {{schema}}");
+    expect(text).toContain("(target staging)");
+    expect(text).toContain("'staging_sales'");
+  });
+
+  it("shows task 2's value when task 1 leaves a reference name unpassed and task 2 shadows it", () => {
+    const i = new SqlPreviewIndex();
+    i.set("/b", graph([
+      { name: "first", parameters: {} },
+      { name: "second", parameters: { "job.id": "custom" } },
+    ]));
+    const text = hover(i, "SELECT {{job.id}}");
+    expect(text).toContain("second");
+    expect(text).toContain("'custom'");
+    expect(text).toContain("not filled in SQL files, stays as written");
   });
 });

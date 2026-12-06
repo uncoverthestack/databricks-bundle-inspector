@@ -115,7 +115,7 @@ export function excludesFileSetting(configText: string, home: string): string | 
     // A comment after the closing quote is separate from a # or ; in the filename.
     const written = setting[1]!.trim();
     const quoted = /^"((?:\\.|[^"\\])*)"\s*(?:[#;].*)?$/.exec(written);
-    let value = quoted?.[1] ?? written.replace(/\s+[#;].*$/, "").trim();
+    let value = quoted?.[1] ?? written.replace(/\s*[#;].*$/, "").trim();
     if (value.startsWith("~/")) value = join(home, value.slice(2));
     if (isAbsolute(value)) found = value;
   }

@@ -562,7 +562,9 @@ export function buildBundleOverview(
         const inner = (outer.for_each_task as Record<string, unknown> | undefined)?.task;
         return inner && typeof inner === "object" ? [outer, inner as Record<string, unknown>] : [outer];
       });
-      const task = tasks.find((entry) => entry.task_key === item.label);
+      const task =
+        tasks.find((entry) => entry.task_key === item.label && entry.new_cluster !== undefined) ??
+        tasks.find((entry) => entry.task_key === item.label);
       const newCluster = objectValue(task?.new_cluster, resolve);
       if (!newCluster) return undefined;
       return withFieldFiles(clusterSettings(newCluster, resolve, job?.fieldLines, job?.sourceFile, `tasks.${item.label}.new_cluster.`), job, `tasks.${item.label}.new_cluster.`);

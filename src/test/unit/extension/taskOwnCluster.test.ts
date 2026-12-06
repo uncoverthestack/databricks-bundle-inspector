@@ -141,4 +141,48 @@ describe("autoscale written as a variable (#610)", () => {
       expression: "${var.scale}",
     });
   });
+
+  test("shows inner cluster settings when a for_each_task and its inner task share the same task_key", () => {
+    const clusterId = "cluster:resources.jobs.j.tasks.process.for_each_task.task.new_cluster";
+    const built = buildBundleOverview(
+      {
+        nodes: [
+          {
+            id: "resources.jobs.j",
+            nodeType: "job",
+            displayName: "j",
+            resourceGroup: "jobs",
+            resourceKey: "j",
+            data: {
+              tasks: [
+                {
+                  task_key: "process",
+                  for_each_task: {
+                    inputs: '["a"]',
+                    task: {
+                      task_key: "process",
+                      new_cluster: { spark_version: "15.4.x-scala2.12", num_workers: 2 },
+                      notebook_task: { notebook_path: "nb.py" },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+          { id: "resources.jobs.j.tasks.process", nodeType: "task", displayName: "process", parentId: "resources.jobs.j" },
+          { id: clusterId, nodeType: "cluster", displayName: "process", data: { taskCluster: true } },
+        ],
+        edges: [
+          { source: "resources.jobs.j.tasks.process", target: clusterId, kind: "uses" },
+        ],
+      },
+      [],
+    );
+    const box = built.groups.flatMap((group) => group.items).find((item) => item.id === clusterId);
+    const rows = box?.settings?.sections.find((section) => section.title === "Settings")?.rows ?? [];
+    expect(rows.map((row) => [row.label, row.value])).toEqual([
+      ["Runtime", "15.4.x-scala2.12"],
+      ["Workers", "2"],
+    ]);
+  });
 });

@@ -601,7 +601,7 @@ function widgetParameterIssues(
           yamlPath: parameter?.yamlPath ?? ref.yamlPath,
           fixHint: `The run keeps the widget's default instead of the value passed. Rename the ${parameter ? "parameter" : "job parameter"} to "${widget}", or the widget to "${name}".`,
           ...(parameter
-            ? issueLocation(sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn)
+            ? issueLocation(parameter.sourceFile || sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn)
             : issueLocation(ref.resolvedPath, read?.line)),
         });
       }

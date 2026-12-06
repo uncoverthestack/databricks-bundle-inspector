@@ -70,4 +70,20 @@ describe("parameter_name_case (#769)", () => {
   test("a SQL widget isn't compared: only Python widgets were checked live", () => {
     expect(findings("sql_widget").filter((line) => line.includes("parameter_name_case"))).toEqual([]);
   });
+
+  test("points to the target override file when a target sets the mis-cased task parameter", async () => {
+    const bundle = JSON.parse(readFileSync(path.join(ROOT, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
+    const graph = await enrichGraphWithFileContent(await extractBundleGraph(bundle, ROOT));
+    const targetFile = path.join(ROOT, "databricks.yml");
+    for (const node of graph.nodes) {
+      for (const param of node.taskData?.taskParameterReferences ?? []) {
+        if (param.name === "catalog") {
+          param.sourceFile = targetFile;
+          param.sourceLine = 99;
+        }
+      }
+    }
+    const issue = buildInspectorIssues(graph, bundle, [], ROOT).find((i) => i.kind === "parameter_name_case" && i.title.startsWith("Parameter "));
+    expect(issue).toMatchObject({ file: targetFile, line: 99 });
+  });
 });

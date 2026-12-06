@@ -234,4 +234,11 @@ describe("the finding", () => {
     expect(ignoreFileLabel({ gitignoreFile: exclude, source: "info_exclude" }, path.join(repo, "bundle")))
       .toBe("../.git/info/exclude");
   });
+
+  test("strips unquoted inline comments even without a space before # or ;", () => {
+    expect(excludesFileSetting(`[core]\n  excludesfile = ~/.git_ignore#comment\n`, dirs.home))
+      .toBe(path.join(dirs.home, ".git_ignore"));
+    expect(excludesFileSetting(`[core]\n  excludesfile = ~/.git_ignore;comment\n`, dirs.home))
+      .toBe(path.join(dirs.home, ".git_ignore"));
+  });
 });

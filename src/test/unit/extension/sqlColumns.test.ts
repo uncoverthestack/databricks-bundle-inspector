@@ -20,6 +20,7 @@ describe("queryOutputColumns (#572)", () => {
     ["select date_trunc('DAY', ts) as day from t", ["day"]],
     ["select x as `select` from t", ["select"]],
     ["select a.`weird.name` from t", ["weird.name"]],
+    ["select a || ' ' || b as full_name, count(*) as cnt from t where c || d = 'x'", ["full_name", "cnt"]],
     ["-- daily\nselect /* n */ 2 as total;", ["total"]],
   ])("%s", (sql, columns) => {
     expect(queryOutputColumns(sql)).toEqual(columns);

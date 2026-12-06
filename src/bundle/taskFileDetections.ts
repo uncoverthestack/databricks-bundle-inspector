@@ -1232,6 +1232,16 @@ export async function detectWidgetUsageInFile(
   const python = facts ? factWidgets(facts, views.document, lineAt) : scanPythonWidgets(views.python, views.document, lineAt);
   const sql = scanSqlWidgets(views.sql, views.document, lineAt);
   const pythonDefaults = facts ? factWidgetDefaults(facts) : scanPythonWidgetDefaults(views.python);
+  const pythonCreateLines = new Map<string, number>();
+  if (facts) {
+    for (const call of facts.calls) {
+      if (call.module !== "widgets" || !call.known || !WIDGET_CREATE_METHODS.has(call.method)) continue;
+      const name = argumentFact(call.args, "name", 0)?.value ?? null;
+      if (name === null) continue;
+      const line = getStartLine(views.document, call.start);
+      if (line < (pythonCreateLines.get(name) ?? Infinity)) pythonCreateLines.set(name, line);
+    }
+  }
   const defaultLanguages = emptyRecord<CodeLanguage[]>();
   for (const [language, names] of [["python", pythonDefaults], ["sql", sql.defaults]] as const) {
     for (const name of names) defaultLanguages[name] = [...(own(defaultLanguages, name) ?? []), language];
@@ -1286,8 +1296,12 @@ export async function detectWidgetUsageInFile(
     const childDefaults = new Set(child.defaults);
     const reported = new Set<string>();
     for (const read of child.reads) {
-      // A read before the run notebook creates its widget fails too, unless this one made it.
-      const early = read.beforeCreate === true && !pythonDefaults.includes(read.name);
+      // A read before the run notebook creates its widget fails too, unless this one made it before the %run.
+      const createdBeforeRun = facts
+        ? (pythonCreateLines.get(read.name) ?? Infinity) < run.line ||
+          runCreates.some((earlier) => earlier.line < run.line && earlier.creates.has(read.name))
+        : pythonDefaults.includes(read.name);
+      const early = read.beforeCreate === true && !createdBeforeRun;
       if (read.withDefault || hasOwnKey(run.args, read.name) || (childDefaults.has(read.name) && !early) || reported.has(read.name)) continue;
       reported.add(read.name);
       usage.unsetRunReads.push({ name: read.name, line: read.line, file: target, target: run.target, ...(early ? { beforeCreate: true as const } : {}) });

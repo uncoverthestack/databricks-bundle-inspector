@@ -1,5 +1,6 @@
 // Minimal vscode stub for unit tests. Add members as tests require them.
 export const workspace = {
+  textDocuments: [] as Array<{ uri: { scheme: string; fragment: string } }>,
   getWorkspaceFolder: () => undefined,
   findFiles: async () => [],
   getConfiguration: () => ({
@@ -82,3 +83,17 @@ export class Hover {
 export const commands = {
   executeCommand: async (..._args: unknown[]): Promise<unknown> => undefined,
 };
+
+export class EventEmitter<T> {
+  private readonly listeners = new Set<(e: T) => void>();
+  readonly event = (listener: (e: T) => void) => {
+    this.listeners.add(listener);
+    return { dispose: () => this.listeners.delete(listener) };
+  };
+  fire(data: T): void {
+    for (const listener of this.listeners) listener(data);
+  }
+  dispose(): void {
+    this.listeners.clear();
+  }
+}

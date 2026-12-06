@@ -27,6 +27,7 @@ const NOT_A_NAME = new Set([
 ]);
 
 const isPunct = (token: Token | undefined, text: string) => token?.kind === "punct" && token.text === text;
+const isPipe = (tokens: Token[], index: number) => isPunct(tokens[index], "|") && isPunct(tokens[index + 1], ">");
 
 /** The index after the bracket that `open` opens, or -1. */
 function after(tokens: Token[], open: number): number {
@@ -103,12 +104,12 @@ export function queryOutputColumns(sql: string): string[] | undefined {
     const token = tokens[j]!;
     if (isPunct(token, "(")) d++;
     if (isPunct(token, ")")) d--;
-    if (d === 0 && (["UNION", "INTERSECT", "EXCEPT", "MINUS"].includes(token.upper) || isPunct(token, "|"))) return undefined;
+    if (d === 0 && (["UNION", "INTERSECT", "EXCEPT", "MINUS"].includes(token.upper) || isPipe(tokens, j))) return undefined;
   }
   if (items.some((item) => item.length === 0 || isPunct(item.at(-1), "*"))) return undefined;
   const names: string[] = [];
   for (const item of items) {
-    if (item.some((token) => isPunct(token, "|") || ["UNION", "INTERSECT", "EXCEPT", "MINUS"].includes(token.upper))) return undefined;
+    if (item.some((token, idx) => isPipe(item, idx) || ["UNION", "INTERSECT", "EXCEPT", "MINUS"].includes(token.upper))) return undefined;
     const name = itemName(item);
     if (name === undefined) return undefined;
     names.push(name);

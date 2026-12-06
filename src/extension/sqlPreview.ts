@@ -58,27 +58,45 @@ export class SqlPreviewIndex {
   private readonly graphs = new Map<string, BundleGraph>();
   /** The target picked in the graph, for the one bundle the graph shows. */
   private picked: { bundleRoot: string; picked: PickedTarget } | undefined;
+  private readonly listeners = new Set<() => void>();
+
+  onDidChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) listener();
+  }
 
   set(bundleRoot: string, graph: BundleGraph | undefined): void {
-    if (graph) this.graphs.set(bundleRoot, graph);
+    if (!graph) return;
+    this.graphs.set(bundleRoot, graph);
+    this.notify();
   }
 
   /** The graph's bundle and target. `undefined` when the graph shows no target or is closed. */
   setPicked(bundleRoot: string, picked: PickedTarget | undefined): void {
     this.picked = picked ? { bundleRoot, picked } : undefined;
+    this.notify();
   }
 
   forget(bundleRoot: string): void {
     this.graphs.delete(bundleRoot);
     if (this.picked?.bundleRoot === bundleRoot) this.picked = undefined;
+    this.notify();
   }
 
   /** Every SQL file task that runs this file, in every bundle checked. */
   usesOf(filePath: string): SqlFileUse[] {
     const uses: SqlFileUse[] = [];
-    for (const [bundleRoot, outside] of this.graphs) {
+    const roots = new Set(this.graphs.keys());
+    if (this.picked && "graph" in this.picked.picked) roots.add(this.picked.bundleRoot);
+    for (const bundleRoot of roots) {
+      const outside = this.graphs.get(bundleRoot);
       const picked = this.picked?.bundleRoot === bundleRoot ? this.picked.picked : undefined;
       const graph = picked && "graph" in picked ? picked.graph : outside;
+      if (!graph) continue;
       const shown = picked && "graph" in picked
         ? { target: picked.target }
         : picked ? { fellBack: { target: picked.target, needsSignIn: SIGN_IN_CODES.has(picked.fellBackCode ?? "") } } : {};
@@ -128,7 +146,7 @@ export class SqlPreviewHoverProvider implements vscode.HoverProvider {
     const first = previewPlaceholder(placeholder, uses[0]!.values);
     if (first.kind === "bad_padding") {
       markdown.appendMarkdown("Not filled in: only spaces are allowed inside the braces.");
-    } else if (first.kind === "reference_in_file") {
+    } else if (uses.every((use) => previewPlaceholder(placeholder, use.values).kind === "reference_in_file")) {
       markdown.appendMarkdown("Not filled in SQL files, stays as written. Pass it in a task parameter to use it.");
     } else {
       const fellBack = uses[0]!.fellBack;
@@ -159,6 +177,7 @@ export class SqlPreviewHoverProvider implements vscode.HoverProvider {
           if (preview.kind === "run_time") notes.add(`${p.name}: ${preview.value.source}, ${preview.reference}. Filled in when the job runs.${who}`);
           if (preview.kind === "variable") notes.add(`${p.name}: ${preview.value.source}, variable ${preview.variable}. Its value depends on the target.${who}`);
           if (preview.kind === "not_passed") notes.add(`${p.name}: not passed, stays as written.${who}`);
+          if (preview.kind === "reference_in_file") notes.add(`${p.name}: not filled in SQL files, stays as written.${who}`);
         }
       }
       for (const note of notes) markdown.appendMarkdown(`${escapeMarkdown(note)}  \n`);
@@ -183,8 +202,28 @@ function escapeMarkdown(text: string): string {
 }
 
 /** The read-only "as run" side of the whole-file preview: `dbi-sql-preview:<file>?<task index>`. */
-export class SqlPreviewContentProvider implements vscode.TextDocumentContentProvider {
-  constructor(private readonly index: SqlPreviewIndex) {}
+export class SqlPreviewContentProvider implements vscode.TextDocumentContentProvider, vscode.Disposable {
+  private readonly changed = new vscode.EventEmitter<vscode.Uri>();
+  readonly onDidChange = this.changed.event;
+  private readonly stopListening: () => void;
+
+  constructor(private readonly index: SqlPreviewIndex) {
+    this.stopListening = this.index.onDidChange(() => this.refresh());
+  }
+
+  /** Refreshes open preview tabs — all of them, or only those backing `filePath`. */
+  refresh(filePath?: string): void {
+    for (const doc of vscode.workspace.textDocuments ?? []) {
+      if (doc.uri.scheme !== SQL_PREVIEW_SCHEME) continue;
+      if (filePath !== undefined && !samePath(decodeURIComponent(doc.uri.fragment), filePath)) continue;
+      this.changed.fire(doc.uri);
+    }
+  }
+
+  dispose(): void {
+    this.stopListening();
+    this.changed.dispose();
+  }
 
   async provideTextDocumentContent(uri: vscode.Uri): Promise<string> {
     const filePath = decodeURIComponent(uri.fragment);

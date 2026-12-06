@@ -622,3 +622,50 @@ ${task}`;
     expect(kinds(check(JOB(`          notebook_task: { notebook_path: ./nb.py, base_parameters: { p: "${value}" } }\n`)))).toEqual([]);
   });
 });
+
+describe("cluster_setting_dropped on for_each_task inner task", () => {
+  test("reports job_cluster_key beside new_cluster on a for_each_task inner task", () => {
+    const yaml = `resources:
+  jobs:
+    j:
+      job_clusters:
+        - job_cluster_key: shared
+          new_cluster: { spark_version: 15.4.x-scala2.12, num_workers: 2 }
+      tasks:
+        - task_key: loop
+          for_each_task:
+            inputs: '["a"]'
+            task:
+              task_key: inner_task
+              job_cluster_key: shared
+              new_cluster: { spark_version: 15.4.x-scala2.12, num_workers: 1 }
+              ${NB}
+`;
+    const findings = check(yaml);
+    expect(summary(findings)).toEqual([
+      'cluster_setting_dropped @14: Remove new_cluster or job_cluster_key from task "inner_task": Databricks may keep only job_cluster_key.',
+    ]);
+  });
+
+  test("reports num_workers beside autoscale on a for_each_task inner task", () => {
+    const yaml = `resources:
+  jobs:
+    j:
+      tasks:
+        - task_key: loop
+          for_each_task:
+            inputs: '["a"]'
+            task:
+              task_key: inner_task
+              new_cluster:
+                spark_version: 15.4.x-scala2.12
+                num_workers: 1
+                autoscale: { min_workers: 1, max_workers: 3 }
+              ${NB}
+`;
+    const findings = check(yaml);
+    expect(summary(findings)).toEqual([
+      'cluster_setting_dropped @12: Remove num_workers or autoscale from task "inner_task"\'s cluster: Databricks may keep only autoscale.',
+    ]);
+  });
+});
