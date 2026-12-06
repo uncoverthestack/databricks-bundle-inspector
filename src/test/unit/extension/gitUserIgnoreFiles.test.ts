@@ -114,7 +114,7 @@ describe("the global git ignore file", () => {
 
     expect(exclusionOf(path.join(bundle, "scratch"), true)?.rule).toBe("gitignore");
     expect(exclusionOf(path.join(bundle, "scratch", "notes.py"))?.rule).toBe("gitignore");
-    expect(exclusionOf(path.join(bundle, "src", "keep.py"))).toEqual({ rule: "sync_exclude" });
+    expect(exclusionOf(path.join(bundle, "src", "keep.py"))).toEqual({ rule: "sync_exclude", pattern: "src/keep.py" });
   });
 
   test("a committed .gitignore that matches too is the one named", () => {

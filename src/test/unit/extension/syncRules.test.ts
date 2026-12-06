@@ -2,7 +2,7 @@ import { describe, test, expect, beforeAll, afterAll } from "@jest/globals";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createSyncFilter } from "../../../bundle/syncRules.js";
+import { createSyncExclusion, createSyncFilter, syncExcludeOrigins } from "../../../bundle/syncRules.js";
 
 let bundleRoot: string;
 
@@ -116,5 +116,30 @@ describe("createSyncFilter: folders whose name starts with ..", () => {
     await mkdir(path.join(bundleRoot, "..data"), { recursive: true });
     await writeFile(path.join(bundleRoot, "..data", "task.py"), "print(1)\n", "utf8");
     expect(synced(["..data/task.py"], { exclude: ["**/*.py"] })).toEqual({ "..data/task.py": false });
+  });
+});
+
+// #867: the warning names the sync.exclude pattern that left a file out, and where it is written.
+describe("the sync.exclude pattern behind an exclusion", () => {
+  test("names the last matching pattern, and its origin when known", () => {
+    const origin = { written: "../src/*", file: "resources/sync.yml", line: 3 };
+    const exclusionOf = createSyncExclusion(bundleRoot, { exclude: ["src/*", "!src/a.py", "src/a.py", "other/*"] }, { "src/a.py": origin });
+    expect(exclusionOf(path.join(bundleRoot, "src", "a.py"))).toEqual({ rule: "sync_exclude", pattern: "src/a.py", origin });
+    expect(exclusionOf(path.join(bundleRoot, "src", "b.py"))).toEqual({ rule: "sync_exclude", pattern: "src/*" });
+  });
+
+  test("keys each written pattern by the CLI's join, with its file and line, a picked target's too", () => {
+    const files = [
+      { file: path.join(bundleRoot, "databricks.yml"), doc: { sync: { exclude: ["/build/", "src/*"] }, targets: { dev: { sync: { exclude: ["tmp"] } }, prod: { sync: { exclude: ["logs"] } } } } },
+      { file: path.join(bundleRoot, "resources", "sync.yml"), doc: { sync: { exclude: ["../src/*", "!../src/keep.py", 7] } } },
+    ];
+    const lines: Record<string, number> = { "sync.exclude[0]": 4, "sync.exclude[1]": 5, "targets.dev.sync.exclude[0]": 9 };
+    const origins = syncExcludeOrigins(bundleRoot, files, (file, key) => (file.endsWith("databricks.yml") ? lines[key] : key === "sync.exclude[1]" ? 3 : undefined), "dev");
+    expect(origins).toEqual({
+      build: { written: "/build/", file: "databricks.yml", line: 4 },
+      "src/*": { written: "src/*", file: "databricks.yml", line: 5 },
+      tmp: { written: "tmp", file: "databricks.yml", line: 9 },
+      "resources/!../src/keep.py": { written: "!../src/keep.py", file: "resources/sync.yml", line: 3 },
+    });
   });
 });

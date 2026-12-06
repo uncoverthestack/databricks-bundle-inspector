@@ -1002,7 +1002,7 @@ function buildInspectorIssuesIndexed(
   const syncRulesApply = !graph.uploadNeedsTarget && syncsFromBundleRoot(bundleRoot, effectiveSync) && syncsFromBundleRoot(bundleRoot, parsedBundle.sync);
   // The paths missing_file reports, as written and resolved, to drop the CLI's own line for them.
   const missingFileKeys = new Set<string>();
-  const syncExclusionOf = syncRulesApply ? createSyncExclusion(bundleRoot, effectiveSync) : () => undefined;
+  const syncExclusionOf = syncRulesApply ? createSyncExclusion(bundleRoot, effectiveSync, graph.syncExcludeOrigins) : () => undefined;
   // The bundle's files, read once.
   let bundleFileList: FileList | undefined;
   const bundleFiles = () => (bundleFileList ??= filesUnder(bundleRoot));

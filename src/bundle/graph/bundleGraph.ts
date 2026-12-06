@@ -42,7 +42,7 @@ import type { NotebookHeaderRule } from "../notebookFiles.js";
 import { findTargetCheckProblems, type TargetCheckFinding } from "../targetChecks.js";
 import { findResourceKeyProblems, type ResourceKeyFinding } from "../resourceKeys.js";
 import { findTargetOnlyJobs, type TargetOnlyJob } from "../targetOnlyJobs.js";
-import { createSyncExclusion, syncsFromBundleRoot, bundleSyncRules } from "../syncRules.js";
+import { createSyncExclusion, syncsFromBundleRoot, bundleSyncRules, syncExcludeOrigins, type SyncPatternOrigin } from "../syncRules.js";
 import { localizeBundleRootPaths, localizeWorkspacePaths, type SourceDocument } from "../workspacePaths.js";
 import {
   findClusterSecretReferences,
@@ -435,6 +435,8 @@ export interface BundleGraph {
   sourceUpload?: { root: string; sync?: Sync };
   effectiveSync?: Sync;
   uploadNeedsTarget?: true;
+  /** Where each `sync.exclude` pattern in {@link effectiveSync} is written, by the pattern as the CLI reads it. */
+  syncExcludeOrigins?: Record<string, SyncPatternOrigin>;
   /**
    * Local files the environment checks read: `project_environment` files and local
    * `dependencies`, as absolute paths that may hold Go glob characters. Watched, so
@@ -1751,6 +1753,10 @@ async function buildBundleGraph(
     notebookRule,
     environmentPaths,
     effectiveSync: uploadRules.sync,
+    ...(bundleRoot && uploadRules.sync.exclude?.length
+      ? { syncExcludeOrigins: syncExcludeOrigins(bundleRoot, sourceIndex.sourceDocuments,
+          (file, path) => sourceIndex.yamlLocationMaps.get(file)?.get(path)?.line, activeTarget) }
+      : {}),
     ...(uploadRules.needsTarget ? { uploadNeedsTarget: true as const } : {}),
     ...(outputs ? { buildOutputs: outputs } : {}),
     ...(bundleRoot && canCheckUploads

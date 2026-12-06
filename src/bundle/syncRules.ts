@@ -66,8 +66,19 @@ export type SyncExclusion =
    * computer only: the global git ignore file, or `.git/info/exclude`.
    */
   | { rule: "gitignore"; gitignoreFile: string; source?: "global" | "info_exclude" }
-  | { rule: "sync_exclude" }
+  /**
+   * `pattern` is the `sync.exclude` pattern that left the file out, as the CLI reads it (from
+   * the bundle root); `origin` is where it is written, when that is known.
+   */
+  | { rule: "sync_exclude"; pattern?: string; origin?: SyncPatternOrigin }
   | { rule: "always" };
+
+/** Where a sync pattern is written: as written, in which YAML file, on which line. */
+export interface SyncPatternOrigin {
+  written: string;
+  file: string;
+  line?: number;
+}
 
 /** Where git keeps a user's own settings, as the CLI reads them (`libs/git/config.go`). */
 export interface GitUserDirs {
@@ -200,6 +211,7 @@ export function createSyncFilter(bundleRoot: string, sync?: Sync): SyncFilter {
 export function createSyncExclusion(
   bundleRoot: string,
   sync?: Sync,
+  origins?: Readonly<Record<string, SyncPatternOrigin>>,
 ): (absolutePath: string, folder?: boolean) => SyncExclusion | undefined {
   const gitRoot = findGitRoot(bundleRoot);
   const topDir = gitRoot && isInside(bundleRoot, gitRoot) ? gitRoot : bundleRoot;
@@ -255,6 +267,15 @@ export function createSyncExclusion(
   const alwaysSkipped = ignore().add(ALWAYS_SKIPPED);
   const included = ignore().add(sync?.include ?? []);
   const excluded = ignore().add(sync?.exclude ?? []);
+  // Each pattern alone, to name the one that left a file out: the last one that matches it,
+  // as a later `!` pattern would otherwise have brought the file back.
+  const excludePatterns = (sync?.exclude ?? []).filter((pattern) => !pattern.startsWith("!"))
+    .map((pattern) => ({ pattern, rules: ignore().add(pattern) }));
+  function excludedBy(rel: string): Extract<SyncExclusion, { rule: "sync_exclude" }> {
+    const pattern = excludePatterns.filter(({ rules }) => rules.ignores(rel)).at(-1)?.pattern;
+    const origin = pattern !== undefined && origins && Object.hasOwn(origins, pattern) ? origins[pattern] : undefined;
+    return { rule: "sync_exclude", ...(pattern !== undefined ? { pattern } : {}), ...(origin ? { origin } : {}) };
+  }
 
   const linkByPath = new Map<string, boolean>();
   function isLink(path: string): boolean {
@@ -284,7 +305,7 @@ export function createSyncExclusion(
     if (link) return { rule: "symlink", link, folder: link !== absolutePath };
     const rel = toPosix(relative(bundleRoot, absolutePath)) + (folder ? "/" : "");
     if (alwaysSkipped.ignores(rel)) return { rule: "always" };
-    if (excluded.ignores(rel)) return { rule: "sync_exclude" };
+    if (excluded.ignores(rel)) return excludedBy(rel);
     if (included.ignores(rel)) return undefined;
     const match = gitignoreMatching(absolutePath, folder);
     return match ? { rule: "gitignore", ...match } : undefined;
@@ -324,4 +345,39 @@ export function bundleSyncRules(bundleRoot: string, bundle: ParsedBundleConfig, 
 function goJoin(folder: string, rule: string): string {
   const joined = posix.normalize(posix.join(folder || ".", rule));
   return joined.length > 1 && joined.endsWith("/") ? joined.slice(0, -1) : joined;
+}
+
+/**
+ * Where each `sync.exclude` pattern is written, keyed by the pattern as the CLI reads it (see
+ * {@link bundleSyncRules}): the base `sync` of every YAML file, and a picked target's `sync`.
+ * A pattern written the same way in two files keeps the first.
+ */
+export function syncExcludeOrigins(
+  bundleRoot: string,
+  files: readonly SourceDocument[],
+  lineOf: (file: string, path: string) => number | undefined,
+  target?: string,
+): Record<string, SyncPatternOrigin> {
+  const origins: Record<string, SyncPatternOrigin> = {};
+  for (const { file, doc } of files) {
+    const folder = toPosix(relative(bundleRoot, dirname(file)));
+    const shown = toPosix(relative(bundleRoot, file));
+    const scopes: Array<[string, unknown]> = [["sync", (doc as { sync?: unknown } | null)?.sync]];
+    if (target) {
+      const targets = (doc as { targets?: Record<string, { sync?: unknown } | null> } | null)?.targets;
+      if (targets && Object.hasOwn(targets, target)) scopes.push([`targets.${target}.sync`, targets[target]?.sync]);
+    }
+    for (const [path, settings] of scopes) {
+      const exclude = (settings as Sync | null | undefined)?.exclude;
+      if (!Array.isArray(exclude)) continue;
+      exclude.forEach((written, index) => {
+        if (typeof written !== "string") return;
+        const pattern = goJoin(folder, written);
+        if (Object.hasOwn(origins, pattern)) return;
+        const line = lineOf(file, `${path}.exclude[${index}]`);
+        origins[pattern] = { written, file: shown, ...(line !== undefined ? { line } : {}) };
+      });
+    }
+  }
+  return origins;
 }
