@@ -1,5 +1,6 @@
 import { describe, expect, test } from "@jest/globals";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
@@ -160,5 +161,69 @@ describe("confirmed audit regressions, from CLI v1.30.0 structural previews", ()
     const root = path.resolve(__dirname, "../../liveRules/probes/serverless_task_libraries/working");
     const { issues } = await inspect("", root);
     expect(issues.filter((issue) => issue.kind === "serverless_task_libraries")).toEqual([]);
+  });
+
+  test("escaped $${var.x} paths and job settings are not treated as unresolved or outside-file variable references (#609)", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "dbi-escaped-dollar-"));
+    const previousEnv = process.env.BUNDLE_VAR_x;
+    process.env.BUNDLE_VAR_x = "from_env";
+    try {
+      mkdirSync(path.join(root, "src"), { recursive: true });
+      writeFileSync(path.join(root, "src", "$${var.x}.py"), "print(1)\n");
+      writeFileSync(
+        path.join(root, "databricks.yml"),
+        [
+          "bundle:",
+          "  name: escaped_dollar",
+          "variables:",
+          "  x:",
+          "    default: unused_default",
+          "targets:",
+          "  dev:",
+          "    variables:",
+          "      x: dev_val",
+          "resources:",
+          "  jobs:",
+          "    j:",
+          "      name: j",
+          "      tasks:",
+          "        - task_key: ok_task",
+          "          spark_python_task:",
+          "            python_file: ./src/$${var.x}.py",
+          "        - task_key: check_missing",
+          "          spark_python_task:",
+          "            python_file: ./src/missing_$${var.x}.py",
+        ].join("\n"),
+      );
+      const config: ParsedBundleConfig = {
+        bundle: { name: "escaped_dollar" },
+        variables: { x: { default: "unused_default" } },
+        targets: { dev: { variables: { x: "dev_val" } } },
+        resources: {
+          jobs: {
+            j: {
+              name: "j",
+              tasks: [
+                { task_key: "ok_task", spark_python_task: { python_file: "./src/$${var.x}.py" } },
+                { task_key: "check_missing", spark_python_task: { python_file: "./src/missing_$${var.x}.py" } },
+              ],
+            },
+          },
+        },
+      };
+      const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
+      const issues = buildInspectorIssues(graph, config, [], root);
+      expect(issues.filter((issue) => issue.kind === "path_not_checked")).toEqual([]);
+      expect(issues.filter((issue) => issue.kind === "unresolved_variable")).toEqual([]);
+      expect(issues.filter((issue) => issue.kind === "missing_file").map((issue) => issue.detail)).toEqual([
+        "./src/missing_$${var.x}.py",
+      ]);
+      const tasks = graph.nodes.filter((node) => node.nodeType === "task");
+      expect(tasks.flatMap((task) => task.taskData?.variableReferences ?? [])).toEqual([]);
+    } finally {
+      if (previousEnv === undefined) delete process.env.BUNDLE_VAR_x;
+      else process.env.BUNDLE_VAR_x = previousEnv;
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

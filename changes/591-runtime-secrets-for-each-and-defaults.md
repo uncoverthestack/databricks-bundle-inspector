@@ -1,0 +1,5 @@
+Fixed
+
+- **Runtime secrets under `for_each_task` and job-parameter overrides are now resolved** ([#591](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/591)). `taskRuntimeSecrets` now reads `nestedTask?.taskParameterReferences` and uses `effectiveValue ?? value` (keeping `""` falsy so empty job defaults do not emit bogus scopes).
+- **Pipeline runtime secrets are shown with file and line links, and SQL string escapes are decoded** ([#605](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/605)). Pipeline details now render a **Runtime secrets** section with file and line navigation without duplicating generic overview rows, and SQL `secret()` / `try_secret()` / `getArgument()` literals decode doubled quotes and backslash escapes while leaving raw and dollar-quoted strings unescaped.
+- **Widget read/create order is preserved in minified single-line Jupyter notebooks** ([#861](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/861)). Cell order comparisons in `detectWidgetUsageInFile` now use joined document positions rather than JSON file lines, avoiding line-1 collisions in compact `.ipynb` files.

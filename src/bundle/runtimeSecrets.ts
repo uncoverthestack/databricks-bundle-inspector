@@ -33,15 +33,24 @@ export interface TaskRuntimeSecret {
   scope?: string;
 }
 
+interface TaskParameterRef {
+  name: string;
+  value?: string | undefined;
+  effectiveValue?: string | undefined;
+}
+
+interface TaskData {
+  taskParameterReferences?: TaskParameterRef[] | undefined;
+  jobParameterReferences?: Array<{ name: string; default?: string | undefined }> | undefined;
+  nestedTask?: TaskData | undefined;
+}
+
 interface Node {
   id: string;
   nodeType?: string | undefined;
   data?: Record<string, unknown> | undefined;
   codeFacts?: { runtimeSecrets?: RuntimeSecretRead[] | undefined } | undefined;
-  taskData?: {
-    taskParameterReferences?: Array<{ name: string; value?: string | undefined }> | undefined;
-    jobParameterReferences?: Array<{ name: string; default?: string | undefined }> | undefined;
-  } | undefined;
+  taskData?: TaskData | undefined;
 }
 
 interface Edge {
@@ -81,8 +90,16 @@ export function taskRuntimeSecrets(
   const path = typeof file.data?.resolvedPath === "string" ? file.data.resolvedPath : undefined;
   // Only a notebook task's parameters reach `dbutils.widgets`.
   const notebook = file.data?.referenceType === "notebook";
-  const jobParams = new Map((task.taskData?.jobParameterReferences ?? []).map((ref) => [ref.name, ref]));
-  const taskParams = new Map((task.taskData?.taskParameterReferences ?? []).map((ref) => [ref.name, ref]));
+  const jobParams = new Map(
+    [...(task.taskData?.jobParameterReferences ?? []), ...(task.taskData?.nestedTask?.jobParameterReferences ?? [])].map(
+      (ref) => [ref.name, ref],
+    ),
+  );
+  const taskParams = new Map(
+    [...(task.taskData?.taskParameterReferences ?? []), ...(task.taskData?.nestedTask?.taskParameterReferences ?? [])].map(
+      (ref) => [ref.name, ref],
+    ),
+  );
 
   return [...reads]
     // The task's own reads first, then each %run notebook's, in line order.
@@ -92,7 +109,8 @@ export function taskRuntimeSecrets(
       const base: TaskRuntimeSecret = { taskId, ...(readIn ? { file: readIn } : {}), line: read.line };
       if (!read.parameter || !notebook) return base;
       const jobParam = jobParams.get(read.parameter);
-      const raw = jobParam ? jobParam.default : taskParams.get(read.parameter)?.value;
+      const taskParam = taskParams.get(read.parameter);
+      const raw = jobParam ? jobParam.default : taskParam?.effectiveValue ?? taskParam?.value;
       const value = raw === undefined ? undefined : resolve(raw).trim();
       return {
         ...base,

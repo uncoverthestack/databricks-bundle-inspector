@@ -247,6 +247,108 @@ describe("resource file that include does not load", () => {
     expect(flagged).toEqual(["include:not-included:resources/forgotten.yml"]);
   });
 
+  test("recognizes commented-out include entries with quotes, trailing comments, CRLF, and # include blocks (#608)", () => {
+    const root = makeBundle({
+      "databricks.yml": [
+        "include:",
+        "  - resources/active.yml",
+        "  # - \"./resources/double_quoted.yml\"  # disabled in dev",
+        "  # - 'resources/single_quoted.yml' # disabled too",
+        "# include:",
+        "#   # TODO: enable later",
+        "#   - ./resources/commented_block.yml",
+        "",
+      ].join("\r\n"),
+      "resources/active.yml": JOB_FILE,
+      "resources/double_quoted.yml": JOB_FILE,
+      "resources/single_quoted.yml": JOB_FILE,
+      "resources/commented_block.yml": JOB_FILE,
+      "resources/forgotten.yml": JOB_FILE,
+    });
+    const flagged = includeIssues(config(["resources/active.yml"]), root).map((i) => i.id);
+    expect(flagged).toEqual(["include:not-included:resources/forgotten.yml"]);
+  });
+
+  test("does not treat prose comments, descriptions, names, or non-include comments as commented includes (#608)", () => {
+    const root = makeBundle({
+      "databricks.yml": [
+        "bundle:",
+        "  name: resources/in_name.yml",
+        "include:",
+        "  - resources/active.yml",
+        "  # replaced resources/prose_in_include.yml with active.yml",
+        "  # - replaced resources/list_prose.yml",
+        "resources:",
+        "  jobs:",
+        "    j:",
+        "      name: j",
+        "      description: see resources/in_description.yml",
+        "      # - resources/under_resources.yml",
+        "# resources:",
+        "#   jobs:",
+        "#     # - resources/under_commented_resources.yml",
+      ].join("\n"),
+      "resources/active.yml": JOB_FILE,
+      "resources/in_name.yml": JOB_FILE,
+      "resources/prose_in_include.yml": JOB_FILE,
+      "resources/list_prose.yml": JOB_FILE,
+      "resources/in_description.yml": JOB_FILE,
+      "resources/under_resources.yml": JOB_FILE,
+      "resources/under_commented_resources.yml": JOB_FILE,
+    });
+    const flagged = includeIssues(config(["resources/active.yml"]), root).map((i) => i.id);
+    expect(flagged).toEqual([
+      "include:not-included:resources/in_description.yml",
+      "include:not-included:resources/in_name.yml",
+      "include:not-included:resources/list_prose.yml",
+      "include:not-included:resources/prose_in_include.yml",
+      "include:not-included:resources/under_commented_resources.yml",
+      "include:not-included:resources/under_resources.yml",
+    ]);
+  });
+
+  test("flags unincluded files defining resources under targets.<name>.resources at the indented resources line (#608)", () => {
+    const root = makeBundle({
+      "databricks.yml": "bundle:\n  name: test\n",
+      "resources/target_job.yml": [
+        "# target-specific resources",
+        "targets:",
+        "  dev:",
+        "    workspace:",
+        "      host: https://example.cloud.databricks.com",
+        "    resources:",
+        "      jobs:",
+        "        dev_job:",
+        "          name: dev_job",
+      ].join("\n"),
+      "resources/empty_then_prod.yml": [
+        "resources: {}",
+        "targets:",
+        "  dev:",
+        "    resources: {}",
+        "  prod:",
+        "    resources:",
+        "      pipelines:",
+        "        p:",
+        "          name: p",
+      ].join("\r\n"),
+      "resources/empty_target.yml": "targets:\n  dev:\n    resources: {}\n    jobs: {}\n",
+      "resources/non_databricks_target.yml": "targets:\n  dev:\n    resources:\n      custom:\n        a: {}\n",
+    });
+    const issues = includeIssues(config(), root);
+    expect(issues).toHaveLength(2);
+    expect(issues[0]).toMatchObject({
+      kind: "resource_not_included",
+      file: path.join(root, "resources/empty_then_prod.yml"),
+      line: 6,
+    });
+    expect(issues[1]).toMatchObject({
+      kind: "resource_not_included",
+      file: path.join(root, "resources/target_job.yml"),
+      line: 6,
+    });
+  });
+
   test("ignores files that are not resources of this bundle", () => {
     const root = makeBundle({
       "databricks.yml": "resources:\n  jobs:\n    inline_job:\n      name: inline\n",

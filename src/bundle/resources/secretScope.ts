@@ -55,9 +55,10 @@ export function matchSecretScope(
   scopeName: string,
   bundleScopes: readonly BundleSecretScope[],
 ): SecretScopeMatch {
-  const byName = bundleScopes.find((scope) => scope.name === scopeName);
+  const target = scopeName.toLowerCase();
+  const byName = bundleScopes.find((scope) => scope.name.toLowerCase() === target);
   if (byName) return { nodeId: byName.id };
-  const byKey = bundleScopes.find((scope) => scope.resourceKey === scopeName);
+  const byKey = bundleScopes.find((scope) => scope.resourceKey.toLowerCase() === target);
   return {
     nodeId: `secret:${scopeName}`,
     ...(byKey ? { resourceKeyMisuse: { resourceId: byKey.id, scopeName: byKey.name } } : {}),

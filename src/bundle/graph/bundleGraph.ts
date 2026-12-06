@@ -44,7 +44,16 @@ import type { NotebookHeaderRule } from "../notebookFiles.js";
 import { findTargetCheckProblems, type TargetCheckFinding } from "../targetChecks.js";
 import { findResourceKeyProblems, type ResourceKeyFinding } from "../resourceKeys.js";
 import { findTargetOnlyJobs, type TargetOnlyJob } from "../targetOnlyJobs.js";
-import { createSyncExclusion, syncsFromBundleRoot, bundleSyncRules, syncExcludeOrigins, type SyncPatternOrigin } from "../syncRules.js";
+import {
+  bundleSyncRules,
+  createSyncExclusion,
+  findSyncPathsLocation,
+  inspectBundleSyncPaths,
+  syncExcludeOrigins,
+  syncsFromBundleRoot,
+  type SyncPatternOrigin,
+  type UploadSyncLimitation,
+} from "../syncRules.js";
 import { localizeBundleRootPaths, localizeWorkspacePaths, type SourceDocument } from "../workspacePaths.js";
 import {
   findClusterSecretReferences,
@@ -420,6 +429,8 @@ export interface BundleGraph {
   sourceUpload?: { root: string; sync?: Sync };
   effectiveSync?: Sync;
   uploadNeedsTarget?: true;
+  uploadSyncLimitation?: UploadSyncLimitation;
+  uploadSyncLocation?: { file: string; line?: number };
   /** Where each `sync.exclude` pattern in {@link effectiveSync} is written, by the pattern as the CLI reads it. */
   syncExcludeOrigins?: Record<string, SyncPatternOrigin[]>;
   /**
@@ -1707,13 +1718,17 @@ async function buildBundleGraph(
       : undefined;
   // A BUNDLE_VAR_ environment variable wins over a variable's default and target value (docs,
   // precedence order), so a value that uses one is not judged by the value in the files.
+  const hasUnescapedVar = (value: string, pattern: RegExp, check: (match: RegExpMatchArray) => boolean) =>
+    [...value.matchAll(pattern)].some(
+      (match) => !((match.index ?? 0) > 0 && value[(match.index ?? 0) - 1] === "$") && check(match),
+    );
   const setOutsideFiles = (value: string) =>
-    [...value.matchAll(/\$\{var\.([A-Za-z0-9_-]+)/g)].some((match) => process.env[`BUNDLE_VAR_${match[1]}`] !== undefined);
+    hasUnescapedVar(value, /\$\{var\.([A-Za-z0-9_-]+)/g, (match) => process.env[`BUNDLE_VAR_${match[1]}`] !== undefined);
   const jobStructureOptions = {
     ...(activeTarget ? { activeTarget } : {}),
     ...(parsedBundle.targets ? { targets: parsedBundle.targets as Record<string, unknown> } : {}),
     resolve: (value: string, target: string | undefined) =>
-      setOutsideFiles(value) || (!target && [...value.matchAll(/\$\{var\.([^}]+)\}/g)].some((match) => defaultUnusedByTargets(parsedBundle, match[1]!)))
+      setOutsideFiles(value) || (!target && hasUnescapedVar(value, /\$\{var\.([^}]+)\}/g, (match) => defaultUnusedByTargets(parsedBundle, match[1]!)))
         ? undefined : resolveExpressionForTarget(value, parsedBundle, target).value,
   };
   // An artifact's relative paths are read from the folder of the YAML file defining it.
@@ -1727,7 +1742,17 @@ async function buildBundleGraph(
   };
   const outputs = bundleRoot ? buildOutputs(parsedBundle, bundleRoot, artifactDir) : undefined;
   const uploadRules = bundleSyncRules(bundleRoot ?? "", parsedBundle, sourceIndex.sourceDocuments);
-  const canCheckUploads = !uploadRules.needsTarget && syncsFromBundleRoot(bundleRoot ?? "", uploadRules.sync);
+  const uploadSyncLimitation = inspectBundleSyncPaths(bundleRoot ?? "", parsedBundle, sourceIndex.sourceDocuments, activeTarget);
+  const uploadSyncLocation = uploadSyncLimitation
+    ? findSyncPathsLocation(
+        sourceIndex.sourceDocuments,
+        (file, yamlPath) =>
+          sourceIndex.keyLocationMaps.get(file)?.get(yamlPath)?.line ??
+          sourceIndex.yamlLocationMaps.get(file)?.get(yamlPath)?.line,
+        activeTarget,
+      )
+    : undefined;
+  const canCheckUploads = !uploadRules.needsTarget && !uploadSyncLimitation && syncsFromBundleRoot(bundleRoot ?? "", uploadRules.sync);
   const projectExclusion = bundleRoot && canCheckUploads
     ? createSyncExclusion(bundleRoot, uploadRules.sync) : () => undefined;
   // Filled in while the environment checks below read their files.
@@ -1743,6 +1768,8 @@ async function buildBundleGraph(
           (file, path) => sourceIndex.yamlLocationMaps.get(file)?.get(path)?.line, activeTarget) }
       : {}),
     ...(uploadRules.needsTarget ? { uploadNeedsTarget: true as const } : {}),
+    ...(uploadSyncLimitation ? { uploadSyncLimitation } : {}),
+    ...(uploadSyncLocation ? { uploadSyncLocation } : {}),
     ...(outputs ? { buildOutputs: outputs } : {}),
     ...(bundleRoot && canCheckUploads
       ? { sourceUpload: { root: bundleRoot, sync: uploadRules.sync } } : {}),
@@ -1888,7 +1915,15 @@ function addConfigSecretReferences(
     (listOf(job.job_clusters) ?? []).forEach((jobCluster, index) => {
       const users = tasks
         .map((task, taskIndex) => ({ task, taskIndex }))
-        .filter(({ task }) => task.job_cluster_key && task.job_cluster_key === jobCluster.job_cluster_key)
+        .filter(({ task }) => {
+          const innerJobClusterKey = toRecord(toRecord(toRecord(task).for_each_task).task).job_cluster_key;
+          return (
+            (task.job_cluster_key && task.job_cluster_key === jobCluster.job_cluster_key) ||
+            (typeof innerJobClusterKey === "string" &&
+              innerJobClusterKey !== "" &&
+              innerJobClusterKey === jobCluster.job_cluster_key)
+          );
+        })
         .map(({ task, taskIndex }) => taskId(task, taskIndex));
       link("jobs", jobKey, `job_clusters[${index}].new_cluster`, jobCluster.new_cluster, users);
     });
@@ -1904,18 +1939,31 @@ function addConfigSecretReferences(
         [taskId(task, index)],
         sourceIndex !== undefined,
       );
+      const innerTask = toRecord(toRecord(toRecord(task).for_each_task).task);
+      link(
+        "jobs",
+        jobKey,
+        `tasks[${sourceIndex ?? index}].for_each_task.task.new_cluster`,
+        innerTask.new_cluster,
+        [taskId(task, index)],
+        sourceIndex !== undefined,
+      );
     });
   }
 
   for (const [clusterKey, cluster] of Object.entries(resources.clusters ?? {})) {
     const clusterId = `resources.clusters.${clusterKey}`;
     const users = [...nodeMap.values()]
-      .filter(
-        (node) =>
-          node.nodeType === "task" &&
-          typeof node.data.existing_cluster_id === "string" &&
-          node.data.existing_cluster_id.includes(`resources.clusters.${clusterKey}.`),
-      )
+      .filter((node) => {
+        if (node.nodeType !== "task") return false;
+        const innerClusterId = toRecord(toRecord(node.data.for_each_task).task).existing_cluster_id;
+        return (
+          (typeof node.data.existing_cluster_id === "string" &&
+            node.data.existing_cluster_id.includes(`resources.clusters.${clusterKey}.`)) ||
+          (typeof innerClusterId === "string" &&
+            innerClusterId.includes(`resources.clusters.${clusterKey}.`))
+        );
+      })
       .map((node) => node.id);
     link("clusters", clusterKey, "", cluster, [clusterId, ...users]);
   }

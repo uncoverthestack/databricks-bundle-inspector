@@ -127,7 +127,8 @@ export function jobUsesIndex(graph: JobUsesGraph): JobUsesIndex {
     if (node.nodeType === "task" && node.parentId) push(tasksByJob, node.parentId, node);
     if (node.resourceGroup === "secret_scopes" && node.id.startsWith("resources.secret_scopes.")) {
       const name = typeof node.data?.name === "string" ? node.data.name : node.id.slice("resources.secret_scopes.".length);
-      if (!ownScopeByName.has(name)) ownScopeByName.set(name, node);
+      const key = name.toLowerCase();
+      if (!ownScopeByName.has(key)) ownScopeByName.set(key, node);
     }
   }
   // A list: two jobs may hold a task with the same id, and each counts the task's edges.
@@ -204,11 +205,11 @@ export function buildJobUses(
     for (const read of taskRuntimeSecrets(graph, task.id, resolve, nodeById, index.referencesBySource)) {
       if (read.scope) {
         // The bundle's own scope with that name, matched as the code's scope names are.
-        const own = index.ownScopeByName.get(read.scope);
+        const own = index.ownScopeByName.get(read.scope.toLowerCase());
         const id = own?.id ?? `secret:${read.scope}`;
         let item = items.get(id);
         if (!item) {
-          item = { id, kind: "secret_scope", label: read.scope, source: own ? "bundle" : "workspace", taskIds: [], taskNames: [] };
+          item = { id, kind: "secret_scope", label: own?.displayName ?? read.scope, source: own ? "bundle" : "workspace", taskIds: [], taskNames: [] };
           items.set(id, item);
         }
         if (!item.taskIds.includes(task.id)) item.taskIds.push(task.id);

@@ -94,7 +94,7 @@ export function tokenize(sql: string): Token[][] {
   let current: Token[] = [];
   let line = 1;
   let i = 0;
-  const end = () => { if (current.length) statements.push(current); current = []; };
+  const end = () => { if (current.length) statements.push(coalesceDottedWords(current)); current = []; };
   const readString = (quote: string, raw: boolean): string => {
     let text = "";
     i++;
@@ -186,6 +186,33 @@ export function tokenize(sql: string): Token[][] {
   }
   end();
   return statements.flatMap(splitAtStatementStarts);
+}
+
+const isMergeableWord = (token: Token | undefined): token is Token =>
+  token?.kind === "word" && !(token.upper !== "" && /^\d+(\.\d+)*$/.test(token.text));
+
+/**
+ * Joins `word . word` sequences separated by whitespace, newlines, or skipped comments into
+ * a single dotted identifier token, while leaving numeric literals (`1 . 2`) unmerged and
+ * keeping `upper === ""` whenever any part was backtick-quoted.
+ */
+function coalesceDottedWords(tokens: Token[]): Token[] {
+  const out: Token[] = [];
+  for (let k = 0; k < tokens.length; k++) {
+    const prev = out.at(-1);
+    const dot = tokens[k]!;
+    const next = tokens[k + 1];
+    if (isMergeableWord(prev) && isPunct(dot, ".") && isMergeableWord(next)) {
+      const parts = [...(prev.parts ?? [prev.text]), ...(next.parts ?? [next.text])];
+      const text = joinParts(parts);
+      const quoted = prev.upper === "" || next.upper === "";
+      out[out.length - 1] = { kind: "word", text, upper: quoted ? "" : text.toUpperCase(), parts, line: prev.line };
+      k++;
+      continue;
+    }
+    out.push(dot);
+  }
+  return out;
 }
 
 /**
@@ -415,6 +442,20 @@ function readsIn(tokens: Token[], from: number, unread: PipelineUnread[]): Found
   return reads;
 }
 
+/** A name's parts, split at dots outside backticks: `` `a.b`.c `` is ["a.b", "c"]. */
+export function splitName(name: string): string[] {
+  const parts: string[] = [""];
+  let quoted = false;
+  for (let i = 0; i < name.length; i++) {
+    const c = name[i]!;
+    if (quoted && c === "`" && name[i + 1] === "`") { parts[parts.length - 1] += "`"; i++; continue; }
+    if (c === "`") { quoted = !quoted; continue; }
+    if (c === "." && !quoted) { parts.push(""); continue; }
+    parts[parts.length - 1] += c;
+  }
+  return parts;
+}
+
 /** `${key}` filled from the configuration; `undefined` when a key is missing or unfinished. */
 function placeholderFree(name: string, config: Record<string, string>): string | undefined {
   if (!name.includes("$")) return name;
@@ -491,11 +532,24 @@ export function readPipelineSql(sql: string, config: Record<string, string> = {}
       const kind = w(1);
       const at = ["CATALOG", "SCHEMA", "DATABASE"].includes(kind) ? 2 : 1;
       const token = tokens[at];
-      const parts = token?.kind === "word" && !parameterName(tokens, at) ? nameParts(token) : [];
-      if (kind === "CATALOG" && parts.length === 1) namespace = { catalog: parts[0]!, schema: null };
-      else if (parts.length === 2) namespace = { catalog: parts[0]!, schema: parts[1]! };
-      else if (parts.length === 1) namespace = { ...(namespace ?? {}), schema: parts[0]! };
-      else namespace = { catalog: null, schema: null };
+      const rawParts = token?.kind === "word" && !parameterName(tokens, at) ? nameParts(token) : [];
+      const filled = rawParts.length > 0 ? placeholderFree(joinParts(rawParts), config) : undefined;
+      if (filled !== undefined) {
+        const parts = splitName(filled);
+        if (parts.some((part) => !part)) namespace = { catalog: null, schema: null };
+        else if (kind === "CATALOG") namespace = parts.length === 1 ? { catalog: parts[0]!, schema: null } : { catalog: null, schema: null };
+        else if (parts.length === 2) namespace = { catalog: parts[0]!, schema: parts[1]! };
+        else if (parts.length === 1) namespace = { ...(namespace ?? {}), schema: parts[0]! };
+        else namespace = { catalog: null, schema: null };
+      } else if (kind !== "CATALOG" && rawParts.length === 2) {
+        const resolvedCatalog = placeholderFree(joinParts([rawParts[0]!]), config);
+        const catalogParts = resolvedCatalog !== undefined ? splitName(resolvedCatalog) : [];
+        namespace = catalogParts.length === 1 && catalogParts[0]
+          ? { catalog: catalogParts[0]!, schema: null }
+          : { catalog: null, schema: null };
+      } else {
+        namespace = { catalog: null, schema: null };
+      }
       result.ignored++;
       continue;
     }

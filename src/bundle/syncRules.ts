@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import type { ParsedBundleConfig } from "./graph/bundleGraph.js";
 import type { SourceDocument } from "./workspacePaths.js";
+import { resolveExpressionForTarget } from "./targetResolution.js";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -184,6 +185,157 @@ export function ignoreFileLabel(
     return isInside(file, home) ? `~/${toPosix(relative(home, file))}` : toPosix(file);
   }
   return toPosix(relative(bundleRoot, file));
+}
+
+export type UploadSyncLimitation =
+  | "outside_bundle_root"
+  | "subset_of_bundle_root"
+  | "unresolved_paths";
+
+function hasUnescapedTemplate(value: string): boolean {
+  return /(?:^|[^$])\$\{/.test(value);
+}
+
+function collectRawSyncPaths(
+  rawPaths: unknown,
+  dir: string,
+  entries: Array<{ dir: string; entry: string }>,
+): boolean {
+  if (rawPaths === undefined || rawPaths === null) return false;
+  if (Array.isArray(rawPaths)) {
+    for (const item of rawPaths) {
+      if (typeof item === "string") entries.push({ dir, entry: item });
+    }
+    return true;
+  }
+  if (typeof rawPaths === "string" && hasUnescapedTemplate(rawPaths)) {
+    entries.push({ dir, entry: rawPaths });
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Inspects effective `sync.paths` for the active target (or base config in structural preview),
+ * resolving entries relative to each defining YAML file's directory (#639).
+ *
+ * Returns a limitation classification when `sync.paths` escapes `bundleRoot`, narrows uploads
+ * to a proper subset of `bundleRoot`, or still holds an unresolved `${...}` variable;
+ * returns `undefined` when uploads cover `bundleRoot` with no external paths.
+ */
+export function inspectBundleSyncPaths(
+  bundleRoot: string,
+  parsedBundle: ParsedBundleConfig,
+  sourceDocuments: readonly SourceDocument[],
+  activeTarget?: string | null,
+): UploadSyncLimitation | undefined {
+  const root = resolve(bundleRoot);
+  const rawTarget = activeTarget === undefined ? parsedBundle.bundle?.target : activeTarget;
+  const target =
+    typeof rawTarget === "string" && rawTarget !== "" && rawTarget !== "__bundle_inspector_probe__"
+      ? rawTarget
+      : undefined;
+
+  const entries: Array<{ dir: string; entry: string }> = [];
+  let targetDefinesPaths = false;
+
+  if (target) {
+    for (const { file, doc } of sourceDocuments) {
+      const targets = (doc as { targets?: Record<string, { sync?: { paths?: unknown } } | null> } | null)?.targets;
+      const rawPaths = targets && Object.hasOwn(targets, target) ? targets[target]?.sync?.paths : undefined;
+      if (collectRawSyncPaths(rawPaths, dirname(file), entries)) targetDefinesPaths = true;
+    }
+    if (!targetDefinesPaths && parsedBundle.targets && Object.hasOwn(parsedBundle.targets, target)) {
+      const rawPaths = (parsedBundle.targets[target] as { sync?: { paths?: unknown } } | null | undefined)?.sync?.paths;
+      if (collectRawSyncPaths(rawPaths, root, entries)) targetDefinesPaths = true;
+    }
+  }
+
+  if (!targetDefinesPaths) {
+    let baseDefinesPaths = false;
+    for (const { file, doc } of sourceDocuments) {
+      const rawPaths = (doc as { sync?: { paths?: unknown } } | null)?.sync?.paths;
+      if (collectRawSyncPaths(rawPaths, dirname(file), entries)) baseDefinesPaths = true;
+    }
+    if (!baseDefinesPaths) {
+      collectRawSyncPaths(parsedBundle.sync?.paths, root, entries);
+    }
+  }
+
+  if (entries.length === 0) return undefined;
+
+  const resolvedEntries: Array<{ dir: string; entry: string }> = [];
+  let usedCliFallback = false;
+  for (const { dir, entry } of entries) {
+    if (!hasUnescapedTemplate(entry)) {
+      resolvedEntries.push({ dir, entry });
+      continue;
+    }
+    if (!target) return "unresolved_paths";
+    const resolved = resolveExpressionForTarget(entry, parsedBundle, target);
+    if (resolved.unresolvedVariables.length === 0 && !hasUnescapedTemplate(resolved.value)) {
+      resolvedEntries.push({ dir, entry: resolved.value });
+      continue;
+    }
+    const cliPaths = Array.isArray(parsedBundle.sync?.paths)
+      ? parsedBundle.sync.paths.filter((item): item is string => typeof item === "string")
+      : undefined;
+    if (cliPaths && cliPaths.length > 0 && cliPaths.every((item) => !hasUnescapedTemplate(item))) {
+      if (!usedCliFallback) {
+        usedCliFallback = true;
+        for (const cliPath of cliPaths) resolvedEntries.push({ dir: root, entry: cliPath });
+      }
+      continue;
+    }
+    return "unresolved_paths";
+  }
+
+  let hasOutside = false;
+  let hasBundleRoot = false;
+  let hasSubset = false;
+  for (const { dir, entry } of resolvedEntries) {
+    const targetPath = resolve(dir, entry);
+    if (targetPath === root) {
+      hasBundleRoot = true;
+    } else if (isInside(targetPath, root)) {
+      hasSubset = true;
+    } else {
+      hasOutside = true;
+    }
+  }
+  if (hasOutside) return "outside_bundle_root";
+  if (!hasBundleRoot && hasSubset) return "subset_of_bundle_root";
+  return undefined;
+}
+
+/** Source file and line of the effective `sync.paths` definition, when present in `sourceDocuments`. */
+export function findSyncPathsLocation(
+  sourceDocuments: readonly SourceDocument[],
+  lineOf: (file: string, path: string) => number | undefined,
+  activeTarget?: string | null,
+): { file: string; line?: number } | undefined {
+  const target =
+    typeof activeTarget === "string" && activeTarget !== "" && activeTarget !== "__bundle_inspector_probe__"
+      ? activeTarget
+      : undefined;
+  if (target) {
+    for (const { file, doc } of sourceDocuments) {
+      const targets = (doc as { targets?: Record<string, { sync?: { paths?: unknown } } | null> } | null)?.targets;
+      const rawPaths = targets && Object.hasOwn(targets, target) ? targets[target]?.sync?.paths : undefined;
+      if (rawPaths !== undefined && rawPaths !== null) {
+        const line = lineOf(file, `targets.${target}.sync.paths`);
+        return { file, ...(line !== undefined ? { line } : {}) };
+      }
+    }
+  }
+  for (const { file, doc } of sourceDocuments) {
+    const rawPaths = (doc as { sync?: { paths?: unknown } } | null)?.sync?.paths;
+    if (rawPaths !== undefined && rawPaths !== null) {
+      const line = lineOf(file, "sync.paths");
+      return { file, ...(line !== undefined ? { line } : {}) };
+    }
+  }
+  return undefined;
 }
 
 /**

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
+import { parse } from "yaml";
 import { extractBundleGraph, type BundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { withPreviewVariableReferences } from "../../../bundle/graph/previewVariableReferences.js";
 
@@ -99,5 +100,75 @@ describe("withPreviewVariableReferences", () => {
     const shown = withPreviewVariableReferences(await extractBundleGraph(deployed, "/b"), await extractBundleGraph(written, "/b"), check(deployed, written));
     const refs = shown.nodes.find((node) => node.id.endsWith(".three"))?.taskData?.variableReferences.map((ref) => ref.variableName);
     expect(refs).toEqual(["warehouse"]);
+  });
+
+  test("compares dotted YAML keys and for_each_task inner settings accurately (#609)", async () => {
+    const written: ParsedBundleConfig = parse(`bundle:
+  name: b
+variables:
+  catalog:
+    default: main
+  overridden:
+    default: base
+resources:
+  jobs:
+    j:
+      name: j
+      tasks:
+        - task_key: dotted
+          notebook_task:
+            notebook_path: ./nb
+            base_parameters:
+              a.b: \${var.catalog}
+              c.d: \${var.overridden}
+        - task_key: loop
+          for_each_task:
+            inputs: "[1]"
+            task:
+              task_key: inner
+              notebook_task:
+                notebook_path: ./nb
+                base_parameters:
+                  nested.key: \${var.catalog}
+                  nested.overridden: \${var.overridden}
+`);
+    const deployed: ParsedBundleConfig = parse(`bundle:
+  name: b
+variables:
+  catalog:
+    default: main
+  overridden:
+    default: base
+resources:
+  jobs:
+    j:
+      name: j
+      tasks:
+        - task_key: dotted
+          notebook_task:
+            notebook_path: ./nb
+            base_parameters:
+              a.b: main
+              c.d: target_specific
+        - task_key: loop
+          for_each_task:
+            inputs: "[1]"
+            task:
+              task_key: inner
+              notebook_task:
+                notebook_path: ./nb
+                base_parameters:
+                  nested.key: main
+                  nested.overridden: target_specific
+`);
+
+    const shown = withPreviewVariableReferences(
+      await extractBundleGraph(deployed, "/b"),
+      await extractBundleGraph(written, "/b"),
+      check(deployed, written),
+    );
+    expect(names(shown, ".dotted")).toEqual(["catalog"]);
+    const loop = shown.nodes.find((node) => node.id.endsWith(".loop"))?.taskData;
+    expect(loop?.nestedTask?.variableReferences.map((ref) => ref.variableName)).toEqual(["catalog"]);
   });
 });

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
+import { parse } from "yaml";
 import { bundleReviewReport, type BundleReviewContext } from "../../../bundle/bundleReviewReport.js";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import type { InspectorIssue } from "../../../bundle/issues.js";
@@ -228,5 +229,53 @@ describe("copied report locations", () => {
     for (const markdown of [bundle, job, pipeline]) {
       expect(markdown).toContain("a/same.yml:1"); expect(markdown).toContain("b/same.yml:2"); expect(markdown).toContain("/outside/same.yml:3");
     }
+  });
+});
+
+describe("variable report edge cases (#609)", () => {
+  test("ignores escaped $${var.x} in Used by and does not mark escaped literal values as unresolved", async () => {
+    const parsed = fixture();
+    parsed.variables = {
+      x: { default: "val" },
+      escaped: { default: "$${var.x}" },
+    };
+    parsed.resources!.jobs!.clean = {
+      name: "Clean",
+      tasks: [{ task_key: "t", notebook_task: { notebook_path: "./n.py", base_parameters: { a: "$${var.x}" } } }],
+    } as unknown as NonNullable<NonNullable<ParsedBundleConfig["resources"]>["jobs"]>[string];
+    const markdown = await report(parsed);
+    const varsSection = markdown.split("#### Variables")[1]!;
+    expect(varsSection).toContain("| x | val | default |");
+    expect(varsSection).toContain("| escaped | $${var.x} | default |  | none |");
+    expect(varsSection).not.toContain("jobs.clean");
+  });
+
+  test("resolves Lakebase project branches using variable defaults in bundle review", async () => {
+    const parsed: ParsedBundleConfig = parse(`bundle:
+  name: lakebase
+variables:
+  parent:
+    default: projects/orders
+resources:
+  postgres_projects:
+    p:
+      project_id: orders
+  postgres_branches:
+    dev:
+      parent: \${var.parent}
+      branch_id: dev
+  apps:
+    web:
+      name: web
+      resources:
+        - name: db
+          postgres:
+            branch: \${resources.postgres_branches.dev.id}
+            permission: CAN_CONNECT_AND_CREATE
+`);
+    const markdown = await report(parsed);
+    const projectsSection = markdown.split("#### Other resources: postgres\\_projects")[1]!.split("####")[0]!;
+    expect(projectsSection).toContain("| p |  | web |");
+    expect(markdown).toMatch(/r\d+ --> r\d+/);
   });
 });

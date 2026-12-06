@@ -4,7 +4,9 @@
  * Shared by the panel and, later, the CLI (issue 392). Nothing here guesses: a name that may
  * or may not be one of the pipeline's own datasets says "may be".
  */
-import type { PipelineDatasetKind, PipelineSqlResult, SqlNamespace } from "./pipelineSql.js";
+import { splitName, type PipelineDatasetKind, type PipelineSqlResult, type SqlNamespace } from "./pipelineSql.js";
+
+export { splitName };
 
 export type DataFlowNodeKind = PipelineDatasetKind | "flow_target" | "outside" | "files";
 
@@ -68,20 +70,6 @@ export interface DataFlowFile {
 const key = (name: string) => name.toLowerCase();
 const isPlaceholder = (value: string | null | undefined) => !value || value.includes("${");
 
-/** A name's parts, split at dots outside backticks: `` `a.b`.c `` is ["a.b", "c"]. */
-export function splitName(name: string): string[] {
-  const parts: string[] = [""];
-  let quoted = false;
-  for (let i = 0; i < name.length; i++) {
-    const c = name[i]!;
-    if (quoted && c === "`" && name[i + 1] === "`") { parts[parts.length - 1] += "`"; i++; continue; }
-    if (c === "`") { quoted = !quoted; continue; }
-    if (c === "." && !quoted) { parts.push(""); continue; }
-    parts[parts.length - 1] += c;
-  }
-  return parts;
-}
-
 type Namespace = { catalog?: string | null; schema?: string | null } | undefined;
 
 /**
@@ -116,9 +104,8 @@ export function buildPipelineDataFlow(
   defaults: { catalog?: string | undefined; schema?: string | undefined } = {},
 ): PipelineDataFlow {
   const nodes = new Map<string, DataFlowNode>();
-  const edges: DataFlowEdge[] = [];
   const flows: NonNullable<PipelineDataFlow["flows"]> = [];
-  const edgeKeys = new Set<string>();
+  const edgeByKey = new Map<string, DataFlowEdge>();
   const unread: DataFlowUnread[] = [];
   const known = { ...(defaults.catalog ? { catalog: defaults.catalog } : {}), ...(defaults.schema ? { schema: defaults.schema } : {}) };
   /** Each of this pipeline's datasets by where its name points. */
@@ -201,9 +188,12 @@ export function buildPipelineDataFlow(
         }
       }
       const edgeKey = `${source.id}->${target.id}:${read.flow ?? ""}`;
-      if (edgeKeys.has(edgeKey)) continue;
-      edgeKeys.add(edgeKey);
-      edges.push({
+      const existingEdge = edgeByKey.get(edgeKey);
+      if (existingEdge) {
+        existingEdge.streaming ||= read.streaming;
+        continue;
+      }
+      edgeByKey.set(edgeKey, {
         from: source.id,
         to: target.id,
         streaming: read.streaming,
@@ -220,7 +210,7 @@ export function buildPipelineDataFlow(
     }
   }
 
-  return { nodes: [...nodes.values()], edges, unread, notRead, sqlFiles: files.length, ...(flows.length ? { flows } : {}) };
+  return { nodes: [...nodes.values()], edges: [...edgeByKey.values()], unread, notRead, sqlFiles: files.length, ...(flows.length ? { flows } : {}) };
 }
 
 /**

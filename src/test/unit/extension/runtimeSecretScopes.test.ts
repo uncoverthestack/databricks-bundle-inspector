@@ -2,6 +2,10 @@ import { describe, expect, test } from "@jest/globals";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
+import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
+import { buildInspectorIssues } from "../../../bundle/issues.js";
+import { buildJobUses, jobUsesIndex } from "../../../bundle/jobUses.js";
 import { detectSecretInNotebook } from "../../../bundle/taskFileDetections.js";
 
 // Hand-worked cases: which notebook parameter a secret's scope comes from (issue 535). A name
@@ -44,5 +48,120 @@ describe("tuple targets", () => {
   test("a name unpacked from a tuple is unknown; a keyword argument is not a tuple", async () => {
     expect(await scopes('s = dbutils.widgets.get("a")\ns, t = 1, 2\ndbutils.secrets.get(s, "pw")')).toEqual(["unknown"]);
     expect(await scopes('s = dbutils.widgets.get("a")\nprint(x, s, y)\ndbutils.secrets.get(scope=s, key="pw")')).toEqual(["param:a"]);
+  });
+});
+
+describe("case-insensitive parameter-driven secret scope matching (#605)", () => {
+  test("matches bundle scopes case-insensitively in jobUses and secretScopeNameIssues while preserving display casing", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "runtime-secret-case-"));
+    try {
+      const nbFile = path.join(dir, "nb.py");
+      writeFileSync(
+        nbFile,
+        [
+          "# Databricks notebook source",
+          's = dbutils.widgets.get("scope_param")',
+          'val = dbutils.secrets.get(scope=s, key="api-key")',
+        ].join("\n"),
+        "utf8",
+      );
+      const config: ParsedBundleConfig = {
+        bundle: { name: "runtime-secret-case" },
+        resources: {
+          secret_scopes: {
+            app_scope: { name: "App-Secrets" },
+            same_scope: { name: "SAME" },
+          },
+          jobs: {
+            j: {
+              name: "j",
+              tasks: [
+                {
+                  task_key: "by_name",
+                  notebook_task: Object.assign(
+                    { notebook_path: "./nb.py" },
+                    { base_parameters: { scope_param: "app-secrets" } },
+                  ),
+                },
+                {
+                  task_key: "same_name_and_key",
+                  notebook_task: Object.assign(
+                    { notebook_path: "./nb.py" },
+                    { base_parameters: { scope_param: "same" } },
+                  ),
+                },
+                {
+                  task_key: "by_key",
+                  notebook_task: Object.assign(
+                    { notebook_path: "./nb.py" },
+                    { base_parameters: { scope_param: "APP_SCOPE" } },
+                  ),
+                },
+                {
+                  task_key: "workspace_scope",
+                  notebook_task: Object.assign(
+                    { notebook_path: "./nb.py" },
+                    { base_parameters: { scope_param: "Team-Workspace-Scope" } },
+                  ),
+                },
+              ],
+            },
+          },
+        },
+      };
+
+      const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, dir));
+      const index = jobUsesIndex(graph);
+      expect(index.ownScopeByName.get("app-secrets")?.id).toBe("resources.secret_scopes.app_scope");
+      expect(index.ownScopeByName.get("same")?.id).toBe("resources.secret_scopes.same_scope");
+
+      const secretUses = buildJobUses(graph, "resources.jobs.j", undefined, index).filter(
+        (item) => item.kind === "secret_scope",
+      );
+      expect(secretUses).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: "resources.secret_scopes.app_scope",
+            label: "App-Secrets",
+            source: "bundle",
+            taskNames: ["by_name"],
+          }),
+          expect.objectContaining({
+            id: "resources.secret_scopes.same_scope",
+            label: "SAME",
+            source: "bundle",
+            taskNames: ["same_name_and_key"],
+          }),
+          expect.objectContaining({
+            id: "secret:APP_SCOPE",
+            label: "APP_SCOPE",
+            source: "workspace",
+            taskNames: ["by_key"],
+          }),
+          expect.objectContaining({
+            id: "secret:Team-Workspace-Scope",
+            label: "Team-Workspace-Scope",
+            source: "workspace",
+            taskNames: ["workspace_scope"],
+          }),
+        ]),
+      );
+      expect(secretUses).toHaveLength(4);
+
+      const issues = buildInspectorIssues(graph, config, [], dir).filter(
+        (issue) => issue.kind === "secret_scope_name_mismatch",
+      );
+      expect(issues).toEqual([
+        expect.objectContaining({
+          taskId: "resources.jobs.j.tasks.by_key",
+          taskName: "by_key",
+          title: 'Secret scope "APP_SCOPE" may not exist. Did you mean "App-Secrets"?',
+          file: nbFile,
+          line: 3,
+        }),
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -2,7 +2,8 @@ import { describe, test, expect, beforeAll, afterAll } from "@jest/globals";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createSyncExclusion, createSyncFilter, syncExcludeOrigins } from "../../../bundle/syncRules.js";
+import { createSyncExclusion, createSyncFilter, inspectBundleSyncPaths, syncExcludeOrigins } from "../../../bundle/syncRules.js";
+import type { ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 
 let bundleRoot: string;
 
@@ -166,5 +167,97 @@ describe("the sync.exclude pattern behind an exclusion", () => {
       tmp: [{ written: "tmp", file: "databricks.yml", line: 9 }],
       "resources/!../src/keep.py": [{ written: "!../src/keep.py", file: "resources/sync.yml", line: 3 }],
     });
+  });
+});
+
+describe("inspectBundleSyncPaths (#639)", () => {
+  const doc = (rel: string, content: unknown) => ({ file: path.join(bundleRoot, rel), doc: content });
+
+  test("returns undefined for default sync settings, [.], [., ./sub], and normal include/exclude", () => {
+    const base: ParsedBundleConfig = { bundle: { name: "b" } };
+    expect(inspectBundleSyncPaths(bundleRoot, base, [])).toBeUndefined();
+    expect(inspectBundleSyncPaths(bundleRoot, { ...base, sync: { paths: ["."] } }, [])).toBeUndefined();
+    expect(inspectBundleSyncPaths(bundleRoot, { ...base, sync: { include: ["src/**"], exclude: ["*.tmp"] } }, [])).toBeUndefined();
+    expect(
+      inspectBundleSyncPaths(bundleRoot, base, [doc("databricks.yml", { sync: { paths: [".", "./sub"] } })]),
+    ).toBeUndefined();
+  });
+
+  test("classifies outside_bundle_root and subset_of_bundle_root", () => {
+    const base: ParsedBundleConfig = { bundle: { name: "b" } };
+    expect(
+      inspectBundleSyncPaths(bundleRoot, base, [doc("databricks.yml", { sync: { paths: [".."] } })]),
+    ).toBe("outside_bundle_root");
+    expect(
+      inspectBundleSyncPaths(bundleRoot, base, [doc("databricks.yml", { sync: { paths: [".", "../shared"] } })]),
+    ).toBe("outside_bundle_root");
+    expect(
+      inspectBundleSyncPaths(bundleRoot, base, [doc("databricks.yml", { sync: { paths: ["./sub"] } })]),
+    ).toBe("subset_of_bundle_root");
+  });
+
+  test("resolves sync.paths relative to included YAML files such as resources/sync.yml", () => {
+    const previewConfig: ParsedBundleConfig = { bundle: { name: "b" }, sync: { paths: [".."] } };
+    expect(
+      inspectBundleSyncPaths(bundleRoot, previewConfig, [doc("resources/sync.yml", { sync: { paths: [".."] } })]),
+    ).toBeUndefined();
+    expect(
+      inspectBundleSyncPaths(bundleRoot, previewConfig, [doc("resources/sync.yml", { sync: { paths: ["../.."] } })]),
+    ).toBe("outside_bundle_root");
+    expect(
+      inspectBundleSyncPaths(bundleRoot, { bundle: { name: "b" } }, [doc("resources/sync.yml", { sync: { paths: ["."] } })]),
+    ).toBe("subset_of_bundle_root");
+  });
+
+  test("handles target overrides even when CLI normalizes parsedBundle.sync.paths to [.]", () => {
+    const cliNormalized: ParsedBundleConfig = { bundle: { name: "b", target: "dev" }, sync: { paths: ["."] } };
+    const docs = [doc("databricks.yml", { targets: { dev: { sync: { paths: [".."] } } } })];
+    expect(inspectBundleSyncPaths(bundleRoot, cliNormalized, docs, "dev")).toBe("outside_bundle_root");
+
+    const overrideToDotDocs = [
+      doc("databricks.yml", { sync: { paths: [".."] }, targets: { dev: { sync: { paths: ["."] } } } }),
+    ];
+    expect(inspectBundleSyncPaths(bundleRoot, cliNormalized, overrideToDotDocs, "dev")).toBeUndefined();
+    expect(
+      inspectBundleSyncPaths(bundleRoot, { bundle: { name: "b", target: "prod" }, sync: { paths: [".."] } }, overrideToDotDocs, "prod"),
+    ).toBe("outside_bundle_root");
+  });
+
+  test("classifies unresolved ${var.p} vs resolved target sync.paths and ignores escaped $${var.p}", () => {
+    const docs = [doc("databricks.yml", { sync: { paths: ["${var.p}"] } })];
+    expect(
+      inspectBundleSyncPaths(bundleRoot, { bundle: { name: "b" }, variables: { p: { default: "." } } }, docs),
+    ).toBe("unresolved_paths");
+    expect(
+      inspectBundleSyncPaths(
+        bundleRoot,
+        { bundle: { name: "b", target: "dev" }, sync: { paths: ["."] } },
+        docs,
+        "dev",
+      ),
+    ).toBeUndefined();
+    expect(
+      inspectBundleSyncPaths(
+        bundleRoot,
+        { bundle: { name: "b", target: "dev" }, sync: { paths: ["."] }, variables: { p: { value: ".." } } },
+        docs,
+        "dev",
+      ),
+    ).toBe("outside_bundle_root");
+    expect(
+      inspectBundleSyncPaths(
+        bundleRoot,
+        { bundle: { name: "b", target: "dev" }, sync: { paths: ["${var.missing}"] } },
+        docs,
+        "dev",
+      ),
+    ).toBe("unresolved_paths");
+    expect(
+      inspectBundleSyncPaths(
+        bundleRoot,
+        { bundle: { name: "b" } },
+        [doc("databricks.yml", { sync: { paths: ["$${var.p}"] } })],
+      ),
+    ).toBe("subset_of_bundle_root");
   });
 });

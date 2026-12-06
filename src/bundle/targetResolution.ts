@@ -114,9 +114,14 @@ export function resolveVariableForTarget(
   parsedBundle: ParsedBundleConfig | null | undefined,
   variableName: string,
   targetName?: string | null,
+  visited: ReadonlySet<string> = new Set(),
 ): VariableResolution {
   const expression = `\${var.${variableName}}`;
   const { name, path } = splitVariableReference(variableName);
+  const visitKey = path.length === 0 ? name : `${name}\u0000${path.map(String).join("\u0000")}`;
+  if (visited.has(visitKey) || visited.has(variableName)) {
+    return { name: variableName, expression, value: undefined, source: "unresolved", status: "unresolved" };
+  }
   const variableDefinition = own(parsedBundle?.variables, name);
   const result = (
     source: ResolutionSource,
@@ -127,7 +132,23 @@ export function resolveVariableForTarget(
     if (!field.found) {
       return { name: variableName, expression, value: undefined, source: "unresolved", status: "unresolved" };
     }
-    return { name: variableName, expression, value: stringifyValue(field.value), source, status: "resolved" };
+    const rawStr = stringifyValue(field.value);
+    if (rawStr === undefined) {
+      return { name: variableName, expression, value: undefined, source, status: "resolved" };
+    }
+    const nextVisited = new Set(visited);
+    nextVisited.add(visitKey);
+    const inner = resolveExpressionWithDetails(rawStr, parsedBundle, targetName, nextVisited);
+    if (inner.hasUnresolved) {
+      return { name: variableName, expression, value: undefined, source: "unresolved", status: "unresolved" };
+    }
+    if (inner.hasLookup) {
+      return { name: variableName, expression, value: undefined, source: "lookup", status: "lookup" };
+    }
+    if (inner.hasUnset) {
+      return { name: variableName, expression, value: undefined, source: "no_default", status: "unset" };
+    }
+    return { name: variableName, expression, value: inner.value, source, status: "resolved" };
   };
 
   const cliResolved = rawValue(variableDefinition, "value");
@@ -179,17 +200,32 @@ export function resolveVariableForTarget(
   };
 }
 
-export function resolveExpressionForTarget(
+interface ExpressionResolutionDetails extends ExpressionResolution {
+  hasUnresolved: boolean;
+  hasLookup: boolean;
+  hasUnset: boolean;
+}
+
+function resolveExpressionWithDetails(
   value: string,
   parsedBundle: ParsedBundleConfig | null | undefined,
   targetName?: string | null,
-): ExpressionResolution {
+  visited: ReadonlySet<string> = new Set(),
+): ExpressionResolutionDetails {
   const unresolvedVariables = new Set<string>();
   let changed = false;
+  let hasUnresolved = false;
+  let hasLookup = false;
+  let hasUnset = false;
 
   const resolved = value.replace(
     /\$\{(bundle\.name|bundle\.target|var\.([^}]+))\}/g,
-    (match, token, variableName) => {
+    (match, token, variableName, offset: number) => {
+      // `$${...}` is an escaped literal in the CLI (v1.15.0+); preserve it verbatim.
+      if (offset > 0 && value[offset - 1] === "$") {
+        return match;
+      }
+
       if (token === "bundle.name" && parsedBundle?.bundle?.name) {
         changed = true;
         return parsedBundle.bundle.name;
@@ -205,11 +241,15 @@ export function resolveExpressionForTarget(
           parsedBundle,
           variableName,
           targetName,
+          visited,
         );
         if (variable.status === "resolved" && variable.value !== undefined) {
           changed = true;
           return variable.value;
         }
+        if (variable.status === "unresolved") hasUnresolved = true;
+        else if (variable.status === "lookup") hasLookup = true;
+        else if (variable.status === "unset") hasUnset = true;
         unresolvedVariables.add(variableName);
       }
 
@@ -221,6 +261,28 @@ export function resolveExpressionForTarget(
     value: resolved,
     changed,
     unresolvedVariables: [...unresolvedVariables],
+    hasUnresolved,
+    hasLookup,
+    hasUnset,
+  };
+}
+
+export function resolveExpressionForTarget(
+  value: string,
+  parsedBundle: ParsedBundleConfig | null | undefined,
+  targetName?: string | null,
+  visited: ReadonlySet<string> = new Set(),
+): ExpressionResolution {
+  const { value: resolved, changed, unresolvedVariables } = resolveExpressionWithDetails(
+    value,
+    parsedBundle,
+    targetName,
+    visited,
+  );
+  return {
+    value: resolved,
+    changed,
+    unresolvedVariables,
   };
 }
 

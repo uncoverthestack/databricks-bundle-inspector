@@ -64,10 +64,72 @@ export function readIncludeEntries(bundleRoot: string): RootIncludeEntries {
   return { entries: [] };
 }
 
-/** Whether the bundle file names this file, even in a comment such as a commented-out include. */
+const TOP_LEVEL_SECTION_RE =
+  /^(?:bundle|targets|resources|variables|sync|workspace|artifacts|scripts|permissions|run_as|experimental)\s*:(?:\s*(?:#.*)?)?$/;
+
+function unquoteYamlScalar(raw: string): string | null {
+  if (raw.startsWith('"')) {
+    const match = /^"((?:[^"\\]|\\.)*)"(?:\s*(?:#.*)?)?$/.exec(raw);
+    if (!match || match[1] === undefined) return null;
+    return match[1].replace(/\\(.)/g, "$1");
+  }
+  if (raw.startsWith("'")) {
+    const match = /^'((?:[^']|'')*)'(?:\s*(?:#.*)?)?$/.exec(raw);
+    if (!match || match[1] === undefined) return null;
+    return match[1].replace(/''/g, "'");
+  }
+  const plain = raw.replace(/\s+#.*$/, "").trim();
+  if (!plain || plain.startsWith("#")) return null;
+  return plain;
+}
+
+function normalizeIncludePath(value: string): string {
+  return posix.normalize(value.replace(/\\/g, "/"));
+}
+
+/** Whether the bundle file names this file as a commented-out `include` list entry. */
 function isMentioned(bundleText: string, file: string): boolean {
-  const escaped = file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(^|[^\\w./-])(\\./)?${escaped}($|[^\\w.-])`, "m").test(bundleText);
+  const target = normalizeIncludePath(file);
+  let includeState: "none" | "uncommented" | "commented" = "none";
+
+  for (const line of bundleText.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed === "") continue;
+
+    if (trimmed.startsWith("#")) {
+      const afterHash = line.replace(/^\s*#+\s*/, "");
+      if (/^include\s*:(?:\s*(?:#.*)?)?$/.test(afterHash)) {
+        includeState = "commented";
+        continue;
+      }
+      if (includeState !== "none" && TOP_LEVEL_SECTION_RE.test(afterHash)) {
+        includeState = "none";
+        continue;
+      }
+      if (includeState !== "none") {
+        const listMatch = /^-\s+(.+)$/.exec(afterHash);
+        if (listMatch?.[1] !== undefined) {
+          const item = unquoteYamlScalar(listMatch[1].trim());
+          if (item !== null && normalizeIncludePath(item) === target) return true;
+        }
+      }
+      continue;
+    }
+
+    const indent = line.length - line.trimStart().length;
+    if (indent === 0 && /^include\s*:(?:\s*(?:#.*)?)?$/.test(trimmed)) {
+      includeState = "uncommented";
+      continue;
+    }
+    if (includeState === "uncommented") {
+      if (/^-\s/.test(trimmed) || trimmed === "-") continue;
+      if (indent === 0) includeState = "none";
+      continue;
+    }
+    includeState = "none";
+  }
+
+  return false;
 }
 
 // Resource groups accepted by the bundle schema, rather than arbitrary resources maps.
@@ -87,14 +149,74 @@ export function rootIncludedFiles(bundleRoot: string, fallback: readonly string[
   return [...new Set(root.entries.flatMap(({ entry }) => globSync(bundleRoot, entry) ?? []))];
 }
 
-function definesResources(parsed: unknown): boolean {
-  const resources = (parsed as { resources?: unknown } | null)?.resources;
-  if (typeof resources !== "object" || resources === null || Array.isArray(resources)) return false;
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasResourceGroups(resources: unknown): boolean {
+  if (!isPlainRecord(resources)) return false;
   return Object.entries(resources).some(
     ([name, group]) =>
-      DATABRICKS_RESOURCE_GROUPS.has(name) &&
-      typeof group === "object" && group !== null && !Array.isArray(group) && Object.keys(group).length > 0,
+      DATABRICKS_RESOURCE_GROUPS.has(name) && isPlainRecord(group) && Object.keys(group).length > 0,
   );
+}
+
+function definesResources(parsed: unknown): boolean {
+  if (!isPlainRecord(parsed)) return false;
+  if (hasResourceGroups(parsed.resources)) return true;
+  if (!isPlainRecord(parsed.targets)) return false;
+  return Object.values(parsed.targets).some(
+    (target) => isPlainRecord(target) && hasResourceGroups(target.resources),
+  );
+}
+
+function findResourcesLine(text: string, parsed: unknown): number {
+  const lines = text.split(/\r?\n/);
+  if (isPlainRecord(parsed) && hasResourceGroups(parsed.resources)) {
+    const topLevelIndex = lines.findIndex((line) => /^resources\s*:/.test(line));
+    if (topLevelIndex !== -1) return topLevelIndex + 1;
+  }
+
+  if (isPlainRecord(parsed) && isPlainRecord(parsed.targets)) {
+    let inTargets = false;
+    let targetIndent: number | undefined;
+    let currentTarget: string | undefined;
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i]!;
+      const trimmed = line.trim();
+      if (trimmed === "" || trimmed.startsWith("#")) continue;
+      const indent = line.length - line.trimStart().length;
+
+      if (!inTargets) {
+        if (indent === 0 && /^targets\s*:(?:\s*(?:#.*)?)?$/.test(trimmed)) {
+          inTargets = true;
+        }
+        continue;
+      }
+
+      if (indent === 0) break;
+
+      if (targetIndent === undefined) {
+        targetIndent = indent;
+      }
+      if (indent === targetIndent) {
+        const keyMatch = /^([^\s:#][^:#]*?)\s*:/.exec(trimmed);
+        currentTarget = keyMatch?.[1]?.trim().replace(/^["']|["']$/g, "");
+        continue;
+      }
+
+      if (indent > targetIndent && /^resources\s*:/.test(trimmed)) {
+        const targetObj = currentTarget ? parsed.targets[currentTarget] : undefined;
+        if (!currentTarget || (isPlainRecord(targetObj) && hasResourceGroups(targetObj.resources))) {
+          return i + 1;
+        }
+      }
+    }
+  }
+
+  const fallbackIndex = lines.findIndex((line) => /^\s*resources\s*:/.test(line));
+  return fallbackIndex === -1 ? 1 : fallbackIndex + 1;
 }
 
 export interface UnloadedResourceFile {
@@ -176,9 +298,9 @@ export function findUnloadedResourceFiles(
     try {
       if (!existsSync(absolute) || statSync(absolute).size > MAX_FILE_BYTES) continue;
       const text = readFileSync(absolute, "utf8");
-      if (!definesResources(parseBundleYaml(text))) continue;
-      const index = text.split("\n").findIndex((line) => /^resources\s*:/.test(line));
-      found.push({ file, line: index === -1 ? 1 : index + 1 });
+      const parsed = parseBundleYaml(text);
+      if (!definesResources(parsed)) continue;
+      found.push({ file, line: findResourcesLine(text, parsed) });
     } catch {
       // Not valid YAML: the CLI is not going to load it either.
     }

@@ -243,6 +243,7 @@ export interface VariableReference {
   sourceLine: number;
   sourceColumn?: number;
   yamlPath: string;
+  yamlPathSegments?: readonly (string | number)[];
 }
 
 export interface ResourceReference {
@@ -320,7 +321,16 @@ export type SourceLocationResolver = (yamlPath: string) => SourceLocation | unde
 export { isRemotePath } from "../fileStatus.js";
 
 export function containsTemplate(p: string): boolean {
-  return p.includes("${") || p.includes("{{");
+  return /(?:^|[^$])\$\{/.test(p) || p.includes("{{");
+}
+
+function hasUnescapedMatch(value: string, pattern: RegExp): boolean {
+  pattern.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(value)) !== null) {
+    if (match.index === 0 || value[match.index - 1] !== "$") return true;
+  }
+  return false;
 }
 
 /**
@@ -441,12 +451,14 @@ function extractVarRefs(
   yamlPath: string,
   sourceFile: string,
   resolveSourceLocation?: SourceLocationResolver,
+  yamlPathSegments?: readonly (string | number)[],
 ): VariableReference[] {
   const refs: VariableReference[] = [];
   VAR_PATTERN.lastIndex = 0;
   const sourceLocation = resolveSourceLocation?.(yamlPath);
   let match: RegExpExecArray | null;
   while ((match = VAR_PATTERN.exec(value)) !== null) {
+    if (match.index > 0 && value[match.index - 1] === "$") continue;
     refs.push({
       expression: match[0],
       variableName: match[1]!,
@@ -455,6 +467,7 @@ function extractVarRefs(
       sourceLine: sourceLocation?.line ?? 0,
       ...(sourceLocation ? { sourceColumn: sourceLocation.column } : {}),
       yamlPath,
+      ...(yamlPathSegments ? { yamlPathSegments } : {}),
     });
   }
   return refs;
@@ -471,6 +484,7 @@ function extractResourceRefs(
   const sourceLocation = resolveSourceLocation?.(yamlPath);
   let match: RegExpExecArray | null;
   while ((match = RESOURCE_PATTERN.exec(value)) !== null) {
+    if (match.index > 0 && value[match.index - 1] === "$") continue;
     refs.push({
       expression: match[0],
       resourceType: match[1]!,
@@ -490,6 +504,7 @@ function scanForRefs(
   prefix: string,
   sourceFile: string,
   resolveSourceLocation?: SourceLocationResolver,
+  prefixSegments?: readonly (string | number)[],
 ): { varRefs: VariableReference[]; resourceRefs: ResourceReference[]; taskValueRefs: TaskValueReference[] } {
   const varRefs: VariableReference[] = [];
   const resourceRefs: ResourceReference[] = [];
@@ -497,16 +512,18 @@ function scanForRefs(
 
   for (const [key, value] of Object.entries(obj)) {
     const path = prefix ? `${prefix}.${key}` : key;
+    const segments = prefixSegments ? [...prefixSegments, key] : undefined;
     if (typeof value === "string") {
       taskValueRefs.push(...extractTaskValueRefs(value, path, resolveSourceLocation));
       varRefs.push(
-        ...extractVarRefs(value, path, sourceFile, resolveSourceLocation),
+        ...extractVarRefs(value, path, sourceFile, resolveSourceLocation, segments),
       );
       resourceRefs.push(
         ...extractResourceRefs(value, path, sourceFile, resolveSourceLocation),
       );
     } else if (Array.isArray(value)) {
       value.forEach((item, i) => {
+        const itemSegments = segments ? [...segments, i] : undefined;
         if (typeof item === "string") {
           taskValueRefs.push(...extractTaskValueRefs(item, `${path}[${i}]`, resolveSourceLocation));
           varRefs.push(
@@ -515,6 +532,7 @@ function scanForRefs(
               `${path}[${i}]`,
               sourceFile,
               resolveSourceLocation,
+              itemSegments,
             ),
           );
           resourceRefs.push(
@@ -531,6 +549,7 @@ function scanForRefs(
             `${path}[${i}]`,
             sourceFile,
             resolveSourceLocation,
+            itemSegments,
           );
           varRefs.push(...nested.varRefs);
           resourceRefs.push(...nested.resourceRefs);
@@ -543,6 +562,7 @@ function scanForRefs(
         path,
         sourceFile,
         resolveSourceLocation,
+        segments,
       );
       varRefs.push(...nested.varRefs);
       resourceRefs.push(...nested.resourceRefs);
@@ -898,8 +918,7 @@ function getTaskParameterReferences(
     const sourceLocation = resolveSourceLocation?.(yamlPath);
     const valueStr =
       typeof paramValue === "string" ? paramValue : String(paramValue ?? "");
-    VAR_PATTERN.lastIndex = 0;
-    const containsVariableRef = VAR_PATTERN.test(valueStr);
+    const containsVariableRef = hasUnescapedMatch(valueStr, VAR_PATTERN);
     // Databricks pushes job parameters down to tasks with key-value parameters, and a job
     // parameter wins over a task parameter with the same name (issue 537,
     // https://docs.databricks.com/aws/en/jobs/job-parameters). Otherwise the task's value
@@ -1005,7 +1024,9 @@ export function buildTaskNodeData(
   sourceFileDir: string = "",
   resolveSourceLocation?: SourceLocationResolver,
   notebookRule: NotebookHeaderRule = "contains",
+  yamlPathBaseSegments?: readonly (string | number)[],
 ): TaskNodeData {
+  const baseSegments = yamlPathBaseSegments ?? ["tasks", taskKey];
   const taskType = getTaskType(rawTask);
   const resolveBase = sourceFileDir || bundleRoot;
   const gitSource = rawJob.git_source;
@@ -1027,7 +1048,7 @@ export function buildTaskNodeData(
     resolveSourceLocation,
   );
   const { varRefs: variableReferences, resourceRefs: resourceReferences, taskValueRefs: taskValueReferences } =
-    scanForRefs(rawTask, `tasks.${taskKey}`, sourceFile, resolveSourceLocation);
+    scanForRefs(rawTask, `tasks.${taskKey}`, sourceFile, resolveSourceLocation, baseSegments);
   const taskParameterReferences = getTaskParameterReferences(
     rawTask,
     rawJob,
@@ -1075,6 +1096,7 @@ export function buildTaskNodeData(
         sourceFileDir,
         resolveSourceLocation,
         notebookRule,
+        [...baseSegments, "for_each_task", "task"],
       );
     }
   }

@@ -53,6 +53,25 @@ describe("selectBundleRoots", () => {
     expect(selectBundleRoots([])).toEqual([]);
     expect(selectBundleRoots(["/repo/databricks.yml"], 0)).toEqual([]);
   });
+
+  test("keeps skipped-folder bundles only when explicitly opted in (#608)", () => {
+    const paths = [
+      "/repo/node_modules/pkg/databricks.yml",
+      "/repo/.venv/lib/databricks.yml",
+      "/repo/app/databricks.yml",
+    ];
+    expect(selectBundleRoots(paths)).toEqual(["/repo/app"]);
+    expect(selectBundleRoots(paths, Infinity, { includeSkipped: true })).toEqual([
+      "/repo/app",
+      "/repo/.venv/lib",
+      "/repo/node_modules/pkg",
+    ]);
+    expect(
+      selectBundleRoots(paths, Infinity, {
+        explicitFilePaths: ["/repo/node_modules/pkg/databricks.yml", "/repo/node_modules/pkg/databricks.yaml"],
+      }),
+    ).toEqual(["/repo/app", "/repo/node_modules/pkg"]);
+  });
 });
 
 describe("SKIPPED_FOLDERS_GLOB", () => {

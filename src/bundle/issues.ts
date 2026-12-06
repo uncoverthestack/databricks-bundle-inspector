@@ -13,9 +13,9 @@ import type { FileReference, TaskNodeData } from "./resources/task.js";
 import { FILE_EXTENSIONS, type TaskValueUsage } from "./taskFileDetections.js";
 import { isVariableResolvedForTarget } from "./targetResolution.js";
 import { notebookHeaderFor, NOTEBOOK_MARKER_RULE_CLI_VERSION, type NotebookHeaderRule, type NotebookPathProblem } from "./notebookFiles.js";
-import { createSyncExclusion, ignoreFileLabel, syncsFromBundleRoot, type SyncExclusion } from "./syncRules.js";
+import { createSyncExclusion, ignoreFileLabel, syncsFromBundleRoot, type SyncExclusion, type UploadSyncLimitation } from "./syncRules.js";
 import { globSync, hasGlobCharacters } from "./goGlob.js";
-import { mayBeBuilt, wheelBuildHint } from "./localLibraries.js";
+import { mayBeBuilt, requirementsFile, wheelBuildHint } from "./localLibraries.js";
 import { findUnloadedResourceFiles, readIncludeEntries } from "./includeFiles.js";
 import { writtenValueAt } from "./quickFix.js";
 import { filesUnder, movedFileSuggestion, type ExpectedFile, type FileList } from "./pathSuggestions.js";
@@ -44,7 +44,7 @@ export type { InspectorIssue, InspectorIssueKind, InspectorIssueSeverity, IssueF
  * none of the checks that read the file ran. Remote paths are not local files.
  */
 function usesVariable(rawPath: string): boolean {
-  return rawPath.includes("${") && !isRemotePath(rawPath);
+  return /(?:^|[^$])\$\{/.test(rawPath) && !isRemotePath(rawPath);
 }
 
 /**
@@ -883,7 +883,11 @@ function buildInspectorIssuesIndexed(
   // modelled. The default ["."], which the CLI fills in for a real target, is the bundle root.
   // Decided once: every check that uses the sync rules asks this.
   const effectiveSync = graph.effectiveSync ?? parsedBundle.sync;
-  const syncRulesApply = !graph.uploadNeedsTarget && syncsFromBundleRoot(bundleRoot, effectiveSync) && syncsFromBundleRoot(bundleRoot, parsedBundle.sync);
+  const syncRulesApply =
+    !graph.uploadNeedsTarget &&
+    !graph.uploadSyncLimitation &&
+    syncsFromBundleRoot(bundleRoot, effectiveSync) &&
+    (graph.effectiveSync?.paths?.length ? true : syncsFromBundleRoot(bundleRoot, parsedBundle.sync));
   // The paths missing_file reports, as written and resolved, to drop the CLI's own line for them.
   const missingFileKeys = new Set<string>();
   const syncExclusionOf = syncRulesApply ? createSyncExclusion(bundleRoot, effectiveSync, graph.syncExcludeOrigins) : () => undefined;
@@ -891,6 +895,9 @@ function buildInspectorIssuesIndexed(
   let bundleFileList: FileList | undefined;
   const bundleFiles = () => (bundleFileList ??= filesUnder(bundleRoot));
   const excludedFromSync = (file: string) => syncExclusionOf(file) !== undefined;
+  if (graph.uploadSyncLimitation && hasSyncAffectedLocalCheck(graph, tasks, bundleRoot, bundleFiles)) {
+    issues.push(syncPathsIncompleteIssue(graph.uploadSyncLimitation, bundleRoot, graph.uploadSyncLocation));
+  }
 
   for (const [taskIndex, task] of tasks.entries()) {
     const taskData = task.taskData;
@@ -1296,6 +1303,83 @@ function buildInspectorIssuesIndexed(
     ...(issue.detail !== undefined ? { detail: withVisibleDirectionControls(issue.detail) } : {}),
     ...(issue.fixHint !== undefined ? { fixHint: withVisibleDirectionControls(issue.fixHint) } : {}),
   }));
+}
+
+function hasSyncAffectedLocalCheck(
+  graph: BundleGraph,
+  tasks: BundleGraphNode[],
+  bundleRoot: string,
+  bundleFiles: () => FileList,
+): boolean {
+  for (const task of tasks) {
+    if (parentJobHasGitSource(graph, task)) continue;
+    const taskData = task.taskData;
+    if (!taskData) continue;
+    const checkedTaskData = taskData.nestedTask ? [taskData, taskData.nestedTask] : [taskData];
+    for (const data of checkedTaskData) {
+      for (const ref of data.fileReferences) {
+        if (ref.source === "GIT" || usesVariable(ref.path) || ref.resolvedPath === undefined) continue;
+        if (ref.referenceType !== "directory" && ref.referenceType !== "dbt_project") return true;
+      }
+    }
+  }
+  for (const node of graph.nodes) {
+    for (const ref of node.pipelineLibraries ?? []) {
+      if (!usesVariable(ref.path) && (ref.resolvedPath !== undefined || ref.checked)) return true;
+    }
+    if (node.nodeType === "job" && Array.isArray(node.data?.environments)) {
+      for (const environment of node.data.environments) {
+        const spec = (environment as { spec?: { project_environment?: unknown; dependencies?: unknown } } | null)?.spec;
+        if (typeof spec?.project_environment === "string" && !/(?:^|[^$])\$\{/.test(spec.project_environment)) return true;
+        if (
+          Array.isArray(spec?.dependencies) &&
+          spec.dependencies.some(
+            (dependency) =>
+              typeof dependency === "string" &&
+              !/(?:^|[^$])\$\{/.test(dependency) &&
+              Boolean(requirementsFile(dependency)),
+          )
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+  return findWorkspacePathClashes(bundleRoot, bundleFiles().files, () => true, graph.notebookRule ?? "contains").length > 0;
+}
+
+function syncPathsIncompleteIssue(
+  limitation: UploadSyncLimitation,
+  bundleRoot: string,
+  location?: { file: string; line?: number },
+): InspectorIssue {
+  const copy: Record<UploadSyncLimitation, { title: string; fixHint: string }> = {
+    outside_bundle_root: {
+      title: "Not checked: upload and sync rules aren't checked because sync.paths includes paths outside the bundle root.",
+      fixHint:
+        "The inspector only checks .gitignore, sync.include, sync.exclude and workspace path clashes when deploy uploads from the bundle root. Check the deployed files separately or remove paths outside the bundle root from sync.paths.",
+    },
+    subset_of_bundle_root: {
+      title: "Not checked: upload and sync rules aren't checked because sync.paths only uploads a subfolder of the bundle root.",
+      fixHint:
+        "The inspector only checks .gitignore, sync.include, sync.exclude and workspace path clashes when deploy uploads from the bundle root. Files outside sync.paths aren't uploaded, so check the deployed files separately.",
+    },
+    unresolved_paths: {
+      title: "Not checked: upload and sync rules aren't checked because sync.paths uses an unresolved variable.",
+      fixHint:
+        "Pick a target or resolve the variable in sync.paths so the inspector knows which root deploy uploads from.",
+    },
+  };
+  const bundleEntryFile = location?.file ? undefined : readIncludeEntries(bundleRoot).file;
+  const file = location?.file ?? (bundleEntryFile ? path.join(bundleRoot, bundleEntryFile) : undefined);
+  return {
+    id: "check-incomplete:sync-paths",
+    severity: "info",
+    kind: "check_incomplete",
+    ...copy[limitation],
+    yamlPath: "sync.paths",
+    ...issueLocation(file, location?.line),
+  };
 }
 
 /**
@@ -1724,8 +1808,9 @@ function secretScopeNameIssues(graph: BundleGraph): InspectorIssue[] {
   for (const task of graph.nodes) {
     if (task.nodeType !== "task") continue;
     for (const read of taskRuntimeSecrets(graph, task.id, undefined, nodeById, activeIndex?.graph === graph ? activeIndex.referencesBySource : undefined)) {
-      if (!read.scope || scopes.some((scope) => scope.name === read.scope)) continue;
-      const byKey = scopes.find((scope) => scope.resourceKey === read.scope);
+      const targetScope = read.scope?.toLowerCase();
+      if (!targetScope || scopes.some((scope) => scope.name.toLowerCase() === targetScope)) continue;
+      const byKey = scopes.find((scope) => scope.resourceKey.toLowerCase() === targetScope);
       if (!byKey) continue;
       const id = `secret-scope-name:parameter:${task.id}:${read.file ?? ""}:${read.line}`;
       issues.set(id, {

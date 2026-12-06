@@ -1,0 +1,3 @@
+Fixed
+
+- **Upload and sync checks now detect `sync.paths` escaping, narrowing, or left unresolved across target overrides and included files** ([#639](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/639)): `targets.<name>.sync.paths` overrides such as `[".."]` were hidden once CLI validation normalized `sync.paths` to `["."]`, while `[".."]` inside a subfolder file like `resources/sync.yml` resolves to the bundle root. Upload and sync checks are now gated when `sync.paths` escapes, narrows, or leaves variables unresolved, and emit a single `check_incomplete` note when local file checks are affected.
