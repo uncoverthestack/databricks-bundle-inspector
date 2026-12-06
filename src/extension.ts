@@ -138,7 +138,7 @@ import {
   type BundlesElement,
 } from "./extension/sidebarView.js";
 import { NEW_ISSUE_URL, usageDocsUrl } from "./bundle/issueDocs.js";
-import { createCheckLimiter } from "./extension/checkLimiter.js";
+import { BundleRefreshQueue } from "./extension/bundleRefreshQueue.js";
 import { RequestOwner } from "./extension/requestOwnership.js";
 import { BundleChecks } from "./extension/bundleCheckState.js";
 import { BundleRefreshScheduler, type RefreshFlags } from "./extension/bundleRefreshScheduler.js";
@@ -526,11 +526,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     void refreshBundle(root, flags);
   });
   extensionContext.subscriptions.push(refreshScheduler);
-  const runningRefreshes = new Set<string>();
-  /** Of those, the ones still waiting for a free slot: the sidebar doesn't show them as checking yet. */
-  const waitingRefreshes = new Set<string>();
   // At most two checks run the CLI at once; the others wait their turn, in order.
-  const checkSlots = createCheckLimiter(2);
+  const refreshQueue = new BundleRefreshQueue(2, () => refreshSidebar?.());
 
   function scheduleRefresh(
     bundleRoot: string,
@@ -550,7 +547,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     flags: RefreshFlags,
   ): Promise<BundleValidationResult | undefined> {
     // One check per bundle at a time, so an older result never overwrites a newer one.
-    if (runningRefreshes.has(bundleRoot)) {
+    if (refreshQueue.has(bundleRoot)) {
       scheduleRefresh(
         bundleRoot,
         flags.config ? "config" : "source",
@@ -564,12 +561,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       return undefined;
     }
     const generation = bundleChecks.generationOf(bundleRoot);
-    runningRefreshes.add(bundleRoot);
-    waitingRefreshes.add(bundleRoot);
-    await checkSlots.acquire();
-    try {
-      waitingRefreshes.delete(bundleRoot);
-      refreshSidebar?.();
+    return refreshQueue.run(bundleRoot, async () => {
       // Forgotten (its folder removed) while it waited for its turn.
       if (bundleChecks.generationOf(bundleRoot) !== generation) return undefined;
       // Deleted while it waited for its turn.
@@ -602,11 +594,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         });
       }
       return result;
-    } finally {
-      checkSlots.release();
-      runningRefreshes.delete(bundleRoot);
-      refreshSidebar?.();
-    }
+    });
   }
 
   interface BundleWatch {
@@ -1755,7 +1743,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       vscode.commands.registerCommand("databricksBundleInspector.test.statusBar", () => ({
         view: shownStatusBar,
         folderCount: folderProblemCount(foundBundles, diagnosticCollection),
-        checksPending: checksRunning > 0 || refreshScheduler.hasPending || runningRefreshes.size > 0,
+        checksPending: checksRunning > 0 || refreshScheduler.hasPending || refreshQueue.hasPending,
       })),
       vscode.commands.registerCommand(
         "databricksBundleInspector.test.chooseProfileFromGraph",
@@ -1811,7 +1799,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         count: bundleProblemCount(root),
         contents: check?.contents,
         cliIssue: check?.cliIssue,
-        checking: runningRefreshes.has(root) && !waitingRefreshes.has(root),
+        checking: refreshQueue.isChecking(root),
         targets: check?.targets ?? [],
         ...(target
           ? { graphTarget: { target, fellBack: activeTargetFallback !== undefined, signIn: signInFlow.bannerOf(root) } }
