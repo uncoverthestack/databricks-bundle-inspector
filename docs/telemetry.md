@@ -30,6 +30,36 @@ Some of the fields sent when you inspect a bundle. The values are made up.
 
 </details>
 
+<details>
+<summary>See an example of every event</summary>
+
+The values are made up. The install ID, extension, VS Code and operating system details shown above are added to each event. These tables are checked against the code by a test, so they cannot drift.
+
+<!-- event-examples -->
+| Event | Sent when | Example values |
+| --- | --- | --- |
+| `extension_activated` | The extension starts in a window. | `{"bundle_count":"2-5","bundle_at_root":true,"cli_found":true,"cli_version":"1.21","issue_count":"6-20"}` |
+| `inspect_bundle` | A bundle is inspected. | `{"trigger":"sidebar","from_resource_file":false,"outcome":"ok","cli_outdated":false,"cli_version":"1.21","duration_ms":4200,"target_mode":"probe","fell_back_to_probe":false,"auth_configured":true,"target_count":"2-5","job_count":"6-20","pipeline_count":"1","task_count":"21-50","task_kinds":"condition_task,notebook_task","issue_count":"2-5"}` |
+| `bundle_refreshed_on_save` | A bundle file is saved and the graph refreshes. | `{"bundle_file":true}` |
+| `file_opened` | A file is opened from the graph. | `{"file_kind":"py","resource_type":"job"}` |
+| `review_summary_copied` | The review summary is copied. | `{"format":"summary"}` |
+| `graph_mode_changed` | The graph switches between all and issues. | `{"mode":"issues"}` |
+| `job_selected` | A job is selected. | `{}` |
+| `pipeline_selected` | A pipeline is selected. | `{}` |
+| `resource_selected` | A box in the overview is selected. | `{"resource_type":"warehouse"}` |
+| `resource_in_bundle` | A kind of resource a bundle defines, once per kind per window. | `{"resource_type":"schemas"}` |
+| `search_result_selected` | A search result is picked. | `{}` |
+| `issue_item_selected` | An item in the issues panel is clicked. | `{}` |
+| `quick_fix_applied` | A suggested fix is applied. | `{"kind":"missing_file"}` |
+| `sidebar_opened` | The sidebar shows for the first time in a window. | `{"at_start":false}` |
+| `sidebar_action` | A sidebar row or button is used, once per window. | `{"action":"open_graph"}` |
+| `sign_in` | The sign-in terminal is opened or the profile is saved. | `{"step":"terminal_opened","from":"graph"}` |
+| `bundle_progress` | Once a day, whether findings were resolved. | `{"comparison":"compared","resolved":"2-5","new":"1"}` |
+| `extension_uninstalled` | The extension is uninstalled. | `{}` |
+<!-- /event-examples -->
+
+</details>
+
 - **Collected:** that the extension started in a VS Code window, with how many bundles the open folders hold as a range (for example "2-5"), whether one sits at the top of the folder, whether the Databricks CLI could be run, and how many problems the first check found as a range (never which ones). Also which features are used (inspecting a bundle, switching jobs or targets, selecting resources in the overview (only their fixed type, such as warehouse, cluster or schema), opening files from the graph (with the resource type when opening an overview resource definition or its compute settings), whether the graph was opened from a resource file rather than `databricks.yml` (never which file), copying the review summary, applying a suggested fix and which kind of finding it fixed, never the paths or values), how an inspection turned out (for example "Databricks CLI not found"), why a picked target couldn't be checked as one fixed word (for example `login_expired`, never the message), why the Databricks CLI couldn't be used, its major and minor version (for example `1.21`) and whether it is older than the oldest tested version, whether the sign-in terminal was opened for a target and whether the Databricks CLI then saved that profile (never the profile, host or account), which rows and buttons of the sidebar are used, each at most once per window (for example "open graph" or "check again", never which bundle or target or how often) and whether the sidebar was showing, coarse bundle size ranges (for example "6-20 tasks"), which Databricks task types appear (for example `notebook_task`), which kinds of resources a bundle defines, each as one fixed word from a list (for example `schemas`, `apps` or `catalogs`, and `other` for anything not on the list) and at most once per window, never their names, paths or how many there are, and a one-time event when the extension is uninstalled.
 - **Daily summary of findings resolved:** once a day, for the previous day the extension checked bundles, whether findings were resolved, and how many findings were resolved and how many were new, as ranges (for example "2-5"). Every bundle is added into one event, so it never says which bundle, how many bundles, or which findings. The comparison is made on your machine, between the automatic checks of the same bundle on the same branch, extension version and Databricks CLI version. A finding that went away with its job, task or file is not counted as resolved, and a day whose checks failed or could not be compared says so instead of reporting zero.
 - **Kept on your machine, never sent:** for that summary, each bundle's errors and warnings from its last check, its branch and the versions, all as one-way hashes salted with a random value created on your machine, in VS Code's storage for this extension. Bundles not checked for 90 days are dropped, and at most 20 are kept.

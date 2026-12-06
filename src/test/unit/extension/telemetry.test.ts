@@ -363,6 +363,19 @@ describe("bundle resource types", () => {
   });
 });
 
+describe("telemetry docs", () => {
+  it("shows a valid example for every event, and only for real events", async () => {
+    const docs = await readFile(path.resolve(process.cwd(), "docs/telemetry.md"), "utf8");
+    const block = docs.slice(docs.indexOf("<!-- event-examples -->"), docs.indexOf("<!-- /event-examples -->"));
+    const examples = [...block.matchAll(/^\| `(\w+)` \| [^|]+ \| `(\{.*\})` \|$/gm)];
+    expect(examples.map((match) => match[1]).sort()).toEqual(Object.keys(EVENT_SCHEMA).sort());
+    for (const [, event, json] of examples) {
+      const properties = JSON.parse(json!);
+      expect(validateProperties(event!, properties)).toEqual(properties);
+    }
+  });
+});
+
 describe("uninstall hook", () => {
   let dir: string;
 
