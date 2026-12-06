@@ -700,9 +700,12 @@ function sqlParameterIssues(
     const values = effectiveParameters(taskData);
     for (const use of textParameters) {
       const where = { ...issueLocation(ref.resolvedPath, use.line, use.column), endColumn: use.endColumn };
+      // A reference such as {{job.id}} written in the file, with no parameter of that name:
+      // Databricks leaves it as text, so IDENTIFIER() would not help.
+      const unfilledReference = !passed.has(use.name) && use.name.includes(".") && isReferenceName(use.name);
       // Where SQL needs a name, the quoted value breaks the query whether or not it's passed
       // (#707, checked with job runs on Databricks CLI v1.28.0).
-      if (use.asName) {
+      if (use.asName && !unfilledReference) {
         issues.push({
           id: `sql-parameter-as-name:${task.id}:${ref.resolvedPath}:${use.line}:${use.column}`,
           severity: "warning",
@@ -755,18 +758,20 @@ function sqlParameterIssues(
       const suggestion = closestName(use.name, unread);
       const outcome = use.inString ? "the query may succeed with wrong results" : "the run may fail";
       // A reference such as {{job.id}} is filled only when it comes through a parameter.
-      const title = use.name.includes(".") && isReferenceName(use.name)
+      const title = unfilledReference
         ? `Pass "{{${use.name}}}" through a task parameter: written in a SQL file it isn't filled, so ${outcome}.`
         : `Pass "${use.name}" to this task: without it, ${outcome}.`;
       issues.push({
         id: `sql-text-parameter-not-passed:${task.id}:${ref.resolvedPath}:${use.name}:${use.inString ? "string" : "code"}`,
         severity: "warning",
         kind: "sql_parameter_not_set",
-        title: suggestion ? `${title} Did you mean "${suggestion}"?` : title,
+        title: suggestion && !unfilledReference ? `${title} Did you mean "${suggestion}"?` : title,
         taskId: task.id,
         taskName: task.displayName,
         yamlPath: ref.yamlPath,
-        fixHint: `Pass "${use.name}" in the task's sql_task.parameters or the job's parameters.`,
+        fixHint: unfilledReference
+          ? `Add a task parameter whose value is {{${use.name}}}, and write that parameter's name in the file.`
+          : `Pass "${use.name}" in the task's sql_task.parameters or the job's parameters.`,
         ...where,
       });
     }

@@ -40,3 +40,11 @@ describe("{{name}} forms run live", () => {
     expect(findings("form_nm_dot_unpassed")).toEqual(['Pass "a.b" to this task: without it, the run may fail.']);
   });
 });
+
+describe("a reference written where SQL needs a name", () => {
+  test("gets one warning, with a fix that works", () => {
+    expect(findings("reference_as_name")).toEqual([
+      "Pass \"{{job.parameters.source_table}}\" through a task parameter: written in a SQL file it isn't filled, so the run may fail.",
+    ]);
+  });
+});

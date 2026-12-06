@@ -321,6 +321,15 @@
               "warehouse_id": "abc123"
             },
             "task_key": "form_in_spaced"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/reference_as_name.sql"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "reference_as_name"
           }
         ]
       }

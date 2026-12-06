@@ -184,3 +184,8 @@ resources:
               path: ../src/form_in_spaced.sql
             parameters:
               "cat": "system"
+        - task_key: reference_as_name
+          sql_task:
+            warehouse_id: abc123
+            file:
+              path: ../src/reference_as_name.sql
