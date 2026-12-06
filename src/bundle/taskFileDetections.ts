@@ -1046,6 +1046,8 @@ export interface SqlTextParameter {
   inString: boolean;
   /** The whole string is `'{{name}}'`: a passed value, already quoted, makes `''value''`. */
   wholeString: boolean;
+  /** Inside `'...'`, `"..."` or `r'...'`. */
+  inQuotes?: true;
   /**
    * Used where SQL needs a name, not a value (#707): inside backticks, joined to a name with a
    * dot, or right after `FROM`, `JOIN`, `USE`, `USE SCHEMA` or `USE DATABASE`. The pasted-in
@@ -1062,9 +1064,9 @@ const NOT_A_FUNCTION = new Set(["AS", "IN", "FROM", "JOIN", "EXISTS", "ON", "AND
 function usedAsName(tokens: readonly SqlToken[], at: number, last: number, inFunctionCall: boolean): boolean {
   const before = tokens[at - 1];
   const after = tokens[last + 1];
-  // Joined to a name by a dot, with nothing between: {{cat}}.sales.orders, system.{{schema}}.t
-  if (after?.kind === "op" && after.value === "." && after.start === tokens[last]!.end) return true;
-  if (before?.kind === "op" && before.value === "." && before.end === tokens[at]!.start) return true;
+  // Joined to a name by a dot, spaces and line breaks allowed: {{cat}}.sales.orders, system . {{schema}}
+  if (after?.kind === "op" && after.value === ".") return true;
+  if (before?.kind === "op" && before.value === ".") return true;
   if (before?.kind !== "word") return false;
   const word = before.value.toUpperCase();
   const wordBefore = tokens[at - 2]?.kind === "word" ? tokens[at - 2]!.value.toUpperCase() : "";
@@ -1075,18 +1077,18 @@ function usedAsName(tokens: readonly SqlToken[], at: number, last: number, inFun
   return word === "FROM" && wordBefore !== "DISTINCT" && !inFunctionCall;
 }
 
-const TEXT_PARAMETER_NAME = /^[A-Za-z_]\w*$/;
+/** A plain name, which may join parts with `-` or `.`. */
+const TEXT_PARAMETER_NAME = /^[A-Za-z_]\w*(?:[.-]\w+)*$/;
 
-/** The placeholders the checks report on: written without spaces, with a plain name. */
-const isChecked = (found: SqlPlaceholder): boolean =>
-  found.end - found.start === found.name.length + 4 && TEXT_PARAMETER_NAME.test(found.name);
+/** The placeholders the checks report on: the ones Databricks fills, spaces allowed, tabs not (#831). */
+const isChecked = (found: SqlPlaceholder): boolean => !found.badPadding && TEXT_PARAMETER_NAME.test(found.name);
 
 /**
  * The `{{name}}` text parameters a SQL file run by a SQL file task uses, in order, one per
  * use. The task's `sql_task.parameters` and the job's parameters fill them by pasting in the
  * value already quoted; an unpassed one stays as written (tested on a serverless SQL warehouse,
- * CLI v1.27.0, issue 484). Only the exact form with a plain name: not `{{ name }}` with spaces
- * or dotted names such as `{{job.start_time}}`, which were not tested, and never comments.
+ * CLI v1.27.0, issue 484, and v1.30.0, issue 831). Spaces may pad the name; a tab may not.
+ * Never comments.
  */
 export async function detectSqlTextParametersInFile(filePath: string): Promise<SqlTextParameter[]> {
   const views = viewsFor(filePath, await fs.readFile(filePath, "utf8"), "sql");
@@ -1123,12 +1125,14 @@ export async function detectSqlTextParametersInFile(filePath: string): Promise<S
     }
     if (token.kind === "string") {
       const body = token.bodyStart ?? token.start;
+      // '...', "..." or r'...', not $$...$$, which was not tested.
+      const inQuotes = /^[rR]?['"]/.test(views.sql.slice(token.start, token.start + 2));
       // A plain quoted string (not r'...' or $$...$$) that holds only the parameter.
       const plainQuotes = token.end - token.start === token.value.length + 2;
       for (const inside of placeholdersIn(token.value).filter(isChecked)) {
         const { line, column } = at(body + inside.start);
         const wholeString = plainQuotes && inside.start === 0 && inside.end === token.value.length;
-        found.push({ name: inside.name, line, column, endColumn: column + (inside.end - inside.start), inString: true, wholeString });
+        found.push({ name: inside.name, line, column, endColumn: column + (inside.end - inside.start), inString: true, wholeString, ...(inQuotes ? { inQuotes } : {}) });
       }
       continue;
     }

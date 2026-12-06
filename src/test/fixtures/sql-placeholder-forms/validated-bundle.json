@@ -1,0 +1,335 @@
+{
+  "bundle": {
+    "name": "sql-placeholder-forms"
+  },
+  "include": [
+    "resources/forms.yml"
+  ],
+  "resources": {
+    "jobs": {
+      "forms": {
+        "name": "forms",
+        "tasks": [
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_sp_unpassed_value.sql"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_sp_unpassed_value"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_sp_unpassed_quoted.sql"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_sp_unpassed_quoted"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_sp_passed_quoted.sql"
+              },
+              "parameters": {
+                "cat": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_sp_passed_quoted"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_sp_backticks.sql"
+              },
+              "parameters": {
+                "cat": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_sp_backticks"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_sp_use_schema.sql"
+              },
+              "parameters": {
+                "s": "information_schema"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_sp_use_schema"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_sp_use_catalog_ok.sql"
+              },
+              "parameters": {
+                "cat": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_sp_use_catalog_ok"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_sp_identifier_ok.sql"
+              },
+              "parameters": {
+                "cat": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_sp_identifier_ok"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_nm_dash_from.sql"
+              },
+              "parameters": {
+                "my-cat": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_nm_dash_from"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_nm_dot_from.sql"
+              },
+              "parameters": {
+                "a.b": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_nm_dot_from"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_nm_dash_unpassed.sql"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_nm_dash_unpassed"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_nm_dot_unpassed.sql"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_nm_dot_unpassed"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_nm_dash_quoted.sql"
+              },
+              "parameters": {
+                "my-cat": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_nm_dash_quoted"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_dot_before_only.sql"
+              },
+              "parameters": {
+                "s": "information_schema"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_dot_before_only"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_dot_after_only.sql"
+              },
+              "parameters": {
+                "cat": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_dot_after_only"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_dot_newline.sql"
+              },
+              "parameters": {
+                "cat": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_dot_newline"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_dot_before_newline.sql"
+              },
+              "parameters": {
+                "s": "information_schema"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_dot_before_newline"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_in_start.sql"
+              },
+              "parameters": {
+                "cat": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_in_start"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_in_end.sql"
+              },
+              "parameters": {
+                "cat": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_in_end"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_in_middle.sql"
+              },
+              "parameters": {
+                "cat": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_in_middle"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_in_touching.sql"
+              },
+              "parameters": {
+                "cat": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_in_touching"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_in_double_quotes.sql"
+              },
+              "parameters": {
+                "cat": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_in_double_quotes"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_in_where.sql"
+              },
+              "parameters": {
+                "p": "tem"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_in_where"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_in_two.sql"
+              },
+              "parameters": {
+                "cat": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_in_two"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_in_raw.sql"
+              },
+              "parameters": {
+                "cat": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_in_raw"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_in_escaped_quote.sql"
+              },
+              "parameters": {
+                "cat": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_in_escaped_quote"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_in_empty_value.sql"
+              },
+              "parameters": {
+                "e": ""
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_in_empty_value"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/form_in_spaced.sql"
+              },
+              "parameters": {
+                "cat": "system"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "form_in_spaced"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "mode": "development"
+    }
+  }
+}

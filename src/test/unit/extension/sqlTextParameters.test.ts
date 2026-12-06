@@ -45,20 +45,23 @@ describe("SQL file {{name}} text parameters (issue 484)", () => {
   test("warns on exactly the cases that failed or gave a wrong result live", () => {
     expect(issues.map(summary).sort()).toEqual([
       'sql_parameter_not_set near_name: Pass "run_date" to this task: without it, the query may succeed with wrong results. Did you mean "run_dt"? @ src/u_string.sql:2:21-33',
+      'sql_parameter_not_set not_checked: Pass "run_date" to this task: without it, the query may succeed with wrong results. @ src/not_checked.sql:2:9-23',
+      'sql_parameter_not_set not_checked: Pass "{{job.start_time}}" through a task parameter: written in a SQL file it isn\'t filled, so the query may succeed with wrong results. @ src/not_checked.sql:2:32-50',
       'sql_parameter_not_set u_string: Pass "run_date" to this task: without it, the query may succeed with wrong results. @ src/u_string.sql:2:21-33',
       'sql_parameter_not_set u_table: Pass "table_name" to this task: without it, the run may fail. @ src/u_table.sql:2:15-29',
       'sql_parameter_not_set u_twice: Pass "run_date" to this task: without it, the query may succeed with wrong results. @ src/u_twice.sql:2:9-21',
       'sql_parameter_not_set u_value: Pass "run_date" to this task: without it, the run may fail. @ src/u_value.sql:2:8-20',
       'sql_parameter_not_set u_where: Pass "run_date" to this task: without it, the query may succeed with wrong results. @ src/u_where.sql:2:65-77',
       'sql_parameter_quoted p_double: Remove the quotes around "{{run_date}}": Databricks already adds quotes, so the run may fail. @ src/p_double.sql:2:8-22',
+      'sql_parameter_quoted p_part: Take "{{run_date}}" out of the quotes: Databricks adds its own, so the run may fail or give wrong results. @ src/p_part.sql:2:35-47',
       'sql_parameter_quoted p_string: Remove the quotes around "{{run_date}}": Databricks already adds quotes, so the run may fail. @ src/p_string.sql:2:8-22',
     ]);
   });
 
-  test("near miss (sql_parameter_quoted): a passed parameter with no quotes, or only part of a longer string, is not reported", () => {
+  test("near miss (sql_parameter_quoted): a passed parameter with no quotes is not reported", () => {
     const quoted = issues.filter((issue) => issue.kind === "sql_parameter_quoted").map((issue) => issue.taskName);
     expect(quoted).toEqual(expect.arrayContaining(["p_string"]));
-    expect(quoted.filter((task) => task === "p_value" || task === "p_part")).toEqual([]);
+    expect(quoted.filter((task) => task === "p_value")).toEqual([]);
   });
 
   test("the highlight covers the placeholder, and its quotes when they are the problem", () => {
@@ -106,9 +109,12 @@ describe("detectSqlTextParametersInFile", () => {
     ["-- {{a}}\nSELECT 1", []],
     ["/* {{a}} */ SELECT 1", []],
     ["SELECT { {a} }", []],
-    ["SELECT {{ a }}", []],
-    ["SELECT {{a.b}}", []],
-    ["SELECT '{{ a }}'", []],
+    ["SELECT {{ a }}", ["a@1:8"]],
+    ["SELECT {{a.b}}, {{my-c}}", ["a.b@1:8", "my-c@1:17"]],
+    ["SELECT '{{ a }}'", ["a@1:9 string whole"]],
+    ["SELECT {{\ta}}", []],
+    ["SELECT {{ a b }}", []],
+    ["SELECT {{table:users}}", []],
     ["SELECT r'{{a}}'", ["a@1:10 string"]],
     ["SELECT 1\r\nFROM {{t}}", ["t@2:6"]],
   ])("%j", async (sql, expected) => {

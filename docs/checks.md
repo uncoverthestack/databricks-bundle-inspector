@@ -519,7 +519,7 @@ A SQL file run by a SQL file task (`sql_task.file`) uses a parameter that neithe
 - **Fix:** pass it in the task's `sql_task.parameters` or the job's `parameters`. When the name is close to one that is passed, the warning suggests it.
 - **Limits:**
   - `:name`: only markers in code are read, not `::` casts, JSON paths (`raw:owner`), comments or strings.
-  - `{{name}}`: only the form with a plain name and no spaces. `{{ name }}` and dotted names such as `{{job.start_time}}` are not checked, although Databricks fills `{{ name }}` too. Comments are not read. Hover a `{{name}}` to see the line as Databricks will run it.
+  - `{{name}}`: a plain name, which may use `-` and `.`, with or without spaces inside the braces (CLI v1.30.0, 2026-12-05, issue 831). A tab inside the braces, and comments, are not read. Hover a `{{name}}` to see the line as Databricks will run it.
   - Names are case sensitive: `:Catalog` and `{{Catalog}}` are not filled by `catalog`.
   - Legacy `${name}` text is not checked. A parameter the task passes but the file doesn't read is fine and not reported. SQL files from Git are not read.
   - Tested on a serverless SQL warehouse: `:name` with CLI v1.24.0 (2026-11-06); `{{name}}` with CLI v1.27.0 (2026-11-24, issue 484).
@@ -531,17 +531,18 @@ A SQL file run by a SQL file task puts a `{{name}}` parameter that the task or j
 - **Severity:** warning.
 - **Example:** `SELECT '{{run_date}}'`, with `run_date` in the task's `sql_task.parameters`.
 - **Fix:** write `{{region}}` without quotes: `WHERE region = {{region}}`.
-- **Limits:** only when the quotes hold nothing but the parameter. A parameter inside a longer string, such as `LIKE '%{{name}}%'`, also fails (CLI v1.30.0, 2026-12-05) but is not reported. Tested on a serverless SQL warehouse, CLI v1.27.0 (2026-11-24, issue 484).
+- **Longer strings:** also reported when the parameter is part of the text, such as `LIKE '%{{name}}%'`: the run fails, and in double quotes it can run with the quotes in the result. Join it with `||` instead. Not reported when the value is empty, which runs.
+- **Limits:** `$$` strings were not tested and are not reported. Tested on a serverless SQL warehouse, CLI v1.27.0 (2026-11-24, issue 484) and v1.30.0 (2026-12-05, issue 831).
 
 ### `sql_parameter_as_name`
 
 A SQL file run by a SQL file task uses a `{{name}}` parameter where SQL needs a name: a catalog, schema or table. Databricks fills `{{name}}` in with the value in quotes, so `FROM {{catalog}}.sales.orders` becomes `FROM 'main'.sales.orders` and the run fails with `PARSE_SYNTAX_ERROR`, whether or not the parameter is passed. `bundle validate` and `bundle deploy` succeed.
 
 - **Severity:** warning.
-- **Reported:** `{{name}}` joined to a name by a dot (`{{catalog}}.sales.orders`, `main.{{schema}}.orders`), inside backticks (`` `{{catalog}}`.sales.orders `` fails with `TABLE_OR_VIEW_NOT_FOUND`, and ``USE CATALOG `{{catalog}}` `` with `` Catalog ''main'' was not found ``; `databricks bundle init default-sql` writes the second since CLI v1.13.0), right after `FROM` or `JOIN`, and after `USE`, `USE SCHEMA` or `USE DATABASE`.
+- **Reported:** `{{name}}` joined to a name by a dot, spaces or line breaks allowed (`{{catalog}}.sales.orders`, `main . {{schema}}.orders`), inside backticks (`` `{{catalog}}`.sales.orders `` fails with `TABLE_OR_VIEW_NOT_FOUND`, and ``USE CATALOG `{{catalog}}` `` with `` Catalog ''main'' was not found ``; `databricks bundle init default-sql` writes the second since CLI v1.13.0), right after `FROM` or `JOIN`, and after `USE`, `USE SCHEMA` or `USE DATABASE`.
 - **Not reported:** `USE CATALOG {{catalog}}` without backticks and `IDENTIFIER({{schema}})`, which take a quoted name and run. A value, such as `WHERE region = {{region}}`, `EXTRACT(YEAR FROM {{day}})` or `a IS DISTINCT FROM {{value}}`.
 - **Fix:** write the name with `IDENTIFIER()`: `FROM IDENTIFIER({{catalog}} || '.sales.orders')`, or `USE IDENTIFIER({{schema}})`.
-- **Limits:** a name with spaces around its dots, such as `system . {{schema}} . catalogs`, and spaces inside the braces, such as `{{ catalog }}.sales.orders`, fail too (CLI v1.30.0, 2026-12-05) but are not reported. Other statements that take a name, such as `CREATE SCHEMA {{schema}}` or `GRANT ... ON {{table}}`, were not tested and are not reported. Checked with job runs on a serverless SQL warehouse, Databricks CLI v1.28.0 (2026-11-26, issue 707): every reported form failed and every form above that is not reported ran, 2 runs each.
+- **Limits:** other statements that take a name, such as `CREATE SCHEMA {{schema}}` or `GRANT ... ON {{table}}`, were not tested and are not reported. Checked with job runs on a serverless SQL warehouse, Databricks CLI v1.28.0 (2026-11-26, issue 707): every reported form failed and every form above that is not reported ran, 2 runs each.
 
 ### `schema_renamed_in_target`
 

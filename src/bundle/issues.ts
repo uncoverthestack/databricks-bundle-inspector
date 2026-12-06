@@ -1,3 +1,5 @@
+import { effectiveParameters } from "./parameterValues.js";
+import { isReferenceName } from "./sqlPreview.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { withVisibleDirectionControls } from "./visibleText.js";
 import path from "node:path";
@@ -695,6 +697,7 @@ function sqlParameterIssues(
     // {{name}} text parameters (#484): the value is pasted in already quoted, and an
     // unpassed one stays as written. In quotes the query still runs, on that text.
     const reportedText = new Set<string>();
+    const values = effectiveParameters(taskData);
     for (const use of textParameters) {
       const where = { ...issueLocation(ref.resolvedPath, use.line, use.column), endColumn: use.endColumn };
       // Where SQL needs a name, the quoted value breaks the query whether or not it's passed
@@ -713,7 +716,23 @@ function sqlParameterIssues(
         });
       }
       if (passed.has(use.name)) {
-        if (!use.wholeString) continue;
+        if (!use.wholeString) {
+          // Part of a longer string: the added quotes break it, unless the value is empty.
+          const value = values.get(use.name)?.value;
+          if (!use.inQuotes || (value?.state === "known" && value.value === "")) continue;
+          issues.push({
+            id: `sql-parameter-quoted:${task.id}:${ref.resolvedPath}:${use.line}:${use.column}`,
+            severity: "warning",
+            kind: "sql_parameter_quoted",
+            title: `Take "{{${use.name}}}" out of the quotes: Databricks adds its own, so the run may fail or give wrong results.`,
+            taskId: task.id,
+            taskName: task.displayName,
+            yamlPath: ref.yamlPath,
+            fixHint: `Join it to the text with ||, such as 'text ' || {{${use.name}}}.`,
+            ...where,
+          });
+          continue;
+        }
         // The quotes are the problem, so they are highlighted too.
         where.column = use.column - 1;
         where.endColumn = use.endColumn + 1;
@@ -734,9 +753,11 @@ function sqlParameterIssues(
       if (reportedText.has(key)) continue;
       reportedText.add(key);
       const suggestion = closestName(use.name, unread);
-      const title = use.inString
-        ? `Pass "${use.name}" to this task: without it, the query may succeed with wrong results.`
-        : `Pass "${use.name}" to this task: without it, the run may fail.`;
+      const outcome = use.inString ? "the query may succeed with wrong results" : "the run may fail";
+      // A reference such as {{job.id}} is filled only when it comes through a parameter.
+      const title = use.name.includes(".") && isReferenceName(use.name)
+        ? `Pass "{{${use.name}}}" through a task parameter: written in a SQL file it isn't filled, so ${outcome}.`
+        : `Pass "${use.name}" to this task: without it, ${outcome}.`;
       issues.push({
         id: `sql-text-parameter-not-passed:${task.id}:${ref.resolvedPath}:${use.name}:${use.inString ? "string" : "code"}`,
         severity: "warning",
