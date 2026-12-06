@@ -48,6 +48,10 @@ check's CLI time includes finding and verifying the CLI.
 `--record <version>` adds a row to [performance.md](performance.md): do that at each
 release.
 
+To run it on the GitHub machines (Windows, Linux, macOS), use Run workflow on the
+"Speed test" workflow in the Actions tab. The table goes to each run's summary. GitHub's
+machines vary from run to run, so read the numbers as a rough guide.
+
 It measures the check itself, not VS Code or the graph on screen.
 
 ## What CI runs for you
