@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
-import { isWebviewMessage, type BundleData, type ExtensionMessage } from "./shared/webviewMessages.js";
+import { routeWebviewMessage } from "./extension/webviewMessageRouter.js";
+import type { BundleData, ExtensionMessage } from "./shared/webviewMessages.js";
 import path from "path";
 import os from "os";
 import { existsSync, readFileSync } from "fs";
@@ -1570,109 +1571,106 @@ export function activate(extensionContext: vscode.ExtensionContext) {
           refreshSidebar?.();
         });
 
-        created.webview.onDidReceiveMessage((message) => {
-          if (isWebviewMessage(message, "webviewReady")) sendDisplayedBundleData(created);
-          if (
-            isWebviewMessage(message, "selectTarget") &&
-            (typeof message.target === "string" || message.target === null)
-          ) {
-            void selectTarget(typeof message.target === "string" ? message.target : undefined);
-          }
-          if (isWebviewMessage(message, "chooseProfile")) {
-            void chooseProfileFromGraph();
-          }
-          // The sign-in banner. The target is the one the banner names, checked against the flow.
-          if (isWebviewMessage(message, "openSignInTerminal") && typeof message.target === "string" && activeBundleDir) {
-            void signInFlow.openTerminal(activeBundleDir, message.target, "graph");
-          }
-          if (isWebviewMessage(message, "checkTargetAgain") && typeof message.target === "string" && activeBundleDir) {
-            void checkTargetAgain(activeBundleDir, message.target);
-          }
-          if (isWebviewMessage(message, "openSignInGuide")) {
-            void vscode.env.openExternal(vscode.Uri.parse(`${usageDocsUrl(extensionVersion)}#signing-in-for-a-target`));
-          }
-          if (isWebviewMessage(message, "openFile") && typeof message.path === "string") {
-            if (
-              !isOpenFilePathAllowed(
-                message.path,
-                activeBundleDir,
-                vscode.workspace.workspaceFolders,
-              )
-            ) {
-              console.warn(
-                `[BundleInspector] blocked webview file open outside workspace: ${message.path}`,
-              );
-              return;
-            }
+        created.webview.onDidReceiveMessage((message: unknown) => {
+          routeWebviewMessage(message, {
+            webviewReady: () => {
+              sendDisplayedBundleData(created);
+            },
+            selectTarget: (m) => void selectTarget(m.target ?? undefined),
+            chooseProfile: () => void chooseProfileFromGraph(),
+            // The sign-in banner. The target is the one the banner names, checked against the flow.
+            openSignInTerminal: (m) => {
+              if (activeBundleDir) void signInFlow.openTerminal(activeBundleDir, m.target, "graph");
+            },
+            checkTargetAgain: (m) => {
+              if (activeBundleDir) void checkTargetAgain(activeBundleDir, m.target);
+            },
+            openSignInGuide: () => {
+              void vscode.env.openExternal(vscode.Uri.parse(`${usageDocsUrl(extensionVersion)}#signing-in-for-a-target`));
+            },
+            openFile: (m) => {
+              if (
+                !isOpenFilePathAllowed(
+                  m.path,
+                  activeBundleDir,
+                  vscode.workspace.workspaceFolders,
+                )
+              ) {
+                console.warn(
+                  `[BundleInspector] blocked webview file open outside workspace: ${m.path}`,
+                );
+                return;
+              }
 
-            const targetPath = path.resolve(message.path);
-            telemetry?.logUsage("file_opened", {
-              file_kind: fileKind(targetPath),
-              ...(message.resourceType !== undefined ? { resource_type: telemetryResourceType(message.resourceType) } : {}),
-            });
-            const uri = vscode.Uri.file(targetPath);
-            if (targetPath.endsWith(".ipynb")) {
-              // Jupyter editor has no line-jump API — open at top
-              void vscode.commands.executeCommand("vscode.open", uri);
-            } else {
-              const lineNum = typeof message.line === "number" ? Math.max(0, message.line - 1) : 0;
-              const columnNum =
-                typeof message.column === "number"
-                  ? Math.max(0, message.column - 1)
-                  : 0;
-              const pos = new vscode.Position(lineNum, columnNum);
-              void vscode.window.showTextDocument(uri, {
-                selection: new vscode.Range(pos, pos),
+              const targetPath = path.resolve(m.path);
+              telemetry?.logUsage("file_opened", {
+                file_kind: fileKind(targetPath),
+                ...(m.resourceType !== undefined ? { resource_type: telemetryResourceType(m.resourceType) } : {}),
               });
-            }
-          }
-          if (isWebviewMessage(message, "copyReviewReport") && (typeof message.jobKey === "string" || message.jobKey === undefined)) {
-            telemetry?.logUsage("review_summary_copied", { format: "report" });
-            void reviewReportFor(message.jobKey).then((markdown) =>
-              markdown === undefined
-                ? vscode.window.showWarningMessage("Could not copy the review report: the graph has no checked bundle yet.")
-                : vscode.env.clipboard.writeText(markdown).then(
-                    () => vscode.window.showInformationMessage("Bundle review report copied as Markdown. Paste it into GitHub or GitLab to see the tables and diagram."),
-                    (error: unknown) =>
-                      vscode.window.showWarningMessage(
-                        `Could not copy the review report: ${error instanceof Error ? error.message : String(error)}`,
-                      ),
-                  ),
-            ).catch((error: unknown) => {
-              // Building the report failed: say so rather than copy nothing.
-              console.warn("[BundleInspector] review report failed:", error);
-              void vscode.window.showWarningMessage(
-                `Could not build the review report: ${error instanceof Error ? error.message : String(error)}`,
-              );
-            });
-          }
-          if (
-            isWebviewMessage(message, "copyReviewSummary") &&
-            typeof message.markdown === "string"
-          ) {
-            telemetry?.logUsage("review_summary_copied", { format: "summary" });
-            void vscode.env.clipboard
-              .writeText(message.markdown)
-              .then(
-                () =>
-                  vscode.window.showInformationMessage(
-                    "Bundle review summary copied as Markdown.",
-                  ),
-                (error: unknown) =>
-                  vscode.window.showWarningMessage(
-                    `Could not copy bundle review summary: ${
-                      error instanceof Error ? error.message : String(error)
-                    }`,
-                  ),
-              );
-          }
-          if (isWebviewMessage(message, "contextMenuSelection") && typeof message.text === "string") {
-            contextMenuSelection = message.text;
-          }
-          if (isWebviewMessage(message, "telemetry")) {
-            const parsed = parseWebviewTelemetryMessage(message);
-            if (parsed) telemetry?.logUsage(parsed.event, parsed.properties);
-          }
+              const uri = vscode.Uri.file(targetPath);
+              if (targetPath.endsWith(".ipynb")) {
+                // Jupyter editor has no line-jump API — open at top
+                void vscode.commands.executeCommand("vscode.open", uri);
+              } else {
+                const lineNum = typeof m.line === "number" ? Math.max(0, m.line - 1) : 0;
+                const columnNum =
+                  typeof m.column === "number"
+                    ? Math.max(0, m.column - 1)
+                    : 0;
+                const pos = new vscode.Position(lineNum, columnNum);
+                void vscode.window.showTextDocument(uri, {
+                  selection: new vscode.Range(pos, pos),
+                });
+              }
+
+            },
+            copyReviewReport: (m) => {
+              telemetry?.logUsage("review_summary_copied", { format: "report" });
+              void reviewReportFor(m.jobKey).then((markdown) =>
+                markdown === undefined
+                  ? vscode.window.showWarningMessage("Could not copy the review report: the graph has no checked bundle yet.")
+                  : vscode.env.clipboard.writeText(markdown).then(
+                      () => vscode.window.showInformationMessage("Bundle review report copied as Markdown. Paste it into GitHub or GitLab to see the tables and diagram."),
+                      (error: unknown) =>
+                        vscode.window.showWarningMessage(
+                          `Could not copy the review report: ${error instanceof Error ? error.message : String(error)}`,
+                        ),
+                    ),
+              ).catch((error: unknown) => {
+                // Building the report failed: say so rather than copy nothing.
+                console.warn("[BundleInspector] review report failed:", error);
+                void vscode.window.showWarningMessage(
+                  `Could not build the review report: ${error instanceof Error ? error.message : String(error)}`,
+                );
+              });
+
+            },
+            copyReviewSummary: (m) => {
+              telemetry?.logUsage("review_summary_copied", { format: "summary" });
+              void vscode.env.clipboard
+                .writeText(m.markdown)
+                .then(
+                  () =>
+                    vscode.window.showInformationMessage(
+                      "Bundle review summary copied as Markdown.",
+                    ),
+                  (error: unknown) =>
+                    vscode.window.showWarningMessage(
+                      `Could not copy bundle review summary: ${
+                        error instanceof Error ? error.message : String(error)
+                      }`,
+                    ),
+                );
+
+            },
+            contextMenuSelection: (m) => {
+              contextMenuSelection = m.text;
+            },
+            telemetry: (m) => {
+              const parsed = parseWebviewTelemetryMessage(m);
+              if (parsed) telemetry?.logUsage(parsed.event, parsed.properties);
+            },
+          });
         });
 
         // Kept even if the panel closes while its page loads (a quick close, or a close
