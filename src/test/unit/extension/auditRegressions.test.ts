@@ -142,6 +142,15 @@ describe("confirmed audit regressions, from CLI v1.30.0 structural previews", ()
     );
   });
 
+  test("a sync.exclude pattern written in two files lists both in the fix (#869)", async () => {
+    const { issues } = await inspect("sync_pattern_two_places");
+    const excluded = issues.filter((issue) => issue.kind === "excluded_from_sync");
+    expect(excluded.map((issue) => [issue.title, issue.fixHint])).toEqual([[
+      'Change the sync.exclude pattern "../src/*" in resources/sync.yml: it stops "./src/keep.py" from being deployed, so it may be missing at run time.',
+      "Remove the pattern from sync.exclude in resources/sync.yml (line 3) and databricks.yml (lines 7 and 9), or change it so it no longer matches this file.",
+    ]]);
+  });
+
   test("near miss: a ! sync pattern in the root file still re-includes", async () => {
     const { issues } = await inspect("sync_root_negation");
     expect(issues.filter((issue) => issue.kind === "excluded_from_sync")).toEqual([]);

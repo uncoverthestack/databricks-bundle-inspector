@@ -1,0 +1,34 @@
+{
+  "bundle": {
+    "name": "audit_sync_pattern_two_places"
+  },
+  "include": [
+    "resources/sync.yml"
+  ],
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "audit_sync_pattern_two_places",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/keep.py"
+            },
+            "task_key": "keep"
+          }
+        ]
+      }
+    }
+  },
+  "sync": {
+    "exclude": [
+      "src/*",
+      "other/*",
+      "src/*",
+      "../src/*"
+    ]
+  },
+  "targets": {
+    "default": {}
+  }
+}

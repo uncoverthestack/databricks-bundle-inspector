@@ -436,7 +436,7 @@ export interface BundleGraph {
   effectiveSync?: Sync;
   uploadNeedsTarget?: true;
   /** Where each `sync.exclude` pattern in {@link effectiveSync} is written, by the pattern as the CLI reads it. */
-  syncExcludeOrigins?: Record<string, SyncPatternOrigin>;
+  syncExcludeOrigins?: Record<string, SyncPatternOrigin[]>;
   /**
    * Local files the environment checks read: `project_environment` files and local
    * `dependencies`, as absolute paths that may hold Go glob characters. Watched, so

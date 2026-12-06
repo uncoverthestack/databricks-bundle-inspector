@@ -128,7 +128,7 @@ A pipeline glob (`folder/**`) gets it too when every file in its folder is left 
 
 - **Severity:** warning.
 - **Example:** `notebook_path: ../scripts/report.py`, with `scripts/` in `.gitignore`. For a glob: `include: ../src/dlt/**` with `*.sql` in `.gitignore`, which says `Add "src/dlt/**" to sync.include`, a pattern written from the bundle root as `sync.include` reads it.
-- **Fix:** add the file to `sync.include`, or remove the matching rule. The warning names the rule: the `.gitignore` file, or the `sync.exclude` pattern as written with the YAML file and line that hold it (#867). When the files under a pipeline glob are left out by different `sync.exclude` patterns, none is named. For a symbolic link, point the path at the real file, or replace the link with a copy.
+- **Fix:** add the file to `sync.include`, or remove the matching rule. The warning names the rule: the `.gitignore` file, or the `sync.exclude` pattern as written with the YAML file and line that hold it (#867). When the same pattern is written in more than one place, the fix lists each, as removing one still leaves the file out (#869); different patterns that each match the file are not listed. When the files under a pipeline glob are left out by different `sync.exclude` patterns, none is named. For a symbolic link, point the path at the real file, or replace the link with a copy.
 - **Limits:** not checked when `sync.paths` reaches outside the bundle folder, which makes the Databricks CLI sync from a different root. The default, `sync.paths: ["."]`, is checked.
 
 ### `path_not_checked`

@@ -19,11 +19,28 @@ type PipelineLibrary = NonNullable<BundleGraphNode["pipelineLibraries"]>[number]
  * The global git ignore file and `.git/info/exclude` aren't committed, so a deploy from
  * another computer or from CI may not skip the same files (#747).
  */
-/** " in resources/sync.yml (line 3)" for a pattern whose place is known; else nothing. */
+/**
+ * " in resources/sync.yml (line 3)" for a pattern whose place is known; else nothing. Every
+ * place that writes it, as removing one leaves the file out still (#869):
+ * " in resources/sync.yml (line 3) and databricks.yml (lines 6 and 9)".
+ */
 function patternPlace(exclusion: Extract<SyncExclusion, { rule: "sync_exclude" }>): string {
-  const { origin } = exclusion;
+  const { origin, alsoIn = [] } = exclusion;
   if (!origin) return "";
-  return ` in ${origin.file}${origin.line !== undefined ? ` (line ${origin.line})` : ""}`;
+  const linesByFile = new Map<string, number[]>();
+  for (const { file, line } of [origin, ...alsoIn]) {
+    const lines = linesByFile.get(file) ?? [];
+    if (line !== undefined && !lines.includes(line)) lines.push(line);
+    linesByFile.set(file, lines);
+  }
+  const places = [...linesByFile].map(([file, lines]) =>
+    lines.length === 0 ? file : `${file} (${lines.length === 1 ? "line" : "lines"} ${andList(lines.map(String))})`);
+  return ` in ${andList(places)}`;
+}
+
+/** "a", "a and b", "a, b and c". */
+function andList(items: readonly string[]): string {
+  return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
 
 function uncommittedNote(exclusion: Extract<SyncExclusion, { rule: "gitignore" }>): string {
