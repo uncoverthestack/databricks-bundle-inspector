@@ -143,6 +143,7 @@ import { RequestOwner } from "./extension/requestOwnership.js";
 import { BundleChecks } from "./extension/bundleCheckState.js";
 import { BundleRefreshScheduler, type RefreshFlags } from "./extension/bundleRefreshScheduler.js";
 import { PanelInspectionState } from "./extension/panelInspectionState.js";
+import { PanelNavigationState } from "./extension/panelNavigationState.js";
 import { SignInFlow, type SignInBanner } from "./extension/signInFlow.js";
 
 // Re-exported so existing imports of it from this module keep working.
@@ -591,7 +592,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       if (result.ok && graph) {
         await watchBundle(bundleRoot, result.data, graph);
       }
-      if (livePanel() && activeBundleDir === bundleRoot) {
+      if (livePanel() && panelNavigation.current.bundleRoot === bundleRoot) {
         if (flags.saved) {
           telemetry?.logUsage("bundle_refreshed_on_save", {
             bundle_file: flags.bundleFileSaved,
@@ -901,13 +902,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         })
       : jobReviewReport(data.parsedBundle, data.graph, jobKey, data.inspectorIssues ?? [], context);
   }
-  let activeBundleDir: string | undefined;
-  let activeRequestedTarget: string | undefined;
-  /**
-   * Why the picked target fell back to the preview. Saves then refresh the preview only,
-   * instead of running the failing target again; picking it again in the graph retries it.
-   */
-  let activeTargetFallback: TargetFallback | undefined;
+  const panelNavigation = new PanelNavigationState();
   /** Signing in for the target that fell back, shown as the graph's banner (see signInFlow.ts). */
   const signInFlow = new SignInFlow({
     bundleFiles: (root) => [bundleFilePath(root), ...(bundleLoadedFiles().get(root) ?? [])],
@@ -927,8 +922,6 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     telemetry: (step, from) => telemetry?.logUsage("sign_in", { step, ...(from ? { from } : {}) }),
   });
   extensionContext.subscriptions.push(signInFlow);
-  let activeTargetOptions: string[] = [];
-  let activeStructuralResolutionBundle: ParsedBundleConfig | undefined;
   // The latest user navigation owns the panel, even if an older CLI finishes later.
   const panelRequests = new RequestOwner();
 
@@ -948,8 +941,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
 
   async function inspectBundleAtTarget(bundleDir: string, requestedTarget?: string, trackDiagnostics = false) {
     const outsideVariables = requestedTarget ? outsideReportVariables(bundleDir, requestedTarget) : [];
-    const previousTargetOptions = activeBundleDir === bundleDir ? activeTargetOptions : [];
-    const previousStructuralBundle = activeBundleDir === bundleDir ? activeStructuralResolutionBundle : undefined;
+    const previousTargetOptions = panelNavigation.current.bundleRoot === bundleDir ? panelNavigation.current.targetOptions : [];
+    const previousStructuralBundle = panelNavigation.current.bundleRoot === bundleDir ? panelNavigation.current.structuralResolutionBundle : undefined;
     const config = getConfiguration();
     const configuredPath = getConfiguredDatabricksCliPath(config);
     let diagnosticCheck = trackDiagnostics && !requestedTarget ? beginBundleDiagnosticCheck(bundleDir) : undefined;
@@ -1032,12 +1025,6 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       fallbackErrorCode,
       diagnosticCheck,
     };
-  }
-
-  function rememberInspection(inspection: Awaited<ReturnType<typeof inspectBundleAtTarget>>): void {
-    if (!inspection.result.ok) return;
-    activeTargetOptions = inspection.targetOptions ?? [];
-    activeStructuralResolutionBundle = inspection.structuralResolutionBundle;
   }
 
   /** Replaying the retained inspection does not make it a newly checked result. */
@@ -1176,24 +1163,23 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     options?: { refreshTargets?: boolean },
   ) {
     const panel = livePanel();
-    if (!panel || activeBundleDir !== bundleDir) return;
+    if (!panel || panelNavigation.current.bundleRoot !== bundleDir) return;
     const request = panelRequests.capture();
-    let requestedTarget = activeRequestedTarget;
-    const isCurrent = () => request.isCurrent() && activeBundleDir === bundleDir && livePanel() === panel;
+    let requestedTarget = panelNavigation.current.requestedTarget;
+    const isCurrent = () => request.isCurrent() && panelNavigation.current.bundleRoot === bundleDir && livePanel() === panel;
     try {
       let probeInspection: Awaited<ReturnType<typeof inspectBundleAtTarget>> | undefined;
       if (options?.refreshTargets) {
         probeInspection = await inspectBundleAtTarget(bundleDir, undefined);
         if (!isCurrent()) return;
-        rememberInspection(probeInspection);
+        panelNavigation.remember(probeInspection);
         if (
           requestedTarget &&
-          activeTargetOptions.length > 0 &&
-          !activeTargetOptions.includes(requestedTarget)
+          panelNavigation.current.targetOptions.length > 0 &&
+          !panelNavigation.current.targetOptions.includes(requestedTarget)
         ) {
           requestedTarget = undefined;
-          activeRequestedTarget = undefined;
-          activeTargetFallback = undefined;
+          panelNavigation.clearTarget();
         }
         if (!requestedTarget) {
           const messageData = bundleMessageDataFromInspection(bundleDir, probeInspection, undefined, { preserveView: true });
@@ -1206,17 +1192,17 @@ export function activate(extensionContext: vscode.ExtensionContext) {
 
       // A target that fell back is not run again on save: the preview is refreshed, and
       // the graph keeps saying why the target isn't shown.
-      const fellBack = activeTargetFallback !== undefined;
+      const fellBack = panelNavigation.current.fallback !== undefined;
       const inspected =
         fellBack && probeInspection
           ? probeInspection
           : await inspectBundleAtTarget(bundleDir, fellBack ? undefined : requestedTarget);
       if (!isCurrent()) return;
-      rememberInspection(inspected);
+      panelNavigation.remember(inspected);
       const inspection = fellBack
-        ? { ...inspected, fallbackMessage: activeTargetFallback?.message, fallbackReason: activeTargetFallback?.reason, fallbackCode: activeTargetFallback?.code }
+        ? { ...inspected, fallbackMessage: panelNavigation.current.fallback?.message, fallbackReason: panelNavigation.current.fallback?.reason, fallbackCode: panelNavigation.current.fallback?.code }
         : inspected;
-      if (!fellBack) activeTargetFallback = fallbackOf(inspected);
+      if (!fellBack) panelNavigation.setFallback(fallbackOf(inspected));
       const messageData = bundleMessageDataFromInspection(
         bundleDir,
         inspection,
@@ -1307,7 +1293,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     );
     // Other bundles that were waiting for the CLI get checked too.
     for (const [bundleRoot, check] of bundleChecks.entries()) {
-      if (check.state === "cli_missing" && bundleRoot !== activeBundleDir) {
+      if (check.state === "cli_missing" && bundleRoot !== panelNavigation.current.bundleRoot) {
         scheduleRefresh(bundleRoot, "config");
       }
     }
@@ -1406,13 +1392,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     const closeListener = tabWasOpen ? panelAtStart.onDidDispose(() => request.cancel()) : undefined;
     const isCurrent = () => request.isCurrent();
     try {
-      if (activeBundleDir !== bundleDir) {
-        activeTargetOptions = [];
-        activeStructuralResolutionBundle = undefined;
-      }
-      activeBundleDir = bundleDir;
-      activeRequestedTarget = requestedTarget;
-      activeTargetFallback = undefined;
+      panelNavigation.begin(bundleDir, requestedTarget);
       await trackBundleFiles(bundleDir, fileToBundleRoot);
       if (!isCurrent()) return;
       const cliPath = currentConfiguredCliPath();
@@ -1421,7 +1401,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         inspectBundleAtTarget(bundleDir, requestedTarget, true),
       );
       if (!isCurrent()) return;
-      activeTargetFallback = fallbackOf(inspection);
+      panelNavigation.setFallback(fallbackOf(inspection));
       const { result } = inspection;
       // The Problems panel and the status bar always show the structural preview, which
       // needs no login, so a save never flips them to another target. A real target picked
@@ -1520,7 +1500,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         issue_count: countBucket(inspection.inspectorIssues?.length ?? 0),
       });
 
-      rememberInspection(inspection);
+      panelNavigation.remember(inspection);
       const bundleMessageData = bundleMessageDataFromInspection(
         bundleDir,
         inspection,
@@ -1567,10 +1547,10 @@ export function activate(extensionContext: vscode.ExtensionContext) {
             chooseProfile: () => void chooseProfileFromGraph(),
             // The sign-in banner. The target is the one the banner names, checked against the flow.
             openSignInTerminal: (m) => {
-              if (activeBundleDir) void signInFlow.openTerminal(activeBundleDir, m.target, "graph");
+              if (panelNavigation.current.bundleRoot) void signInFlow.openTerminal(panelNavigation.current.bundleRoot, m.target, "graph");
             },
             checkTargetAgain: (m) => {
-              if (activeBundleDir) void checkTargetAgain(activeBundleDir, m.target);
+              if (panelNavigation.current.bundleRoot) void checkTargetAgain(panelNavigation.current.bundleRoot, m.target);
             },
             openSignInGuide: () => {
               void vscode.env.openExternal(vscode.Uri.parse(`${usageDocsUrl(extensionVersion)}#signing-in-for-a-target`));
@@ -1579,7 +1559,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
               if (
                 !isOpenFilePathAllowed(
                   m.path,
-                  activeBundleDir,
+                  panelNavigation.current.bundleRoot,
                   vscode.workspace.workspaceFolders,
                 )
               ) {
@@ -1696,7 +1676,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
 
   /** A target picked in the graph's dropdown, or the structural preview for `undefined`. */
   async function selectTarget(target: string | undefined): Promise<void> {
-    const bundleDirForPanel = activeBundleDir;
+    const bundleDirForPanel = panelNavigation.current.bundleRoot;
     if (!bundleDirForPanel) return;
     await inspectBundle(target, { trigger: "target_switch" }, bundleDirForPanel);
   }
@@ -1704,7 +1684,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   /** The graph's "Choose profile" button: pick one of the matching profiles, then check the target again. */
   async function chooseProfileFromGraph(): Promise<void> {
     const match = displayedInspection.current?.data.profileChoice;
-    if (await chooseProfile(match ?? undefined)) await selectTarget(activeRequestedTarget);
+    if (await chooseProfile(match ?? undefined)) await selectTarget(panelNavigation.current.requestedTarget);
   }
 
   // Only when VS Code runs the e2e tests (--extensionTestsPath), never for users: the
@@ -1721,10 +1701,10 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       ),
       // The sign-in banner of the bundle in the graph, and its Check again as the graph sends it.
       vscode.commands.registerCommand("databricksBundleInspector.test.signIn", () =>
-        activeBundleDir ? (signInFlow.bannerOf(activeBundleDir) ?? null) : null,
+        panelNavigation.current.bundleRoot ? (signInFlow.bannerOf(panelNavigation.current.bundleRoot) ?? null) : null,
       ),
       vscode.commands.registerCommand("databricksBundleInspector.test.checkTargetAgain", async (target: string) => {
-        if (activeBundleDir) await checkTargetAgain(activeBundleDir, target);
+        if (panelNavigation.current.bundleRoot) await checkTargetAgain(panelNavigation.current.bundleRoot, target);
         return displayedInspection.current?.data;
       }),
       vscode.commands.registerCommand(
@@ -1771,8 +1751,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     vscode.commands.registerCommand("databricksBundleInspector.chooseProfile", async (origin?: unknown) => {
       if (origin === SIDEBAR_ORIGIN) logSidebarAction("choose_profile");
       // A graph showing a real target checks it again with the new profile.
-      if ((await chooseProfile()) && livePanel() && activeRequestedTarget) {
-        await selectTarget(activeRequestedTarget);
+      if ((await chooseProfile()) && livePanel() && panelNavigation.current.requestedTarget) {
+        await selectTarget(panelNavigation.current.requestedTarget);
       }
     }),
     // The graph's own Copy menu item. VS Code's built-in one copies nothing when its
@@ -1791,7 +1771,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   function sidebarBundles(): SidebarBundle[] {
     // A target only applies to the row of the bundle the graph shows.
     const shownRoot = displayedInspection.current?.data.bundleRoot;
-    const graphBundle = livePanel() !== undefined && shownRoot === activeBundleDir ? shownRoot : undefined;
+    const graphBundle = livePanel() !== undefined && shownRoot === panelNavigation.current.bundleRoot ? shownRoot : undefined;
     const places = [...foundBundles].map((root) => ({
       root,
       name: path.basename(root),
@@ -1800,7 +1780,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     const hints = pathHints(places);
     return places.map(({ root, name, displayPath }) => {
       const check = bundleChecks.get(root);
-      const target = graphBundle === root ? activeRequestedTarget : undefined;
+      const target = graphBundle === root ? panelNavigation.current.requestedTarget : undefined;
       const pathHint = hints.get(root);
       return {
         root,
@@ -1814,7 +1794,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         checking: runningRefreshes.has(root) && !waitingRefreshes.has(root),
         targets: check?.targets ?? [],
         ...(target
-          ? { graphTarget: { target, fellBack: activeTargetFallback !== undefined, signIn: signInFlow.bannerOf(root) } }
+          ? { graphTarget: { target, fellBack: panelNavigation.current.fallback !== undefined, signIn: signInFlow.bannerOf(root) } }
           : {}),
       };
     });
@@ -1901,7 +1881,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   async function openGraph(root: string): Promise<void> {
     const panel = livePanel();
     // Only a graph that shows this bundle: a failed check of it leaves the one before on screen.
-    if (panel && displayedInspection.current?.data.bundleRoot === root && activeBundleDir === root) {
+    if (panel && displayedInspection.current?.data.bundleRoot === root && panelNavigation.current.bundleRoot === root) {
       panel.reveal();
       return;
     }
@@ -2117,8 +2097,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       // locateCli re-checks every bundle that waited for the CLI, except the graph's,
       // which is the one it hands back here.
       locateCli(async () => {
-        if (activeBundleDir && bundleChecks.get(activeBundleDir)?.state === "cli_missing") {
-          scheduleRefresh(activeBundleDir, "config");
+        if (panelNavigation.current.bundleRoot && bundleChecks.get(panelNavigation.current.bundleRoot)?.state === "cli_missing") {
+          scheduleRefresh(panelNavigation.current.bundleRoot, "config");
         }
       }),
     ),
