@@ -1,0 +1,1 @@
+INSERT INTO TABLE {{tbl}} VALUES (1);

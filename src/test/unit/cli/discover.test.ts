@@ -64,6 +64,20 @@ describe("finding bundles (#348)", () => {
     expect(displayPath(dir, dir)).toBe(".");
     expect(displayPath(path.join(path.dirname(dir), "other"), dir)).toBe("../other");
   });
+
+  test("paths outside cwd by two or more parent levels use a clean absolute path", () => {
+    const nestedCwd = path.join(dir, "workspace", "project");
+    const twoLevelsUp = path.join(dir, "other-bundle", "databricks.yml");
+    expect(displayPath(twoLevelsUp, nestedCwd)).toBe(twoLevelsUp.split(path.sep).join("/"));
+    expect(displayPath(twoLevelsUp, nestedCwd)).not.toContain("..");
+
+    const grandparent = path.dirname(path.dirname(nestedCwd));
+    expect(displayPath(grandparent, nestedCwd)).toBe(grandparent.split(path.sep).join("/"));
+
+    const deepCwd = path.join(dir, "a", "b", "c", "d", "e");
+    const externalBundle = path.join(dir, "external", "bundle", "src", "job.py");
+    expect(displayPath(externalBundle, deepCwd)).toBe(externalBundle.split(path.sep).join("/"));
+  });
 });
 
 describe("error messages", () => {

@@ -16,7 +16,7 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`
 - [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_task_types`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
 - [Compute](#compute): `runtime_end_of_support`
-- [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`
+- [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameters_not_checked`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`
 - [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `inspector_check_failed`
 
 ## Files and paths
@@ -485,12 +485,12 @@ These read the code tasks run. See [Code it reads](#code-it-reads) for which lan
 
 ### `widget_not_set`
 
-A notebook reads a widget that may have no value when it runs as a job: neither the task nor the job passes it, and it has no default. Also reported for a Python read that runs before the notebook creates the widget, by a line or a `%run` below it (job runs, serverless, CLI v1.30.0, 2026-12-05); reads inside a function, branch, loop or `try` aren't judged for order. Also reported for a widget created in a cell of the other language (Python and SQL), and for a notebook run with `%run` that reads a widget the `%run` line doesn't pass. Reads by a name known only at runtime, such as `get(name)`, don't hide that notebook's reads by name (checked with job runs on Databricks CLI v1.28.0).
+A notebook reads a widget that may have no value when it runs as a job: neither the task nor the job passes it, and it has no default. Also reported for a Python read that runs before the notebook creates the widget, by a line or a `%run` below it (job runs, serverless, CLI v1.30.0, 2026-12-05); reads inside a function, branch, loop or `try` aren't judged for order. Also reported for a notebook run with `%run` that reads a widget the `%run` line doesn't pass. Reads by a name known only at runtime, such as `get(name)`, don't hide that notebook's reads by name (checked with job runs on Databricks CLI v1.28.0).
 
 - **Severity:** warning.
 - **Example:** `dbutils.widgets.get("run_date")`, with no `run_date` in `base_parameters` or the job's `parameters`. The run fails with "No input widget named run_date is defined". `getArgument("run_date")` and `dbutils.widgets.getArgument("run_date")` fail the same way.
-- **Not reported:** `getArgument("run_date", "2024-01-01")`, in either spelling, which returns its second argument when the widget isn't set (checked with job runs on Databricks CLI v1.28.0). A default given by keyword is still reported, as only the positional form was checked.
-- **Defaults:** only a widget created on `dbutils` (`dbutils.widgets.text("run_date", "")`, also through a variable or `self.dbutils`) counts. One removed with `remove("run_date")` before it is read doesn't: the read fails with the same error (checked with job runs on Databricks CLI v1.28.0). `removeAll()` is treated the same way.
+- **Not reported:** `getArgument("run_date", "2024-01-01")`, in either spelling, which returns its second argument when the widget isn't set (checked with job runs on Databricks CLI v1.28.0). A default given by keyword is still reported, as only the positional form was checked. Also not reported for Python reads guarded by a `try`/`except` fallback (that does not re-raise) or `if "<name>" in dbutils.widgets.getAll()`, or code inside `if False:`.
+- **Defaults:** only a widget created on `dbutils` (`dbutils.widgets.text("run_date", "")`, also through a variable or `self.dbutils`) or with `CREATE WIDGET` in SQL counts. Widgets created in one language's cell (such as Python) also count for reads in another language's cell (such as `%sql`) in the same notebook (checked with job runs on serverless and classic compute, CLI v1.30.0, 2026-12-06). One removed with `remove("run_date")` before it is read doesn't: the read fails with the same error (checked with job runs on Databricks CLI v1.28.0). `removeAll()` is treated the same way.
 - **Not checked:** a notebook that creates a widget by a name that isn't a string literal, such as `dbutils.widgets.text(name, default)` in a helper function or a loop, in that notebook or one it runs with `%run`. That widget may be any of the ones it reads, so none is reported, and the file is listed as not checked (#767).
 - **Fix:** pass it in the task's `base_parameters` or the job's `parameters`, or give the widget a default in the notebook. When the name is close to one that is passed, the warning suggests it.
 
@@ -501,7 +501,16 @@ A task passes a parameter that its notebook never reads as a widget. Often harml
 - **Severity:** note.
 - **Example:** `base_parameters: { layer: raw }`, and the notebook reads no `layer` widget.
 - **Fix:** read it in the notebook, or remove it from `base_parameters`.
-- **Limits:** when the notebook reads widgets by names only known at runtime (a name from a variable, `dbutils.widgets.getAll()`, or `dbutils.widgets` passed to other code), the inspector says it didn't check instead, under this code.
+- **Limits:** when the notebook reads widgets by names only known at runtime (a name from a variable, `dbutils.widgets.getAll()`, or `dbutils.widgets` passed to other code), the inspector reports [`parameters_not_checked`](#parameters_not_checked) instead.
+
+### `parameters_not_checked`
+
+A task passes parameters to a notebook, and the notebook reads widgets by names only known when it runs, such as `dbutils.widgets.get(name)`, `dbutils.widgets.getAll()`, or passing `dbutils.widgets` to other code. Because the inspector cannot match the task's parameters to runtime widget names, it reports this note instead of guessing that those parameters are unused.
+
+- **Severity:** note.
+- **Example:** `base_parameters: { a: "1", c: "2" }` on a notebook that calls `dbutils.widgets.get(name)`: `Not checked whether the notebook uses "a", "c": it reads widgets by names only known at runtime.`
+- **Fix:** check the notebook's runtime widget code by hand to confirm the parameters are used, or read the widgets by literal name. Nothing needs to change if the notebook uses them at runtime.
+- **Limits:** parameters already matched by a literal widget read or default in the notebook are excluded from this note. When every task parameter is matched, no note is shown.
 
 ### `parameter_name_case`
 
@@ -547,10 +556,10 @@ A SQL file run by a SQL file task puts a `{{name}}` parameter that the task or j
 A SQL file run by a SQL file task uses a `{{name}}` parameter where SQL needs a name: a catalog, schema or table. Databricks fills `{{name}}` in with the value in quotes, so `FROM {{catalog}}.sales.orders` becomes `FROM 'main'.sales.orders` and the run fails with `PARSE_SYNTAX_ERROR`, whether or not the parameter is passed. `bundle validate` and `bundle deploy` succeed.
 
 - **Severity:** warning.
-- **Reported:** `{{name}}` joined to a name by a dot, spaces or line breaks allowed (`{{catalog}}.sales.orders`, `main . {{schema}}.orders`), inside backticks (`` `{{catalog}}`.sales.orders `` fails with `TABLE_OR_VIEW_NOT_FOUND`, and ``USE CATALOG `{{catalog}}` `` with `` Catalog ''main'' was not found ``; `databricks bundle init default-sql` writes the second since CLI v1.13.0), right after `FROM` or `JOIN`, and after `USE`, `USE SCHEMA` or `USE DATABASE`.
-- **Not reported:** `USE CATALOG {{catalog}}` without backticks and `IDENTIFIER({{schema}})`, which take a quoted name and run. A value, such as `WHERE region = {{region}}`, `EXTRACT(YEAR FROM {{day}})` or `a IS DISTINCT FROM {{value}}`.
-- **Fix:** write the name with `IDENTIFIER()`: `FROM IDENTIFIER({{catalog}} || '.sales.orders')`, or `USE IDENTIFIER({{schema}})`.
-- **Limits:** other statements that take a name, such as `CREATE SCHEMA {{schema}}` or `GRANT ... ON {{table}}`, were not tested and are not reported. Checked with job runs on a serverless SQL warehouse, Databricks CLI v1.28.0 (2026-11-26, issue 707): every reported form failed and every form above that is not reported ran, 2 runs each.
+- **Reported:** `{{name}}` joined to a name by a dot, spaces or line breaks allowed (`{{catalog}}.sales.orders`, `main . {{schema}}.orders`), inside backticks (`` `{{catalog}}`.sales.orders `` fails with `TABLE_OR_VIEW_NOT_FOUND`, and ``USE CATALOG `{{catalog}}` `` with `` Catalog ''main'' was not found ``; `databricks bundle init default-sql` writes the second since CLI v1.13.0), right after `FROM`, `JOIN`, `INSERT INTO`, `INSERT INTO TABLE`, or `MERGE INTO` (`INSERT INTO {{tbl}}`, `MERGE INTO {{tbl}}`), and after `USE`, `USE SCHEMA` or `USE DATABASE`.
+- **Not reported:** `USE CATALOG {{catalog}}` without backticks and `IDENTIFIER({{schema}})`, which take a quoted name and run. A value, such as `WHERE region = {{region}}`, `INSERT INTO workspace.s.t VALUES ({{val}})`, `EXTRACT(YEAR FROM {{day}})` or `a IS DISTINCT FROM {{value}}`.
+- **Fix:** write the name with `IDENTIFIER()`: `FROM IDENTIFIER({{catalog}} || '.sales.orders')`, `INSERT INTO IDENTIFIER({{tbl}}) ...`, `MERGE INTO IDENTIFIER({{tbl}}) ...`, or `USE IDENTIFIER({{schema}})`.
+- **Limits:** other statements that take a name, such as `CREATE SCHEMA {{schema}}` or `GRANT ... ON {{table}}`, were not tested and are not reported. Checked with job runs on a serverless SQL warehouse, Databricks CLI v1.28.0 (2026-11-26, issue 707) and v1.30.0 (2026-12-06 for `INSERT INTO {{tbl}}` and `MERGE INTO {{tbl}}`): every reported form failed and every form above that is not reported ran, 2 runs each.
 
 ### `schema_renamed_in_target`
 
@@ -561,7 +570,7 @@ Task code or a task's parameters write the name of a schema this bundle defines,
 - **Fix:** pass `${resources.schemas.<key>.name}` to the task as a parameter and read it in the code, or use it in place of the written name in YAML.
 - **Limits:**
   - With a target picked, the written names come from the structural preview, and the finding shows the name that target creates. It is reported when the target adds something in front of the written name; a target that sets another name for the schema is not reported.
-  - In code, a name counts when it sits in the schema's place of a dotted name: the middle of `workspace.sales.orders`, the first of `sales.orders`, or the second of `workspace.sales` when `workspace` is the schema's catalog (or the catalog is a variable). Names are read in SQL code, SQL strings and Python strings, with Python escapes decoded. Comments don't count, and neither does a name on its own.
+  - In code, a name counts when it sits in the schema's place of a dotted name: the middle of `workspace.sales.orders` (when the catalog matches the schema's catalog or is unknown), the first of `sales.orders`, or the second of `workspace.sales` when `workspace` is the schema's catalog (or the catalog is a variable). Names are read in SQL code, SQL strings and Python strings, with Python escapes decoded. Comments don't count, and neither does a name on its own. File names, URLs, Python module or SDK config paths, and SQL table aliases or CTEs are skipped.
   - In YAML, task parameter values and job parameter defaults are read. Other places, such as a Python task's command-line `parameters`, are not.
   - Not reported when `experimental.skip_name_prefix_for_schema` is set, or when the schema's name is a variable.
 

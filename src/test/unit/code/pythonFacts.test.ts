@@ -219,3 +219,251 @@ describe("pythonFacts", () => {
     expect(facts.calls[0]?.args).toEqual([{ value: null, isNone: false, splat: true }]);
   });
 });
+
+describe("if False: dead code (Item 4)", () => {
+  test("marks all call modules inside if False / elif False with inFalseBranch and keeps live branches clean", async () => {
+    const facts = await pythonFacts([
+      "if False:",
+      '    dbutils.widgets.get("dead_w")',
+      '    dbutils.secrets.get("dead_s", "k")',
+      '    dbutils.notebook.run("./dead_nb", 60)',
+      '    dbutils.jobs.taskValues.set("dead_tv", 1)',
+      "else:",
+      '    dbutils.widgets.get("live_else")',
+      "if unknown:",
+      '    dbutils.widgets.get("live_if")',
+      "elif (False):",
+      '    dbutils.widgets.text("dead_elif", "x")',
+      "",
+    ].join("\n"));
+
+    const byName = facts.calls.map((call) => ({
+      module: call.module,
+      method: call.method,
+      firstArg: call.args[0]?.value,
+      inFalseBranch: call.inFalseBranch,
+    }));
+    expect(byName).toEqual([
+      { module: "widgets", method: "get", firstArg: "dead_w", inFalseBranch: true },
+      { module: "secrets", method: "get", firstArg: "dead_s", inFalseBranch: true },
+      { module: "notebook", method: "run", firstArg: "./dead_nb", inFalseBranch: true },
+      { module: "jobs.taskValues", method: "set", firstArg: "dead_tv", inFalseBranch: true },
+      { module: "widgets", method: "get", firstArg: "live_else", inFalseBranch: undefined },
+      { module: "widgets", method: "get", firstArg: "live_if", inFalseBranch: undefined },
+      { module: "widgets", method: "text", firstArg: "dead_elif", inFalseBranch: true },
+    ]);
+    expect("inFalseBranch" in facts.calls[4]!).toBe(false);
+  });
+
+  test("passesWidgets ignores expressions inside if False branches", async () => {
+    const deadOnly = await pythonFacts("if False:\n    helper(dbutils.widgets)\n");
+    expect(deadOnly.passesWidgets).toBe(false);
+    expect(deadOnly.passesWidgetsOffset).toBeUndefined();
+
+    const liveElse = await pythonFacts("if False:\n    pass\nelse:\n    helper(dbutils.widgets)\n");
+    expect(liveElse.passesWidgets).toBe(true);
+    expect(liveElse.passesWidgetsOffset).toBe("if False:\n    pass\nelse:\n    helper(".length);
+  });
+});
+
+describe("try/except fallbacks and getAll() guards (Item 3)", () => {
+  test("marks widget reads inside try/except fallbacks as guarded", async () => {
+    const facts = await pythonFacts([
+      "try:",
+      '    env = dbutils.widgets.get("env")',
+      '    region = getArgument("region")',
+      "except Exception:",
+      '    env = "dev"',
+      "try:",
+      '    mode = dbutils.widgets.get("mode")',
+      "except ValueError:",
+      "    raise",
+      "except Exception:",
+      "    pass",
+      "",
+    ].join("\n"));
+
+    expect(facts.calls.map((c) => [c.method, c.args[0]?.value, c.guarded])).toEqual([
+      ["get", "env", true],
+      ["getArgument", "region", true],
+      ["get", "mode", true],
+    ]);
+  });
+
+  test("controls: try/except ending in raise, try/finally, reads inside except, or deferred def are not guarded", async () => {
+    const facts = await pythonFacts([
+      "try:",
+      '    a = dbutils.widgets.get("reraised")',
+      "except Exception as err:",
+      "    print(err)",
+      "    raise",
+      "try:",
+      '    b = dbutils.widgets.get("finally_only")',
+      "finally:",
+      "    cleanup()",
+      "try:",
+      "    pass",
+      "except Exception:",
+      '    c = dbutils.widgets.get("in_except")',
+      "try:",
+      "    def f():",
+      '        return dbutils.widgets.get("in_def")',
+      "except Exception:",
+      "    pass",
+      "",
+    ].join("\n"));
+
+    for (const call of facts.calls) {
+      expect(call.guarded).toBeUndefined();
+      expect("guarded" in call).toBe(false);
+    }
+  });
+
+  test("marks reads guarded by literal getAll() checks and tags direct getAll() with literalMembershipOnly", async () => {
+    const facts = await pythonFacts([
+      'if "env" in dbutils.widgets.getAll():',
+      '    env = dbutils.widgets.get("env")',
+      'if "region" in dbutils.widgets.getAll().keys():',
+      '    region = dbutils.widgets.get("region")',
+      "",
+    ].join("\n"));
+
+    expect(facts.calls.map((c) => [c.method, c.args[0]?.value ?? null, c.guarded, c.literalMembershipOnly])).toEqual([
+      ["getAll", null, undefined, true],
+      ["get", "env", true, undefined],
+      ["getAll", null, undefined, true],
+      ["get", "region", true, undefined],
+    ]);
+  });
+
+  test("handles if/elif/else negated getAll() guards across alternatives", async () => {
+    const facts = await pythonFacts([
+      'if "env" not in dbutils.widgets.getAll():',
+      '    env = "dev"',
+      "elif flag:",
+      '    env = "staging"',
+      "else:",
+      '    env = dbutils.widgets.get("env")',
+      "if other:",
+      "    pass",
+      'elif "tier" not in dbutils.widgets.getAll():',
+      '    tier = "free"',
+      "else:",
+      '    tier = dbutils.widgets.get("tier")',
+      "if cond:",
+      "    pass",
+      'elif "mode" in dbutils.widgets.getAll():',
+      '    mode = dbutils.widgets.get("mode")',
+      "",
+    ].join("\n"));
+
+    const gets = facts.calls.filter((c) => c.method === "get");
+    expect(gets.map((c) => [c.args[0]?.value, c.guarded])).toEqual([
+      ["env", true],
+      ["tier", true],
+      ["mode", true],
+    ]);
+  });
+
+  test("control: positive if guard does not guard elif or else, and other widget name does not guard", async () => {
+    const facts = await pythonFacts([
+      'if "env" in dbutils.widgets.getAll():',
+      '    ok = dbutils.widgets.get("env")',
+      "elif flag:",
+      '    bad_elif = dbutils.widgets.get("env")',
+      "else:",
+      '    bad_else = dbutils.widgets.get("env")',
+      'if "other" in dbutils.widgets.getAll():',
+      '    wrong_name = dbutils.widgets.get("env")',
+      "",
+    ].join("\n"));
+
+    const gets = facts.calls.filter((c) => c.method === "get");
+    expect(gets.map((c) => c.guarded)).toEqual([true, undefined, undefined, undefined]);
+  });
+
+  test("handles compound boolean, not, ternary, and short-circuit getAll() guards", async () => {
+    const facts = await pythonFacts([
+      'if "a" in dbutils.widgets.getAll() and flag:',
+      '    dbutils.widgets.get("a")',
+      'if not ("b" not in dbutils.widgets.getAll()):',
+      '    dbutils.widgets.get("b")',
+      'if "c" not in dbutils.widgets.getAll() or not flag:',
+      "    pass",
+      "else:",
+      '    dbutils.widgets.get("c")',
+      'if "d" in dbutils.widgets.getAll() or flag:',
+      '    dbutils.widgets.get("d")',
+      'e = dbutils.widgets.get("e") if "e" in dbutils.widgets.getAll() else "x"',
+      'f = "x" if "f" not in dbutils.widgets.getAll() else dbutils.widgets.get("f")',
+      'g = "g" in dbutils.widgets.getAll() and dbutils.widgets.get("g")',
+      'h = "h" not in dbutils.widgets.getAll() or dbutils.widgets.get("h")',
+      "",
+    ].join("\n"));
+
+    const gets = facts.calls.filter((c) => c.method === "get");
+    expect(gets.map((c) => [c.args[0]?.value, c.guarded])).toEqual([
+      ["a", true],
+      ["b", true],
+      ["c", true],
+      ["d", undefined],
+      ["e", true],
+      ["f", true],
+      ["g", true],
+      ["h", true],
+    ]);
+  });
+
+  test("tracks variable-bound getAll() and clears on reassignment or parameter shadowing", async () => {
+    const facts = await pythonFacts([
+      "w = dbutils.widgets",
+      "all_w = w.getAll()",
+      'if "env" in all_w:',
+      '    dbutils.widgets.get("env")',
+      "keys = all_w.keys()",
+      'if "region" in keys:',
+      '    dbutils.widgets.get("region")',
+      "all_w = {}",
+      'if "after_reassign" in all_w:',
+      '    dbutils.widgets.get("after_reassign")',
+      "def helper(all_w):",
+      '    if "param" in all_w:',
+      '        return dbutils.widgets.get("param")',
+      "if var_name in dbutils.widgets.getAll():",
+      '    dbutils.widgets.get("dyn")',
+      "",
+    ].join("\n"));
+
+    const getAlls = facts.calls.filter((c) => c.method === "getAll");
+    expect(getAlls.map((c) => c.literalMembershipOnly)).toEqual([undefined, undefined]);
+
+    const gets = facts.calls.filter((c) => c.method === "get");
+    expect(gets.map((c) => [c.args[0]?.value, c.guarded])).toEqual([
+      ["env", true],
+      ["region", true],
+      ["after_reassign", undefined],
+      ["param", undefined],
+      ["dyn", undefined],
+    ]);
+  });
+});
+
+describe("passesWidgetsOffset (Item 8)", () => {
+  test("records the offset of the handed-on widgets expression and omits when false", async () => {
+    const clean = await pythonFacts('x = dbutils.widgets.get("a")\n');
+    expect(clean.passesWidgets).toBe(false);
+    expect(clean.passesWidgetsOffset).toBeUndefined();
+    expect("passesWidgetsOffset" in clean).toBe(false);
+
+    const code = 'dbutils.widgets.text("a", "")\nload(widgets=dbutils.widgets)\n';
+    const passed = await pythonFacts(code);
+    expect(passed.passesWidgets).toBe(true);
+    expect(passed.passesWidgetsOffset).toBe(code.indexOf("dbutils.widgets", code.indexOf("load")));
+
+    const withDeadFirst = await pythonFacts("if False:\n    helper(dbutils.widgets)\ndef f():\n    return dbutils.widgets.get\n");
+    expect(withDeadFirst.passesWidgets).toBe(true);
+    expect(withDeadFirst.passesWidgetsOffset).toBe(
+      "if False:\n    helper(dbutils.widgets)\ndef f():\n    return ".length,
+    );
+  });
+});

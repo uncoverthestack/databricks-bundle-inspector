@@ -1,0 +1,57 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+variables:
+  warehouse_id:
+    lookup:
+      warehouse: Serverless Starter Warehouse
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: setup_insert
+          sql_task:
+            warehouse_id: ${var.warehouse_id}
+            file:
+              path: ./setup_insert.sql
+        - task_key: setup_insert_table
+          sql_task:
+            warehouse_id: ${var.warehouse_id}
+            file:
+              path: ./setup_insert_table.sql
+        - task_key: setup_merge
+          sql_task:
+            warehouse_id: ${var.warehouse_id}
+            file:
+              path: ./setup_merge.sql
+        - task_key: insert_into
+          depends_on:
+            - task_key: setup_insert
+          sql_task:
+            warehouse_id: ${var.warehouse_id}
+            file:
+              path: ./insert.sql
+            parameters:
+              tbl: "`workspace`.`default`.`__NAME___insert`"
+        - task_key: insert_into_table
+          depends_on:
+            - task_key: setup_insert_table
+          sql_task:
+            warehouse_id: ${var.warehouse_id}
+            file:
+              path: ./insert_table.sql
+            parameters:
+              tbl: "`workspace`.`default`.`__NAME___insert_table`"
+        - task_key: merge_into
+          depends_on:
+            - task_key: setup_merge
+          sql_task:
+            warehouse_id: ${var.warehouse_id}
+            file:
+              path: ./merge.sql
+            parameters:
+              tbl: "`workspace`.`default`.`__NAME___merge`"

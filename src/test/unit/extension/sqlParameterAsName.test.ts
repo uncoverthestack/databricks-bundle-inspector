@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from "@jest/globals";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
+import { extractBundleGraph, type JobTask, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
 import { buildInspectorIssues } from "../../../bundle/issues.js";
 import { detectSqlTextParametersInFile } from "../../../bundle/taskFileDetections.js";
@@ -107,5 +107,73 @@ describe("FROM {{name}} and the closest bracket (#825)", () => {
     "SELECT if(true, EXTRACT(YEAR FROM {{day}}), 0);",
   ])("near miss (sql_parameter_as_name): FROM that belongs to a function stays quiet: %s", async (sql) => {
     expect(await asName(sql)).toEqual([false]);
+  });
+});
+
+describe("INSERT INTO and MERGE INTO {{tbl}}", () => {
+  async function inspectSql(sql: string, parameterName: string): Promise<{ asNames: boolean[]; issues: string[] }> {
+    const dir = mkdtempSync(path.join(tmpdir(), "dbi-into-"));
+    try {
+      const sqlFile = path.join(dir, "query.sql");
+      writeFileSync(sqlFile, sql);
+      const asNames = (await detectSqlTextParametersInFile(sqlFile)).map((use) => use.asName === true);
+      const sqlTask: JobTask["sql_task"] & { parameters: Record<string, string> } = {
+        file: { path: "./query.sql" },
+        warehouse_id: "wh",
+        parameters: { [parameterName]: "workspace.default.tbl" },
+      };
+      const bundle: ParsedBundleConfig = {
+        bundle: { name: "into_check" },
+        resources: {
+          jobs: {
+            j: {
+              name: "j",
+              tasks: [
+                {
+                  task_key: "run_sql",
+                  sql_task: sqlTask,
+                },
+              ],
+            },
+          },
+        },
+      };
+      const graph = await enrichGraphWithFileContent(await extractBundleGraph(bundle, dir));
+      const issues = buildInspectorIssues(graph, bundle, [], dir)
+        .filter((issue) => issue.kind === "sql_parameter_as_name")
+        .map((issue) => `${issue.kind} ${issue.line}:${issue.column}`);
+      return { asNames, issues };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test.each([
+    ["INSERT INTO {{tbl}} VALUES (1);", "tbl", "sql_parameter_as_name 1:13"],
+    ["INSERT INTO TABLE {{tbl}} VALUES (1);", "tbl", "sql_parameter_as_name 1:19"],
+    [
+      "MERGE INTO {{tbl}} AS t USING (SELECT 1 AS id) AS s ON t.id = s.id WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id);",
+      "tbl",
+      "sql_parameter_as_name 1:12",
+    ],
+  ])("flags %s", async (sql, parameterName, expectedIssue) => {
+    const result = await inspectSql(sql, parameterName);
+    expect(result.asNames).toEqual([true]);
+    expect(result.issues).toEqual([expectedIssue]);
+  });
+
+  test.each([
+    ["INSERT INTO workspace.s.t VALUES ({{val}});", "val"],
+    ["SELECT * FROM workspace.s.t WHERE x = {{val}};", "val"],
+    ["INSERT INTO IDENTIFIER({{tbl}}) VALUES (1);", "tbl"],
+    ["INSERT INTO TABLE IDENTIFIER({{tbl}}) VALUES (1);", "tbl"],
+    [
+      "MERGE INTO IDENTIFIER({{tbl}}) AS t USING (SELECT 1 AS id) AS s ON t.id = s.id WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id);",
+      "tbl",
+    ],
+  ])("near miss (sql_parameter_as_name): stays quiet for %s", async (sql, parameterName) => {
+    const result = await inspectSql(sql, parameterName);
+    expect(result.asNames).toEqual([false]);
+    expect(result.issues).toEqual([]);
   });
 });

@@ -51,10 +51,16 @@ export function discoverBundles(paths: readonly string[], cwd: string): Discover
   return { ok: true, roots };
 }
 
-/** A path as the report shows it: relative to where the command ran, with `/` on every OS. */
+const CLIMBS_MULTIPLE_PARENTS_RE = /^\.\.(?:\/\.\.)+(?:\/|$)/;
+
+/** A path as the report shows it: relative to where the command ran (or absolute when outside it), with `/` on every OS. */
 export function displayPath(file: string, cwd: string): string {
   const relative = path.relative(cwd, file) || ".";
-  return relative.split(path.sep).join("/");
+  const posixRelative = relative.split(path.sep).join("/");
+  if (CLIMBS_MULTIPLE_PARENTS_RE.test(posixRelative) || path.isAbsolute(relative)) {
+    return path.resolve(file).split(path.sep).join("/");
+  }
+  return posixRelative;
 }
 
 /** Whether a path names an existing file (not a folder). */

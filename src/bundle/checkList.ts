@@ -88,6 +88,7 @@ export const CHECKS = {
   // Code in notebooks and files
   widget_not_set: { family: "code", stops: "run" },
   unused_parameter: { family: "code", stops: "advice" },
+  parameters_not_checked: { family: "code", stops: "coverage" },
   parameter_name_case: { family: "code", stops: "silent" },
   sql_parameter_not_set: { family: "code", stops: "run" },
   sql_parameter_quoted: { family: "code", stops: "run" },

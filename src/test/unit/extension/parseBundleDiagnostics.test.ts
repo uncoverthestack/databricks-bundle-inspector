@@ -122,6 +122,86 @@ describe("parseBundleDiagnostics", () => {
       { severity: "warning", message: "something is off", yamlPath: "resources.jobs.j1" },
     ]);
   });
+
+  it("parses failed to load yaml line errors on databricks.yml and included files", () => {
+    const stderr = [
+      "Error: failed to load /tmp/bundle/databricks.yml: yaml: line 4: did not find expected node content",
+      "Error: failed to load /tmp/bundle/resources/job.yml: yaml: line 5: did not find expected ',' or ']'",
+    ].join("\n");
+
+    expect(parseBundleDiagnostics(stderr, PROBE)).toEqual([
+      {
+        severity: "error",
+        message: "failed to load /tmp/bundle/databricks.yml: yaml: line 4: did not find expected node content",
+        path: "/tmp/bundle/databricks.yml",
+        line: 4,
+      },
+      {
+        severity: "error",
+        message: "failed to load /tmp/bundle/resources/job.yml: yaml: line 5: did not find expected ',' or ']'",
+        path: "/tmp/bundle/resources/job.yml",
+        line: 5,
+      },
+    ]);
+  });
+
+  it("parses failed to load yaml errors with file, line, and column in parentheses", () => {
+    const stderr =
+      "Error: failed to load /tmp/bundle/databricks.yml: yaml (/tmp/bundle/databricks.yml:3:7): map merge requires map or sequence of maps as the value";
+
+    expect(parseBundleDiagnostics(stderr, PROBE)).toEqual([
+      {
+        severity: "error",
+        message:
+          "failed to load /tmp/bundle/databricks.yml: yaml (/tmp/bundle/databricks.yml:3:7): map merge requires map or sequence of maps as the value",
+        path: "/tmp/bundle/databricks.yml",
+        line: 3,
+        column: 7,
+      },
+    ]);
+  });
+
+  it("parses failed to load yaml unmarshal errors with indented line details", () => {
+    const stderr = [
+      "Error: failed to load /tmp/bundle/databricks.yml: yaml: unmarshal errors:",
+      "  line 4: cannot unmarshal !!str `foo` into map[string]interface {}",
+      "  line 9: field unknown_thing not found",
+    ].join("\n");
+
+    expect(parseBundleDiagnostics(stderr, PROBE)).toEqual([
+      {
+        severity: "error",
+        message: "failed to load /tmp/bundle/databricks.yml: yaml: unmarshal errors:",
+        path: "/tmp/bundle/databricks.yml",
+        line: 4,
+      },
+    ]);
+  });
+
+  it("preserves Windows drive letters in failed to load yaml errors", () => {
+    const stderr = [
+      "Error: failed to load C:\\Users\\dev\\bundle\\databricks.yml: yaml: line 12: mapping values are not allowed in this context",
+      "Error: failed to load C:\\Users\\dev\\bundle\\resources\\job.yml: yaml (C:\\Users\\dev\\bundle\\resources\\job.yml:7:2): invalid map",
+    ].join("\n");
+
+    expect(parseBundleDiagnostics(stderr, PROBE)).toEqual([
+      {
+        severity: "error",
+        message:
+          "failed to load C:\\Users\\dev\\bundle\\databricks.yml: yaml: line 12: mapping values are not allowed in this context",
+        path: "C:\\Users\\dev\\bundle\\databricks.yml",
+        line: 12,
+      },
+      {
+        severity: "error",
+        message:
+          "failed to load C:\\Users\\dev\\bundle\\resources\\job.yml: yaml (C:\\Users\\dev\\bundle\\resources\\job.yml:7:2): invalid map",
+        path: "C:\\Users\\dev\\bundle\\resources\\job.yml",
+        line: 7,
+        column: 2,
+      },
+    ]);
+  });
 });
 
 describe("parseBundleDiagnostics: CLI recommendations", () => {

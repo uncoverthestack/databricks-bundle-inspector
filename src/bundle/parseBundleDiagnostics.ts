@@ -14,6 +14,10 @@ export interface BundleDiagnostic {
 
 const YAML_PATH_RE = /^\s+at (\S+)$/;
 const LOCATION_RE = /^\s+in (.+):(\d+):(\d+)$/;
+const FAILED_LOAD_YAML_LOC_RE = /^failed to load (.+?): yaml \((.+?):(\d+):(\d+)\):/;
+const FAILED_LOAD_YAML_LINE_RE = /^failed to load (.+?): yaml: line (\d+):/;
+const FAILED_LOAD_YAML_UNMARSHAL_RE = /^failed to load (.+?): yaml: unmarshal errors:/;
+const DETAIL_LINE_RE = /^\s+line (\d+):/;
 const AVAILABLE_TARGETS_RE = /Available targets:\s*(.+)$/i;
 
 export function parseAvailableTargets(stderr: string): string[] {
@@ -89,6 +93,24 @@ export function parseBundleDiagnostics(
 
     const diagnostic: BundleDiagnostic = { severity, message };
 
+    const yamlLocMatch = FAILED_LOAD_YAML_LOC_RE.exec(message);
+    if (yamlLocMatch?.[2] !== undefined) {
+      diagnostic.path = yamlLocMatch[2];
+      diagnostic.line = parseInt(yamlLocMatch[3] ?? "0", 10);
+      diagnostic.column = parseInt(yamlLocMatch[4] ?? "0", 10);
+    } else {
+      const yamlLineMatch = FAILED_LOAD_YAML_LINE_RE.exec(message);
+      if (yamlLineMatch?.[1] !== undefined) {
+        diagnostic.path = yamlLineMatch[1];
+        diagnostic.line = parseInt(yamlLineMatch[2] ?? "0", 10);
+      } else {
+        const yamlUnmarshalMatch = FAILED_LOAD_YAML_UNMARSHAL_RE.exec(message);
+        if (yamlUnmarshalMatch?.[1] !== undefined) {
+          diagnostic.path = yamlUnmarshalMatch[1];
+        }
+      }
+    }
+
     // Consume the indented detail block that belongs to this diagnostic.
     while (/^\s+\S/.test(lines[i + 1] ?? "")) {
       const detail = lines[++i] ?? "";
@@ -102,6 +124,11 @@ export function parseBundleDiagnostics(
         diagnostic.path = locationMatch[1];
         diagnostic.line = parseInt(locationMatch[2] ?? "0", 10);
         diagnostic.column = parseInt(locationMatch[3] ?? "0", 10);
+        continue;
+      }
+      const detailLineMatch = DETAIL_LINE_RE.exec(detail);
+      if (detailLineMatch?.[1] !== undefined && diagnostic.line === undefined) {
+        diagnostic.line = parseInt(detailLineMatch[1], 10);
       }
     }
 

@@ -103,8 +103,71 @@ describe(`the command-line tool (${cli})`, () => {
 
     expect(code).toBe(1);
     expect(json.bundles.map((b: { path: string; validated: boolean }) => `${b.path}:${b.validated}`)).toEqual(["bad:false", "good:true"]);
-    expect(json.bundles[0].findings[0]).toMatchObject({ severity: "error", code: "cli_diagnostic" });
+    expect(json.bundles[0].findings[0]).toMatchObject({
+      severity: "error",
+      code: "cli_diagnostic",
+      file: "bad/databricks.yml",
+    });
+    // The oldest supported CLI (0.299) blames the line with the open bracket (3);
+    // newer ones blame the end of the file (4).
+    expect([3, 4]).toContain(json.bundles[0].findings[0].line);
     expect(json.bundles[1].findings).toEqual([]);
+  });
+
+  test("broken YAML in an included file reports that file and line on cli_diagnostic", async () => {
+    const dir = await tempBundle(
+      "dbi-cli-bad-include-",
+      ["bundle:", "  name: bad-include", "include:", "  - resources/*.yml"],
+      {
+        "resources/job.yml": [
+          "resources:",
+          "  jobs:",
+          "    nightly:",
+          "      name: nightly",
+          "      tasks: : bad",
+          "",
+        ].join("\n"),
+      },
+    );
+
+    const { code, stdout } = await run(["check", dir, "--format", "json", "--databricks-cli", cli], dir);
+    const json = JSON.parse(stdout);
+
+    expect(code).toBe(1);
+    expect(json.bundles[0].validated).toBe(false);
+    expect(json.bundles[0].findings[0]).toMatchObject({
+      severity: "error",
+      code: "cli_diagnostic",
+      file: "resources/job.yml",
+      line: 5,
+    });
+  });
+
+  test("checking a bundle outside cwd prints clean absolute paths instead of ../../..", async () => {
+    const dir = await tempBundle(
+      "dbi-cli-external-",
+      ["bundle:", "  name: external-bundle", ...JOB],
+      { "src/load.py": '# Databricks notebook source\nenv = dbutils.widgets.get("env")\n' },
+    );
+    const expectedRoot = path.resolve(dir).split(path.sep).join("/");
+    const expectedNotebook = path.resolve(dir, "src/load.py").split(path.sep).join("/");
+
+    const jsonRun = await run(["check", dir, "--format", "json", "--databricks-cli", cli], repoRoot);
+    expect(jsonRun.code).toBe(0);
+    expect(jsonRun.stdout).not.toContain("../..");
+    const json = JSON.parse(jsonRun.stdout);
+    expect(json.bundles[0].path).toBe(expectedRoot);
+    expect(json.bundles[0].findings[0]).toMatchObject({
+      code: "widget_not_set",
+      file: expectedNotebook,
+      line: 2,
+    });
+
+    const textRun = await run(["check", dir, "--format", "text", "--databricks-cli", cli], repoRoot);
+    expect(textRun.code).toBe(0);
+    expect(textRun.stdout).not.toContain("../..");
+    expect(textRun.stdout).toContain(expectedRoot);
+    expect(textRun.stdout).toContain(`${expectedNotebook}:2`);
   });
 
   test("--fail-on never reports but always passes", async () => {
