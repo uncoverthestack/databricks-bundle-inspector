@@ -1,5 +1,6 @@
 import { describe, expect, test } from "@jest/globals";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
@@ -138,5 +139,34 @@ describe("variable-mistakes fixture, structural preview", () => {
       ["error", "loop_b", lineOf("databricks.yml", "default: ${var.loop_a}")],
     ]);
     expect(loop[0]?.title).toBe("Variables refer to each other in a loop: loop_a → loop_b → loop_a.");
+    // The loop has its own finding: the task using loop_a doesn't get "Define the variable" too.
+    expect(issues.filter((issue) => issue.kind === "unresolved_variable" && issue.detail?.startsWith("loop_"))).toEqual([]);
+  });
+
+  test("a defined variable whose value uses an undefined one names that one", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "bdi-var-chain-"));
+    try {
+      mkdirSync(path.join(root, "src"));
+      writeFileSync(path.join(root, "src", "task.py"), "# Databricks notebook source\nprint(1)\n");
+      const config: ParsedBundleConfig = {
+        bundle: { name: "chain" },
+        variables: { a: { default: "${var.missing}" }, c: { default: "${var.loop_x}" }, loop_x: { default: "${var.loop_y}" }, loop_y: { default: "${var.loop_x}" } },
+        resources: { jobs: { j: { name: "j", tasks: [
+          { task_key: "uses_a", notebook_task: Object.assign({ notebook_path: "./src/task.py" }, { base_parameters: { p: "${var.a}" } }) },
+          { task_key: "uses_c", notebook_task: Object.assign({ notebook_path: "./src/task.py" }, { base_parameters: { p: "${var.c}" } }) },
+          { task_key: "uses_gone", notebook_task: Object.assign({ notebook_path: "./src/task.py" }, { base_parameters: { p: "${var.gone}" } }) },
+        ] } } },
+      };
+      const graph = await extractBundleGraph(config, root);
+      const unresolved = buildInspectorIssues(graph, config, [], root).filter((issue) => issue.kind === "unresolved_variable");
+      expect(unresolved.map((issue) => [issue.taskName, issue.detail, issue.fixHint])).toEqual([
+        ["uses_a", "a (its value uses missing, which has no value)",
+          "Give the variable missing a value in the bundle, or change the value of a so it doesn't use it."],
+        // Control: an undefined variable used directly keeps the plain wording.
+        ["uses_gone", "gone", "Define the variable in the bundle or replace the reference."],
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

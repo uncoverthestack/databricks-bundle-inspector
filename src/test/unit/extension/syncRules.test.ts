@@ -2,7 +2,7 @@ import { describe, test, expect, beforeAll, afterAll } from "@jest/globals";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createSyncExclusion, createSyncFilter, inspectBundleSyncPaths, syncExcludeOrigins } from "../../../bundle/syncRules.js";
+import { bundleSyncPathFolders, createSyncExclusion, createSyncFilter, inspectBundleSyncPaths, syncExcludeOrigins } from "../../../bundle/syncRules.js";
 import type { ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 
 let bundleRoot: string;
@@ -183,7 +183,7 @@ describe("inspectBundleSyncPaths (#639)", () => {
     ).toBeUndefined();
   });
 
-  test("classifies outside_bundle_root and subset_of_bundle_root", () => {
+  test("classifies outside_bundle_root; a folder inside the root is checked, not a limitation", () => {
     const base: ParsedBundleConfig = { bundle: { name: "b" } };
     expect(
       inspectBundleSyncPaths(bundleRoot, base, [doc("databricks.yml", { sync: { paths: [".."] } })]),
@@ -191,9 +191,13 @@ describe("inspectBundleSyncPaths (#639)", () => {
     expect(
       inspectBundleSyncPaths(bundleRoot, base, [doc("databricks.yml", { sync: { paths: [".", "../shared"] } })]),
     ).toBe("outside_bundle_root");
-    expect(
-      inspectBundleSyncPaths(bundleRoot, base, [doc("databricks.yml", { sync: { paths: ["./sub"] } })]),
-    ).toBe("subset_of_bundle_root");
+    const subDocs = [doc("databricks.yml", { sync: { paths: ["./sub"] } })];
+    expect(inspectBundleSyncPaths(bundleRoot, base, subDocs)).toBeUndefined();
+    expect(bundleSyncPathFolders(bundleRoot, base, subDocs)).toEqual([path.join(bundleRoot, "sub")]);
+    // With the root itself in the list, everything is uploaded: no folders to apply.
+    expect(bundleSyncPathFolders(bundleRoot, base, [doc("databricks.yml", { sync: { paths: [".", "./sub"] } })])).toBeUndefined();
+    // validate's printed paths aren't read for folders: they may be from a sync root above.
+    expect(bundleSyncPathFolders(bundleRoot, { bundle: { name: "b" }, sync: { paths: ["bundle", "common"] } }, [])).toBeUndefined();
   });
 
   test("resolves sync.paths relative to included YAML files such as resources/sync.yml", () => {
@@ -204,9 +208,9 @@ describe("inspectBundleSyncPaths (#639)", () => {
     expect(
       inspectBundleSyncPaths(bundleRoot, previewConfig, [doc("resources/sync.yml", { sync: { paths: ["../.."] } })]),
     ).toBe("outside_bundle_root");
-    expect(
-      inspectBundleSyncPaths(bundleRoot, { bundle: { name: "b" } }, [doc("resources/sync.yml", { sync: { paths: ["."] } })]),
-    ).toBe("subset_of_bundle_root");
+    const resourcesDot = [doc("resources/sync.yml", { sync: { paths: ["."] } })];
+    expect(inspectBundleSyncPaths(bundleRoot, { bundle: { name: "b" } }, resourcesDot)).toBeUndefined();
+    expect(bundleSyncPathFolders(bundleRoot, { bundle: { name: "b" } }, resourcesDot)).toEqual([path.join(bundleRoot, "resources")]);
   });
 
   test("handles target overrides even when CLI normalizes parsedBundle.sync.paths to [.]", () => {
@@ -217,7 +221,10 @@ describe("inspectBundleSyncPaths (#639)", () => {
     const overrideToDotDocs = [
       doc("databricks.yml", { sync: { paths: [".."] }, targets: { dev: { sync: { paths: ["."] } } } }),
     ];
-    expect(inspectBundleSyncPaths(bundleRoot, cliNormalized, overrideToDotDocs, "dev")).toBeUndefined();
+    // A target's list is added to the root's, not put in its place (live, CLI v1.30.0).
+    expect(inspectBundleSyncPaths(bundleRoot, cliNormalized, overrideToDotDocs, "dev")).toBe("outside_bundle_root");
+    const rootDotTargetDot = [doc("databricks.yml", { sync: { paths: ["."] }, targets: { dev: { sync: { paths: ["."] } } } })];
+    expect(inspectBundleSyncPaths(bundleRoot, cliNormalized, rootDotTargetDot, "dev")).toBeUndefined();
     expect(
       inspectBundleSyncPaths(bundleRoot, { bundle: { name: "b", target: "prod" }, sync: { paths: [".."] } }, overrideToDotDocs, "prod"),
     ).toBe("outside_bundle_root");
@@ -235,7 +242,9 @@ describe("inspectBundleSyncPaths (#639)", () => {
         docs,
         "dev",
       ),
-    ).toBeUndefined();
+      // validate prints sync.paths from the sync root, not the bundle root, so they can't
+      // stand in for a variable the inspector can't resolve.
+    ).toBe("unresolved_paths");
     expect(
       inspectBundleSyncPaths(
         bundleRoot,
@@ -258,6 +267,6 @@ describe("inspectBundleSyncPaths (#639)", () => {
         { bundle: { name: "b" } },
         [doc("databricks.yml", { sync: { paths: ["$${var.p}"] } })],
       ),
-    ).toBe("subset_of_bundle_root");
+    ).toBeUndefined();
   });
 });

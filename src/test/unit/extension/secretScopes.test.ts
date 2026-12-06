@@ -56,12 +56,16 @@ describe("matchSecretScope", () => {
         { id: "resources.secret_scopes.app_scope", resourceKey: "App_Scope", name: "App-Secrets" },
       ]),
     ).toEqual({
-      nodeId: "secret:APP_SCOPE",
+      nodeId: "secret:app_scope",
       resourceKeyMisuse: { resourceId: "resources.secret_scopes.app_scope", scopeName: "App-Secrets" },
     });
     expect(matchSecretScope("Shared-Team-Scope", mixedScopes)).toEqual({
-      nodeId: "secret:Shared-Team-Scope",
+      nodeId: "secret:shared-team-scope",
     });
+    // A workspace scope read in two spellings is one scope, so one node.
+    expect(matchSecretScope("shared-team-scope", mixedScopes).nodeId).toBe(
+      matchSecretScope("SHARED-TEAM-SCOPE", mixedScopes).nodeId,
+    );
   });
 });
 

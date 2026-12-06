@@ -179,16 +179,23 @@ export async function enrichGraphWithFileContent(graph: BundleGraph): Promise<Bu
     // One link per scope and file, so the graph shows it once, holding every line that names it,
     // so each line gets its own finding (#463).
     for (const source of [{ file: resolvedPath, secrets }, ...included]) {
-      const scopeLinks = new Map<string, { line: number; key: string | undefined; lines: number[] }>();
+      const scopeLinks = new Map<string, { line: number; key: string | undefined; lines: number[]; scopeByLine: Record<number, string> }>();
       for (const detection of source.secrets) {
         if (!detection.scope) continue;
         const nodeId = secretScopeNode(detection.scope);
         const link = scopeLinks.get(nodeId);
         if (link) {
           if (!link.lines.includes(detection.line)) link.lines.push(detection.line);
+          // Scope names ignore case, so one link may hold several spellings: each as written.
+          link.scopeByLine[detection.line] ??= detection.scope;
           continue;
         }
-        scopeLinks.set(nodeId, { line: detection.line, key: detection.key ?? undefined, lines: [detection.line] });
+        scopeLinks.set(nodeId, {
+          line: detection.line,
+          key: detection.key ?? undefined,
+          lines: [detection.line],
+          scopeByLine: { [detection.line]: detection.scope },
+        });
       }
       for (const [nodeId, link] of scopeLinks) {
         addEdge({
@@ -223,7 +230,9 @@ export async function enrichGraphWithFileContent(graph: BundleGraph): Promise<Bu
 
   // Enumerate each pipeline once. Secrets and lineage must use the same uploaded source set.
   const exclusionOf = graph.sourceUpload
-    ? createSyncExclusion(graph.sourceUpload.root, graph.sourceUpload.sync) : () => undefined;
+    ? createSyncExclusion(graph.sourceUpload.root, graph.sourceUpload.sync, undefined, {
+      ...(graph.syncPathFolders ? { syncPathFolders: graph.syncPathFolders } : {}),
+    }) : () => undefined;
   const pipelineSources = new Map<string, PipelineSources>();
   for (const pipeline of graph.nodes.filter((node) => node.pipelineLibraries?.length)) {
     const sources = pipelineSourceFiles(pipeline, exclusionOf, !!graph.sourceUpload?.sync?.include?.length);
@@ -251,7 +260,7 @@ export async function enrichGraphWithFileContent(graph: BundleGraph): Promise<Bu
               source: pipeline.id,
               target: nodeId,
               kind: "references",
-              data: { line: detection.line, key: detection.key ?? undefined, file: filePath },
+              data: { line: detection.line, key: detection.key ?? undefined, file: filePath, scope: detection.scope },
             });
           }
         }),
@@ -359,9 +368,10 @@ function pipelineSourceFiles(
 
   function walk(dir: string, recursive: boolean): void {
     const exclusion = exclusionOf(dir, true);
-    // A sync.include may restore a descendant of a gitignored folder. Walk it to
-    // test files individually; sync.exclude, metadata folders and symlinks always win.
-    if (exclusion && (exclusion.rule !== "gitignore" || !hasSyncIncludes)) return;
+    // A sync.include may restore a descendant of a gitignored folder, or of one outside
+    // sync.paths. Walk it to test files individually; sync.exclude, metadata folders and
+    // symlinks always win.
+    if (exclusion && ((exclusion.rule !== "gitignore" && exclusion.rule !== "sync_paths") || !hasSyncIncludes)) return;
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });

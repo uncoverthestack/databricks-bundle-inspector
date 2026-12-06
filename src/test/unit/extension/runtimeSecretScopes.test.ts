@@ -104,6 +104,14 @@ describe("case-insensitive parameter-driven secret scope matching (#605)", () =>
                     { base_parameters: { scope_param: "Team-Workspace-Scope" } },
                   ),
                 },
+                {
+                  // The same workspace scope in another spelling: one row, not two.
+                  task_key: "workspace_scope_lower",
+                  notebook_task: Object.assign(
+                    { notebook_path: "./nb.py" },
+                    { base_parameters: { scope_param: "team-workspace-scope" } },
+                  ),
+                },
               ],
             },
           },
@@ -133,16 +141,16 @@ describe("case-insensitive parameter-driven secret scope matching (#605)", () =>
             taskNames: ["same_name_and_key"],
           }),
           expect.objectContaining({
-            id: "secret:APP_SCOPE",
+            id: "secret:app_scope",
             label: "APP_SCOPE",
             source: "workspace",
             taskNames: ["by_key"],
           }),
           expect.objectContaining({
-            id: "secret:Team-Workspace-Scope",
+            id: "secret:team-workspace-scope",
             label: "Team-Workspace-Scope",
             source: "workspace",
-            taskNames: ["workspace_scope"],
+            taskNames: ["workspace_scope", "workspace_scope_lower"],
           }),
         ]),
       );

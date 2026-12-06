@@ -43,6 +43,18 @@ function andList(items: readonly string[]): string {
   return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
 
+/** `"src"`, `"src" and "lib"`: the folders sync.paths uploads. */
+function syncPathsList(exclusion: Extract<SyncExclusion, { rule: "sync_paths" }>): string {
+  return andList(exclusion.paths.map((entry) => `"${entry}"`));
+}
+
+/** " in databricks.yml (line 5)" where sync.paths is written, when that is known. */
+function syncPathsPlace(exclusion: Extract<SyncExclusion, { rule: "sync_paths" }>): string {
+  const { origin } = exclusion;
+  if (!origin) return "";
+  return ` in ${origin.file}${origin.line !== undefined ? ` (line ${origin.line})` : ""}`;
+}
+
 function uncommittedNote(exclusion: Extract<SyncExclusion, { rule: "gitignore" }>): string {
   return exclusion.source ? " That file isn't committed, so a deploy from another computer may upload it." : "";
 }
@@ -66,6 +78,13 @@ export function syncExclusionIssue(
       kind: "excluded_from_sync",
       title: `Add "${filePath}" to sync.include: ${where} stops it from being deployed, ${missing}.`,
       fixHint: `Add the file to sync.include in databricks.yml, or remove the rule that matches it from ${gitignore}.${uncommittedNote(exclusion)}`,
+    };
+  }
+  if (exclusion.rule === "sync_paths") {
+    return {
+      kind: "excluded_from_sync",
+      title: `Add "${filePath}" to sync.include: sync.paths only deploys ${syncPathsList(exclusion)}, ${missing}.`,
+      fixHint: `Add the file to sync.include in databricks.yml, or add its folder to sync.paths${syncPathsPlace(exclusion)}.`,
     };
   }
   if (exclusion.rule === "symlink") {
@@ -181,6 +200,13 @@ function globExclusionIssue(
       kind: "excluded_from_sync",
       title: `Add "${include}" to sync.include: ${where} stops every file in "${written}" from being deployed, ${missing}.`,
       fixHint: `Add the files to sync.include in databricks.yml, or remove the rule that matches them from ${gitignore}.${uncommittedNote(exclusion)}`,
+    };
+  }
+  if (exclusion.rule === "sync_paths") {
+    return {
+      kind: "excluded_from_sync",
+      title: `Add "${include}" to sync.include: sync.paths only deploys ${syncPathsList(exclusion)}, ${missing}.`,
+      fixHint: `Add the files to sync.include in databricks.yml, or add their folder to sync.paths${syncPathsPlace(exclusion)}.`,
     };
   }
   if (exclusion.rule === "sync_exclude") {

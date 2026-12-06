@@ -126,12 +126,14 @@ The CLI's ignore parser differs from Git: `config/local` also matches a nested `
 
 A symbolic link isn't uploaded either, whether it is the file or a folder above it: the Databricks CLI skips links, and `sync.include` doesn't bring them back. Checked by deploying a bundle (Databricks CLI v1.24.0): a task on a linked notebook, and a `%run` of one, deploy and then fail when the job runs, with "Unable to access the notebook" and "Notebook not found". A link above the bundle folder, or the bundle folder itself, is fine.
 
+A file outside every `sync.paths` folder gets it too, when `sync.paths` names folders inside the bundle (such as `[src]`) and no `sync.include` pattern brings the file back. Deploy uploads only those folders and `sync.include`. Checked by deploying and running twice (Databricks CLI v1.30.0, serverless, 2026-12-06): `bundle validate` and `bundle deploy` pass, and the task on a notebook outside `sync.paths` fails with "Unable to access the notebook". A notebook inside `sync.paths`, and one outside it but matched by `sync.include`, ran. The fix names where `sync.paths` is written. `sync.paths` is read from the YAML files, as written, not from `bundle validate`'s output, which writes the paths from a different folder when one of them is outside the bundle.
+
 A pipeline glob (`folder/**`) gets it too when every file in its folder is left out. Nothing is uploaded, so the folder isn't in the workspace, and the pipeline update fails with `LIBRARY_FILE_NOT_FOUND` (checked by deploying and running, Databricks CLI v1.27.0). One file uploaded is enough for no warning, hidden files included: deploy uploads a `.gitignore` or `.gitkeep` in the folder too.
 
 - **Severity:** warning.
 - **Example:** `notebook_path: ../scripts/report.py`, with `scripts/` in `.gitignore`. For a glob: `include: ../src/dlt/**` with `*.sql` in `.gitignore`, which says `Add "src/dlt/**" to sync.include`, a pattern written from the bundle root as `sync.include` reads it.
 - **Fix:** add the file to `sync.include`, or remove the matching rule. The warning names the rule: the `.gitignore` file, or the `sync.exclude` pattern as written with the YAML file and line that hold it (#867). When the same pattern is written in more than one place, the fix lists each, as removing one still leaves the file out (#869); different patterns that each match the file are not listed. When the files under a pipeline glob are left out by different `sync.exclude` patterns, none is named. For a symbolic link, point the path at the real file, or replace the link with a copy.
-- **Limits:** not checked when `sync.paths` reaches outside the bundle folder, which makes the Databricks CLI sync from a different root. The default, `sync.paths: ["."]`, is checked.
+- **Limits:** not checked when `sync.paths` reaches outside the bundle folder, which makes the Databricks CLI sync from a different root, or uses a variable the inspector can't resolve; a `check_incomplete` note says so. A target's `sync.paths` is added to the root's list, as the Databricks CLI does, so a root entry outside the bundle still counts when a target sets `["."]` (checked with `bundle validate`, Databricks CLI v1.30.0). The default, `sync.paths: ["."]`, and folders inside the bundle are checked.
 
 ### `path_not_checked`
 
@@ -151,7 +153,7 @@ Checked by deploying one bundle per case (Databricks CLI v1.24.0). These fail: t
 - **Severity:** error.
 - **Example:** `src/load.py` and `src/load.sql`, both starting with the Databricks notebook header.
 - **Fix:** rename or remove one of the files, or leave one out of the deploy with `sync.exclude`.
-- **Limits:** not checked when `sync.paths` is set, as the inspector doesn't follow a different sync root (see [`excluded_from_sync`](#excluded_from_sync)). Folders the inspector never reads, such as `node_modules` and `.venv`, aren't checked.
+- **Limits:** not checked when `sync.paths` reaches outside the bundle folder, as the inspector doesn't follow a different sync root (see [`excluded_from_sync`](#excluded_from_sync)). With `sync.paths` folders inside the bundle, only the files deploy uploads are compared. Folders the inspector never reads, such as `node_modules` and `.venv`, aren't checked.
 
 ### `file_scan_failed`
 
@@ -713,8 +715,8 @@ A task's `${var.*}` reference names a variable the bundle doesn't declare under 
 - **Severity:** error.
 - **When it fails:** `bundle validate` with a target stops: "reference does not exist: ${var.name}" (the Databricks CLI's own acceptance test `acceptance/bundle/variables/reference-typo`).
 - **Example:** `warehouse_id: ${var.warehouse_id}` with no `warehouse_id` under `variables`.
-- **Fix:** declare the variable, or correct the name in the reference.
-- **Limits:** a declared variable with no default and no value isn't reported in the structural preview. Once a target is picked, the Databricks CLI reports it itself: "no value assigned to required variable" (checked by deploying, Databricks CLI v1.28.0). Values from `BUNDLE_VAR_<name>`, `--var` or `.databricks/bundle/<target>/variable-overrides.json` aren't seen in the structural preview.
+- **Fix:** declare the variable, or correct the name in the reference. When the variable is declared but its value uses one that has no value (`a` defaults to `${var.b}`), the finding names `b`.
+- **Limits:** variables that refer to each other in a loop get [`variable_reference_loop`](#variable_reference_loop) instead, not this finding too. A declared variable with no default and no value isn't reported in the structural preview. Once a target is picked, the Databricks CLI reports it itself: "no value assigned to required variable" (checked by deploying, Databricks CLI v1.28.0). Values from `BUNDLE_VAR_<name>`, `--var` or `.databricks/bundle/<target>/variable-overrides.json` aren't seen in the structural preview.
 
 ### `variable_reference_loop`
 

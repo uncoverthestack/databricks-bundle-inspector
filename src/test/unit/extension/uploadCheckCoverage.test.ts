@@ -131,7 +131,7 @@ describe("sync.paths coverage limitations (#639)", () => {
     expect(notCheckedIn(graph).some((item) => item.text.includes("sync.paths"))).toBe(false);
   });
 
-  test("does not false-positive when target overrides base [..] to [.] or resources/sync.yml uses [..]", async () => {
+  test("keeps the root [..] when a target adds [.], and reads resources/sync.yml [..] from its own folder", async () => {
     writeBundleFiles({
       "databricks.yml": stringify({
         bundle: { name: "override_dot" },
@@ -148,12 +148,14 @@ describe("sync.paths coverage limitations (#639)", () => {
       targets: { dev: { sync: { paths: ["."] } } },
       resources: { jobs: { j: { name: "j", tasks: [{ task_key: "t", spark_python_task: { python_file: "./src/task.py" } }] } } },
     };
+    // The CLI joins the target's list to the root's, so ".." is still uploaded (live, CLI
+    // v1.30.0: root [".", "../shared"] with a target ["."] printed three sync paths).
     const overrideGraph = await extractBundleGraph(overrideConfig, root);
-    expect(overrideGraph.uploadSyncLimitation).toBeUndefined();
-    expect(overrideGraph.sourceUpload).toBeDefined();
+    expect(overrideGraph.uploadSyncLimitation).toBe("outside_bundle_root");
+    expect(overrideGraph.sourceUpload).toBeUndefined();
     const overrideIssues = buildInspectorIssues(overrideGraph, overrideConfig, [], root, "dev");
-    expect(overrideIssues.filter((i) => i.kind === "check_incomplete")).toEqual([]);
-    expect(overrideIssues.filter((i) => i.kind === "excluded_from_sync")).toHaveLength(1);
+    expect(overrideIssues.filter((i) => i.kind === "check_incomplete")).toHaveLength(1);
+    expect(overrideIssues.filter((i) => i.kind === "excluded_from_sync")).toEqual([]);
 
     writeBundleFiles({
       "databricks.yml": stringify({
@@ -179,7 +181,6 @@ describe("sync.paths coverage limitations (#639)", () => {
 
   test.each([
     ["[., ../shared]", [".", "../shared"], "outside_bundle_root", undefined],
-    ["[./sub]", ["./sub"], "subset_of_bundle_root", undefined],
     ["[${var.p}] in preview", ["${var.p}"], "unresolved_paths", undefined],
   ] as const)("emits check_incomplete for %s on local task check", async (_label, paths, limitation, target) => {
     writeBundleFiles({
@@ -202,6 +203,82 @@ describe("sync.paths coverage limitations (#639)", () => {
     expect(graph.sourceUpload).toBeUndefined();
     const issues = buildInspectorIssues(graph, config, [], root, target);
     expect(issues.filter((i) => i.kind === "check_incomplete")).toHaveLength(1);
+  });
+
+  test("sync.paths [src]: a file outside it isn't deployed unless sync.include brings it in", async () => {
+    // Live, CLI v1.30.0, 2 runs: validate and deploy pass; the task outside sync.paths failed with
+    // "Unable to access the notebook"; the one inside it and the one in sync.include ran.
+    writeBundleFiles({
+      "databricks.yml": stringify({ bundle: { name: "subset" }, sync: { paths: ["src"], include: ["extra/**"] } }),
+      "src/in_paths.py": "# Databricks notebook source\nprint(1)\n",
+      "notebooks/outside.py": "# Databricks notebook source\nprint(1)\n",
+      "extra/included.py": "# Databricks notebook source\nprint(1)\n",
+    });
+    const config: ParsedBundleConfig = {
+      bundle: { name: "subset" },
+      sync: { paths: ["src"], include: ["extra/**"] },
+      resources: { jobs: { j: { name: "j", tasks: [
+        { task_key: "control_in_paths", notebook_task: { notebook_path: "./src/in_paths.py" } },
+        { task_key: "near_miss_included", notebook_task: { notebook_path: "./extra/included.py" } },
+        { task_key: "outside_paths", notebook_task: { notebook_path: "./notebooks/outside.py" } },
+      ] } } },
+    };
+    const graph = await extractBundleGraph(config, root);
+    expect(graph.uploadSyncLimitation).toBeUndefined();
+    expect(graph.syncPathFolders).toEqual([path.join(root, "src")]);
+    const issues = buildInspectorIssues(graph, config, [], root);
+    expect(issues.filter((i) => i.kind === "check_incomplete")).toEqual([]);
+    expect(issues.filter((i) => i.kind === "excluded_from_sync").map((i) => [i.taskName, i.title, i.fixHint])).toEqual([
+      [
+        "outside_paths",
+        'Add "./notebooks/outside.py" to sync.include: sync.paths only deploys "src", so it may be missing at run time.',
+        "Add the file to sync.include in databricks.yml, or add its folder to sync.paths in databricks.yml (line 4).",
+      ],
+    ]);
+  });
+
+  test("sync.paths [src]: a pipeline folder outside it has no deployed source files", async () => {
+    writeBundleFiles({
+      "databricks.yml": stringify({ bundle: { name: "subset_pipe" }, sync: { paths: ["src"] } }),
+      "sql/mv.sql": "CREATE MATERIALIZED VIEW mv AS SELECT 1;\n",
+      "kept/mv2.sql": "CREATE MATERIALIZED VIEW mv2 AS SELECT 1;\n",
+    });
+    const pipeline = (include: string) => ({ name: "p", libraries: [{ glob: { include } }] });
+    const config: ParsedBundleConfig = {
+      bundle: { name: "subset_pipe" },
+      sync: { paths: ["src"] },
+      resources: { pipelines: { outside: pipeline("./sql/**") } },
+    };
+    const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
+    expect(buildInspectorIssues(graph, config, [], root).filter((i) => i.kind === "excluded_from_sync").map((i) => i.title)).toEqual([
+      'Add "sql/**" to sync.include: sync.paths only deploys "src", so the pipeline may find no source files at run time.',
+    ]);
+
+    // Near miss: sync.include brings a folder outside sync.paths back.
+    writeBundleFiles({ "databricks.yml": stringify({ bundle: { name: "subset_pipe" }, sync: { paths: ["src"], include: ["kept/**"] } }) });
+    const keptConfig: ParsedBundleConfig = {
+      bundle: { name: "subset_pipe" },
+      sync: { paths: ["src"], include: ["kept/**"] },
+      resources: { pipelines: { kept: pipeline("./kept/**") } },
+    };
+    const keptGraph = await enrichGraphWithFileContent(await extractBundleGraph(keptConfig, root));
+    expect(buildInspectorIssues(keptGraph, keptConfig, [], root).filter((i) => i.kind === "excluded_from_sync")).toEqual([]);
+  });
+
+  test("sync.paths [src] with a target: still read from the YAML files, not validate's output", async () => {
+    writeBundleFiles({
+      "databricks.yml": stringify({ bundle: { name: "subset_target" }, sync: { paths: ["src"] }, targets: { dev: {} } }),
+      "notebooks/outside.py": "# Databricks notebook source\nprint(1)\n",
+    });
+    const config: ParsedBundleConfig = {
+      bundle: { name: "subset_target", target: "dev" },
+      sync: { paths: ["src"] },
+      resources: { jobs: { j: { name: "j", tasks: [{ task_key: "t", notebook_task: { notebook_path: "./notebooks/outside.py" } }] } } },
+    };
+    const graph = await extractBundleGraph(config, root);
+    expect(graph.syncPathFolders).toEqual([path.join(root, "src")]);
+    const issues = buildInspectorIssues(graph, config, [], root, "dev");
+    expect(issues.filter((i) => i.kind === "excluded_from_sync")).toHaveLength(1);
   });
 
   test("resolved ${var.p} in active target does not emit check_incomplete", async () => {
@@ -260,8 +337,14 @@ describe("sync.paths coverage limitations (#639)", () => {
         },
       },
     };
+    // sync.paths [./sub] uploads part of the bundle root: checked, so the requirements file
+    // outside it is reported rather than "not checked".
     const envGraph = await extractBundleGraph(envConfig, root);
-    expect(buildInspectorIssues(envGraph, envConfig, [], root).filter((i) => i.kind === "check_incomplete")).toHaveLength(1);
+    const envIssues = buildInspectorIssues(envGraph, envConfig, [], root);
+    expect(envIssues.filter((i) => i.kind === "check_incomplete")).toEqual([]);
+    expect(envIssues.filter((i) => i.kind === "excluded_from_sync").map((i) => i.title)).toEqual([
+      'Environment "default": requirements file "requirements.txt" is excluded from upload, so the run may fail.',
+    ]);
 
     // Workspace path clash candidate without tasks
     fs.rmSync(path.join(root, "sql"), { recursive: true, force: true });

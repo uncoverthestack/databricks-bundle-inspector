@@ -20,7 +20,14 @@ export interface VariableResolution {
    * environment variable or variable-overrides.json may set it, so it is not an error.
    */
   status: "resolved" | "lookup" | "unset" | "unresolved";
+  /**
+   * Why an `unresolved` value is: variables that refer back to each other, or the variable
+   * that has no value, which may be one further down a chain (`a` defaults to `${var.b}`).
+   */
+  cause?: UnresolvedCause;
 }
+
+export type UnresolvedCause = { kind: "loop" } | { kind: "missing"; variable: string };
 
 export interface ExpressionResolution {
   value: string;
@@ -120,8 +127,9 @@ export function resolveVariableForTarget(
   const { name, path } = splitVariableReference(variableName);
   const visitKey = path.length === 0 ? name : `${name}\u0000${path.map(String).join("\u0000")}`;
   if (visited.has(visitKey) || visited.has(variableName)) {
-    return { name: variableName, expression, value: undefined, source: "unresolved", status: "unresolved" };
+    return { name: variableName, expression, value: undefined, source: "unresolved", status: "unresolved", cause: { kind: "loop" } };
   }
+  const missing: UnresolvedCause = { kind: "missing", variable: variableName };
   const variableDefinition = own(parsedBundle?.variables, name);
   const result = (
     source: ResolutionSource,
@@ -130,7 +138,7 @@ export function resolveVariableForTarget(
     // A field or item the value doesn't have: the CLI says "reference does not exist".
     const field = valueAtPath(raw.value, path);
     if (!field.found) {
-      return { name: variableName, expression, value: undefined, source: "unresolved", status: "unresolved" };
+      return { name: variableName, expression, value: undefined, source: "unresolved", status: "unresolved", cause: missing };
     }
     const rawStr = stringifyValue(field.value);
     if (rawStr === undefined) {
@@ -140,7 +148,14 @@ export function resolveVariableForTarget(
     nextVisited.add(visitKey);
     const inner = resolveExpressionWithDetails(rawStr, parsedBundle, targetName, nextVisited);
     if (inner.hasUnresolved) {
-      return { name: variableName, expression, value: undefined, source: "unresolved", status: "unresolved" };
+      return {
+        name: variableName,
+        expression,
+        value: undefined,
+        source: "unresolved",
+        status: "unresolved",
+        cause: inner.unresolvedCause ?? missing,
+      };
     }
     if (inner.hasLookup) {
       return { name: variableName, expression, value: undefined, source: "lookup", status: "lookup" };
@@ -197,6 +212,7 @@ export function resolveVariableForTarget(
     value: undefined,
     source: "unresolved",
     status: "unresolved",
+    cause: missing,
   };
 }
 
@@ -204,6 +220,8 @@ interface ExpressionResolutionDetails extends ExpressionResolution {
   hasUnresolved: boolean;
   hasLookup: boolean;
   hasUnset: boolean;
+  /** A missing variable wins over a loop: the loop has its own finding. */
+  unresolvedCause?: UnresolvedCause;
 }
 
 function resolveExpressionWithDetails(
@@ -217,6 +235,7 @@ function resolveExpressionWithDetails(
   let hasUnresolved = false;
   let hasLookup = false;
   let hasUnset = false;
+  let unresolvedCause: UnresolvedCause | undefined;
 
   const resolved = value.replace(
     /\$\{(bundle\.name|bundle\.target|var\.([^}]+))\}/g,
@@ -247,7 +266,12 @@ function resolveExpressionWithDetails(
           changed = true;
           return variable.value;
         }
-        if (variable.status === "unresolved") hasUnresolved = true;
+        if (variable.status === "unresolved") {
+          hasUnresolved = true;
+          if (variable.cause && (unresolvedCause === undefined || (unresolvedCause.kind === "loop" && variable.cause.kind === "missing"))) {
+            unresolvedCause = variable.cause;
+          }
+        }
         else if (variable.status === "lookup") hasLookup = true;
         else if (variable.status === "unset") hasUnset = true;
         unresolvedVariables.add(variableName);
@@ -264,6 +288,7 @@ function resolveExpressionWithDetails(
     hasUnresolved,
     hasLookup,
     hasUnset,
+    ...(unresolvedCause ? { unresolvedCause } : {}),
   };
 }
 
@@ -298,10 +323,27 @@ export function isVariableResolvedForTarget(
   variableName: string,
   targetName?: string | null,
 ): boolean {
-  if (!targetName && resolveVariableForTarget(parsedBundle, variableName).status === "unresolved" && defaultUnusedByTargets(parsedBundle, variableName)) {
-    return Object.keys(parsedBundle?.targets ?? {}).every((target) => resolveVariableForTarget(parsedBundle, variableName, target).status !== "unresolved");
+  return unresolvedVariableForTarget(parsedBundle, variableName, targetName) === undefined;
+}
+
+/**
+ * The resolution that leaves this variable unresolved, with its cause; `undefined` when it
+ * resolves. With no target and a default every target replaces, each target is asked.
+ */
+export function unresolvedVariableForTarget(
+  parsedBundle: ParsedBundleConfig | null | undefined,
+  variableName: string,
+  targetName?: string | null,
+): VariableResolution | undefined {
+  const resolution = resolveVariableForTarget(parsedBundle, variableName, targetName);
+  if (!targetName && resolution.status === "unresolved" && defaultUnusedByTargets(parsedBundle, variableName)) {
+    for (const target of Object.keys(parsedBundle?.targets ?? {})) {
+      const perTarget = resolveVariableForTarget(parsedBundle, variableName, target);
+      if (perTarget.status === "unresolved") return perTarget;
+    }
+    return undefined;
   }
-  return resolveVariableForTarget(parsedBundle, variableName, targetName).status !== "unresolved";
+  return resolution.status === "unresolved" ? resolution : undefined;
 }
 
 /** Resolve only parameter containers, preserving strings inside those containers. */

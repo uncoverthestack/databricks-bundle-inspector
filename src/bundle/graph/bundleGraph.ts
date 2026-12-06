@@ -49,6 +49,7 @@ import {
   createSyncExclusion,
   findSyncPathsLocation,
   inspectBundleSyncPaths,
+  bundleSyncPathFolders,
   syncExcludeOrigins,
   syncsFromBundleRoot,
   type SyncPatternOrigin,
@@ -430,6 +431,8 @@ export interface BundleGraph {
   effectiveSync?: Sync;
   uploadNeedsTarget?: true;
   uploadSyncLimitation?: UploadSyncLimitation;
+  /** What `sync.paths` uploads when it is only part of the bundle root (absolute paths). */
+  syncPathFolders?: string[];
   uploadSyncLocation?: { file: string; line?: number };
   /** Where each `sync.exclude` pattern in {@link effectiveSync} is written, by the pattern as the CLI reads it. */
   syncExcludeOrigins?: Record<string, SyncPatternOrigin[]>;
@@ -1743,7 +1746,11 @@ async function buildBundleGraph(
   const outputs = bundleRoot ? buildOutputs(parsedBundle, bundleRoot, artifactDir) : undefined;
   const uploadRules = bundleSyncRules(bundleRoot ?? "", parsedBundle, sourceIndex.sourceDocuments);
   const uploadSyncLimitation = inspectBundleSyncPaths(bundleRoot ?? "", parsedBundle, sourceIndex.sourceDocuments, activeTarget);
-  const uploadSyncLocation = uploadSyncLimitation
+  // What sync.paths uploads when it is part of the bundle root: files elsewhere aren't deployed.
+  const syncPathFolders = uploadSyncLimitation
+    ? undefined : bundleSyncPathFolders(bundleRoot ?? "", parsedBundle, sourceIndex.sourceDocuments, activeTarget);
+  // Also named for those folders: the findings about files outside them point at it.
+  const uploadSyncLocation = uploadSyncLimitation || syncPathFolders
     ? findSyncPathsLocation(
         sourceIndex.sourceDocuments,
         (file, yamlPath) =>
@@ -1752,9 +1759,10 @@ async function buildBundleGraph(
         activeTarget,
       )
     : undefined;
-  const canCheckUploads = !uploadRules.needsTarget && !uploadSyncLimitation && syncsFromBundleRoot(bundleRoot ?? "", uploadRules.sync);
+  const canCheckUploads = !uploadRules.needsTarget && !uploadSyncLimitation &&
+    (syncPathFolders !== undefined || syncsFromBundleRoot(bundleRoot ?? "", uploadRules.sync));
   const projectExclusion = bundleRoot && canCheckUploads
-    ? createSyncExclusion(bundleRoot, uploadRules.sync) : () => undefined;
+    ? createSyncExclusion(bundleRoot, uploadRules.sync, undefined, { ...(syncPathFolders ? { syncPathFolders } : {}) }) : () => undefined;
   // Filled in while the environment checks below read their files.
   const environmentPaths: string[] = [];
   return {
@@ -1769,6 +1777,7 @@ async function buildBundleGraph(
       : {}),
     ...(uploadRules.needsTarget ? { uploadNeedsTarget: true as const } : {}),
     ...(uploadSyncLimitation ? { uploadSyncLimitation } : {}),
+    ...(syncPathFolders ? { syncPathFolders } : {}),
     ...(uploadSyncLocation ? { uploadSyncLocation } : {}),
     ...(outputs ? { buildOutputs: outputs } : {}),
     ...(bundleRoot && canCheckUploads
@@ -1896,6 +1905,7 @@ function addConfigSecretReferences(
           kind: "references",
           data: {
             key: ref.key,
+            scope: ref.scope,
             yamlPath,
             ...(file ? { file } : {}),
             ...(location ? { line: location.line, column: location.column } : {}),
@@ -2214,7 +2224,7 @@ function addAppResources(
           source,
           target: match.nodeId,
           kind: "references",
-          data: { ...edgeData("apps", appKey, field, scope), appResource: true },
+          data: { ...edgeData("apps", appKey, field, scope), scope, appResource: true },
         });
       }
 

@@ -38,7 +38,7 @@ export interface BundleSecretScope {
 }
 
 export interface SecretScopeMatch {
-  /** Graph node id: the bundle's scope resource, or `secret:<name>` for a scope outside the bundle. */
+  /** Graph node id: the bundle's scope resource, or `secret:<name in lower case>` for a scope outside the bundle. */
   nodeId: string;
   /**
    * Set when the name used matches no scope but is the resource key of a bundle scope,
@@ -60,7 +60,8 @@ export function matchSecretScope(
   if (byName) return { nodeId: byName.id };
   const byKey = bundleScopes.find((scope) => scope.resourceKey.toLowerCase() === target);
   return {
-    nodeId: `secret:${scopeName}`,
+    // Scope names ignore case (#605): one node for every spelling of a workspace scope.
+    nodeId: `secret:${target}`,
     ...(byKey ? { resourceKeyMisuse: { resourceId: byKey.id, scopeName: byKey.name } } : {}),
   };
 }

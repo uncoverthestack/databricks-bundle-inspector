@@ -206,7 +206,8 @@ export function buildJobUses(
       if (read.scope) {
         // The bundle's own scope with that name, matched as the code's scope names are.
         const own = index.ownScopeByName.get(read.scope.toLowerCase());
-        const id = own?.id ?? `secret:${read.scope}`;
+        // Scope names ignore case (#605), so `Team` and `team` are one workspace scope too.
+        const id = own?.id ?? `secret:${read.scope.toLowerCase()}`;
         let item = items.get(id);
         if (!item) {
           item = { id, kind: "secret_scope", label: own?.displayName ?? read.scope, source: own ? "bundle" : "workspace", taskIds: [], taskNames: [] };

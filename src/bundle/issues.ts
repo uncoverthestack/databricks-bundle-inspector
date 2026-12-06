@@ -11,7 +11,7 @@ import { taskRuntimeSecrets } from "./runtimeSecrets.js";
 import type { ValidationIssue } from "./validateBundle.js";
 import type { FileReference, TaskNodeData } from "./resources/task.js";
 import { FILE_EXTENSIONS, type TaskValueUsage } from "./taskFileDetections.js";
-import { isVariableResolvedForTarget } from "./targetResolution.js";
+import { unresolvedVariableForTarget } from "./targetResolution.js";
 import { notebookHeaderFor, NOTEBOOK_MARKER_RULE_CLI_VERSION, type NotebookHeaderRule, type NotebookPathProblem } from "./notebookFiles.js";
 import { createSyncExclusion, ignoreFileLabel, syncsFromBundleRoot, type SyncExclusion, type UploadSyncLimitation } from "./syncRules.js";
 import { globSync, hasGlobCharacters } from "./goGlob.js";
@@ -886,11 +886,18 @@ function buildInspectorIssuesIndexed(
   const syncRulesApply =
     !graph.uploadNeedsTarget &&
     !graph.uploadSyncLimitation &&
-    syncsFromBundleRoot(bundleRoot, effectiveSync) &&
-    (graph.effectiveSync?.paths?.length ? true : syncsFromBundleRoot(bundleRoot, parsedBundle.sync));
+    // sync.paths inside the bundle root (read from the YAML files): files outside it are checked.
+    (graph.syncPathFolders !== undefined ||
+      (syncsFromBundleRoot(bundleRoot, effectiveSync) &&
+        (graph.effectiveSync?.paths?.length ? true : syncsFromBundleRoot(bundleRoot, parsedBundle.sync))));
   // The paths missing_file reports, as written and resolved, to drop the CLI's own line for them.
   const missingFileKeys = new Set<string>();
-  const syncExclusionOf = syncRulesApply ? createSyncExclusion(bundleRoot, effectiveSync, graph.syncExcludeOrigins) : () => undefined;
+  const syncExclusionOf = syncRulesApply
+    ? createSyncExclusion(bundleRoot, effectiveSync, graph.syncExcludeOrigins, {
+        ...(graph.syncPathFolders ? { syncPathFolders: graph.syncPathFolders } : {}),
+        ...(graph.uploadSyncLocation ? { syncPathsOrigin: graph.uploadSyncLocation } : {}),
+      })
+    : () => undefined;
   // The bundle's files, read once.
   let bundleFileList: FileList | undefined;
   const bundleFiles = () => (bundleFileList ??= filesUnder(bundleRoot));
@@ -1111,19 +1118,26 @@ function buildInspectorIssuesIndexed(
     }
 
     for (const ref of checkedTaskData.flatMap((data) => data.variableReferences)) {
-      if (isVariableResolvedForTarget(parsedBundle, ref.variableName, targetName)) {
-        continue;
-      }
+      const unresolved = unresolvedVariableForTarget(parsedBundle, ref.variableName, targetName);
+      if (!unresolved) continue;
+      // Variables that refer back to each other have their own finding (variable_reference_loop),
+      // and with a target the CLI reports the loop itself.
+      if (unresolved.cause?.kind === "loop") continue;
+      // A defined variable whose value uses one that has no value: name that one.
+      const missing = unresolved.cause?.kind === "missing" && unresolved.cause.variable !== ref.variableName
+        ? unresolved.cause.variable : undefined;
       issues.push({
         id: `unresolved-var:${task.id}:${ref.yamlPath}:${ref.variableName}`,
         severity: "error",
         kind: "unresolved_variable",
         title: "Unresolved variable",
-        detail: ref.variableName,
+        detail: missing ? `${ref.variableName} (its value uses ${missing}, which has no value)` : ref.variableName,
         taskId: task.id,
         taskName: task.displayName,
         yamlPath: ref.yamlPath,
-        fixHint: "Define the variable in the bundle or replace the reference.",
+        fixHint: missing
+          ? `Give the variable ${missing} a value in the bundle, or change the value of ${ref.variableName} so it doesn't use it.`
+          : "Define the variable in the bundle or replace the reference.",
         ...issueLocation(
           ref.sourceFile || sourceFileForTask(task),
           ref.sourceLine || undefined,
@@ -1358,11 +1372,6 @@ function syncPathsIncompleteIssue(
       title: "Not checked: upload and sync rules aren't checked because sync.paths includes paths outside the bundle root.",
       fixHint:
         "The inspector only checks .gitignore, sync.include, sync.exclude and workspace path clashes when deploy uploads from the bundle root. Check the deployed files separately or remove paths outside the bundle root from sync.paths.",
-    },
-    subset_of_bundle_root: {
-      title: "Not checked: upload and sync rules aren't checked because sync.paths only uploads a subfolder of the bundle root.",
-      fixHint:
-        "The inspector only checks .gitignore, sync.include, sync.exclude and workspace path clashes when deploy uploads from the bundle root. Files outside sync.paths aren't uploaded, so check the deployed files separately.",
     },
     unresolved_paths: {
       title: "Not checked: upload and sync rules aren't checked because sync.paths uses an unresolved variable.",
@@ -1788,7 +1797,10 @@ function secretScopeNameIssues(graph: BundleGraph): InspectorIssue[] {
       const id = `secret-scope-name:${scopeNode.id}:${file ?? source.id}:${line ?? 0}`;
       if (issues.has(id)) continue;
 
-      const used = String(scopeNode.data.scope ?? scopeNode.displayName);
+      // As written at this place: one node holds every spelling of a scope name (#605).
+      const byLine = edge.data?.scopeByLine as Record<string, unknown> | undefined;
+      const written = (line !== undefined ? byLine?.[line] : undefined) ?? edge.data?.scope;
+      const used = typeof written === "string" ? written : String(scopeNode.data.scope ?? scopeNode.displayName);
       issues.set(id, {
         id,
         severity: "warning",
