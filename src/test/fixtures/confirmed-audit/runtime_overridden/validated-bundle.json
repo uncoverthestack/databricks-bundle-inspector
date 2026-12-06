@@ -1,0 +1,53 @@
+{
+  "bundle": {
+    "name": "b7"
+  },
+  "resources": {
+    "jobs": {
+      "j": {
+        "job_clusters": [
+          {
+            "job_cluster_key": "c",
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "${var.spark_version}"
+            }
+          }
+        ],
+        "name": "j",
+        "tasks": [
+          {
+            "job_cluster_key": "c",
+            "notebook_task": {
+              "notebook_path": "./nb.py"
+            },
+            "task_key": "t"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "variables": {
+        "spark_version": {
+          "default": "15.4.x-scala2.12"
+        }
+      }
+    },
+    "prod": {
+      "variables": {
+        "spark_version": {
+          "default": "15.4.x-scala2.12"
+        }
+      }
+    }
+  },
+  "variables": {
+    "spark_version": {
+      "default": "12.2.x-scala2.12"
+    }
+  }
+}

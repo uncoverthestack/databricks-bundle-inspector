@@ -1,0 +1,51 @@
+{
+  "bundle": {
+    "name": "cc"
+  },
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "j",
+        "parameters": "${var.job_params}",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": "${var.nb_params}",
+              "notebook_path": "./nb.py"
+            },
+            "task_key": "t"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "x": "{{job.parameters.run_date}}"
+              },
+              "notebook_path": "./nb2.py"
+            },
+            "task_key": "t2"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "default": {}
+  },
+  "variables": {
+    "job_params": {
+      "default": [
+        {
+          "default": "2026-01-01",
+          "name": "run_date"
+        }
+      ],
+      "type": "complex"
+    },
+    "nb_params": {
+      "default": {
+        "env": "dev"
+      },
+      "type": "complex"
+    }
+  }
+}

@@ -1,0 +1,29 @@
+bundle:
+  name: b3
+variables:
+  cfg:
+    type: complex
+    default:
+      catalog: main
+targets:
+  dev:
+    default: true
+    variables:
+      cfg:
+        catalog: dev_cat
+        schema: dev_schema
+  prod:
+    variables:
+      cfg:
+        catalog: prod_cat
+        schema: prod_schema
+resources:
+  jobs:
+    j:
+      name: j
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ./nb.py
+            base_parameters:
+              schema: ${var.cfg.schema}

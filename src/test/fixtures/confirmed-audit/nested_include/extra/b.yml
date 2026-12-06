@@ -1,0 +1,11 @@
+resources:
+  jobs:
+    j2:
+      name: j2
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ../nb.py
+        - task_key: a
+          notebook_task:
+            notebook_path: ../nb.py

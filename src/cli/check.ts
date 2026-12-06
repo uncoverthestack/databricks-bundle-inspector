@@ -146,11 +146,13 @@ function notCheckedEntries(graph: BundleGraph, cwd: string): NotCheckedEntry[] {
  * structural preview leaves the job out, so none of the job checks ran on it.
  */
 export function targetOnlyJobFindings(jobs: readonly TargetOnlyJob[] | undefined, cwd: string, version: string): Finding[] {
-  return (jobs ?? []).map(({ jobKey, targets, location }) => {
+  return (jobs ?? []).map(({ jobKey, targets, location, taskKeys }) => {
     const named = targets.map((target) => `"${target}"`);
     const listed = named.length === 1 ? named[0] : `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`;
     const message =
-      targets.length === 1
+      taskKeys?.length
+        ? `Tasks ${taskKeys.map((key) => `"${key}"`).join(", ")} in job "${jobKey}" are only in targets ${listed}: check with --target.`
+        : targets.length === 1
         ? `Job "${jobKey}" is only in target ${listed}: check it with --target ${targets[0]}.`
         : `Job "${jobKey}" is only in targets ${listed}: check it with --target and one of them.`;
     return {
@@ -258,6 +260,9 @@ export async function checkBundles(
   const bundles: BundleReport[] = [];
   for (const root of roots) {
     const preview = await validateBundle(root, undefined, cli.path);
+    if (!preview.ok && preview.error.errorCode === "VALIDATION_TIMEOUT") {
+      return { ok: false, kind: "setup", message: preview.error.error };
+    }
     const missing = cliMissing(preview);
     if (missing) return { ok: false, kind: "setup", message: missing };
     const name = preview.data?.bundle?.name;

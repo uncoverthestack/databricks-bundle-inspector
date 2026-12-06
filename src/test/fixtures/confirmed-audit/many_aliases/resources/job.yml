@@ -1,0 +1,216 @@
+x-cluster: &cluster
+  spark_version: 15.4.x-scala2.12
+  node_type_id: i3.xlarge
+  num_workers: 1
+x-libs: &libs
+  - pypi:
+      package: requests
+x-task: &task
+  new_cluster: *cluster
+  libraries: *libs
+  max_retries: 1
+resources:
+  jobs:
+    j:
+      name: j
+      tasks:
+        - task_key: t1
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t2
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t3
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t4
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t5
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t6
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t7
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t8
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t9
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t10
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t11
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t12
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t13
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t14
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t15
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t16
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t17
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t18
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t19
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t20
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t21
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t22
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t23
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t24
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t25
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t26
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t27
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t28
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t29
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t30
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t31
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t32
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t33
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t34
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t35
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t36
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t37
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t38
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t39
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t40
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t41
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t42
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t43
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t44
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t45
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t46
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t47
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t48
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t49
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: t50
+          <<: *task
+          notebook_task:
+            notebook_path: ../src/nb.py

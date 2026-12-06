@@ -1,3 +1,4 @@
+import { rootIncludedFiles } from "./includeFiles.js";
 import { effectiveParameters } from "./parameterValues.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { withVisibleDirectionControls } from "./visibleText.js";
@@ -70,6 +71,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "project_environment_conflict",
   "multiple_job_triggers",
   "multiple_task_types",
+  "serverless_task_libraries",
   "cluster_setting_dropped",
   "invalid_job_parameter_name",
   "invalid_task_key",
@@ -498,7 +500,7 @@ function widgetParameterIssues(
     const fileNode = nodeWithId(graph, `file:${ref.resolvedPath ?? ref.path}`);
     const usage = fileNode?.codeFacts?.widgetUsage;
     // A notebook that uses %run can get widgets from the notebook it runs.
-    if (!usage) continue;
+    if (!usage || taskData.parameterNamesUnknown) continue;
 
     // Notebooks run with %run use their own widget defaults and the $name="value"
     // values on the %run line, not the task's parameters.
@@ -996,10 +998,11 @@ function buildInspectorIssuesIndexed(
   // With sync.paths outside the bundle the CLI syncs from a different root, which is not
   // modelled. The default ["."], which the CLI fills in for a real target, is the bundle root.
   // Decided once: every check that uses the sync rules asks this.
-  const syncRulesApply = syncsFromBundleRoot(bundleRoot, parsedBundle.sync);
+  const effectiveSync = graph.effectiveSync ?? parsedBundle.sync;
+  const syncRulesApply = !graph.uploadNeedsTarget && syncsFromBundleRoot(bundleRoot, effectiveSync) && syncsFromBundleRoot(bundleRoot, parsedBundle.sync);
   // The paths missing_file reports, as written and resolved, to drop the CLI's own line for them.
   const missingFileKeys = new Set<string>();
-  const syncExclusionOf = syncRulesApply ? createSyncExclusion(bundleRoot, parsedBundle.sync) : () => undefined;
+  const syncExclusionOf = syncRulesApply ? createSyncExclusion(bundleRoot, effectiveSync) : () => undefined;
   // The bundle's files, read once.
   let bundleFileList: FileList | undefined;
   const bundleFiles = () => (bundleFileList ??= filesUnder(bundleRoot));
@@ -1034,7 +1037,8 @@ function buildInspectorIssuesIndexed(
       const jobParameterNames = new Set(taskData.jobParameterReferences.map((p) => p.name));
       for (const data of checkedTaskData) {
         issues.push(...widgetParameterIssues(graph, task, data, jobParameterNames));
-        issues.push(...sqlParameterIssues({
+        if (!data.parameterNamesUnknown) {
+          issues.push(...sqlParameterIssues({
           taskId: task.id,
           taskName: task.displayName,
           parameters: effectiveParameters(data),
@@ -1042,7 +1046,8 @@ function buildInspectorIssuesIndexed(
             const facts = fileFacts.get(`file:${reference.resolvedPath ?? reference.path}`);
             return { reference, markers: facts?.sqlParameterMarkers ?? [], textParameters: facts?.sqlTextParameters ?? [] };
           }),
-        }));
+          }));
+        }
         issues.push(...runTargetIssues(graph, task, data, syncExclusionOf, bundleRoot));
       }
     }
@@ -1632,9 +1637,10 @@ export function includeIssues(parsedBundle: ParsedBundleConfig, bundleRoot: stri
   // Without an include entry the CLI output has no include list at all. It has none either
   // when every entry matches nothing, such as `resources/*.yml` with the only resource file
   // in `resources/jobs/`: then nothing is loaded.
-  const loaded =
-    parsedBundle.include ??
-    (entries.every(({ entry }) => globSync(bundleRoot, entry)?.length === 0) ? [] : undefined);
+  const supplied = parsedBundle.include;
+  const loaded = supplied?.some((entry) => !hasGlobCharacters(entry))
+    ? rootIncludedFiles(bundleRoot, supplied)
+    : supplied?.length === 0 || entries.every(({ entry }) => globSync(bundleRoot, entry)?.length === 0) ? [] : undefined;
   if (loaded && !loaded.some(hasGlobCharacters)) {
     const caveat = entries.map(({ entry }) => includeCaveat(entry)).find(Boolean);
     for (const { file, line } of findUnloadedResourceFiles(bundleRoot, loaded, bundleText)) {
@@ -2047,7 +2053,7 @@ function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
     });
     // Only tasks whose code was all read, with no %run and no key known only at runtime.
     if (scanned.length === 0 || usages.length !== scanned.length) return undefined;
-    if (usages.some((usage) => usage.runsOtherNotebooks || usage.sets.some((set) => set.key === null))) {
+    if (usages.some((usage) => usage.runsOtherNotebooks || usage.dynamicSets || usage.sets.some((set) => set.key === null))) {
       return undefined;
     }
     return new Set(usages.flatMap((usage) => usage.sets.map((set) => set.key!)));

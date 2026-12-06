@@ -1,0 +1,972 @@
+{
+  "bundle": {
+    "name": "b8"
+  },
+  "include": [
+    "resources/job.yml"
+  ],
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "j",
+        "tasks": [
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t1"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t2"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t3"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t4"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t5"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t6"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t7"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t8"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t9"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t10"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t11"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t12"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t13"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t14"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t15"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t16"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t17"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t18"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t19"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t20"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t21"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t22"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t23"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t24"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t25"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t26"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t27"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t28"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t29"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t30"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t31"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t32"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t33"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t34"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t35"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t36"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t37"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t38"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t39"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t40"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t41"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t42"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t43"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t44"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t45"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t46"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t47"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t48"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t49"
+          },
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests"
+                }
+              }
+            ],
+            "max_retries": 1,
+            "new_cluster": {
+              "node_type_id": "i3.xlarge",
+              "num_workers": 1,
+              "spark_version": "15.4.x-scala2.12"
+            },
+            "notebook_task": {
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "t50"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true
+    }
+  }
+}

@@ -1,0 +1,7 @@
+bundle:
+  name: b4
+include:
+  - resources/*.yml
+targets:
+  dev:
+    default: true

@@ -14,7 +14,7 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 
 - [Files and paths](#files-and-paths): `missing_file`, `notebook_missing_extension`, `missing_pipeline_source`, `unsupported_pipeline_file`, `missing_library`, `not_a_notebook`, `file_is_a_notebook`, `notebook_byte_order_mark`, `path_is_a_folder`, `excluded_from_sync`, `path_not_checked`, `same_workspace_path`, `file_scan_failed`, `check_incomplete`
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`
-- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_task_types`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
+- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
 - [Compute](#compute): `runtime_end_of_support`
 - [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameters_not_checked`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`
 - [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `inspector_check_failed`
@@ -197,6 +197,8 @@ A YAML file in the bundle defines resources, but no `include` entry loads it.
 
 `bundle validate` accepts these. The Databricks Jobs service rejects the dependency, environment and job setting mistakes at `bundle deploy`, except the project environment version checks, which deploy and fail when the job runs. The duplicates deploy, but as a different job from the one written. The job setting checks (`multiple_job_triggers` to `job_parameter_in_default`) were each deployed broken and working with Databricks CLI v1.28.0 on 2026-11-25, two runs each. Tasks that share a key are checked as the one task the CLI merges them into: the later task's settings win, and their lists, such as `depends_on`, are joined. A value from a variable that a `BUNDLE_VAR_` environment variable sets is not judged, as that value wins over the one in the files.
 
+Only recognized Databricks resource groups count as resource definitions; Helm `resources.requests` and `resources.limits` do not. Only `include` entries in the root `databricks.yml` load configuration; an included file's own `include` field is ignored. Duplicate YAML keys use the last value, as the CLI does, and repeated aliases retain source indexing.
+
 ### `unknown_task_dependency`
 
 A task's `depends_on` names a task key the job doesn't have.
@@ -322,6 +324,15 @@ A task has more than one task type, such as `notebook_task` and `spark_python_ta
 - **Fix:** keep one task type. Set the type in each target, or remove one.
 - **Checked:** deployed and read back with `databricks jobs get`, Databricks CLI v1.28.0, 2026-11-27, with a control target that only changes the notebook path. Databricks kept one type and dropped `notebook_task` beside each of `spark_python_task`, `sql_task`, `condition_task` and `run_job_task`, whichever side it was on. Two types written in one task with no target deploy the same way. A `notebook_task` beside a `for_each_task` on the same task deploys too, and only the `for_each_task` is kept. `spark_python_task` beside `sql_task` failed deploy instead, with `A task environment can only be provided for task a using serverless compute ...`.
 - **Limits:** a swap in a target shows only once that target is picked; the structural preview doesn't apply a target's settings. Which type is kept was checked for the pairs above only, so the finding doesn't say which one runs. A for-each inner task is checked too.
+
+### `serverless_task_libraries`
+
+A task uses serverless compute but supplies task-level `libraries`. Validation passes, but deployment refuses these libraries.
+
+- **Severity:** warning.
+- **Fix:** remove task-level `libraries`; use a serverless environment for Python script or wheel dependencies, or configure the notebook environment for notebooks.
+- **Limits:** checks explicit library lists on notebook, Python script, wheel and JAR tasks with no cluster setting, including for-each inner tasks. A variable library list or compute setting is not judged.
+- **Verification:** paired broken and working serverless probes with Databricks CLI v1.30.0; live results recorded in `serverless_task_libraries/rule.json`.
 
 ### `cluster_setting_dropped`
 
@@ -456,6 +467,8 @@ A job is written only under a target, such as `targets.prod.resources.jobs.night
 - **Fix:** pick the target in the graph, or pass `--target` to the command-line tool. The Databricks CLI then adds the job to the bundle and every check runs on it. Nothing needs to change in the bundle.
 - **Limits:** a job also written in the bundle's own `resources` gets no note, as it is checked already.
 
+Tasks added only by targets to a job that also exists in the preview receive the same coverage note. Select a target to check those tasks.
+
 ### `alert_column_not_found`
 
 An alert's condition names a column its query doesn't return.
@@ -485,11 +498,11 @@ These read the code tasks run. See [Code it reads](#code-it-reads) for which lan
 
 ### `widget_not_set`
 
-A notebook reads a widget that may have no value when it runs as a job: neither the task nor the job passes it, and it has no default. Also reported for a Python read that runs before the notebook creates the widget, by a line or a `%run` below it (job runs, serverless, CLI v1.30.0, 2026-12-05); reads inside a function, branch, loop or `try` aren't judged for order. Also reported for a notebook run with `%run` that reads a widget the `%run` line doesn't pass. Reads by a name known only at runtime, such as `get(name)`, don't hide that notebook's reads by name (checked with job runs on Databricks CLI v1.28.0).
+A notebook reads a widget that may have no value when it runs as a job: neither the task nor the job passes it, and it has no default. Also reported for a Python read that runs before the notebook creates the widget, by a line or a `%run` below it (job runs, serverless, CLI v1.30.0, 2026-12-05); reads inside a function, branch, loop or `try` aren't generally judged for order. Direct calls to a uniquely bound local widget-reading helper are ordered against widget removal. A creation in a later SQL or Python cell does not cover an earlier read. Also reported for a notebook run with `%run` that reads a widget the `%run` line doesn't pass. Reads by a name known only at runtime, such as `get(name)`, don't hide that notebook's reads by name (checked with job runs on Databricks CLI v1.28.0).
 
 - **Severity:** warning.
 - **Example:** `dbutils.widgets.get("run_date")`, with no `run_date` in `base_parameters` or the job's `parameters`. The run fails with "No input widget named run_date is defined". `getArgument("run_date")` and `dbutils.widgets.getArgument("run_date")` fail the same way.
-- **Not reported:** `getArgument("run_date", "2024-01-01")`, in either spelling, which returns its second argument when the widget isn't set (checked with job runs on Databricks CLI v1.28.0). A default given by keyword is still reported, as only the positional form was checked. Also not reported for Python reads guarded by a `try`/`except` fallback (that does not re-raise) or `if "<name>" in dbutils.widgets.getAll()`, or code inside `if False:`.
+- **Not reported:** `getArgument("run_date", "2024-01-01")`, in either spelling, which returns its second argument when the widget isn't set (checked with job runs on Databricks CLI v1.28.0). A default given by keyword is still reported, as only the positional form was checked. Also not reported for Python reads guarded by a bare `except`, `except Exception` or `except BaseException` fallback containing no `raise`, or by `if "<name>" in dbutils.widgets.getAll()`, or code inside `if False:`. Membership evidence is invalidated by intervening dictionary mutations or widget removal and does not extend into a deferred function body.
 - **Defaults:** only a widget created on `dbutils` (`dbutils.widgets.text("run_date", "")`, also through a variable or `self.dbutils`) or with `CREATE WIDGET` in SQL counts. Widgets created in one language's cell (such as Python) also count for reads in another language's cell (such as `%sql`) in the same notebook (checked with job runs on serverless and classic compute, CLI v1.30.0, 2026-12-06). One removed with `remove("run_date")` before it is read doesn't: the read fails with the same error (checked with job runs on Databricks CLI v1.28.0). `removeAll()` is treated the same way.
 - **Not checked:** a notebook that creates a widget by a name that isn't a string literal, such as `dbutils.widgets.text(name, default)` in a helper function or a loop, in that notebook or one it runs with `%run`. That widget may be any of the ones it reads, so none is reported, and the file is listed as not checked (#767).
 - **Fix:** pass it in the task's `base_parameters` or the job's `parameters`, or give the widget a default in the notebook. When the name is close to one that is passed, the warning suggests it.
@@ -849,3 +862,11 @@ Checks on code (secrets, widgets, task values) read **Python and SQL**:
 - widgets read by names set at run time.
 
 A path set by a variable and a file that couldn't be read are findings already (`path_not_checked`, `file_scan_failed`), so they aren't listed again. A pipeline's copied review also lists the sources and statements its data flow doesn't read.
+
+## Inspection coverage notes
+
+- In the structural preview, a default overridden by every declared target is not used to judge runtime support. A complex variable field supplied by every target is not reported as missing merely because the unused root default lacks it.
+- Parameter lists and maps supplied by complex variables are resolved when their value is known. If parameter names depend on an unresolved value or target, parameter-read checks are listed as not checked.
+- Sync patterns are normalized relative to the YAML file defining them. If target sections change sync settings, upload exclusions require selecting a target and are listed as not checked in the preview.
+- Passing `dbutils` or its task-values API to an external helper leaves the helper's task-value keys unknown; missing-key checks are listed as not checked rather than guessing that no key is set.
+- A validation timeout is a setup failure in the CLI (exit 3), in both the structural preview and a real-target check. An official CLI development build reporting `v0.0.0-dev` is not rejected as an obsolete release.

@@ -1,0 +1,10 @@
+include:
+  - extra/*.yml
+resources:
+  jobs:
+    j:
+      name: j
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ../nb.py

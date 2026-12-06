@@ -1,0 +1,13 @@
+bundle:
+  name: t
+sync:
+  exclude:
+    - ./src/a.sql
+resources:
+  jobs:
+    j:
+      name: j
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ./src/a.py
