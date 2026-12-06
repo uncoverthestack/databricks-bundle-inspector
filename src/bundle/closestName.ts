@@ -15,9 +15,11 @@ export function editDistance(a: string, b: string): number {
 /** The candidate a name was most likely meant to be, if one is close: a widget, a task key. */
 export function closestName(name: string, candidates: string[]): string | undefined {
   const normalise = (value: string) => value.toLowerCase().replace(/[-_\s]/g, "");
+  const n = normalise(name);
+  const limit = Math.max(2, Math.floor(name.length / 3));
   let best: { candidate: string; distance: number; exact: number } | undefined;
   for (const candidate of candidates) {
-    const [n, c] = [normalise(name), normalise(candidate)];
+    const c = normalise(candidate);
     // An empty name is contained in every name, so it is like none of them.
     if (!n || !c) continue;
     // Same name up to case and separators, or one extends the other (schema, schema_name).
@@ -25,11 +27,13 @@ export function closestName(name: string, candidates: string[]): string | undefi
     // `load_orders_bronze`, not a likely spelling of it, and `id` of `customer_id`.
     const [shorter, longer] = n.length <= c.length ? [n, c] : [c, n];
     const extendsOther = longer.includes(shorter) && shorter.length * 2 >= longer.length;
-    const distance = n === c ? 0 : extendsOther ? 1 : editDistance(name, candidate);
-    if (distance > Math.max(2, Math.floor(name.length / 3))) continue;
+    if (n !== c && !extendsOther && Math.abs(name.length - candidate.length) > limit) continue;
+    // Computed once: the distance when nothing closer applies, and the tie-breaker (#858).
+    const exact = editDistance(name, candidate);
+    const distance = n === c ? 0 : extendsOther ? 1 : exact;
+    if (distance > limit) continue;
     // A tie goes to the closer spelling, then the first alphabetically, so the order the
     // candidates come in (a real target sorts tasks) never changes the suggestion.
-    const exact = editDistance(name, candidate);
     if (
       !best ||
       distance < best.distance ||

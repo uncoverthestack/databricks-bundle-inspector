@@ -88,6 +88,15 @@ describe("each Python file is parsed once for all its checks (#716)", () => {
     expect(JSON.stringify(facts)).toContain("retried");
   });
 
+  test("the check after a save reads a bundle's unchanged files from the cache, past 32 files (#858)", async () => {
+    // The real parser, without the slow one an earlier test sets.
+    parse.mockImplementation(jest.requireActual<typeof import("../../../bundle/code/pythonParser.js")>("../../../bundle/code/pythonParser.js").withPythonTree);
+    const texts = Array.from({ length: 100 }, (_, i) => `v_many_${i} = dbutils.widgets.get("many_${i}")\n`);
+    for (const text of texts) await pythonFacts(text);
+    for (const text of texts) await pythonFacts(text);
+    expect(parse).toHaveBeenCalledTimes(100);
+  });
+
   test("blank text needs no parse", async () => {
     await pythonFacts("   \n");
     expect(parse).not.toHaveBeenCalled();

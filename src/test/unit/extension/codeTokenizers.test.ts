@@ -26,7 +26,7 @@ afterAll(async () => {
   await Promise.all(created.map((f) => unlink(f).catch(() => undefined)));
 });
 
-const names = (tokens: Array<{ kind: string; value: string }>) =>
+const names = (tokens: ReadonlyArray<{ kind: string; value: string }>) =>
   tokens.filter((t) => t.kind === "name" || t.kind === "word").map((t) => t.value);
 
 describe("tokenizePython", () => {

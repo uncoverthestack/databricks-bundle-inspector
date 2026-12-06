@@ -84,7 +84,8 @@ export function buildDagFlow(
   const allTasks = graph.nodes.filter((n) => n.nodeType === "task" && n.parentId === jobNode.id);
   if (allTasks.length === 0) return { ...empty, jobNode };
 
-  const depEdges = graph.edges.filter((e) => e.kind === "depends_on" && allTasks.some((t) => t.id === e.target));
+  const taskIds = new Set(allTasks.map((task) => task.id));
+  const depEdges = graph.edges.filter((e) => e.kind === "depends_on" && taskIds.has(e.target));
 
   // Topological level = max distance from any root
   const levelCache = taskLevels(
@@ -93,7 +94,6 @@ export function buildDagFlow(
   );
 
   const taskById = new Map(allTasks.map((task) => [task.id, task]));
-  const taskIds = new Set(allTasks.map((task) => task.id));
   const incomingByTask = new Map<string, string[]>(allTasks.map((task) => [task.id, []]));
   const branchOutcomesByTask = new Map<string, string[]>(allTasks.map((task) => [task.id, []]));
   for (const edge of depEdges) {

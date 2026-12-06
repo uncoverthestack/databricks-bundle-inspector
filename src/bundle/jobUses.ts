@@ -98,19 +98,70 @@ export function computeName(
 }
 
 /**
+ * The graph's lookup tables for {@link buildJobUses}, built once for every job of a graph
+ * (#858): the overview asks for each job, and a search of the whole graph per job, and per
+ * task file, grows with the jobs times the graph. Lists keep the graph's order.
+ */
+export interface JobUsesIndex {
+  /** The last node with each id, as `new Map(graph.nodes.map(...))` keeps it. */
+  nodeById: ReadonlyMap<string, GraphNode>;
+  tasksByJob: ReadonlyMap<string, readonly GraphNode[]>;
+  /** The edges from each job's tasks, in the graph's edge order. */
+  taskEdgesByJob: ReadonlyMap<string, readonly GraphEdge[]>;
+  edgesBySource: ReadonlyMap<string, readonly GraphEdge[]>;
+  referencesBySource: ReadonlyMap<string, readonly GraphEdge[]>;
+  /** The first of the bundle's own secret scopes with each name. */
+  ownScopeByName: ReadonlyMap<string, GraphNode>;
+}
+
+export function jobUsesIndex(graph: JobUsesGraph): JobUsesIndex {
+  const push = <K, V>(map: Map<K, V[]>, key: K, value: V) => {
+    const list = map.get(key);
+    if (list) list.push(value);
+    else map.set(key, [value]);
+  };
+  const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
+  const tasksByJob = new Map<string, GraphNode[]>();
+  const ownScopeByName = new Map<string, GraphNode>();
+  for (const node of graph.nodes) {
+    if (node.nodeType === "task" && node.parentId) push(tasksByJob, node.parentId, node);
+    if (node.resourceGroup === "secret_scopes" && node.id.startsWith("resources.secret_scopes.")) {
+      const name = typeof node.data?.name === "string" ? node.data.name : node.id.slice("resources.secret_scopes.".length);
+      if (!ownScopeByName.has(name)) ownScopeByName.set(name, node);
+    }
+  }
+  // A list: two jobs may hold a task with the same id, and each counts the task's edges.
+  const jobsOfTask = new Map<string, string[]>();
+  for (const [jobId, tasks] of tasksByJob) {
+    for (const task of tasks) if (!jobsOfTask.get(task.id)?.includes(jobId)) push(jobsOfTask, task.id, jobId);
+  }
+  const taskEdgesByJob = new Map<string, GraphEdge[]>();
+  const edgesBySource = new Map<string, GraphEdge[]>();
+  const referencesBySource = new Map<string, GraphEdge[]>();
+  for (const edge of graph.edges) {
+    push(edgesBySource, edge.source, edge);
+    if (edge.kind === "references") push(referencesBySource, edge.source, edge);
+    for (const jobId of jobsOfTask.get(edge.source) ?? []) push(taskEdgesByJob, jobId, edge);
+  }
+  return { nodeById, tasksByJob, taskEdgesByJob, edgesBySource, referencesBySource, ownScopeByName };
+}
+
+/**
  * The row's items for one job, warehouses first, then clusters, then secret scopes,
  * each sorted by label.
  *
  * @param resolve Turns an expression into its value for the shown target (identity if unknown).
+ * @param index The graph's lookup tables: pass one built once when asking for many jobs.
  */
 export function buildJobUses(
   graph: JobUsesGraph,
   jobId: string,
   resolve: (value: string) => string = (value) => value,
+  index: JobUsesIndex = jobUsesIndex(graph),
 ): UsesItem[] {
-  const tasks = graph.nodes.filter((node) => node.nodeType === "task" && node.parentId === jobId);
-  const taskOrder = new Map(tasks.map((task, index) => [task.id, index]));
-  const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
+  const tasks = index.tasksByJob.get(jobId) ?? [];
+  const taskOrder = new Map(tasks.map((task, i) => [task.id, i]));
+  const { nodeById } = index;
   const items = new Map<string, UsesItem>();
 
   function add(node: GraphNode, kind: UsesKind, taskId: string): void {
@@ -131,8 +182,7 @@ export function buildJobUses(
     if (!item.taskIds.includes(taskId)) item.taskIds.push(taskId);
   }
 
-  for (const edge of graph.edges) {
-    if (!taskOrder.has(edge.source)) continue;
+  for (const edge of index.taskEdgesByJob.get(jobId) ?? []) {
     const target = nodeById.get(edge.target);
     if (!target) continue;
     if (edge.kind === "uses" && target.nodeType === "warehouse") add(target, "warehouse", edge.source);
@@ -140,8 +190,7 @@ export function buildJobUses(
     else if (target.nodeType === "secret_scope") add(target, "secret_scope", edge.source);
     else if (target.nodeType === "file") {
       // A secret read in the task's code: task -> file -> scope.
-      for (const fileEdge of graph.edges) {
-        if (fileEdge.source !== target.id) continue;
+      for (const fileEdge of index.edgesBySource.get(target.id) ?? []) {
         const scope = nodeById.get(fileEdge.target);
         if (scope?.nodeType === "secret_scope") add(scope, "secret_scope", edge.source);
       }
@@ -152,14 +201,10 @@ export function buildJobUses(
   // default joins that scope's chip; one still unknown gets its own, shared only through a
   // job parameter, as no one knows whether two unknown scopes are the same.
   for (const task of tasks) {
-    for (const read of taskRuntimeSecrets(graph, task.id, resolve, nodeById)) {
+    for (const read of taskRuntimeSecrets(graph, task.id, resolve, nodeById, index.referencesBySource)) {
       if (read.scope) {
         // The bundle's own scope with that name, matched as the code's scope names are.
-        const own = graph.nodes.find((node) => {
-          if (node.resourceGroup !== "secret_scopes" || !node.id.startsWith("resources.secret_scopes.")) return false;
-          const name = typeof node.data?.name === "string" ? node.data.name : node.id.slice("resources.secret_scopes.".length);
-          return name === read.scope;
-        });
+        const own = index.ownScopeByName.get(read.scope);
         const id = own?.id ?? `secret:${read.scope}`;
         let item = items.get(id);
         if (!item) {

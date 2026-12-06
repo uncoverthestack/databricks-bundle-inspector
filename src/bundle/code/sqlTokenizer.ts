@@ -13,6 +13,8 @@
  * as `CREATE WIDGET TEXT name` or `: name`.
  */
 
+import { textMemo } from "./textMemo.js";
+
 export type SqlTokenKind =
   | "word"
   | "quoted_identifier"
@@ -79,7 +81,16 @@ function quotedEnd(text: string, start: number, quote: string, escapes: boolean)
   return text.length;
 }
 
-export function tokenizeSql(text: string): SqlToken[] {
+/**
+ * The text's tokens. The checks of one file ask for the same text many times, so the
+ * tokens are remembered by the text (see {@link textMemo}). Shared: never change them.
+ */
+export function tokenizeSql(text: string): readonly SqlToken[] {
+  return tokenMemo(text, () => (text.trim() === "" ? [] : tokenizeSqlUncached(text)));
+}
+const tokenMemo = textMemo<readonly SqlToken[]>(64);
+
+function tokenizeSqlUncached(text: string): SqlToken[] {
   const tokens: SqlToken[] = [];
   let i = 0;
   while (i < text.length) {
