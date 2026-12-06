@@ -1,4 +1,5 @@
 import type { FileCodeFacts } from "../analysis/fileFacts.js";
+import type { FileAnalysisFacts } from "../analysis/snapshot.js";
 import { readdirSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
@@ -40,7 +41,15 @@ export const FILE_SCAN_LIMIT = 16;
  *
  * Safe to call in parallel. Failed scans are recorded so an unread file cannot look clean.
  */
-export async function enrichGraphWithFileContent(graph: BundleGraph): Promise<BundleGraph> {
+export interface EnrichGraphOptions {
+  /** Pre-collected file analysis facts (e.g., SQL sources scanned ahead of graph enrichment, #815). */
+  precollectedFiles?: ReadonlyMap<string, FileAnalysisFacts>;
+}
+
+export async function enrichGraphWithFileContent(
+  graph: BundleGraph,
+  options: EnrichGraphOptions = {},
+): Promise<BundleGraph> {
   const nodeMap = new Map<string, BundleGraphNode>(graph.nodes.map((n) => [n.id, n]));
   const edgeIds = new Set<string>(graph.edges.map((e) => e.id));
   const newNodes: BundleGraphNode[] = [];
@@ -108,6 +117,14 @@ export async function enrichGraphWithFileContent(graph: BundleGraph): Promise<Bu
         : undefined;
 
     const referenceType = fileNode.data.referenceType;
+    const precollectedSql = referenceType === "sql" ? options.precollectedFiles?.get(fileNode.id) : undefined;
+    if (precollectedSql?.failures) {
+      for (const failure of precollectedSql.failures) {
+        for (const check of failure.checks) {
+          failed(fileNode.id, failure.file, check, failure.directory);
+        }
+      }
+    }
     const [secrets, widgets, widgetUsage, taskValueUsage, runTargets, sqlParameterMarkers, sqlTextParameters, qualifiedNames] = await Promise.all([
       detectSecretInNotebook(resolvedPath, fileTypeHint).catch(() => { failed(fileNode.id, resolvedPath, "secrets"); return []; }),
       detectWidgetsInFile(resolvedPath, fileTypeHint).catch(() => { failed(fileNode.id, resolvedPath, "widget definitions"); return []; }),
@@ -125,11 +142,15 @@ export async function enrichGraphWithFileContent(graph: BundleGraph): Promise<Bu
         : undefined,
       // SQL file tasks fill the file's :name markers from their parameters (#234).
       referenceType === "sql"
-        ? detectSqlParameterMarkersInFile(resolvedPath).catch(() => { failed(fileNode.id, resolvedPath, "SQL parameters"); return undefined; })
+        ? precollectedSql
+          ? precollectedSql.code?.sqlParameterMarkers
+          : detectSqlParameterMarkersInFile(resolvedPath).catch(() => { failed(fileNode.id, resolvedPath, "SQL parameters"); return undefined; })
         : undefined,
       // ...and its {{name}} text parameters, pasted in as quoted text (#484).
       referenceType === "sql"
-        ? detectSqlTextParametersInFile(resolvedPath).catch(() => { failed(fileNode.id, resolvedPath, "SQL text parameters"); return undefined; })
+        ? precollectedSql
+          ? precollectedSql.code?.sqlTextParameters
+          : detectSqlTextParametersInFile(resolvedPath).catch(() => { failed(fileNode.id, resolvedPath, "SQL text parameters"); return undefined; })
         : undefined,
       // Dotted names in task code, to find schemas a target renames (#235).
       referenceType === "notebook" || referenceType === "python_script" || referenceType === "sql"

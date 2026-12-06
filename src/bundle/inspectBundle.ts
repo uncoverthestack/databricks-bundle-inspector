@@ -1,3 +1,4 @@
+import { collectSqlSourceFacts } from "./analysis/collectSqlSources.js";
 import { prepareAnalysis } from "./analysis/prepare.js";
 import { analysisFactsFromGraph } from "./graph/analysisSnapshot.js";
 import type { AnalysisSnapshot } from "./analysis/snapshot.js";
@@ -37,13 +38,23 @@ export function cliDiagnosticsOf(result: BundleResult): BundleDiagnostic[] {
  * @param target The real target the CLI applied, so a setting it changes is located in its own section (#777).
  */
 export async function checkedGraphOf(result: ValidatedBundle, bundleRoot: string, target?: string): Promise<BundleGraph> {
-  return enrichGraphWithFileContent(
-    await extractBundleGraph(result.data, bundleRoot, {
-      notebookRule: notebookHeaderRuleFor(result.cliVersion),
-      ...(result.cliVersion ? { cliVersion: result.cliVersion } : {}),
-      ...(target ? { target } : {}),
-    }),
-  );
+  const baseGraph = await extractBundleGraph(result.data, bundleRoot, {
+    notebookRule: notebookHeaderRuleFor(result.cliVersion),
+    ...(result.cliVersion ? { cliVersion: result.cliVersion } : {}),
+    ...(target ? { target } : {}),
+  });
+  const sqlTargets = baseGraph.nodes
+    .filter(
+      (n) =>
+        n.nodeType === "file" &&
+        n.location === "local" &&
+        n.data.exists === true &&
+        n.data.referenceType === "sql" &&
+        typeof n.data.resolvedPath === "string",
+    )
+    .map((n) => ({ id: n.id, resolvedPath: n.data.resolvedPath as string }));
+  const precollectedFiles = sqlTargets.length > 0 ? await collectSqlSourceFacts(sqlTargets) : undefined;
+  return enrichGraphWithFileContent(baseGraph, precollectedFiles ? { precollectedFiles } : undefined);
 }
 
 /**
