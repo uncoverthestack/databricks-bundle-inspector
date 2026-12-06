@@ -100,16 +100,11 @@ import {
 } from "./extension/diagnostics.js";
 import { getWebviewContent, getWebviewPaths } from "./extension/webviewPanel.js";
 import {
-  bundleContents,
   bundleForFile,
   bundleSummary,
   checkingView,
-  checkStateOf,
   orderForPicking,
   statusBarView,
-  type BundleCheckState,
-  type BundleContents,
-  type CliIssue,
   type StatusBarView,
 } from "./extension/statusBar.js";
 import {
@@ -144,6 +139,7 @@ import {
 import { NEW_ISSUE_URL, usageDocsUrl } from "./bundle/issueDocs.js";
 import { createCheckLimiter } from "./extension/checkLimiter.js";
 import { RequestOwner } from "./extension/requestOwnership.js";
+import { BundleChecks } from "./extension/bundleCheckState.js";
 import { SignInFlow, type SignInBanner } from "./extension/signInFlow.js";
 
 // Re-exported so existing imports of it from this module keep working.
@@ -212,15 +208,9 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   statusBarItem.name = "Databricks Bundle Inspector";
   statusBarItem.command = STATUS_BAR_COMMAND;
   extensionContext.subscriptions.push(statusBarItem);
-  const checkStates = new Map<string, BundleCheckState>();
+  const bundleChecks = new BundleChecks();
   /** Each bundle's last graph, for the SQL parameter hover. */
   const sqlPreviewIndex = new SqlPreviewIndex();
-  /** Why the CLI could not be used, for bundles whose last check ended that way. */
-  const cliIssues = new Map<string, CliIssue>();
-  /** What the last check of each bundle covered, when it built a graph. */
-  const bundleContentsByRoot = new Map<string, BundleContents>();
-  /** The targets each bundle's last check listed, for the sidebar. */
-  const targetsByRoot = new Map<string, string[]>();
   /** The Databricks CLI the checks use, for the sidebar's Settings. */
   let sidebarCli: SidebarCli;
   /** Counts each write of {@link sidebarCli}, so a lookup that a newer one overtook doesn't overwrite it. */
@@ -319,13 +309,16 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     refreshSidebar?.();
     const roots = [...foundBundles];
     const baseView = statusBarView(
-      roots.map((root) => ({
-        name: path.basename(root),
-        state: checkStates.get(root) ?? "pending",
-        count: bundleProblemCount(root),
-        contents: bundleContentsByRoot.get(root),
-        cliIssue: cliIssues.get(root),
-      })),
+      roots.map((root) => {
+        const check = bundleChecks.get(root);
+        return {
+          name: path.basename(root),
+          state: check?.state ?? "pending",
+          count: bundleProblemCount(root),
+          contents: check?.contents,
+          cliIssue: check?.cliIssue,
+        };
+      }),
       roots.length > 1 ? folderProblemCount(roots, diagnosticCollection) : undefined,
     );
     if (!baseView) {
@@ -367,13 +360,6 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     statusBarItem.show();
   }
 
-  /**
-   * Counts how often each bundle was forgotten (its folder removed, its file deleted). A
-   * check started before that is about a bundle that is gone, and is dropped on finishing.
-   */
-  const bundleGenerations = new Map<string, number>();
-  const generationOf = (bundleRoot: string) => bundleGenerations.get(bundleRoot) ?? 0;
-
   /** Records a check's result, unless the bundle was forgotten since `generation`. Says whether it did. */
   function recordCheck(
     bundleRoot: string,
@@ -381,15 +367,12 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     graph: BundleGraph | undefined,
     options: { inspected?: boolean; cliPath: string | undefined; generation: number },
   ): boolean {
-    if (generationOf(bundleRoot) !== options.generation) {
+    if (!bundleChecks.record(bundleRoot, result, graph, options.generation)) {
       // The check wrote its findings as it finished; they belong to no bundle now.
       forgetBundleDiagnostics(bundleRoot, diagnosticCollection);
       renderStatusBar();
       return false;
     }
-    checkStates.set(bundleRoot, checkStateOf(result));
-    // A failed check lists no targets; keep the last ones rather than show none.
-    if (result.ok) targetsByRoot.set(bundleRoot, result.targetOptions ?? []);
     if (!result.ok && result.error.cliProblem && options.cliPath === currentConfiguredCliPath()) {
       // The check already says why; a lookup of a missing CLI isn't cached and would run again.
       // Not when the cliPath setting changed while it ran: its CLI is no longer the one in use.
@@ -406,19 +389,6 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     }
     if (result.ok && graph) {
       sqlPreviewIndex.set(bundleRoot, graph);
-      bundleContentsByRoot.set(bundleRoot, bundleContents(graph));
-    } else {
-      bundleContentsByRoot.delete(bundleRoot);
-    }
-    if (!result.ok && result.error.cliProblem) {
-      cliIssues.set(bundleRoot, {
-        problem: result.error.cliProblem,
-        ...(result.error.cliVersionOutput !== undefined
-          ? { versionOutput: result.error.cliVersionOutput }
-          : {}),
-      });
-    } else {
-      cliIssues.delete(bundleRoot);
     }
     observeProgress(bundleRoot, result, graph);
     foundBundles.add(bundleRoot);
@@ -600,7 +570,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       forgetBundle(bundleRoot);
       return undefined;
     }
-    const generation = generationOf(bundleRoot);
+    const generation = bundleChecks.generationOf(bundleRoot);
     runningRefreshes.add(bundleRoot);
     waitingRefreshes.add(bundleRoot);
     await checkSlots.acquire();
@@ -608,7 +578,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       waitingRefreshes.delete(bundleRoot);
       refreshSidebar?.();
       // Forgotten (its folder removed) while it waited for its turn.
-      if (generationOf(bundleRoot) !== generation) return undefined;
+      if (bundleChecks.generationOf(bundleRoot) !== generation) return undefined;
       // Deleted while it waited for its turn.
       if (!hasBundleFile(bundleRoot)) {
         forgetBundle(bundleRoot);
@@ -723,7 +693,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
 
   /** Drops a bundle that is gone: its diagnostics, its watchers, and its place in the status bar. */
   function forgetBundle(bundleRoot: string): void {
-    bundleGenerations.set(bundleRoot, generationOf(bundleRoot) + 1);
+    bundleChecks.forget(bundleRoot);
     forgetBundleDiagnostics(bundleRoot, diagnosticCollection);
     sqlPreviewIndex.forget(bundleRoot);
     const watch = bundleWatches.get(bundleRoot);
@@ -734,10 +704,6 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     if (pending) clearTimeout(pending.timer);
     pendingRefreshes.delete(bundleRoot);
     foundBundles.delete(bundleRoot);
-    checkStates.delete(bundleRoot);
-    cliIssues.delete(bundleRoot);
-    bundleContentsByRoot.delete(bundleRoot);
-    targetsByRoot.delete(bundleRoot);
     if (lastStatusBarBundle === bundleRoot) lastStatusBarBundle = undefined;
     renderStatusBar();
   }
@@ -1357,8 +1323,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       `Using Databricks CLI${cli.versionOutput ? ` ${cli.versionOutput}` : ""} from ${file}. Saved to the databricksBundleInspector.cliPath setting.`,
     );
     // Other bundles that were waiting for the CLI get checked too.
-    for (const [bundleRoot, state] of checkStates) {
-      if (state === "cli_missing" && bundleRoot !== activeBundleDir) {
+    for (const [bundleRoot, check] of bundleChecks.entries()) {
+      if (check.state === "cli_missing" && bundleRoot !== activeBundleDir) {
         scheduleRefresh(bundleRoot, "config");
       }
     }
@@ -1467,7 +1433,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       await trackBundleFiles(bundleDir, fileToBundleRoot);
       if (!isCurrent()) return;
       const cliPath = currentConfiguredCliPath();
-      const generation = generationOf(bundleDir);
+      const generation = bundleChecks.generationOf(bundleDir);
       const inspection = await whileChecking(() =>
         inspectBundleAtTarget(bundleDir, requestedTarget, true),
       );
@@ -1850,6 +1816,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     }));
     const hints = pathHints(places);
     return places.map(({ root, name, displayPath }) => {
+      const check = bundleChecks.get(root);
       const target = graphBundle === root ? activeRequestedTarget : undefined;
       const pathHint = hints.get(root);
       return {
@@ -1857,12 +1824,12 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         name,
         displayPath,
         ...(pathHint ? { pathHint } : {}),
-        state: checkStates.get(root),
+        state: check?.state,
         count: bundleProblemCount(root),
-        contents: bundleContentsByRoot.get(root),
-        cliIssue: cliIssues.get(root),
+        contents: check?.contents,
+        cliIssue: check?.cliIssue,
         checking: runningRefreshes.has(root) && !waitingRefreshes.has(root),
-        targets: targetsByRoot.get(root) ?? [],
+        targets: check?.targets ?? [],
         ...(target
           ? { graphTarget: { target, fellBack: activeTargetFallback !== undefined, signIn: signInFlow.bannerOf(root) } }
           : {}),
@@ -2167,7 +2134,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       // locateCli re-checks every bundle that waited for the CLI, except the graph's,
       // which is the one it hands back here.
       locateCli(async () => {
-        if (activeBundleDir && checkStates.get(activeBundleDir) === "cli_missing") {
+        if (activeBundleDir && bundleChecks.get(activeBundleDir)?.state === "cli_missing") {
           scheduleRefresh(activeBundleDir, "config");
         }
       }),
@@ -2220,16 +2187,15 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     let bundleRoot = statusBarBundle();
     if (foundBundles.size > 1) {
       const picked = await vscode.window.showQuickPick(
-        orderForPicking([...foundBundles], bundleRoot).map((root) => ({
-          label: path.basename(root),
-          description: vscode.workspace.asRelativePath(root, true),
-          detail: bundleSummary(
-            checkStates.get(root),
-            bundleProblemCount(root),
-            cliIssues.get(root),
-          ),
-          root,
-        })),
+        orderForPicking([...foundBundles], bundleRoot).map((root) => {
+          const check = bundleChecks.get(root);
+          return {
+            label: path.basename(root),
+            description: vscode.workspace.asRelativePath(root, true),
+            detail: bundleSummary(check?.state, bundleProblemCount(root), check?.cliIssue),
+            root,
+          };
+        }),
         {
           title: "Databricks Bundle Inspector",
           placeHolder: "Which bundle do you want to open in the graph?",
