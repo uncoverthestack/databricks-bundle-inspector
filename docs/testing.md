@@ -50,7 +50,13 @@ release.
 
 To run it on the GitHub machines (Windows, Linux, macOS), use Run workflow on the
 "Speed test" workflow in the Actions tab. The table goes to each run's summary. GitHub's
-machines vary from run to run, so read the numbers as a rough guide.
+machines vary a lot from run to run. With identical code, the first check took 1.6 to 3.2
+seconds on Windows, 1.6 to 2.5 on Linux and 1.9 to 3.0 on macOS. Part of that is the chip
+GitHub gives you (the older AMD EPYC 7763 was the slowest on Windows and Linux, and each run
+prints its chip); part is other work on the same host, since the macOS chip never changed and
+its times still varied. So use these runs to catch big jumps (about 2 times slower), not
+differences of 10 to 20%. For small differences, compare old and new code on one machine
+with `--compare`.
 
 It measures the check itself, not VS Code or the graph on screen.
 
