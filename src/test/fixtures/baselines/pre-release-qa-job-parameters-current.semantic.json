@@ -58,13 +58,34 @@
       ],
       "documentation": {
         "canGenerate": true,
-        "decision": "allow",
+        "decision": "warn",
         "blockingIssueCount": 0,
-        "warningIssueCount": 0
+        "warningIssueCount": 2
       }
     }
   ],
-  "issues": [],
+  "issues": [
+    {
+      "severity": "warning",
+      "kind": "sql_parameter_not_set",
+      "title": "Pass \"{{job.parameters.processing_date}}\" through a task parameter: written in a SQL file it isn't filled, so the query may succeed with wrong results.",
+      "taskKey": "validate_counts",
+      "file": "src/sql/validate_counts.sql",
+      "line": 3,
+      "column": 43,
+      "yamlPath": "tasks.validate_counts.sql_task.file.path"
+    },
+    {
+      "severity": "warning",
+      "kind": "sql_parameter_not_set",
+      "title": "Pass \"{{job.parameters.source_table}}\" through a task parameter: written in a SQL file it isn't filled, so the run may fail.",
+      "taskKey": "validate_counts",
+      "file": "src/sql/validate_counts.sql",
+      "line": 2,
+      "column": 6,
+      "yamlPath": "tasks.validate_counts.sql_task.file.path"
+    }
+  ],
   "detectedReferences": {
     "secretScopes": [],
     "widgets": [
