@@ -21,7 +21,7 @@ import { buildLakebaseProjects } from "../bundle/lakebaseBranches";
 import SeverityIcon from "./components/SeverityIcon";
 import TaskNode from "./components/TaskNode";
 import UsesRow from "./components/UsesRow";
-import { resolveExpressionForTarget, resolveVariableForTarget } from "../bundle/targetResolution";
+import { resolveExpressionForPreview, resolveVariableForTarget } from "../bundle/targetResolution";
 import { kindMeta } from "./lib/kindMeta";
 import TypeDot from "./components/TypeDot";
 import { runtimeSecretLabel, taskRuntimeSecrets } from "../bundle/runtimeSecrets";
@@ -1779,12 +1779,10 @@ export default function App({
     (value) => displayResolvedValue(value, effectiveResolutionBundle, effectiveTargetName),
     [effectiveResolutionBundle, effectiveTargetName],
   );
+  // With no target, a value no target deploys stays as written (resolveExpressionForPreview).
   const resolveLakebase = useCallback(
-    (value) =>
-      effectiveTargetName
-        ? resolveName(value)
-        : resolveExpressionForTarget(value, effectiveResolutionBundle, null).value,
-    [effectiveResolutionBundle, effectiveTargetName, resolveName],
+    (value) => resolveExpressionForPreview(value, effectiveResolutionBundle, effectiveTargetName),
+    [effectiveResolutionBundle, effectiveTargetName],
   );
   // Every pipeline's details for the overview's side panel, by box id (issue 436).
   const pipelineModels = useMemo(() => {
