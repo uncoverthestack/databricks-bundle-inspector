@@ -91,4 +91,56 @@ describe("pipeline data flow: joining a pipeline's SQL files", () => {
     const flow = flowOf({ "a.sql": "CREATE MATERIALIZED VIEW m AS SELECT * FROM x JOIN x y ON x.id = y.id" });
     expect(edgeNames(flow)).toEqual(["x -> m"]);
   });
+
+  test("a later streaming read upgrades a deduplicated batch edge to streaming (#593)", () => {
+    const batchThenStream = flowOf({
+      "a.sql": "CREATE STREAMING TABLE m AS SELECT * FROM src UNION ALL SELECT * FROM STREAM(src)",
+    });
+    expect(batchThenStream.edges).toEqual([
+      expect.objectContaining({ from: "outside:src", to: "dataset:m", streaming: true }),
+    ]);
+
+    const streamThenBatch = flowOf({
+      "a.sql": "CREATE STREAMING TABLE m AS SELECT * FROM STREAM(src) UNION ALL SELECT * FROM src",
+    });
+    expect(streamThenBatch.edges).toEqual([
+      expect.objectContaining({ from: "outside:src", to: "dataset:m", streaming: true }),
+    ]);
+
+    const batchOnly = flowOf({
+      "a.sql": "CREATE MATERIALIZED VIEW m AS SELECT * FROM src UNION ALL SELECT * FROM src",
+    });
+    expect(batchOnly.edges).toEqual([
+      expect.objectContaining({ from: "outside:src", to: "dataset:m", streaming: false }),
+    ]);
+
+    const distinctFlows = flowOf({
+      "a.sql": `
+        CREATE STREAMING TABLE m;
+        CREATE FLOW f_batch AS INSERT INTO m BY NAME SELECT * FROM src;
+        CREATE FLOW f_stream AS INSERT INTO m BY NAME SELECT * FROM STREAM(src);
+      `,
+    });
+    expect(distinctFlows.edges).toEqual([
+      expect.objectContaining({ from: "outside:src", to: "dataset:m", flow: "f_batch", streaming: false }),
+      expect.objectContaining({ from: "outside:src", to: "dataset:m", flow: "f_stream", streaming: true }),
+    ]);
+  });
+
+  test("USE variables and multiline dotted names connect datasets to pipeline defaults (#593)", () => {
+    const sql = `
+      USE CATALOG \${cat};
+      USE SCHEMA \${sch};
+      CREATE MATERIALIZED VIEW orders AS SELECT 1;
+      CREATE MATERIALIZED VIEW report AS SELECT * FROM main .
+        sales . orders;
+    `;
+    const flow = buildPipelineDataFlow(
+      [{ file: "a.sql", result: readPipelineSql(sql, { cat: "main", sch: "sales" }) }],
+      [],
+      { catalog: "main", schema: "sales" },
+    );
+    expect(edgeNames(flow)).toEqual(["orders -> report"]);
+    expect(flow.nodes.every((node) => node.kind !== "outside")).toBe(true);
+  });
 });

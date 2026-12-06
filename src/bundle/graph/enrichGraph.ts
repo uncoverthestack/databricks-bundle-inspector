@@ -1,3 +1,6 @@
+import type { FileCodeFacts } from "../analysis/fileFacts.js";
+import type { CollectedFileScan } from "../analysis/collectFileFacts.js";
+import type { FileAnalysisFacts } from "../analysis/snapshot.js";
 import { readdirSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
@@ -14,7 +17,7 @@ import {
   detectWidgetsInFile,
 } from "../taskFileDetections.js";
 import { matchSecretScope } from "../resources/secretScope.js";
-import { bundleSecretScopes, type BundleGraph, type BundleGraphNode, type FileCodeFacts } from "./bundleGraph.js";
+import { bundleSecretScopes, type BundleGraph, type BundleGraphNode } from "./bundleGraph.js";
 import { buildPipelineDataFlow, type DataFlowFile } from "../pipelineDataFlow.js";
 import { readPipelineSql } from "../pipelineSql.js";
 import type { BundleEdge } from "./edges.js";
@@ -39,7 +42,17 @@ export const FILE_SCAN_LIMIT = 16;
  *
  * Safe to call in parallel. Failed scans are recorded so an unread file cannot look clean.
  */
-export async function enrichGraphWithFileContent(graph: BundleGraph): Promise<BundleGraph> {
+export interface EnrichGraphOptions {
+  /** Pre-collected full file scans from `collectFileFacts` (#815). */
+  precollectedScans?: ReadonlyMap<string, CollectedFileScan>;
+  /** Pre-collected file analysis facts (e.g., SQL sources scanned ahead of graph enrichment, #815). */
+  precollectedFiles?: ReadonlyMap<string, FileAnalysisFacts>;
+}
+
+export async function enrichGraphWithFileContent(
+  graph: BundleGraph,
+  options: EnrichGraphOptions = {},
+): Promise<BundleGraph> {
   const nodeMap = new Map<string, BundleGraphNode>(graph.nodes.map((n) => [n.id, n]));
   const edgeIds = new Set<string>(graph.edges.map((e) => e.id));
   const newNodes: BundleGraphNode[] = [];
@@ -101,93 +114,137 @@ export async function enrichGraphWithFileContent(graph: BundleGraph): Promise<Bu
   await forEachLimited(localFileNodes, FILE_SCAN_LIMIT, async (fileNode) => {
     const resolvedPath = fileNode.data.resolvedPath;
     if (typeof resolvedPath !== "string") return;
-    const fileTypeHint =
-      fileNode.data.referenceType === "sql"
-        ? "sql"
-        : undefined;
+    const precollectedScan = options.precollectedScans?.get(fileNode.id);
 
-    const referenceType = fileNode.data.referenceType;
-    const [secrets, widgets, widgetUsage, taskValueUsage, runTargets, sqlParameterMarkers, sqlTextParameters, qualifiedNames] = await Promise.all([
-      detectSecretInNotebook(resolvedPath, fileTypeHint).catch(() => { failed(fileNode.id, resolvedPath, "secrets"); return []; }),
-      detectWidgetsInFile(resolvedPath, fileTypeHint).catch(() => { failed(fileNode.id, resolvedPath, "widget definitions"); return []; }),
-      // Notebook tasks pass their parameters as widgets, so compare them later.
-      fileNode.data.referenceType === "notebook"
-        ? detectWidgetUsageInFile(resolvedPath, fileTypeHint, undefined, graph.notebookRule).catch(() => { failed(fileNode.id, resolvedPath, "widget reads"); return undefined; })
-        : undefined,
-      // Notebooks and Python files set and read task values.
-      referenceType === "notebook" || referenceType === "python_script"
-        ? detectTaskValuesInFile(resolvedPath, fileTypeHint).catch(() => { failed(fileNode.id, resolvedPath, "task values"); return undefined; })
-        : undefined,
-      // The notebooks a notebook runs with %run or dbutils.notebook.run (#233).
-      referenceType === "notebook"
-        ? detectRunTargetsInFile(resolvedPath, fileTypeHint).catch(() => { failed(fileNode.id, resolvedPath, "notebook calls"); return undefined; })
-        : undefined,
-      // SQL file tasks fill the file's :name markers from their parameters (#234).
-      referenceType === "sql"
-        ? detectSqlParameterMarkersInFile(resolvedPath).catch(() => { failed(fileNode.id, resolvedPath, "SQL parameters"); return undefined; })
-        : undefined,
-      // ...and its {{name}} text parameters, pasted in as quoted text (#484).
-      referenceType === "sql"
-        ? detectSqlTextParametersInFile(resolvedPath).catch(() => { failed(fileNode.id, resolvedPath, "SQL text parameters"); return undefined; })
-        : undefined,
-      // Dotted names in task code, to find schemas a target renames (#235).
-      referenceType === "notebook" || referenceType === "python_script" || referenceType === "sql"
-        ? detectQualifiedNamesInFile(resolvedPath, fileTypeHint).catch(() => { failed(fileNode.id, resolvedPath, "schema references"); return undefined; })
-        : undefined,
-    ]);
-    const dynamicWidgetReadLine = widgetUsage?.hasDynamicReads
-      ? ((await detectDynamicWidgetReadLineInFile(resolvedPath, fileTypeHint, undefined, graph.notebookRule).catch(() => undefined)) ?? 1)
-      : undefined;
-    // Secrets whose scope isn't written in the code: kept, so the task never looks like it
-    // reads none, with the parameter the scope comes from when the code shows it (issue 535).
-    const runtimeSecrets: RuntimeSecretRead[] = secrets
-      .filter((detection) => !detection.scope)
-      .map((detection) => ({
-        line: detection.line,
-        ...(detection.key ? { key: detection.key } : {}),
-        ...(detection.scopeParameter ? { parameter: detection.scopeParameter } : {}),
-      }));
-    // Code pulled in with %run runs as part of this notebook, so its reads are the task's too (#605).
-    const included: Array<{ file: string; secrets: typeof secrets }> = [];
-    if (runTargets?.some((run) => run.kind === "run")) {
-      const unread = (file: string) => failed(fileNode.id, file, "secrets");
-      for (const file of await runIncludedFiles(resolvedPath, fileTypeHint, graph.notebookRule ?? "contains", unread)) {
-        const reads = await detectSecretInNotebook(file).catch(() => { unread(file); return []; });
-        included.push({ file, secrets: reads });
-        // The scope's parameter isn't traced across %run, so it only says the scope is set at run time.
-        runtimeSecrets.push(
-          ...reads
-            .filter((detection) => !detection.scope)
-            .map((detection) => ({ file, line: detection.line, ...(detection.key ? { key: detection.key } : {}) })),
-        );
+    let secrets: Awaited<ReturnType<typeof detectSecretInNotebook>>;
+    let included: ReadonlyArray<{ readonly file: string; readonly secrets: ReadonlyArray<Awaited<ReturnType<typeof detectSecretInNotebook>>[number]> }>;
+    let widgets: Awaited<ReturnType<typeof detectWidgetsInFile>>;
+
+    if (precollectedScan) {
+      if (precollectedScan.failures) {
+        for (const failure of precollectedScan.failures) {
+          for (const check of failure.checks) {
+            failed(fileNode.id, failure.file, check, failure.directory);
+          }
+        }
       }
+      if (precollectedScan.code && Object.keys(precollectedScan.code).length > 0) {
+        nodeMap.set(fileNode.id, { ...fileNode, codeFacts: precollectedScan.code });
+      }
+      secrets = [...precollectedScan.secrets];
+      included = precollectedScan.includedSecrets;
+      widgets = [...precollectedScan.widgets];
+    } else {
+      const fileTypeHint =
+        fileNode.data.referenceType === "sql"
+          ? "sql"
+          : undefined;
+
+      const referenceType = fileNode.data.referenceType;
+      const precollectedSql = referenceType === "sql" ? options.precollectedFiles?.get(fileNode.id) : undefined;
+      if (precollectedSql?.failures) {
+        for (const failure of precollectedSql.failures) {
+          for (const check of failure.checks) {
+            failed(fileNode.id, failure.file, check, failure.directory);
+          }
+        }
+      }
+      const [scannedSecrets, scannedWidgets, widgetUsage, taskValueUsage, runTargets, sqlParameterMarkers, sqlTextParameters, qualifiedNames] = await Promise.all([
+        detectSecretInNotebook(resolvedPath, fileTypeHint).catch(() => { failed(fileNode.id, resolvedPath, "secrets"); return []; }),
+        detectWidgetsInFile(resolvedPath, fileTypeHint).catch(() => { failed(fileNode.id, resolvedPath, "widget definitions"); return []; }),
+        // Notebook tasks pass their parameters as widgets, so compare them later.
+        fileNode.data.referenceType === "notebook"
+          ? detectWidgetUsageInFile(resolvedPath, fileTypeHint, undefined, graph.notebookRule).catch(() => { failed(fileNode.id, resolvedPath, "widget reads"); return undefined; })
+          : undefined,
+        // Notebooks and Python files set and read task values.
+        referenceType === "notebook" || referenceType === "python_script"
+          ? detectTaskValuesInFile(resolvedPath, fileTypeHint).catch(() => { failed(fileNode.id, resolvedPath, "task values"); return undefined; })
+          : undefined,
+        // The notebooks a notebook runs with %run or dbutils.notebook.run (#233).
+        referenceType === "notebook"
+          ? detectRunTargetsInFile(resolvedPath, fileTypeHint).catch(() => { failed(fileNode.id, resolvedPath, "notebook calls"); return undefined; })
+          : undefined,
+        // SQL file tasks fill the file's :name markers from their parameters (#234).
+        referenceType === "sql"
+          ? precollectedSql
+            ? precollectedSql.code?.sqlParameterMarkers
+            : detectSqlParameterMarkersInFile(resolvedPath).catch(() => { failed(fileNode.id, resolvedPath, "SQL parameters"); return undefined; })
+          : undefined,
+        // ...and its {{name}} text parameters, pasted in as quoted text (#484).
+        referenceType === "sql"
+          ? precollectedSql
+            ? precollectedSql.code?.sqlTextParameters
+            : detectSqlTextParametersInFile(resolvedPath).catch(() => { failed(fileNode.id, resolvedPath, "SQL text parameters"); return undefined; })
+          : undefined,
+        // Dotted names in task code, to find schemas a target renames (#235).
+        referenceType === "notebook" || referenceType === "python_script" || referenceType === "sql"
+          ? detectQualifiedNamesInFile(resolvedPath, fileTypeHint).catch(() => { failed(fileNode.id, resolvedPath, "schema references"); return undefined; })
+          : undefined,
+      ]);
+      const dynamicWidgetReadLine = widgetUsage?.hasDynamicReads
+        ? ((await detectDynamicWidgetReadLineInFile(resolvedPath, fileTypeHint, undefined, graph.notebookRule).catch(() => undefined)) ?? 1)
+        : undefined;
+      // Secrets whose scope isn't written in the code: kept, so the task never looks like it
+      // reads none, with the parameter the scope comes from when the code shows it (issue 535).
+      const runtimeSecrets: RuntimeSecretRead[] = scannedSecrets
+        .filter((detection) => !detection.scope)
+        .map((detection) => ({
+          line: detection.line,
+          ...(detection.key ? { key: detection.key } : {}),
+          ...(detection.scopeParameter ? { parameter: detection.scopeParameter } : {}),
+        }));
+      // Code pulled in with %run runs as part of this notebook, so its reads are the task's too (#605).
+      const scannedIncluded: Array<{ file: string; secrets: typeof scannedSecrets }> = [];
+      if (runTargets?.some((run) => run.kind === "run")) {
+        const unread = (file: string) => failed(fileNode.id, file, "secrets");
+        for (const file of await runIncludedFiles(resolvedPath, fileTypeHint, graph.notebookRule ?? "contains", unread)) {
+          const reads = await detectSecretInNotebook(file).catch(() => { unread(file); return []; });
+          scannedIncluded.push({ file, secrets: reads });
+          // The scope's parameter isn't traced across %run, so it only says the scope is set at run time.
+          runtimeSecrets.push(
+            ...reads
+              .filter((detection) => !detection.scope)
+              .map((detection) => ({ file, line: detection.line, ...(detection.key ? { key: detection.key } : {}) })),
+          );
+        }
+      }
+      // Set one key at a time: TypeScript checks each key against FileCodeFacts, which it
+      // doesn't do for keys spread in from another object.
+      const codeFacts: FileCodeFacts = {};
+      if (widgetUsage) codeFacts.widgetUsage = widgetUsage;
+      if (dynamicWidgetReadLine !== undefined) codeFacts.dynamicWidgetReadLine = dynamicWidgetReadLine;
+      if (taskValueUsage) codeFacts.taskValueUsage = taskValueUsage;
+      if (runTargets?.length) codeFacts.runTargets = runTargets;
+      if (sqlParameterMarkers?.length) codeFacts.sqlParameterMarkers = sqlParameterMarkers;
+      if (sqlTextParameters?.length) codeFacts.sqlTextParameters = sqlTextParameters;
+      if (qualifiedNames?.length) codeFacts.qualifiedNames = qualifiedNames;
+      if (runtimeSecrets.length) codeFacts.runtimeSecrets = runtimeSecrets;
+      if (Object.keys(codeFacts).length > 0) nodeMap.set(fileNode.id, { ...fileNode, codeFacts });
+      secrets = scannedSecrets;
+      included = scannedIncluded;
+      widgets = scannedWidgets;
     }
-    // Set one key at a time: TypeScript checks each key against FileCodeFacts, which it
-    // doesn't do for keys spread in from another object.
-    const codeFacts: FileCodeFacts = {};
-    if (widgetUsage) codeFacts.widgetUsage = widgetUsage;
-    if (dynamicWidgetReadLine !== undefined) codeFacts.dynamicWidgetReadLine = dynamicWidgetReadLine;
-    if (taskValueUsage) codeFacts.taskValueUsage = taskValueUsage;
-    if (runTargets?.length) codeFacts.runTargets = runTargets;
-    if (sqlParameterMarkers?.length) codeFacts.sqlParameterMarkers = sqlParameterMarkers;
-    if (sqlTextParameters?.length) codeFacts.sqlTextParameters = sqlTextParameters;
-    if (qualifiedNames?.length) codeFacts.qualifiedNames = qualifiedNames;
-    if (runtimeSecrets.length) codeFacts.runtimeSecrets = runtimeSecrets;
-    if (Object.keys(codeFacts).length > 0) nodeMap.set(fileNode.id, { ...fileNode, codeFacts });
 
     // One link per scope and file, so the graph shows it once, holding every line that names it,
     // so each line gets its own finding (#463).
     for (const source of [{ file: resolvedPath, secrets }, ...included]) {
-      const scopeLinks = new Map<string, { line: number; key: string | undefined; lines: number[] }>();
+      const scopeLinks = new Map<string, { line: number; key: string | undefined; lines: number[]; scopeByLine: Record<number, string> }>();
       for (const detection of source.secrets) {
         if (!detection.scope) continue;
         const nodeId = secretScopeNode(detection.scope);
         const link = scopeLinks.get(nodeId);
         if (link) {
           if (!link.lines.includes(detection.line)) link.lines.push(detection.line);
+          // Scope names ignore case, so one link may hold several spellings: each as written.
+          link.scopeByLine[detection.line] ??= detection.scope;
           continue;
         }
-        scopeLinks.set(nodeId, { line: detection.line, key: detection.key ?? undefined, lines: [detection.line] });
+        scopeLinks.set(nodeId, {
+          line: detection.line,
+          key: detection.key ?? undefined,
+          lines: [detection.line],
+          scopeByLine: { [detection.line]: detection.scope },
+        });
       }
       for (const [nodeId, link] of scopeLinks) {
         addEdge({
@@ -222,7 +279,9 @@ export async function enrichGraphWithFileContent(graph: BundleGraph): Promise<Bu
 
   // Enumerate each pipeline once. Secrets and lineage must use the same uploaded source set.
   const exclusionOf = graph.sourceUpload
-    ? createSyncExclusion(graph.sourceUpload.root, graph.sourceUpload.sync) : () => undefined;
+    ? createSyncExclusion(graph.sourceUpload.root, graph.sourceUpload.sync, undefined, {
+      ...(graph.syncPathFolders ? { syncPathFolders: graph.syncPathFolders } : {}),
+    }) : () => undefined;
   const pipelineSources = new Map<string, PipelineSources>();
   for (const pipeline of graph.nodes.filter((node) => node.pipelineLibraries?.length)) {
     const sources = pipelineSourceFiles(pipeline, exclusionOf, !!graph.sourceUpload?.sync?.include?.length);
@@ -250,7 +309,7 @@ export async function enrichGraphWithFileContent(graph: BundleGraph): Promise<Bu
               source: pipeline.id,
               target: nodeId,
               kind: "references",
-              data: { line: detection.line, key: detection.key ?? undefined, file: filePath },
+              data: { line: detection.line, key: detection.key ?? undefined, file: filePath, scope: detection.scope },
             });
           }
         }),
@@ -358,9 +417,10 @@ function pipelineSourceFiles(
 
   function walk(dir: string, recursive: boolean): void {
     const exclusion = exclusionOf(dir, true);
-    // A sync.include may restore a descendant of a gitignored folder. Walk it to
-    // test files individually; sync.exclude, metadata folders and symlinks always win.
-    if (exclusion && (exclusion.rule !== "gitignore" || !hasSyncIncludes)) return;
+    // A sync.include may restore a descendant of a gitignored folder, or of one outside
+    // sync.paths. Walk it to test files individually; sync.exclude, metadata folders and
+    // symlinks always win.
+    if (exclusion && ((exclusion.rule !== "gitignore" && exclusion.rule !== "sync_paths") || !hasSyncIncludes)) return;
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });

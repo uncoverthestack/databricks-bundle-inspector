@@ -372,7 +372,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
         />
       )}
       {linkList("Uses", uses, "to")}
-      {item.runtimeSecrets && item.runtimeSecrets.length > 0 && (
+      {!pipeline && item.runtimeSecrets && item.runtimeSecrets.length > 0 && (
         // Secrets whose scope is set at run time (issue 535): listed, never joined into one box.
         <div className="flex flex-col gap-1.5" data-overview-runtime-secrets>
           {uses.length === 0 && <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">Uses</div>}

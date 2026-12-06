@@ -1,5 +1,6 @@
 import path from "path";
-import { validateProperties, type TelemetryProperties } from "./schema.js";
+import { KIND_OF_RESOURCE_GROUP } from "../bundle/bundleOverview.js";
+import { telemetryResourceType, validateProperties, type TelemetryProperties } from "./schema.js";
 
 /** Events the webview may report. Anything else sent over the bridge is ignored. */
 export const WEBVIEW_EVENTS: readonly string[] = [
@@ -55,4 +56,20 @@ export function taskKinds(
     }
   }
   return [...kinds].sort().join(",");
+}
+
+/**
+ * The distinct kinds of resource a bundle defines, each as one fixed word from the telemetry list
+ * (`other` for anything not on it), sorted. Never keys, names, paths or how many.
+ */
+export function bundleResourceTypes(
+  nodes: readonly { id: string; resourceGroup?: string; resourceKey?: string }[],
+): string[] {
+  const types = new Set<string>();
+  for (const node of nodes) {
+    if (!node.resourceGroup || !node.resourceKey) continue;
+    if (node.id !== `resources.${node.resourceGroup}.${node.resourceKey}`) continue;
+    types.add(telemetryResourceType(KIND_OF_RESOURCE_GROUP[node.resourceGroup] ?? node.resourceGroup));
+  }
+  return [...types].sort();
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { readPipelineSql } from "../../../bundle/pipelineSql.js";
+import { readPipelineSql, tokenize } from "../../../bundle/pipelineSql.js";
 
 const edges = (sql: string, config?: Record<string, string>) =>
   readPipelineSql(sql, config).reads.map((read) => `${read.source} -> ${read.target}`);
@@ -253,5 +253,131 @@ describe("pipeline SQL: what is not a dataset", () => {
     expect(result.datasets).toEqual([]);
     expect(result.ignored).toBe(2);
     expect(result.unread.map((u) => u.reason)).toEqual(["a CREATE FUNCTION statement the view does not draw"]);
+  });
+});
+
+describe("pipeline SQL: dotted identifiers across whitespace and USE variables (#593)", () => {
+  test("joins dotted identifiers across spaces, newlines, and comments before splitting statements", () => {
+    const result = readPipelineSql(`
+      USE CATALOG main
+      USE SCHEMA main .
+        sales
+      CREATE MATERIALIZED VIEW mv .
+        out AS
+      SELECT * FROM catalog . /* schema */
+        schema . -- table
+        orders
+      JOIN STREAM(LIVE .
+        raw_events) USING (id)
+      CREATE MATERIALIZED VIEW next_mv AS SELECT * FROM mv . out
+    `);
+    expect(result.datasets.map((d) => ({ name: d.name, namespace: d.namespace }))).toEqual([
+      { name: "mv.out", namespace: { catalog: "main", schema: "sales" } },
+      { name: "next_mv", namespace: { catalog: "main", schema: "sales" } },
+    ]);
+    expect(result.reads.map((r) => `${r.source} -> ${r.target} (${r.streaming ? "stream" : "batch"})`)).toEqual([
+      "catalog.schema.orders -> mv.out (batch)",
+      "raw_events -> mv.out (stream)",
+      "mv.out -> next_mv (batch)",
+    ]);
+  });
+
+  test("preserves backtick invariant and does not merge numeric literals across dots", () => {
+    const numeric = tokenize("SELECT 1 . 2, 1.5 . 3 FROM orders")[0]!;
+    expect(numeric.map((t) => t.text)).toEqual(["SELECT", "1", ".", "2", ",", "1.5", ".", "3", "FROM", "orders"]);
+
+    const quotedTokens = tokenize("SELECT * FROM `SELECT` . tbl JOIN db . `CREATE` JOIN db . `1` JOIN `LIVE` . raw")[0]!;
+    const selectTbl = quotedTokens.find((t) => t.text === "SELECT.tbl");
+    const dbCreate = quotedTokens.find((t) => t.text === "db.CREATE");
+    const dbOne = quotedTokens.find((t) => t.text === "db.1");
+    const liveRaw = quotedTokens.find((t) => t.text === "LIVE.raw");
+    expect(selectTbl).toMatchObject({ kind: "word", upper: "", parts: ["SELECT", "tbl"] });
+    expect(dbCreate).toMatchObject({ kind: "word", upper: "", parts: ["db", "CREATE"] });
+    expect(dbOne).toMatchObject({ kind: "word", upper: "", parts: ["db", "1"] });
+    expect(liveRaw).toMatchObject({ kind: "word", upper: "", parts: ["LIVE", "raw"] });
+
+    expect(edges("CREATE MATERIALIZED VIEW m AS SELECT 1 . 2 AS n FROM `LIVE` . raw JOIN `my catalog` . `my schema` . tbl"))
+      .toEqual(["LIVE.raw -> m", "my catalog.my schema.tbl -> m"]);
+  });
+
+  test("coalesces parameter, setting, and Spark file reads across whitespace", () => {
+    const result = readPipelineSql(
+      "CREATE MATERIALIZED VIEW m AS SELECT * FROM ${cat} . ${sch} . orders JOIN :param_cat . s . t JOIN parquet . `/Volumes/x`",
+      { cat: "main", sch: "sales" },
+    );
+    expect(result.reads.map((r) => r.source)).toEqual(["main.sales.orders", "files:/Volumes/x"]);
+    expect(result.unread.map((u) => u.text)).toEqual([":param_cat.s.t"]);
+  });
+
+  test("USE CATALOG, USE SCHEMA, and USE DATABASE substitute configuration variables", () => {
+    const resolved = readPipelineSql(`
+      USE CATALOG \${cat};
+      USE SCHEMA \${sch};
+      CREATE MATERIALIZED VIEW a AS SELECT * FROM t1;
+      USE DATABASE \${db};
+      CREATE MATERIALIZED VIEW b AS SELECT * FROM t2;
+      USE \${both};
+      CREATE MATERIALIZED VIEW c AS SELECT * FROM t3;
+      USE SCHEMA \${backticked};
+      CREATE MATERIALIZED VIEW d AS SELECT * FROM t4;
+    `, { cat: "main", sch: "bronze", db: "silver", both: "analytics.gold", backticked: "`odd.cat`.curated" });
+    expect(resolved.datasets.map((d) => [d.name, d.namespace])).toEqual([
+      ["a", { catalog: "main", schema: "bronze" }],
+      ["b", { catalog: "main", schema: "silver" }],
+      ["c", { catalog: "analytics", schema: "gold" }],
+      ["d", { catalog: "odd.cat", schema: "curated" }],
+    ]);
+    expect(resolved.unread).toEqual([]);
+  });
+
+  test("unresolved USE variables reset namespace conservatively without guessing", () => {
+    const afterCatalogMissing = readPipelineSql(`
+      USE CATALOG main;
+      USE SCHEMA sales;
+      USE CATALOG \${missing_cat};
+      CREATE MATERIALIZED VIEW a AS SELECT * FROM t1;
+    `);
+    expect(afterCatalogMissing.datasets[0]!.namespace).toEqual({ catalog: null, schema: null });
+
+    const afterSingleSchemaMissing = readPipelineSql(`
+      USE CATALOG main;
+      USE SCHEMA sales;
+      USE SCHEMA \${missing_schema};
+      CREATE MATERIALIZED VIEW a AS SELECT * FROM t1;
+      USE DATABASE \${missing_db};
+      CREATE MATERIALIZED VIEW b AS SELECT * FROM t2;
+      USE \${missing_ns};
+      CREATE MATERIALIZED VIEW c AS SELECT * FROM t3;
+    `);
+    expect(afterSingleSchemaMissing.datasets.map((d) => d.namespace)).toEqual([
+      { catalog: null, schema: null },
+      { catalog: null, schema: null },
+      { catalog: null, schema: null },
+    ]);
+
+    const explicitCatalogUnresolvedSchema = readPipelineSql(`
+      USE SCHEMA main.\${missing_schema};
+      CREATE MATERIALIZED VIEW a AS SELECT * FROM t1;
+      USE DATABASE \${cat}.\${missing_schema};
+      CREATE MATERIALIZED VIEW b AS SELECT * FROM t2;
+      USE \${missing_cat}.sales;
+      CREATE MATERIALIZED VIEW c AS SELECT * FROM t3;
+    `, { cat: "analytics" });
+    expect(explicitCatalogUnresolvedSchema.datasets.map((d) => d.namespace)).toEqual([
+      { catalog: "main", schema: null },
+      { catalog: "analytics", schema: null },
+      { catalog: null, schema: null },
+    ]);
+
+    const emptyVar = readPipelineSql(`
+      USE CATALOG \${empty};
+      CREATE MATERIALIZED VIEW a AS SELECT 1;
+      USE SCHEMA \${trailing_dot};
+      CREATE MATERIALIZED VIEW b AS SELECT 1;
+    `, { empty: "", trailing_dot: "main." });
+    expect(emptyVar.datasets.map((d) => d.namespace)).toEqual([
+      { catalog: null, schema: null },
+      { catalog: null, schema: null },
+    ]);
   });
 });

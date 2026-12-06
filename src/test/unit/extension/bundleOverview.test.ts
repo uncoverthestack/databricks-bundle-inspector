@@ -930,4 +930,29 @@ resources:
   test("an app secret naming a scope by its resource key adds no warning yet", () => {
     expect(issues.filter((issue) => issue.kind === "secret_scope_name_mismatch")).toEqual([]);
   });
+
+  test("accepts a dedicated Lakebase resolver while keeping non-Lakebase items conservative (#609)", () => {
+    const lakebaseGraph = {
+      nodes: [
+        { id: "resources.postgres_projects.p", nodeType: "resource", displayName: "p", resourceGroup: "postgres_projects", resourceKey: "p", data: { project_id: "orders" } },
+        { id: "resources.postgres_branches.dev", nodeType: "resource", displayName: "dev", resourceGroup: "postgres_branches", resourceKey: "dev", data: { parent: "${var.parent}", branch_id: "dev" } },
+        { id: "named:model_serving_endpoints:${var.ep}", nodeType: "named", displayName: "${var.ep}", data: { group: "model_serving_endpoints", expression: "${var.ep}" } },
+        { id: "resources.apps.a", nodeType: "resource", displayName: "a", resourceGroup: "apps", resourceKey: "a" },
+      ],
+      edges: [
+        { source: "resources.apps.a", target: "named:model_serving_endpoints:${var.ep}", kind: "uses" },
+      ],
+    };
+    const overviewWithLakebaseResolve = buildBundleOverview(
+      lakebaseGraph,
+      [],
+      (v) => v,
+      (v) => v.replace("${var.parent}", "projects/orders"),
+    );
+    const lakebase = overviewWithLakebaseResolve.groups.find((group) => group.id === "lakebase")!;
+    expect(lakebase.items.map((entry) => entry.id)).toEqual(["resources.postgres_projects.p"]);
+    expect(lakebase.items[0]!.branchWords).toBe("2 branches");
+    const serving = overviewWithLakebaseResolve.groups.find((group) => group.id === "serving_search")!;
+    expect(serving.items[0]!.label).toBe("${var.ep}");
+  });
 });

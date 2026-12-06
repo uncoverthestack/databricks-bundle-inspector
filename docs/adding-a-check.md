@@ -37,7 +37,7 @@ The SQL parameter rule family consumes an explicit context of file facts and eff
 parameters. Keep recognition shared with the preview, and keep SQL interpretation in the
 rule family. New consumers of effective values should use `effectiveParameters` rather
 than deciding job-versus-task precedence again. This is an incremental boundary, not a
-requirement to build a general rule registry.
+requirement to build a general rule registry. Shared analysis contracts and the SQL task/file snapshot live in `src/bundle/analysis/`; the dependency test rejects graph, extension and webview imports even through type-only dependencies. See [analysis boundaries](analysis-boundaries.md) for the remaining migration.
 
 ## The bar
 

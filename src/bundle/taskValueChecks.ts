@@ -1,0 +1,251 @@
+/**
+ * Task value checks (#648): extracted from `issues.ts` preserving exact finding IDs,
+ * ordering, severity, and locations.
+ */
+import type { InspectorIssue } from "./analysis/findings.js";
+import { closestName } from "./closestName.js";
+import type { BundleGraph, BundleGraphNode } from "./graph/bundleGraph.js";
+import { issueLocation, sourceFileForTask } from "./issueParts.js";
+
+function parentJobHasGitSource(graph: BundleGraph, task: BundleGraphNode): boolean {
+  const parentId = task.parentId ?? task.taskData?.parentJobId;
+  if (!parentId) return false;
+  const parent = graph.nodes.find((n) => n.id === parentId);
+  const gitSource = parent?.data.git_source;
+  return Boolean(gitSource && typeof gitSource === "object");
+}
+
+/** A for-each task's inner task_key, as written in its settings. */
+function innerTaskKey(task: BundleGraphNode): string | undefined {
+  const raw = task.data as { for_each_task?: { task?: { task_key?: unknown } } } | undefined;
+  const key = raw?.for_each_task?.task?.task_key;
+  return typeof key === "string" && key ? key : undefined;
+}
+
+// `{{tasks.<task_key>.values.<key>}}` in task settings.
+const TASK_VALUE_REFERENCE = /\{\{\s*tasks\.(`[\w-]+`|[\w-]+)\.values\.([\w-]+)\s*\}\}/g;
+
+/**
+ * Checks task values (https://docs.databricks.com/aws/en/jobs/task-values), read with
+ * `dbutils.jobs.taskValues.get(taskKey=..., key=...)` or `{{tasks.<task>.values.<key>}}`:
+ * the task must exist in the job, run before the reader (be upstream through
+ * `depends_on`), and set the key. Databricks reports a missing key or a wrongly named
+ * task as an error when the job runs.
+ */
+export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
+  const issues: InspectorIssue[] = [];
+  const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
+  const tasksByJob = new Map<string, Map<string, BundleGraphNode>>();
+  for (const node of graph.nodes) {
+    if (node.nodeType !== "task" || !node.taskData || !node.parentId) continue;
+    const tasks = tasksByJob.get(node.parentId) ?? new Map<string, BundleGraphNode>();
+    tasks.set(node.taskData.taskKey, node);
+    tasksByJob.set(node.parentId, tasks);
+  }
+
+  /**
+   * The keys a task sets, or `undefined` when the inspector can't know them all. With
+   * `innerOnly`, only a for-each task's inner task, which is what sets its values.
+   */
+  const keysSetBy = (task: BundleGraphNode, innerOnly = false): Set<string> | undefined => {
+    const data = task.taskData;
+    const parts = !data ? [] : innerOnly ? (data.nestedTask ? [data.nestedTask] : []) : [data, ...(data.nestedTask ? [data.nestedTask] : [])];
+    const refs = parts.flatMap((d) => d.fileReferences);
+    const scanned = refs.filter((ref) => ref.referenceType === "notebook" || ref.referenceType === "python_script");
+    const usages = refs.flatMap((ref) => {
+      const usage = nodeById.get(`file:${ref.resolvedPath ?? ref.path}`)?.codeFacts?.taskValueUsage;
+      return usage ? [usage] : [];
+    });
+    // Only tasks whose code was all read, with no %run and no key known only at runtime.
+    if (scanned.length === 0 || usages.length !== scanned.length) return undefined;
+    if (usages.some((usage) => usage.runsOtherNotebooks || usage.dynamicSets || usage.sets.some((set) => set.key === null))) {
+      return undefined;
+    }
+    return new Set(usages.flatMap((usage) => usage.sets.map((set) => set.key!)));
+  };
+
+  for (const [, tasks] of tasksByJob) {
+    // A for-each task's values are set by its inner task and read by the inner task's
+    // key, as a list in iteration order (https://docs.databricks.com/aws/en/jobs/tasks/for-each).
+    // The loop's own key has none (#601, CLI v1.28.0, serverless, 2 runs each).
+    const loopOfInner = new Map<string, BundleGraphNode>();
+    for (const task of tasks.values()) {
+      const inner = innerTaskKey(task);
+      if (inner && !tasks.has(inner)) loopOfInner.set(inner, task);
+    }
+    const upstreamCache = new Map<string, Set<string>>();
+    const upstreamOf = (taskKey: string): Set<string> => {
+      const cached = upstreamCache.get(taskKey);
+      if (cached) return cached;
+      const result = new Set<string>();
+      upstreamCache.set(taskKey, result);
+      for (const dependency of tasks.get(taskKey)?.taskData?.dependsOn ?? []) {
+        result.add(dependency);
+        for (const further of upstreamOf(dependency)) result.add(further);
+      }
+      return result;
+    };
+
+    for (const [readerKey, reader] of tasks) {
+      if (parentJobHasGitSource(graph, reader)) continue;
+      const reads: Array<{
+        taskKey: string;
+        key: string | null;
+        hasDefault?: boolean;
+        file?: string;
+        line?: number;
+        yamlPath?: string;
+        /** Where a read written in the YAML is, in the task's own file. */
+        yamlLine?: number;
+        /** The file `yamlLine` is in, when not the job's own (#777). */
+        yamlFile?: string;
+        yamlColumn?: number;
+      }> = [];
+      const readerRefs = reader.taskData
+        ? [reader.taskData, ...(reader.taskData.nestedTask ? [reader.taskData.nestedTask] : [])].flatMap((d) => d.fileReferences)
+        : [];
+      for (const ref of readerRefs) {
+        const usage = nodeById.get(`file:${ref.resolvedPath ?? ref.path}`)?.codeFacts?.taskValueUsage;
+        for (const get of usage?.gets ?? []) {
+          if (!get.taskKey) continue;
+          reads.push({
+            taskKey: get.taskKey,
+            key: get.key,
+            line: get.line,
+            hasDefault: get.hasDefault,
+            ...(ref.resolvedPath ? { file: ref.resolvedPath } : {}),
+          });
+        }
+      }
+      // Each {{tasks.<task>.values.<key>}} where it is written in the YAML (#17 of the
+      // 2026-11-25 bug hunt). Without file locations, the settings' text as before.
+      const written = reader.taskData?.taskValueReferences;
+      if (written) {
+        for (const ref of written) {
+          reads.push({
+            taskKey: ref.taskKey,
+            key: ref.key,
+            yamlPath: ref.yamlPath,
+            ...(ref.sourceLine ? { yamlLine: ref.sourceLine } : {}),
+            ...(ref.sourceFile ? { yamlFile: ref.sourceFile } : {}),
+            ...(ref.sourceColumn ? { yamlColumn: ref.sourceColumn } : {}),
+          });
+        }
+      } else {
+        const settings = JSON.stringify(reader.data ?? {});
+        for (const match of settings.matchAll(TASK_VALUE_REFERENCE)) {
+          reads.push({ taskKey: match[1]!.replace(/^`|`$/g, ""), key: match[2]!, yamlPath: `tasks.${readerKey}` });
+        }
+      }
+
+      const reported = new Set<string>();
+      // Each key is reported once: check reads without a default first, so a later
+      // read that can fail still gets its warning (#586).
+      reads.sort((a, b) => Number(Boolean(a.hasDefault)) - Number(Boolean(b.hasDefault)));
+      for (const read of reads) {
+        const id = `task-value:${reader.id}:${read.taskKey}:${read.key ?? ""}`;
+        if (reported.has(id)) continue;
+        // A loop's code reading by its own loop or inner key: not confirmed live, left alone.
+        if (reader.taskData?.nestedTask && (read.taskKey === readerKey || read.taskKey === innerTaskKey(reader))) continue;
+        reported.add(id);
+        const location = read.file
+          ? issueLocation(read.file, read.line)
+          : read.yamlLine
+            ? issueLocation(read.yamlFile ?? sourceFileForTask(reader), read.yamlLine, read.yamlColumn)
+            : issueLocation(sourceFileForTask(reader), reader.taskData?.sourceLine || undefined);
+        const base = {
+          id,
+          severity: "warning" as const,
+          taskId: reader.id,
+          taskName: reader.displayName,
+          yamlPath: read.yamlPath ?? `tasks.${readerKey}`,
+          ...location,
+        };
+        const valueName = read.key ? `"${read.key}"` : "a value";
+        // A task reading a value it sets itself: no wait needed, but the key must be set (#601).
+        if (read.taskKey === readerKey) {
+          const own = read.key ? keysSetBy(reader) : undefined;
+          if (own && read.key && !read.hasDefault && !own.has(read.key)) {
+            const suggestion = closestName(read.key, [...own]);
+            issues.push({
+              ...base,
+              kind: "task_value_key_not_set",
+              title: `This task reads its own value "${read.key}", which it may not set.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
+              fixHint: `The task's code has no dbutils.jobs.taskValues.set(key="${read.key}", ...). Databricks reports a missing key as an error when the job runs.`,
+            });
+          }
+          continue;
+        }
+        const loopForInner = loopOfInner.get(read.taskKey);
+        if (loopForInner) {
+          const loopKey = loopForInner.taskData!.taskKey;
+          if (!upstreamOf(readerKey).has(loopKey)) {
+            issues.push({
+              ...base,
+              kind: "task_value_not_upstream",
+              title: `Add "${loopKey}" to this task's depends_on: reading values of its inner task "${read.taskKey}" doesn't make this task wait, so they may not be set yet.`,
+              fixHint: `Add the for-each task "${loopKey}" to this task's depends_on, directly or through another dependency, so it runs first.`,
+            });
+            continue;
+          }
+          const keys = read.key ? keysSetBy(loopForInner, true) : undefined;
+          if (keys && read.key && !read.hasDefault && !keys.has(read.key)) {
+            const suggestion = closestName(read.key, [...keys]);
+            issues.push({
+              ...base,
+              kind: "task_value_key_not_set",
+              title: `Task "${read.taskKey}" may not set value "${read.key}".${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
+              fixHint: `The task's code has no dbutils.jobs.taskValues.set(key="${read.key}", ...). Databricks reports a missing key as an error when the job runs.`,
+            });
+          }
+          continue;
+        }
+        const loopTask = tasks.get(read.taskKey);
+        const inner = loopTask ? innerTaskKey(loopTask) : undefined;
+        if (inner && !read.hasDefault) {
+          issues.push({
+            ...base,
+            kind: "task_value_key_not_set",
+            title: `Task value ${valueName} is read from for-each task "${read.taskKey}", which may not set values. Did you mean its inner task "${inner}"?`,
+            fixHint: `Values set inside a for-each loop are read by the inner task's key, as a list with one item per iteration: taskKey="${inner}". Databricks reports a missing key as an error when the job runs.`,
+          });
+          continue;
+        }
+        if (!tasks.has(read.taskKey)) {
+          const suggestion = closestName(read.taskKey, [...tasks.keys()]);
+          issues.push({
+            ...base,
+            kind: "task_value_unknown_task",
+            title: `Task value ${valueName} is read from task "${read.taskKey}", which may not exist.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
+            fixHint: "taskKey must be the task_key of a task in the same job. Databricks reports an incorrectly named task as an error when the job runs.",
+          });
+          continue;
+        }
+        if (!upstreamOf(readerKey).has(read.taskKey)) {
+          issues.push({
+            ...base,
+            kind: "task_value_not_upstream",
+            // "Upstream" is graph jargon; the surprise is that reading a value doesn't wait (#516).
+            title: read.key
+              ? `Add "${read.taskKey}" to this task's depends_on: reading its value "${read.key}" doesn't make this task wait, so the value may not be set yet.`
+              : `Add "${read.taskKey}" to this task's depends_on: reading its values doesn't make this task wait, so they may not be set yet.`,
+            fixHint: `Add "${read.taskKey}" to this task's depends_on, directly or through another dependency, so it runs first.`,
+          });
+          continue;
+        }
+        const keys = read.key ? keysSetBy(tasks.get(read.taskKey)!) : undefined;
+        // A read with a default gets that default when the key isn't set, and the run goes on (#586).
+        if (keys && read.key && !read.hasDefault && !keys.has(read.key)) {
+          const suggestion = closestName(read.key, [...keys]);
+          issues.push({
+            ...base,
+            kind: "task_value_key_not_set",
+            title: `Task "${read.taskKey}" may not set value "${read.key}".${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
+            fixHint: `The task's code has no dbutils.jobs.taskValues.set(key="${read.key}", ...). Databricks reports a missing key as an error when the job runs.`,
+          });
+        }
+      }
+    }
+  }
+  return issues;
+}

@@ -1,4 +1,9 @@
 import { describe, expect, test } from "@jest/globals";
+import { buildSync as esbuildSync } from "esbuild";
+import { createRequire } from "node:module";
+import path from "node:path";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { hasDataFlowPage, pipelinePanel, type PipelineViewModel } from "../../../webview/lib/pipelineView.js";
 
 // Hand-worked cases on the model the panel shows (issue 436). The facts they start from (the
@@ -78,5 +83,117 @@ describe("hasDataFlowPage", () => {
     expect(hasDataFlowPage(view({ dataFlow: flow(0, []) }))).toBe(false);
     expect(hasDataFlowPage(view())).toBe(false);
     expect(hasDataFlowPage(undefined)).toBe(false);
+  });
+});
+
+function loadWebviewComponent(relativePath: string) {
+  const result = esbuildSync({
+    entryPoints: [path.resolve(relativePath)],
+    bundle: true,
+    write: false,
+    format: "cjs",
+    platform: "node",
+    jsx: "automatic",
+    external: ["react", "react-dom", "lucide-react"],
+  });
+  const mod = { exports: {} as { default?: React.ComponentType<any> } };
+  const req = createRequire(path.resolve(relativePath));
+  const fn = new Function("require", "module", "exports", result.outputFiles[0]!.text);
+  fn(req, mod, mod.exports);
+  return mod.exports.default!;
+}
+
+describe("PipelineDetails & BundleOverview runtime secrets (#605)", () => {
+  test("PipelineDetails renders Runtime secrets with file:line navigation only when present", () => {
+    const PipelineDetails = loadWebviewComponent("src/webview/components/PipelineDetails.jsx");
+    const withSecrets = view({ runtimeSecrets: [{ file: "/b/src/pipe.py", line: 14 }] });
+    const htmlWith = renderToStaticMarkup(
+      React.createElement(PipelineDetails, {
+        view: withSecrets,
+        panel: pipelinePanel(withSecrets),
+        onSelectItem: () => {},
+        onOpenFile: () => {},
+        onOpenDataFlow: () => {},
+      }),
+    );
+    expect(htmlWith).toContain("data-pipeline-runtime-secrets");
+    expect(htmlWith).toContain("Runtime secrets");
+    expect(htmlWith).toContain("Set at run time");
+    expect(htmlWith).toContain("pipe.py:14");
+
+    const withoutSecrets = view();
+    const htmlWithout = renderToStaticMarkup(
+      React.createElement(PipelineDetails, {
+        view: withoutSecrets,
+        panel: pipelinePanel(withoutSecrets),
+        onSelectItem: () => {},
+        onOpenFile: () => {},
+        onOpenDataFlow: () => {},
+      }),
+    );
+    expect(htmlWithout).not.toContain("data-pipeline-runtime-secrets");
+    expect(htmlWithout).not.toContain("Runtime secrets");
+  });
+
+  test("BundleOverview suppresses generic runtimeSecrets duplication for pipelines while keeping it for jobs", () => {
+    const BundleOverview = loadWebviewComponent("src/webview/components/BundleOverview.jsx");
+    const pipeView = view({ runtimeSecrets: [{ file: "/b/src/pipe.py", line: 9 }] });
+    const pipelines = new Map([["resources.pipelines.bronze", { view: pipeView, panel: pipelinePanel(pipeView) }]]);
+    const overview = {
+      groups: [
+        {
+          id: "pipelines",
+          name: "Pipelines",
+          column: "workloads",
+          items: [
+            {
+              id: "resources.pipelines.bronze",
+              kind: "pipeline",
+              label: "bronze",
+              source: "bundle",
+              hasChecks: true,
+              problems: { errors: 0, warnings: 0 },
+              runtimeSecrets: [{ label: "Set at run time", taskNames: [] }],
+            },
+            {
+              id: "resources.jobs.j",
+              kind: "job",
+              label: "j",
+              source: "bundle",
+              hasChecks: true,
+              problems: { errors: 0, warnings: 0 },
+              runtimeSecrets: [{ label: "From parameter p", taskNames: ["t1"] }],
+            },
+          ],
+        },
+      ],
+      links: [],
+      bundleWide: { errors: 0, warnings: 0 },
+    };
+
+    const pipeHtml = renderToStaticMarkup(
+      React.createElement(BundleOverview, {
+        overview,
+        selectedId: "resources.pipelines.bronze",
+        onSelect: () => {},
+        onOpen: () => {},
+        pipelines,
+      }),
+    );
+    expect(pipeHtml).toContain("data-pipeline-runtime-secrets");
+    expect(pipeHtml).toContain("pipe.py:9");
+    expect(pipeHtml).not.toContain("data-overview-runtime-secrets");
+
+    const jobHtml = renderToStaticMarkup(
+      React.createElement(BundleOverview, {
+        overview,
+        selectedId: "resources.jobs.j",
+        onSelect: () => {},
+        onOpen: () => {},
+        pipelines,
+      }),
+    );
+    expect(jobHtml).toContain("data-overview-runtime-secrets");
+    expect(jobHtml).toContain("From parameter p");
   });
 });

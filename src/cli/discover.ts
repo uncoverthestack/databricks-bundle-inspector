@@ -2,7 +2,7 @@
 
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
-import { selectBundleRoots, SKIPPED_FOLDERS } from "../bundle/bundleDiscovery.js";
+import { hasBundleFile, selectBundleRoots, SKIPPED_FOLDERS } from "../bundle/bundleDiscovery.js";
 
 const BUNDLE_FILE_NAMES = new Set(["databricks.yml", "databricks.yaml"]);
 
@@ -31,7 +31,8 @@ function bundleFilesBelow(folder: string, found: string[]): void {
  * wrong usage.
  */
 export function discoverBundles(paths: readonly string[], cwd: string): Discovery {
-  const files: string[] = [];
+  const walkedFiles: string[] = [];
+  const explicitFiles: string[] = [];
   for (const given of paths) {
     const full = path.resolve(cwd, given);
     let stat;
@@ -40,11 +41,21 @@ export function discoverBundles(paths: readonly string[], cwd: string): Discover
     } catch {
       return { ok: false, message: `No such file or folder: ${given}` };
     }
-    if (stat.isDirectory()) bundleFilesBelow(full, files);
-    else if (BUNDLE_FILE_NAMES.has(path.basename(full))) files.push(full);
-    else return { ok: false, message: `Not a bundle file or a folder: ${given} (expected databricks.yml or databricks.yaml)` };
+    if (stat.isDirectory()) {
+      if (hasBundleFile(full)) {
+        for (const name of BUNDLE_FILE_NAMES) {
+          const candidate = path.join(full, name);
+          if (isFile(candidate)) explicitFiles.push(candidate);
+        }
+      }
+      bundleFilesBelow(full, walkedFiles);
+    } else if (stat.isFile() && BUNDLE_FILE_NAMES.has(path.basename(full))) {
+      explicitFiles.push(full);
+    } else {
+      return { ok: false, message: `Not a bundle file or a folder: ${given} (expected databricks.yml or databricks.yaml)` };
+    }
   }
-  const roots = selectBundleRoots(files, Infinity);
+  const roots = selectBundleRoots(walkedFiles, Infinity, { explicitFilePaths: explicitFiles });
   if (roots.length === 0) {
     return { ok: false, message: `No databricks.yml or databricks.yaml found under: ${paths.join(", ")}` };
   }

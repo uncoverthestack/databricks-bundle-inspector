@@ -1,3 +1,0 @@
-Added
-
-- **Cluster settings Databricks drops are reported** ([#752](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/752)). A task with both `job_cluster_key` and its own `new_cluster` runs on the job cluster, and a cluster with both `num_workers` and `autoscale` autoscales: deploy passes and Databricks keeps one setting. Each gets a warning, such as `Remove new_cluster or job_cluster_key from task "load": Databricks may keep only job_cluster_key.` A job's cluster with both sizes shows its autoscale range under Workers, and a task cluster Databricks drops no longer gets a runtime end-of-support finding.

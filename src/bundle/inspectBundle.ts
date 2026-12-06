@@ -1,3 +1,7 @@
+import { collectFileFacts } from "./analysis/collectFileFacts.js";
+import { prepareAnalysis } from "./analysis/prepare.js";
+import { analysisFactsFromGraph } from "./graph/analysisSnapshot.js";
+import type { AnalysisSnapshot } from "./analysis/snapshot.js";
 /**
  * One bundle's findings from a `bundle validate` result: the same steps for the Problems panel
  * and the command-line tool (#348), so the two never report different things.
@@ -34,13 +38,29 @@ export function cliDiagnosticsOf(result: BundleResult): BundleDiagnostic[] {
  * @param target The real target the CLI applied, so a setting it changes is located in its own section (#777).
  */
 export async function checkedGraphOf(result: ValidatedBundle, bundleRoot: string, target?: string): Promise<BundleGraph> {
-  return enrichGraphWithFileContent(
-    await extractBundleGraph(result.data, bundleRoot, {
-      notebookRule: notebookHeaderRuleFor(result.cliVersion),
-      ...(result.cliVersion ? { cliVersion: result.cliVersion } : {}),
-      ...(target ? { target } : {}),
-    }),
-  );
+  const notebookRule = notebookHeaderRuleFor(result.cliVersion);
+  const baseGraph = await extractBundleGraph(result.data, bundleRoot, {
+    notebookRule,
+    ...(result.cliVersion ? { cliVersion: result.cliVersion } : {}),
+    ...(target ? { target } : {}),
+  });
+  const fileTargets = baseGraph.nodes
+    .filter(
+      (n) =>
+        n.nodeType === "file" &&
+        n.location === "local" &&
+        n.data.exists === true &&
+        typeof n.data.resolvedPath === "string",
+    )
+    .map((n) => ({
+      id: n.id,
+      resolvedPath: n.data.resolvedPath as string,
+      ...(typeof n.data.referenceType === "string" ? { referenceType: n.data.referenceType } : {}),
+    }));
+  const precollectedScans = fileTargets.length > 0
+    ? await collectFileFacts(fileTargets, { notebookRule })
+    : undefined;
+  return enrichGraphWithFileContent(baseGraph, precollectedScans ? { precollectedScans } : undefined);
 }
 
 /**
@@ -51,8 +71,8 @@ export async function inspectorFindings(
   result: ValidatedBundle,
   bundleRoot: string,
 ): Promise<{ graph: BundleGraph; issues: InspectorIssue[] }> {
-  const graph = await checkedGraphOf(result, bundleRoot);
-  return { graph, issues: buildInspectorIssues(graph, result.data, result.issues ?? [], bundleRoot) };
+  const { graph, issues } = await inspectBundleAnalysis(result, bundleRoot);
+  return { graph, issues };
 }
 
 /** The variables and targets a target's findings resolve against, and the targets a bundle has. */
@@ -107,16 +127,31 @@ export async function inspectorFindingsAt(
   target: string | undefined,
   preview?: ParsedBundleConfig,
 ): Promise<{ graph: BundleGraph; issues: InspectorIssue[] }> {
-  const graph = await checkedGraphOf(result, bundleRoot, target);
+  const { graph, issues } = await inspectBundleAnalysis(result, bundleRoot, { resolutionBundle, ...(target !== undefined ? { target } : {}), ...(preview ? { preview } : {}) });
+  return { graph, issues };
+}
+
+/**
+ * Shared inspection result for consumers migrating to analysis facts (#815).
+ * The graph remains a compatibility adapter until the other rule families migrate;
+ * SQL rules use the snapshot and neither scan source nor construct presentation.
+ */
+export async function inspectBundleAnalysis(
+  result: ValidatedBundle,
+  bundleRoot: string,
+  options: { resolutionBundle?: ParsedBundleConfig; target?: string; preview?: ParsedBundleConfig } = {},
+): Promise<{ analysis: AnalysisSnapshot; graph: BundleGraph; issues: InspectorIssue[] }> {
+  const graph = await checkedGraphOf(result, bundleRoot, options.target);
+  const analysis = prepareAnalysis(analysisFactsFromGraph(graph, { bundleRoot, ...(options.target !== undefined ? { target: options.target } : {}), ...(result.cliVersion ? { cliVersion: result.cliVersion } : {}) }));
   const issues = buildInspectorIssues(
     graph,
-    // The whole config, as the Problems panel's check has it: `sync` and `include` decide
-    // the sync and include checks. Only variables and targets come from the merge.
-    { ...result.data, ...resolutionBundle },
+    // Keep sync/include from the full config; only resolution fields are merged.
+    { ...result.data, ...options.resolutionBundle },
     result.issues ?? [],
     bundleRoot,
-    target,
-    preview,
+    options.target,
+    options.preview,
+    analysis,
   );
-  return { graph, issues };
+  return { analysis: { ...analysis, findings: issues }, graph, issues };
 }

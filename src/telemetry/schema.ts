@@ -138,6 +138,7 @@ export const EVENT_SCHEMA: Record<string, Record<string, Rule>> = {
   job_selected: {},
   pipeline_selected: {},
   resource_selected: { resource_type: resourceType },
+  resource_in_bundle: { resource_type: resourceType },
   search_result_selected: {},
   issue_item_selected: {},
   quick_fix_applied: { kind: oneOf(...QUICK_FIX_KINDS) },

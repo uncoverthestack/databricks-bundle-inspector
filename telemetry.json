@@ -86,6 +86,12 @@
         "action": "open_graph | open_problems | pick_problem (a problem picked from the list of several) | open_target | open_bundle_file | check_again | check_all | choose_cli | choose_profile | open_sign_in_terminal"
       }
     },
+    "resource_in_bundle": {
+      "description": "A kind of resource that a bundle you inspected defines, each kind at most once per VS Code window, so it says what exists, never how many or which. Resources the extension does not know about are sent as other.",
+      "properties": {
+        "resource_type": "One fixed word from a list, for example job, pipeline, schemas, catalogs, apps or other. Never a name, key or path."
+      }
+    },
     "sign_in": {
       "description": "Signing in for a target that fell back for want of a sign-in. The extension types the sign-in command into a terminal and never runs it; nothing about the profile, host or account is sent.",
       "properties": {

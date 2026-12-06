@@ -21,7 +21,7 @@ import { buildLakebaseProjects } from "../bundle/lakebaseBranches";
 import SeverityIcon from "./components/SeverityIcon";
 import TaskNode from "./components/TaskNode";
 import UsesRow from "./components/UsesRow";
-import { resolveVariableForTarget } from "../bundle/targetResolution";
+import { resolveExpressionForPreview, resolveVariableForTarget } from "../bundle/targetResolution";
 import { kindMeta } from "./lib/kindMeta";
 import TypeDot from "./components/TypeDot";
 import { runtimeSecretLabel, taskRuntimeSecrets } from "../bundle/runtimeSecrets";
@@ -1779,6 +1779,11 @@ export default function App({
     (value) => displayResolvedValue(value, effectiveResolutionBundle, effectiveTargetName),
     [effectiveResolutionBundle, effectiveTargetName],
   );
+  // With no target, a value no target deploys stays as written (resolveExpressionForPreview).
+  const resolveLakebase = useCallback(
+    (value) => resolveExpressionForPreview(value, effectiveResolutionBundle, effectiveTargetName),
+    [effectiveResolutionBundle, effectiveTargetName],
+  );
   // Every pipeline's details for the overview's side panel, by box id (issue 436).
   const pipelineModels = useMemo(() => {
     const models = new Map();
@@ -1798,9 +1803,9 @@ export default function App({
   const lakebaseProjects = useMemo(() => {
     const projects = new Map();
     if (!graph) return projects;
-    for (const project of buildLakebaseProjects(graph.nodes, graph.edges, resolveName)) projects.set(project.key, project);
+    for (const project of buildLakebaseProjects(graph.nodes, graph.edges, resolveLakebase)) projects.set(project.key, project);
     return projects;
-  }, [graph, resolveName]);
+  }, [graph, resolveLakebase]);
   const projectKeys = useMemo(() => [...lakebaseProjects.keys()], [lakebaseProjects]);
   const [selectedBranchId, setSelectedBranchId] = useState(null);
 
@@ -2074,11 +2079,14 @@ export default function App({
   // Every bundle opens on its overview: each resource it has, and what uses what.
   const bundleOverview = useMemo(() => {
     if (!graph) return null;
-    const overview = buildBundleOverview(graph, inspectorIssues, (value) =>
-      displayResolvedValue(value, effectiveResolutionBundle, effectiveTargetName),
+    const overview = buildBundleOverview(
+      graph,
+      inspectorIssues,
+      (value) => displayResolvedValue(value, effectiveResolutionBundle, effectiveTargetName),
+      resolveLakebase,
     );
     return overview.groups.length > 0 ? overview : null;
-  }, [graph, inspectorIssues, effectiveResolutionBundle, effectiveTargetName]);
+  }, [graph, inspectorIssues, effectiveResolutionBundle, effectiveTargetName, resolveLakebase]);
   // The box kept selected on the overview. It stays while a job or pipeline is open, so
   // going back shows the overview as it was left.
   const [overviewSelectedId, setOverviewSelectedId] = useState(() =>

@@ -267,7 +267,7 @@ function outsideItem(node: GraphNode, resolve: (value: string) => string): Omit<
     id: node.id,
     kind: node.nodeType === "named" ? String(node.data?.group) : "schemas",
     label,
-    source: expression && /\$\{var\./.test(expression) ? "variable" : "fixed",
+    source: expression && /(?:^|[^$])\$\{var\./.test(expression) ? "variable" : "fixed",
     ...(expression ? { expression } : {}),
     hasChecks: false,
   };
@@ -286,6 +286,7 @@ export function buildBundleOverview(
   graph: OverviewGraph,
   issues: readonly OverviewIssue[] = [],
   resolve: (value: string) => string = (value) => value,
+  resolveLakebase: (value: string) => string = resolve,
 ): BundleOverview {
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
   const items = new Map<string, OverviewItem>();
@@ -490,7 +491,7 @@ export function buildBundleOverview(
 
   // A Lakebase project's branches, and what they hold, are shown on its own page (issue 543):
   // their boxes fold into the project's, which takes their lines and problem counts.
-  for (const project of buildLakebaseProjects(graph.nodes, graph.edges, resolve)) {
+  for (const project of buildLakebaseProjects(graph.nodes, graph.edges, resolveLakebase)) {
     const projectItem = items.get(project.id);
     if (!projectItem) continue;
     const count = project.tree.length + project.fromSnapshot.length;

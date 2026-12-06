@@ -361,7 +361,12 @@ function factSecrets(facts: PythonFacts, document: string, lineAt: LineAt): Secr
 const WIDGET_READ_METHODS = new Set(["get", "getArgument", "getAll"]);
 
 /** {@link scanPythonWidgets} from facts, including a bare `getArgument(...)` and a bound `read = dbutils.widgets.get`. */
-function factWidgets(facts: PythonFacts, document: string, lineAt: LineAt): WidgetDetection[] {
+function factWidgets(
+  facts: PythonFacts,
+  document: string,
+  lineAt: LineAt,
+  offsets?: Map<WidgetDetection, number>,
+): WidgetDetection[] {
   return facts.calls
     .filter((call) => !call.inFalseBranch && call.module === "widgets" && WIDGET_READ_METHODS.has(call.method))
     .map((call) => {
@@ -381,6 +386,7 @@ function factWidgets(facts: PythonFacts, document: string, lineAt: LineAt): Widg
         if (call.args.filter((arg) => arg.keyword === undefined).length >= 2) detection.withDefault = true;
       }
       if (call.guarded) detection.guarded = true;
+      offsets?.set(detection, call.start);
       return detection;
     });
 }
@@ -616,10 +622,66 @@ function sqlArguments(tokens: readonly SqlToken[], open: number): SqlToken[][] {
   return args;
 }
 
-function sqlLiteral(arg: SqlToken[] | undefined): string | null {
-  return arg?.length === 1 && arg[0]!.kind === "string" && arg[0]!.value !== ""
-    ? arg[0]!.value
-    : null;
+const SQL_SIMPLE_ESCAPES: Record<string, string> = {
+  "0": "\0",
+  b: "\b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  Z: "\x1a",
+  "\\": "\\",
+  "'": "'",
+  '"': '"',
+};
+
+function decodeSqlString(body: string, quote: string | undefined): string {
+  let out = "";
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]!;
+    if (ch === "\\" && i + 1 < body.length) {
+      const next = body[i + 1]!;
+      if (Object.hasOwn(SQL_SIMPLE_ESCAPES, next)) {
+        out += SQL_SIMPLE_ESCAPES[next];
+        i += 1;
+        continue;
+      }
+      if (next === "u") {
+        const hex = body.slice(i + 2, i + 6);
+        if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+          out += String.fromCodePoint(parseInt(hex, 16));
+          i += 5;
+          continue;
+        }
+      }
+      if (next === "x") {
+        const hex = body.slice(i + 2, i + 4);
+        if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+          out += String.fromCodePoint(parseInt(hex, 16));
+          i += 3;
+          continue;
+        }
+      }
+      out += ch;
+      continue;
+    }
+    if (quote && ch === quote && body[i + 1] === quote) {
+      out += quote;
+      i += 1;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function sqlLiteral(arg: SqlToken[] | undefined, source?: string): string | null {
+  if (arg?.length !== 1 || arg[0]!.kind !== "string" || arg[0]!.value === "") return null;
+  const token = arg[0]!;
+  if (token.bodyStart === undefined || token.bodyStart - token.start !== 1) return token.value;
+  const quote = source && (source[token.start] === "'" || source[token.start] === '"') ? source[token.start] : undefined;
+  const decoded = decodeSqlString(token.value, quote);
+  return decoded === "" ? null : decoded;
 }
 
 /**
@@ -638,8 +700,8 @@ function scanSqlSecrets(view: string, document: string, lineAt: (offset: number)
     detections.push({
       line: lineAt(token.start),
       raw: getLineText(document, token.start),
-      scope: sqlLiteral(scope),
-      key: sqlLiteral(key),
+      scope: sqlLiteral(scope, view),
+      key: sqlLiteral(key, view),
       note: SQL_PREVIEW_NOTE,
     });
   });
@@ -728,7 +790,12 @@ function bareGetArgumentCalls(tokens: PythonToken[]): DbutilsCall[] {
  * bare `getArgument(...)`. The name is the `name=` or first positional argument when it is
  * a string literal.
  */
-function scanPythonWidgets(view: string, document: string, lineAt: (offset: number) => number = (offset) => getStartLine(document, offset)): WidgetDetection[] {
+function scanPythonWidgets(
+  view: string,
+  document: string,
+  lineAt: (offset: number) => number = (offset) => getStartLine(document, offset),
+  offsets?: Map<WidgetDetection, number>,
+): WidgetDetection[] {
   const tokens = tokenizePython(view);
   return [...dbutilsCalls(tokens, "widgets", ["get", "getArgument", "getAll"]), ...bareGetArgumentCalls(tokens)]
     .sort((a, b) => a.offset - b.offset)
@@ -751,6 +818,7 @@ function scanPythonWidgets(view: string, document: string, lineAt: (offset: numb
         // when the widget wasn't set, for both spellings of the call.
         if (call.args.filter((arg) => arg.keyword === undefined).length >= 2) detection.withDefault = true;
       }
+      offsets?.set(detection, call.offset);
       return detection;
     });
 }
@@ -865,16 +933,27 @@ function endsExpression(token: SqlToken): boolean {
  * - Legacy `${name}` references, in code, strings or backtick identifiers.
  * - `CREATE WIDGET TEXT|DROPDOWN|COMBOBOX|MULTISELECT name DEFAULT ...` sets a default.
  */
-function scanSqlWidgets(view: string, document: string, lineAt: (offset: number) => number = (offset) => getStartLine(document, offset)): { reads: WidgetDetection[]; defaults: string[]; createLines: Map<string, number> } {
+function scanSqlWidgets(
+  view: string,
+  document: string,
+  lineAt: (offset: number) => number = (offset) => getStartLine(document, offset),
+  offsets?: Map<WidgetDetection, number>,
+): { reads: WidgetDetection[]; defaults: string[]; createLines: Map<string, number>; createOffsets: Map<string, number> } {
   const tokens = tokenizeSql(view);
   const reads: WidgetDetection[] = [];
   const legacy: WidgetDetection[] = [];
   const defaults: string[] = [];
   const createLines = new Map<string, number>();
-  const at = (offset: number) => ({
-    line: lineAt(offset),
-    raw: getLineText(document, offset),
-  });
+  const createOffsets = new Map<string, number>();
+  const pushRead = (target: WidgetDetection[], offset: number, fields: Omit<WidgetDetection, "line" | "raw">) => {
+    const detection: WidgetDetection = {
+      line: lineAt(offset),
+      raw: getLineText(document, offset),
+      ...fields,
+    };
+    offsets?.set(detection, offset);
+    target.push(detection);
+  };
 
   tokens.forEach((token, i) => {
     const previous = tokens[i - 1];
@@ -891,26 +970,25 @@ function scanSqlWidgets(view: string, document: string, lineAt: (offset: number)
         (previous !== undefined && endsExpression(previous) && !versionAsOf) ||
         (afterName?.kind === "op" && (afterName.value === "." || afterName.value === "[") && afterName.start === next?.end);
       if (!isJsonPath && next?.kind === "word" && next.start === token.end && WIDGET_NAME.test(next.value)) {
-        reads.push({ ...at(token.start), name: next.value, method: "sqlParameterMarker" });
+        pushRead(reads, token.start, { name: next.value, method: "sqlParameterMarker" });
       }
     }
     // Deprecated `getArgument('name')`, which reads a widget from SQL.
     if (token.kind === "word" && token.value.toLowerCase() === "getargument" && next?.value === "(") {
-      const name = sqlLiteral(sqlArguments(tokens, i + 1)[0]);
-      reads.push({
-        ...at(token.start),
+      const name = sqlLiteral(sqlArguments(tokens, i + 1)[0], view);
+      pushRead(reads, token.start, {
         name,
         method: "sqlGetArgument",
         note: "getArgument() is deprecated; use :param",
       });
     }
     if (token.kind === "legacy_reference" && WIDGET_NAME.test(token.value)) {
-      legacy.push({ ...at(token.start), name: token.value, method: "sqlLegacyReference", note: LEGACY_NOTE });
+      pushRead(legacy, token.start, { name: token.value, method: "sqlLegacyReference", note: LEGACY_NOTE });
     }
     if (token.kind === "string" || token.kind === "quoted_identifier") {
       for (const reference of legacyReferencesInString(token)) {
         if (!WIDGET_NAME.test(reference.name)) continue;
-        legacy.push({ ...at(reference.offset), name: reference.name, method: "sqlLegacyReference", note: LEGACY_NOTE });
+        pushRead(legacy, reference.offset, { name: reference.name, method: "sqlLegacyReference", note: LEGACY_NOTE });
       }
     }
     if (
@@ -923,13 +1001,17 @@ function scanSqlWidgets(view: string, document: string, lineAt: (offset: number)
       const name = tokens[i + 3];
       if ((name?.kind === "word" || name?.kind === "quoted_identifier") && WIDGET_NAME.test(name.value)) {
         defaults.push(name.value);
-        if (!createLines.has(name.value)) createLines.set(name.value, lineAt(name.start));
+        // Document line and offset (not JSON line in .ipynb), so %run and cell order compare reliably.
+        if (!createLines.has(name.value)) createLines.set(name.value, getStartLine(document, name.start));
+        if (!createOffsets.has(name.value)) createOffsets.set(name.value, name.start);
       }
     }
   });
 
-  legacy.sort((a, b) => a.line - b.line);
-  return { reads: [...reads, ...legacy].sort((a, b) => a.line - b.line), defaults, createLines };
+  const byPosition = (a: WidgetDetection, b: WidgetDetection) =>
+    a.line - b.line || (offsets?.get(a) ?? 0) - (offsets?.get(b) ?? 0);
+  legacy.sort(byPosition);
+  return { reads: [...reads, ...legacy].sort(byPosition), defaults, createLines, createOffsets };
 }
 
 function byLine<T extends { line: number }>(a: T, b: T): number {
@@ -1752,38 +1834,46 @@ export async function detectWidgetUsageInFile(
   const views = viewsFor(filePath, await fs.readFile(filePath, "utf8"), fileTypeHint);
   const lineAt = (offset: number) => sourceLineAt(views, offset);
   const facts = await factsFor(filePath, views, fileTypeHint);
-  const python = facts ? factWidgets(facts, views.document, lineAt) : scanPythonWidgets(views.python, views.document, lineAt);
-  const sql = scanSqlWidgets(views.sql, views.document, lineAt);
+  const detectionOffsets = new Map<WidgetDetection, number>();
+  const python = facts
+    ? factWidgets(facts, views.document, lineAt, detectionOffsets)
+    : scanPythonWidgets(views.python, views.document, lineAt, detectionOffsets);
+  const sql = scanSqlWidgets(views.sql, views.document, lineAt, detectionOffsets);
   const pythonDefaults = facts ? factWidgetDefaults(facts) : scanPythonWidgetDefaults(views.python);
-  const pythonCreateSourceLines = new Map<string, number>();
+  const pythonCreateOffsets = new Map<string, number>();
   if (facts) {
     for (const call of facts.calls) {
       if (call.inFalseBranch || call.module !== "widgets" || !call.known || !WIDGET_CREATE_METHODS.has(call.method)) continue;
       const name = argumentFact(call.args, "name", 0)?.value ?? null;
       if (name === null) continue;
-      const source = lineAt(call.start);
-      if (source < (pythonCreateSourceLines.get(name) ?? Infinity)) pythonCreateSourceLines.set(name, source);
+      if (call.start < (pythonCreateOffsets.get(name) ?? Infinity)) pythonCreateOffsets.set(name, call.start);
     }
   }
   const defaultLanguages = emptyRecord<CodeLanguage[]>();
   for (const [language, names] of [["python", pythonDefaults], ["sql", sql.defaults]] as const) {
     for (const name of names) defaultLanguages[name] = [...(own(defaultLanguages, name) ?? []), language];
   }
-  const withLanguage = (language: CodeLanguage) => (d: WidgetDetection) =>
-    d.name && d.method !== "getAll"
-      ? [{
-          name: d.name,
-          line: d.line,
-          language,
-          ...(d.withDefault ? { withDefault: true as const } : {}),
-          ...(d.guarded ? { guarded: true as const } : {}),
-        }]
-      : [];
+  const readOffsets = new Map<WidgetUsage["reads"][number], number>();
+  const withLanguage = (language: CodeLanguage) => (d: WidgetDetection) => {
+    if (!d.name || d.method === "getAll") return [];
+    const entry: WidgetUsage["reads"][number] = {
+      name: d.name,
+      line: d.line,
+      language,
+      ...(d.withDefault ? { withDefault: true as const } : {}),
+      ...(d.guarded ? { guarded: true as const } : {}),
+    };
+    const offset = detectionOffsets.get(d);
+    if (offset !== undefined) readOffsets.set(entry, offset);
+    return [entry];
+  };
   const hasOwnDynamicReads = facts
     ? facts.calls.some(isDynamicWidgetCall) || facts.passesWidgets
     : python.some((d) => d.name === null) || passesWidgetsObject(views.python);
   const usage: WidgetUsage = {
-    reads: [...python.flatMap(withLanguage("python")), ...sql.reads.flatMap(withLanguage("sql"))].sort(byLine),
+    reads: [...python.flatMap(withLanguage("python")), ...sql.reads.flatMap(withLanguage("sql"))].sort(
+      (a, b) => a.line - b.line || (readOffsets.get(a) ?? 0) - (readOffsets.get(b) ?? 0),
+    ),
     defaults: [...pythonDefaults, ...sql.defaults],
     defaultLanguages,
     hasDynamicReads: hasOwnDynamicReads,
@@ -1859,15 +1949,19 @@ export async function detectWidgetUsageInFile(
   }
   // Marked after the loop, which tells what each %run creates.
   for (const early of facts ? readsBeforeCreate(facts, views.document, runCreates) : []) {
-    const line = lineAt(early.offset);
-    const read = usage.reads.find((candidate) => candidate.language === "python" && candidate.name === early.name && candidate.line === line);
+    const read = usage.reads.find((candidate) => candidate.language === "python" && readOffsets.get(candidate) === early.offset);
     if (read) read.beforeCreate = true;
   }
   // Sharing widgets between languages does not make a later cell's creation available.
   for (const read of usage.reads) {
-    const firstCreate = Math.min(pythonCreateSourceLines.get(read.name) ?? Infinity, sql.createLines.get(read.name) ?? Infinity);
-    const unconditional = read.language === "sql" || facts?.calls.some((call) => call.unconditional && lineAt(call.start) === read.line);
-    if (unconditional && firstCreate !== Infinity && firstCreate > read.line) read.beforeCreate = true;
+    const readOffset = readOffsets.get(read);
+    const firstCreateOffset = Math.min(pythonCreateOffsets.get(read.name) ?? Infinity, sql.createOffsets.get(read.name) ?? Infinity);
+    const unconditional =
+      read.language === "sql" ||
+      (readOffset !== undefined && facts?.calls.some((call) => call.unconditional && call.start === readOffset));
+    if (unconditional && readOffset !== undefined && firstCreateOffset !== Infinity && firstCreateOffset > readOffset) {
+      read.beforeCreate = true;
+    }
   }
   return usage;
 }

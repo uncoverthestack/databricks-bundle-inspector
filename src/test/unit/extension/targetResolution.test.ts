@@ -1,6 +1,7 @@
 import { describe, expect, test } from "@jest/globals";
 import {
   isVariableResolvedForTarget,
+  resolveExpressionForPreview,
   resolveExpressionForTarget,
   resolveVariableForTarget,
   splitVariableReference,
@@ -206,5 +207,186 @@ describe("values set outside the bundle files", () => {
       targets: { t: { variables: { c: { a: 1, b: 2 } } } },
     } as unknown as ParsedBundleConfig;
     expect(resolveVariableForTarget(complex, "c.b", "t")).toMatchObject({ value: "2", source: "target_override" });
+  });
+});
+
+describe("escaped references and chained variables (#609)", () => {
+  test("preserves escaped $${...} verbatim while resolving unescaped ${...}", () => {
+    const b: ParsedBundleConfig = {
+      bundle: { name: "demo" },
+      variables: { x: { default: "dev" } },
+      targets: { prod: { variables: { x: "prod" } } },
+    };
+
+    expect(resolveExpressionForTarget("$${var.x}-${var.x}", b, "prod")).toEqual({
+      value: "$${var.x}-prod",
+      changed: true,
+      unresolvedVariables: [],
+    });
+    expect(resolveExpressionForTarget("$${var.x}-$${bundle.name}-$${bundle.target}", b, "prod")).toEqual({
+      value: "$${var.x}-$${bundle.name}-$${bundle.target}",
+      changed: false,
+      unresolvedVariables: [],
+    });
+    expect(resolveExpressionForTarget("$${var.missing}", b, "prod")).toEqual({
+      value: "$${var.missing}",
+      changed: false,
+      unresolvedVariables: [],
+    });
+  });
+
+  test("resolves chained variables across defaults, bundle metadata, and target overrides", () => {
+    const b: ParsedBundleConfig = {
+      bundle: { name: "shop" },
+      variables: {
+        env: { default: "dev" },
+        prefix: { default: "${bundle.name}-${var.env}" },
+        catalog: { default: "${var.prefix}_catalog" },
+        target_tagged: { default: "${bundle.target}-${var.env}" },
+        diamond: { default: "${var.prefix}:${var.catalog}" },
+      },
+      targets: {
+        prod: { variables: { env: "prod" } },
+      },
+    };
+
+    expect(resolveVariableForTarget(b, "catalog", null)).toMatchObject({
+      value: "shop-dev_catalog",
+      source: "global_default",
+      status: "resolved",
+    });
+    expect(resolveVariableForTarget(b, "catalog", "prod")).toMatchObject({
+      value: "shop-prod_catalog",
+      source: "global_default",
+      status: "resolved",
+    });
+    expect(resolveVariableForTarget(b, "diamond", "prod")).toMatchObject({
+      value: "shop-prod:shop-prod_catalog",
+      status: "resolved",
+    });
+    // Structural preview leaves ${bundle.target} unexpanded without failing as unresolved.
+    expect(resolveVariableForTarget(b, "target_tagged", null)).toMatchObject({
+      value: "${bundle.target}-dev",
+      status: "resolved",
+    });
+    expect(resolveVariableForTarget(b, "target_tagged", "prod")).toMatchObject({
+      value: "prod-prod",
+      status: "resolved",
+    });
+  });
+
+  test("resolves references between distinct fields of a complex variable without false cycle detection", () => {
+    const b: ParsedBundleConfig = {
+      bundle: { name: "demo" },
+      variables: {
+        a: { type: "complex", default: { x: "main", y: "${var.b}" } },
+        b: { default: "${var.a.x}" },
+      },
+    };
+
+    expect(resolveVariableForTarget(b, "a.y", null)).toMatchObject({
+      value: "main",
+      status: "resolved",
+    });
+  });
+
+  test("detects direct and indirect variable cycles cleanly without infinite recursion", () => {
+    const b: ParsedBundleConfig = {
+      bundle: { name: "demo" },
+      variables: {
+        self: { default: "${var.self}" },
+        a: { default: "pre-${var.b}" },
+        b: { default: "${var.a}-post" },
+        target_loop: { default: "ok" },
+      },
+      targets: {
+        dev: { variables: { target_loop: "${var.b}" } },
+      },
+    };
+
+    expect(resolveVariableForTarget(b, "self", null)).toMatchObject({ status: "unresolved", source: "unresolved", value: undefined });
+    expect(resolveVariableForTarget(b, "a", null)).toMatchObject({ status: "unresolved", source: "unresolved", value: undefined });
+    expect(resolveExpressionForTarget("${var.a}", b, null)).toEqual({
+      value: "${var.a}",
+      changed: false,
+      unresolvedVariables: ["a"],
+    });
+    expect(resolveVariableForTarget(b, "target_loop", null)).toMatchObject({ value: "ok", status: "resolved" });
+    expect(resolveVariableForTarget(b, "target_loop", "dev").status).toBe("unresolved");
+  });
+
+  test("conservatively propagates unset and lookup states in structural preview without false unresolved errors", () => {
+    const b: ParsedBundleConfig = {
+      bundle: { name: "demo" },
+      variables: {
+        req: { description: "set by each target" },
+        lk: { lookup: { warehouse: "shared" } },
+        derived_req: { default: "prefix-${var.req}" },
+        derived_lk: { default: "wh-${var.lk}" },
+        derived_missing: { default: "x-${var.missing}" },
+        mixed_req_missing: { default: "${var.req}-${var.missing}" },
+        mixed_lk_missing: { default: "${var.lk}-${var.missing}" },
+      },
+      targets: {
+        dev: { variables: { req: "dev_val" } },
+        prod: {},
+      },
+    };
+
+    // Structural preview: unset and lookup stay conservative (not unresolved).
+    expect(resolveVariableForTarget(b, "derived_req", null)).toMatchObject({ status: "unset", source: "no_default", value: undefined });
+    expect(isVariableResolvedForTarget(b, "derived_req", null)).toBe(true);
+    expect(resolveVariableForTarget(b, "derived_lk", null)).toMatchObject({ status: "lookup", source: "lookup", value: undefined });
+    expect(isVariableResolvedForTarget(b, "derived_lk", null)).toBe(true);
+
+    // Target with req set resolves derived_req; target without req marks it unresolved.
+    expect(resolveVariableForTarget(b, "derived_req", "dev")).toMatchObject({ value: "prefix-dev_val", status: "resolved" });
+    expect(resolveVariableForTarget(b, "derived_req", "prod").status).toBe("unresolved");
+    expect(isVariableResolvedForTarget(b, "derived_req", "prod")).toBe(false);
+
+    // Genuine missing reference always surfaces as unresolved even if combined with unset or lookup.
+    expect(resolveVariableForTarget(b, "derived_missing", null).status).toBe("unresolved");
+    expect(resolveVariableForTarget(b, "mixed_req_missing", null).status).toBe("unresolved");
+    expect(resolveVariableForTarget(b, "mixed_lk_missing", null).status).toBe("unresolved");
+    expect(isVariableResolvedForTarget(b, "derived_missing", null)).toBe(false);
+  });
+});
+
+describe("resolveExpressionForPreview: no target shows only values some target deploys", () => {
+  const bundle = (extra: Partial<ParsedBundleConfig>): ParsedBundleConfig => ({ bundle: { name: "b" }, ...extra });
+  const everyTargetReplaces = bundle({
+    variables: { max_cu: { default: "1" } },
+    targets: { dev: { variables: { max_cu: "2" } }, prod: { variables: { max_cu: "8" } } },
+  });
+
+  test("a default every target replaces stays as written; a picked target gives its value", () => {
+    expect(resolveExpressionForPreview("up to ${var.max_cu}", everyTargetReplaces)).toBe("up to ${var.max_cu}");
+    expect(resolveExpressionForPreview("up to ${var.max_cu}", everyTargetReplaces, "prod")).toBe("up to 8");
+  });
+
+  test("control: shown when one target keeps the default, or one sets the same value", () => {
+    const oneKeeps = bundle({ variables: { max_cu: { default: "1" } }, targets: { dev: {}, prod: { variables: { max_cu: "8" } } } });
+    expect(resolveExpressionForPreview("${var.max_cu}", oneKeeps)).toBe("1");
+    const sameValue = bundle({ variables: { max_cu: { default: "1" } }, targets: { dev: { variables: { max_cu: "1" } } } });
+    expect(resolveExpressionForPreview("${var.max_cu}", sameValue)).toBe("1");
+    expect(resolveExpressionForPreview("${var.max_cu}", bundle({ variables: { max_cu: { default: "1" } } }))).toBe("1");
+  });
+
+  test("a chain whose end every target replaces stays as written", () => {
+    const chain = bundle({
+      variables: { b: { default: "1" }, a: { default: "${var.b}" } },
+      targets: { dev: { variables: { b: "2" } }, prod: { variables: { b: "8" } } },
+    });
+    expect(resolveExpressionForPreview("${var.a}", chain)).toBe("${var.a}");
+  });
+
+  test("each reference is judged on its own; $${...} and bundle.name as before", () => {
+    const mixed = bundle({
+      variables: { max_cu: { default: "1" }, region: { default: "eu" } },
+      targets: { dev: { variables: { max_cu: "2" } } },
+    });
+    expect(resolveExpressionForPreview("${var.region}/${var.max_cu}", mixed)).toBe("eu/${var.max_cu}");
+    expect(resolveExpressionForPreview("$${var.region}", mixed)).toBe("$${var.region}");
+    expect(resolveExpressionForPreview("${bundle.name}-${var.region}", mixed)).toBe("b-eu");
   });
 });

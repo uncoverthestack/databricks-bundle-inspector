@@ -62,10 +62,10 @@ describe("files excluded from sync", () => {
   // Expected values match `databricks bundle sync --dry-run`; see the fixture README.
   test("warns about task files skipped by .gitignore, naming the .gitignore", () => {
     expect(issueAt("tasks.gitignored.spark_python_task.python_file")?.title).toBe(
-      'Add "../src/ignored.py" to sync.include: .gitignore stops it from being deployed, so it may be missing at run time.',
+      'Add "src/ignored.py" to sync.include: .gitignore stops it from being deployed, so it may be missing at run time.',
     );
     expect(issueAt("tasks.nested_gitignored.spark_python_task.python_file")?.title).toBe(
-      'Add "../src/nested/nested_ignored.py" to sync.include: src/nested/.gitignore stops it from being deployed, so it may be missing at run time.',
+      'Add "src/nested/nested_ignored.py" to sync.include: src/nested/.gitignore stops it from being deployed, so it may be missing at run time.',
     );
   });
 
@@ -108,6 +108,55 @@ describe("files excluded from sync", () => {
     // A real target writes [".", "../common"] relative to the new root.
     for (const paths of [["sync-exclusions", "common"], [".", "../common"], [".."]]) {
       expect(await syncIssues({ ...config, sync: { ...config.sync, paths } })).toEqual([]);
+    }
+  });
+
+  test("targets.dev.sync.paths [..] gates sync exclusions even when CLI normalizes sync.paths to [.] (#639)", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "dbi-target-sync-paths-"));
+    try {
+      mkdirSync(path.join(root, "src"), { recursive: true });
+      writeFileSync(path.join(root, ".gitignore"), "src/ignored.py\n");
+      writeFileSync(path.join(root, "src", "ignored.py"), "print(1)\n");
+      writeFileSync(
+        path.join(root, "databricks.yml"),
+        "bundle:\n  name: target_sync\ntargets:\n  dev:\n    sync:\n      paths:\n        - ..\n",
+      );
+      const config: ParsedBundleConfig = {
+        bundle: { name: "target_sync", target: "dev" },
+        sync: { paths: ["."] },
+        targets: { dev: { sync: { paths: [".."] } } },
+        resources: { jobs: { j: { name: "j", tasks: [{ task_key: "t", spark_python_task: { python_file: "./src/ignored.py" } }] } } },
+      };
+      const graph = await extractBundleGraph(config, root);
+      const allIssues = buildInspectorIssues(graph, config, [], root, "dev");
+      expect(allIssues.filter((issue) => issue.kind === "excluded_from_sync")).toEqual([]);
+      expect(allIssues.filter((issue) => issue.kind === "check_incomplete")).toHaveLength(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("resources/sync.yml sync.paths [..] still checks sync exclusions without check_incomplete (#639)", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "dbi-subdir-sync-paths-"));
+    try {
+      mkdirSync(path.join(root, "src"), { recursive: true });
+      mkdirSync(path.join(root, "resources"), { recursive: true });
+      writeFileSync(path.join(root, ".gitignore"), "src/ignored.py\n");
+      writeFileSync(path.join(root, "src", "ignored.py"), "print(1)\n");
+      writeFileSync(path.join(root, "databricks.yml"), "bundle:\n  name: subdir_sync\ninclude:\n  - resources/sync.yml\n");
+      writeFileSync(path.join(root, "resources", "sync.yml"), "sync:\n  paths:\n    - ..\n");
+      const config: ParsedBundleConfig = {
+        bundle: { name: "subdir_sync" },
+        include: ["resources/sync.yml"],
+        sync: { paths: [".."] },
+        resources: { jobs: { j: { name: "j", tasks: [{ task_key: "t", spark_python_task: { python_file: "./src/ignored.py" } }] } } },
+      };
+      const graph = await extractBundleGraph(config, root);
+      const allIssues = buildInspectorIssues(graph, config, [], root);
+      expect(allIssues.filter((issue) => issue.kind === "excluded_from_sync")).toHaveLength(1);
+      expect(allIssues.filter((issue) => issue.kind === "check_incomplete")).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

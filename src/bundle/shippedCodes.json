@@ -69,5 +69,19 @@
   "sql_parameter_quoted": "0.10.0",
   "sql_parameter_as_name": "0.10.0",
   "resource_key_has_dot": "0.10.0",
-  "inspector_check_failed": "0.10.0"
+  "inspector_check_failed": "0.10.0",
+  "check_incomplete": "0.11.0",
+  "task_key_case_mismatch": "0.11.0",
+  "multiple_trigger_types": "0.11.0",
+  "unknown_task_reference": "0.11.0",
+  "task_reference_needs_quotes": "0.11.0",
+  "environment_on_legacy_compute": "0.11.0",
+  "multiple_task_types": "0.11.0",
+  "serverless_task_libraries": "0.11.0",
+  "cluster_setting_dropped": "0.11.0",
+  "run_job_parameter_not_declared": "0.11.0",
+  "dollar_job_parameter_reference": "0.11.0",
+  "alert_column_not_found": "0.11.0",
+  "parameters_not_checked": "0.11.0",
+  "parameter_name_case": "0.11.0"
 }

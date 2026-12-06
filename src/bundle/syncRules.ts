@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import type { ParsedBundleConfig } from "./graph/bundleGraph.js";
 import type { SourceDocument } from "./workspacePaths.js";
+import { resolveExpressionForTarget } from "./targetResolution.js";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -73,7 +74,21 @@ export type SyncExclusion =
    * other places that write the same pattern, which leave the file out just as well (#869).
    */
   | { rule: "sync_exclude"; pattern?: string; origin?: SyncPatternOrigin; alsoIn?: SyncPatternOrigin[] }
+  /**
+   * Not under any `sync.paths` entry, and no `sync.include` brings it in: deploy uploads only
+   * those folders (live, CLI v1.30.0, 2 runs: validate and deploy pass, the run fails with
+   * "Unable to access the notebook"). `paths` are from the bundle root, with `/`.
+   */
+  | { rule: "sync_paths"; paths: string[]; origin?: { file: string; line?: number } }
   | { rule: "always" };
+
+/** Opt-in rules for {@link createSyncExclusion}. */
+export interface SyncExclusionOptions {
+  /** What `sync.paths` uploads when it is only part of the bundle root: {@link bundleSyncPathFolders}. */
+  syncPathFolders?: readonly string[];
+  /** Where `sync.paths` is written, to name it in a finding. */
+  syncPathsOrigin?: { file: string; line?: number };
+}
 
 /** Where a sync pattern is written: as written, in which YAML file, on which line. */
 export interface SyncPatternOrigin {
@@ -186,6 +201,151 @@ export function ignoreFileLabel(
   return toPosix(relative(bundleRoot, file));
 }
 
+export type UploadSyncLimitation =
+  | "outside_bundle_root"
+  | "unresolved_paths";
+
+function hasUnescapedTemplate(value: string): boolean {
+  return /(?:^|[^$])\$\{/.test(value);
+}
+
+function collectRawSyncPaths(
+  rawPaths: unknown,
+  dir: string,
+  entries: Array<{ dir: string; entry: string }>,
+): boolean {
+  if (rawPaths === undefined || rawPaths === null) return false;
+  if (Array.isArray(rawPaths)) {
+    for (const item of rawPaths) {
+      if (typeof item === "string") entries.push({ dir, entry: item });
+    }
+    return true;
+  }
+  if (typeof rawPaths === "string" && hasUnescapedTemplate(rawPaths)) {
+    entries.push({ dir, entry: rawPaths });
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Inspects effective `sync.paths` for the active target (or base config in structural preview),
+ * resolving entries relative to each defining YAML file's directory (#639).
+ *
+ * Returns a limitation classification when `sync.paths` escapes `bundleRoot` or still holds
+ * an unresolved `${...}` variable; returns `undefined` when every entry is inside `bundleRoot`.
+ * Entries that upload only part of it are checked: see {@link syncPathFolders}.
+ */
+export function inspectBundleSyncPaths(
+  bundleRoot: string,
+  parsedBundle: ParsedBundleConfig,
+  sourceDocuments: readonly SourceDocument[],
+  activeTarget?: string | null,
+): UploadSyncLimitation | undefined {
+  return readSyncPaths(bundleRoot, parsedBundle, sourceDocuments, activeTarget).limitation;
+}
+
+/**
+ * The folders (or files) `sync.paths` uploads when, as written in the YAML files, every entry
+ * is inside the bundle root and none is the root itself; otherwise `undefined`. Only from the
+ * files: with a target, validate prints the paths from the sync root, so `["bundle", "common"]`
+ * may be the bundle folder and `../common`, not two of its folders.
+ */
+export function bundleSyncPathFolders(
+  bundleRoot: string,
+  parsedBundle: ParsedBundleConfig,
+  sourceDocuments: readonly SourceDocument[],
+  activeTarget?: string | null,
+): string[] | undefined {
+  return readSyncPaths(bundleRoot, parsedBundle, sourceDocuments, activeTarget).folders;
+}
+
+function readSyncPaths(
+  bundleRoot: string,
+  parsedBundle: ParsedBundleConfig,
+  sourceDocuments: readonly SourceDocument[],
+  activeTarget?: string | null,
+): { limitation?: UploadSyncLimitation; folders?: string[] } {
+  const root = resolve(bundleRoot);
+  const rawTarget = activeTarget === undefined ? parsedBundle.bundle?.target : activeTarget;
+  const target =
+    typeof rawTarget === "string" && rawTarget !== "" && rawTarget !== "__bundle_inspector_probe__"
+      ? rawTarget
+      : undefined;
+
+  // The CLI joins every file's `sync.paths`, then adds the target's after them: a target's list
+  // doesn't replace the root's (`MergeTargetOverrides` merges `sync`, and lists are joined).
+  const entries: Array<{ dir: string; entry: string }> = [];
+  let sourceDefinesPaths = false;
+  for (const { file, doc } of sourceDocuments) {
+    const rawPaths = (doc as { sync?: { paths?: unknown } } | null)?.sync?.paths;
+    if (collectRawSyncPaths(rawPaths, dirname(file), entries)) sourceDefinesPaths = true;
+  }
+  if (target) {
+    for (const { file, doc } of sourceDocuments) {
+      const targets = (doc as { targets?: Record<string, { sync?: { paths?: unknown } } | null> } | null)?.targets;
+      const rawPaths = targets && Object.hasOwn(targets, target) ? targets[target]?.sync?.paths : undefined;
+      if (collectRawSyncPaths(rawPaths, dirname(file), entries)) sourceDefinesPaths = true;
+    }
+  }
+  // No YAML file at hand (the files weren't read): the parsed root `sync.paths`, from the root.
+  // Not with a target: validate prints the paths from the sync root, which may be above the
+  // bundle root (live, CLI v1.30.0: [".", "../shared"] printed as ["bundle", "shared"]).
+  if (!sourceDefinesPaths && !target) collectRawSyncPaths(parsedBundle.sync?.paths, root, entries);
+
+  if (entries.length === 0) return {};
+
+  const resolvedEntries: Array<{ dir: string; entry: string }> = [];
+  for (const { dir, entry } of entries) {
+    if (!hasUnescapedTemplate(entry)) {
+      resolvedEntries.push({ dir, entry });
+      continue;
+    }
+    if (!target) return { limitation: "unresolved_paths" };
+    const resolved = resolveExpressionForTarget(entry, parsedBundle, target);
+    if (resolved.unresolvedVariables.length === 0 && !hasUnescapedTemplate(resolved.value)) {
+      resolvedEntries.push({ dir, entry: resolved.value });
+      continue;
+    }
+    return { limitation: "unresolved_paths" };
+  }
+
+  const paths = resolvedEntries.map(({ dir, entry }) => resolve(dir, entry));
+  if (paths.some((path) => path !== root && !isInside(path, root))) return { limitation: "outside_bundle_root" };
+  if (!sourceDefinesPaths || paths.includes(root)) return {};
+  return { folders: [...new Set(paths)] };
+}
+
+/** Source file and line of the effective `sync.paths` definition, when present in `sourceDocuments`. */
+export function findSyncPathsLocation(
+  sourceDocuments: readonly SourceDocument[],
+  lineOf: (file: string, path: string) => number | undefined,
+  activeTarget?: string | null,
+): { file: string; line?: number } | undefined {
+  const target =
+    typeof activeTarget === "string" && activeTarget !== "" && activeTarget !== "__bundle_inspector_probe__"
+      ? activeTarget
+      : undefined;
+  if (target) {
+    for (const { file, doc } of sourceDocuments) {
+      const targets = (doc as { targets?: Record<string, { sync?: { paths?: unknown } } | null> } | null)?.targets;
+      const rawPaths = targets && Object.hasOwn(targets, target) ? targets[target]?.sync?.paths : undefined;
+      if (rawPaths !== undefined && rawPaths !== null) {
+        const line = lineOf(file, `targets.${target}.sync.paths`);
+        return { file, ...(line !== undefined ? { line } : {}) };
+      }
+    }
+  }
+  for (const { file, doc } of sourceDocuments) {
+    const rawPaths = (doc as { sync?: { paths?: unknown } } | null)?.sync?.paths;
+    if (rawPaths !== undefined && rawPaths !== null) {
+      const line = lineOf(file, "sync.paths");
+      return { file, ...(line !== undefined ? { line } : {}) };
+    }
+  }
+  return undefined;
+}
+
 /**
  * Whether the deploy uploads from the bundle root, as these rules assume. The CLI fills
  * in `sync.paths: ["."]` when the bundle sets none (`sync_default_path.go`, v1.24.0), so a
@@ -201,6 +361,7 @@ export function syncsFromBundleRoot(bundleRoot: string, sync?: Sync): boolean {
   return (sync?.paths ?? []).every((entry) => resolve(root, entry) === root);
 }
 
+
 export function createSyncFilter(bundleRoot: string, sync?: Sync): SyncFilter {
   const exclusionOf = createSyncExclusion(bundleRoot, sync);
   return (absolutePath, folder) => exclusionOf(absolutePath, folder) === undefined;
@@ -214,7 +375,22 @@ export function createSyncExclusion(
   bundleRoot: string,
   sync?: Sync,
   origins?: Readonly<Record<string, readonly SyncPatternOrigin[]>>,
+  options: SyncExclusionOptions = {},
 ): (absolutePath: string, folder?: boolean) => SyncExclusion | undefined {
+  const pathFolders = options.syncPathFolders?.length ? options.syncPathFolders : undefined;
+  const pathsRule: SyncExclusion | undefined = pathFolders
+    ? {
+        rule: "sync_paths",
+        paths: pathFolders.map((folder) => toPosix(relative(resolve(bundleRoot), folder))),
+        // Named from the bundle root, as the other findings name their files.
+        ...(options.syncPathsOrigin
+          ? { origin: { ...options.syncPathsOrigin, file: toPosix(relative(resolve(bundleRoot), options.syncPathsOrigin.file)) } }
+          : {}),
+      }
+    : undefined;
+  /** Under an uploaded entry; for a folder, also one holding an uploaded entry. */
+  const underSyncPaths = (path: string, folder: boolean) =>
+    pathFolders!.some((entry) => path === entry || isInside(path, entry) || (folder && isInside(entry, path)));
   const gitRoot = findGitRoot(bundleRoot);
   const topDir = gitRoot && isInside(bundleRoot, gitRoot) ? gitRoot : bundleRoot;
   const gitignoreByDir = new Map<string, CliGitignore | undefined>();
@@ -314,6 +490,8 @@ export function createSyncExclusion(
     if (alwaysSkipped.ignores(rel)) return { rule: "always" };
     if (excluded.ignores(rel)) return excludedBy(rel);
     if (included.ignores(rel)) return undefined;
+    // The CLI uploads (files under sync.paths, less .gitignore) plus sync.include, less sync.exclude.
+    if (pathsRule && !underSyncPaths(resolve(absolutePath), folder)) return pathsRule;
     for (let current = absolutePath; isInside(current, bundleRoot); current = dirname(current)) {
       const match = gitignoreMatching(current, current !== absolutePath || folder);
       if (match) return { rule: "gitignore", ...match };

@@ -134,6 +134,7 @@ describe("buildPipelineView", () => {
           // A notebook listed under `file:`: it is a notebook, so it must not read "Not a notebook".
           library("file", "../src/nb.py", { notebookProblem: { kind: "is_a_notebook" } }),
         ],
+        pipelineRuntimeSecrets: [{ file: "/b/src/a.py", line: 12 }],
       },
       { id: "secret:a", nodeType: "secret_scope", data: { scope: "kv" } },
       { id: "secret:b", nodeType: "secret_scope", displayName: "other" },
@@ -174,12 +175,13 @@ describe("buildPipelineView", () => {
     expect(view.sources[0]!.resolvedPath).toBe("/b/../src/a.py");
     expect(view.sources[1]!.resolvedPath).toBeUndefined();
     expect(view.secrets).toEqual([{ scope: "kv", file: "/b/src/a.py", line: 4 }, { scope: "other" }]);
+    expect(view.runtimeSecrets).toEqual([{ file: "/b/src/a.py", line: 12 }]);
     expect(view.issues.map((i) => i.id)).toEqual(["1"]);
   });
 
   test("defaults: triggered, no serverless, no catalog, the key as its name", () => {
     const view = buildPipelineView({ nodes: [], edges: [] }, parsed, "q")!;
-    expect(view).toMatchObject({ name: "q", mode: "Triggered", serverless: false, development: false, sources: [], runBy: [], secrets: [], issues: [] });
+    expect(view).toMatchObject({ name: "q", mode: "Triggered", serverless: false, development: false, sources: [], runBy: [], secrets: [], runtimeSecrets: [], issues: [] });
     expect(view.catalog).toBeUndefined();
     expect(view.schema).toBeUndefined();
     expect(view.file).toBeUndefined();
