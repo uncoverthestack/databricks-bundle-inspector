@@ -143,6 +143,7 @@ import {
 } from "./extension/sidebarView.js";
 import { NEW_ISSUE_URL, usageDocsUrl } from "./bundle/issueDocs.js";
 import { createCheckLimiter } from "./extension/checkLimiter.js";
+import { RequestOwner } from "./extension/requestOwnership.js";
 import { SignInFlow, type SignInBanner } from "./extension/signInFlow.js";
 
 // Re-exported so existing imports of it from this module keep working.
@@ -976,7 +977,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   let activeTargetOptions: string[] = [];
   let activeStructuralResolutionBundle: ParsedBundleConfig | undefined;
   // The latest user navigation owns the panel, even if an older CLI finishes later.
-  let activeInspectionId = 0;
+  const panelRequests = new RequestOwner();
 
   function fallbackOf(inspection: {
     fallbackMessage?: string | undefined;
@@ -1227,9 +1228,9 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   ) {
     const panel = livePanel();
     if (!panel || activeBundleDir !== bundleDir) return;
-    const inspectionId = activeInspectionId;
+    const request = panelRequests.capture();
     let requestedTarget = activeRequestedTarget;
-    const isCurrent = () => inspectionId === activeInspectionId && activeBundleDir === bundleDir && livePanel() === panel;
+    const isCurrent = () => request.isCurrent() && activeBundleDir === bundleDir && livePanel() === panel;
     try {
       let probeInspection: Awaited<ReturnType<typeof inspectBundleAtTarget>> | undefined;
       if (options?.refreshTargets) {
@@ -1446,16 +1447,15 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       return;
     }
 
-    const inspectionId = ++activeInspectionId;
+    const request = panelRequests.begin();
     const panelAtStart = livePanel();
-    let closedDuringInspection = false;
     // A close that is already under way belongs to the previous request. Only a tab
     // still open when this request starts can cancel it by being closed afterward.
     const tabWasOpen = panelAtStart && vscode.window.tabGroups.all.some(group => group.tabs.some(tab =>
       tab.input instanceof vscode.TabInputWebview && tab.label === panelAtStart.title && tab.input.viewType.endsWith(panelAtStart.viewType),
     ));
-    const closeListener = tabWasOpen ? panelAtStart.onDidDispose(() => { closedDuringInspection = true; }) : undefined;
-    const isCurrent = () => inspectionId === activeInspectionId && !closedDuringInspection;
+    const closeListener = tabWasOpen ? panelAtStart.onDidDispose(() => request.cancel()) : undefined;
+    const isCurrent = () => request.isCurrent();
     try {
       if (activeBundleDir !== bundleDir) {
         activeTargetOptions = [];

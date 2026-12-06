@@ -12,6 +12,7 @@ import type { BundleGraph } from "../bundle/graph/bundleGraph.js";
 import { forgetBundleFixes, setBundleFixes, type StoredFix } from "./quickFixes.js";
 import { issueDocsUrl } from "../bundle/issueDocs.js";
 import type { InspectorIssueKind } from "../bundle/issues.js";
+import { BundleRequestOwners, type RequestCheck } from "./requestOwnership.js";
 
 // The installed version, so a code links to the docs of the behaviour the user has.
 let docsVersion: string | undefined;
@@ -112,14 +113,11 @@ interface StoredDiagnostic {
 // (see publishFiles). Each bundle's counts come from its own findings here.
 const diagnosticsByBundle = new Map<string, Map<string, StoredDiagnostic[]>>();
 
-export interface BundleDiagnosticCheck { isCurrent(): boolean }
-let nextCheck = 0;
-const latestCheck = new Map<string, number>();
+export type BundleDiagnosticCheck = RequestCheck;
+const diagnosticRequests = new BundleRequestOwners();
 /** Call before validation starts, so CLI completion order cannot decide which result wins. */
 export function beginBundleDiagnosticCheck(bundleRoot: string): BundleDiagnosticCheck {
-  const revision = ++nextCheck;
-  latestCheck.set(bundleRoot, revision);
-  return { isCurrent: () => latestCheck.get(bundleRoot) === revision };
+  return diagnosticRequests.begin(bundleRoot);
 }
 
 function codeValue(code: vscode.Diagnostic["code"]): string {
@@ -257,7 +255,7 @@ export function forgetBundleDiagnostics(
 ): void {
   const files = [...(diagnosticsByBundle.get(bundleRoot)?.keys() ?? [])];
   diagnosticsByBundle.delete(bundleRoot);
-  latestCheck.delete(bundleRoot);
+  diagnosticRequests.forget(bundleRoot);
   publishFiles(files, collection);
   graphOnlyByBundle.delete(bundleRoot);
   loadedFilesByBundle.delete(bundleRoot);
