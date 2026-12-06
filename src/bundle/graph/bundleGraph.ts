@@ -1801,6 +1801,7 @@ async function buildBundleGraph(
         projectFileExcluded: (jobKey, value) => {
           if (!bundleRoot) return false;
           const { resolvedPath, exists } = resolveLocalPath(value, dirOf("jobs", jobKey), bundleRoot);
+          if (resolvedPath) environmentPaths.push(resolvedPath);
           return !!(exists && resolvedPath && projectExclusion(resolvedPath));
         },
         readProjectFile: (jobKey, value) => {

@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { CLI_NOTEBOOK_EXTENSIONS } from "./notebookFiles.js";
-import { isLocalDependency } from "./localLibraries.js";
+import { isLocalDependency, requirementsFile } from "./localLibraries.js";
 import { BUNDLE_PROBE_TARGET } from "./validateBundle.js";
 import { own } from "./ownKeys.js";
 
@@ -312,6 +312,26 @@ export function localizeWorkspacePaths(
     const relative = path.relative(dirOf(group!, key!), local).split(path.sep).join("/") || ".";
     slot.holder[slot.key] = relative.startsWith(".") ? relative : `./${relative}`;
     mapped = true;
+  }
+  // The CLI rewrites a requirements flag's path too, but it is not a wheel library
+  // path: preserve -r and map only a file under the same anchored sync root.
+  for (const [jobKey, job] of Object.entries(record(record(record(copy)?.resources)?.jobs) ?? {})) {
+    const environments = record(job)?.environments;
+    if (!Array.isArray(environments)) continue;
+    for (const environment of environments) {
+      const dependencies = record(record(environment)?.spec)?.dependencies;
+      if (!Array.isArray(dependencies)) continue;
+      dependencies.forEach((dependency, index) => {
+        const file = typeof dependency === "string" ? requirementsFile(dependency) : undefined;
+        const folder = file && baseFor(file);
+        if (!file || !folder) return;
+        const local = localTarget(root!, file.slice(folder.length + 1), "file");
+        if (!local) return;
+        const relative = path.relative(dirOf("jobs", jobKey), local).split(path.sep).join("/");
+        dependencies[index] = `-r ${relative.startsWith(".") ? relative : `./${relative}`}`;
+        mapped = true;
+      });
+    }
   }
   return mapped ? copy : config;
 }

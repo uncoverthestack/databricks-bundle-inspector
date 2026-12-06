@@ -1,0 +1,537 @@
+bundle:
+  name: live_audit_leads
+resources:
+  jobs:
+    run_widget_inheritance_task_parameter:
+      name: run_widget_inheritance_task_parameter
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          notebook_task:
+            notebook_path: ./run_widget_inheritance/task_parameter/main.py
+            base_parameters:
+              env: dev
+    run_widget_inheritance_working:
+      name: run_widget_inheritance_working
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          notebook_task:
+            notebook_path: ./run_widget_inheritance/working/main.py
+    unknown_task_result_state_broken:
+      name: unknown_task_result_state_broken
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: ingest
+          notebook_task:
+            notebook_path: ./unknown_task_result_state/broken/producer.py
+          timeout_seconds: 300
+        - task_key: condition
+          depends_on:
+            - task_key: ingest
+          condition_task:
+            op: EQUAL_TO
+            left: "{{tasks.injest.result_state}}"
+            right: success
+        - task_key: true_branch
+          depends_on:
+            - task_key: condition
+              outcome: "true"
+          notebook_task:
+            notebook_path: ./unknown_task_result_state/broken/pass.py
+          timeout_seconds: 300
+        - task_key: false_branch
+          depends_on:
+            - task_key: condition
+              outcome: "false"
+          notebook_task:
+            notebook_path: ./unknown_task_result_state/broken/fail.py
+          timeout_seconds: 300
+    unknown_task_result_state_working:
+      name: unknown_task_result_state_working
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: ingest
+          notebook_task:
+            notebook_path: ./unknown_task_result_state/working/producer.py
+          timeout_seconds: 300
+        - task_key: condition
+          depends_on:
+            - task_key: ingest
+          condition_task:
+            op: EQUAL_TO
+            left: "{{tasks.ingest.result_state}}"
+            right: success
+        - task_key: true_branch
+          depends_on:
+            - task_key: condition
+              outcome: "true"
+          notebook_task:
+            notebook_path: ./unknown_task_result_state/working/pass.py
+          timeout_seconds: 300
+        - task_key: false_branch
+          depends_on:
+            - task_key: condition
+              outcome: "false"
+          notebook_task:
+            notebook_path: ./unknown_task_result_state/working/fail.py
+          timeout_seconds: 300
+    unknown_task_error_code_broken:
+      name: unknown_task_error_code_broken
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: ingest
+          notebook_task:
+            notebook_path: ./unknown_task_error_code/broken/producer.py
+          timeout_seconds: 300
+        - task_key: condition
+          depends_on:
+            - task_key: ingest
+          condition_task:
+            op: EQUAL_TO
+            left: "{{tasks.injest.error_code}}"
+            right: ""
+        - task_key: true_branch
+          depends_on:
+            - task_key: condition
+              outcome: "true"
+          notebook_task:
+            notebook_path: ./unknown_task_error_code/broken/pass.py
+          timeout_seconds: 300
+        - task_key: false_branch
+          depends_on:
+            - task_key: condition
+              outcome: "false"
+          notebook_task:
+            notebook_path: ./unknown_task_error_code/broken/fail.py
+          timeout_seconds: 300
+    unknown_task_error_code_working:
+      name: unknown_task_error_code_working
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: ingest
+          notebook_task:
+            notebook_path: ./unknown_task_error_code/working/producer.py
+          timeout_seconds: 300
+        - task_key: condition
+          depends_on:
+            - task_key: ingest
+          condition_task:
+            op: EQUAL_TO
+            left: "{{tasks.ingest.error_code}}"
+            right: ""
+        - task_key: true_branch
+          depends_on:
+            - task_key: condition
+              outcome: "true"
+          notebook_task:
+            notebook_path: ./unknown_task_error_code/working/pass.py
+          timeout_seconds: 300
+        - task_key: false_branch
+          depends_on:
+            - task_key: condition
+              outcome: "false"
+          notebook_task:
+            notebook_path: ./unknown_task_error_code/working/fail.py
+          timeout_seconds: 300
+    hyphenated_task_reference_bare:
+      name: hyphenated_task_reference_bare
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: my-task
+          notebook_task:
+            notebook_path: ./hyphenated_task_reference/bare/producer.py
+          timeout_seconds: 300
+        - task_key: condition
+          depends_on:
+            - task_key: my-task
+          condition_task:
+            op: EQUAL_TO
+            left: "{{tasks.my-task.values.x}}"
+            right: "1"
+        - task_key: true_branch
+          depends_on:
+            - task_key: condition
+              outcome: "true"
+          notebook_task:
+            notebook_path: ./hyphenated_task_reference/bare/pass.py
+          timeout_seconds: 300
+        - task_key: false_branch
+          depends_on:
+            - task_key: condition
+              outcome: "false"
+          notebook_task:
+            notebook_path: ./hyphenated_task_reference/bare/fail.py
+          timeout_seconds: 300
+    hyphenated_task_reference_quoted:
+      name: hyphenated_task_reference_quoted
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: my-task
+          notebook_task:
+            notebook_path: ./hyphenated_task_reference/quoted/producer.py
+          timeout_seconds: 300
+        - task_key: condition
+          depends_on:
+            - task_key: my-task
+          condition_task:
+            op: EQUAL_TO
+            left: "{{tasks.`my-task`.values.x}}"
+            right: "1"
+        - task_key: true_branch
+          depends_on:
+            - task_key: condition
+              outcome: "true"
+          notebook_task:
+            notebook_path: ./hyphenated_task_reference/quoted/pass.py
+          timeout_seconds: 300
+        - task_key: false_branch
+          depends_on:
+            - task_key: condition
+              outcome: "false"
+          notebook_task:
+            notebook_path: ./hyphenated_task_reference/quoted/fail.py
+          timeout_seconds: 300
+    quoted_task_value_key_broken:
+      name: quoted_task_value_key_broken
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: my-task
+          notebook_task:
+            notebook_path: ./quoted_task_value_key/broken/producer.py
+          timeout_seconds: 300
+        - task_key: condition
+          depends_on:
+            - task_key: my-task
+          condition_task:
+            op: EQUAL_TO
+            left: "{{tasks.`my-task`.values.missing}}"
+            right: "1"
+        - task_key: true_branch
+          depends_on:
+            - task_key: condition
+              outcome: "true"
+          notebook_task:
+            notebook_path: ./quoted_task_value_key/broken/pass.py
+          timeout_seconds: 300
+        - task_key: false_branch
+          depends_on:
+            - task_key: condition
+              outcome: "false"
+          notebook_task:
+            notebook_path: ./quoted_task_value_key/broken/fail.py
+          timeout_seconds: 300
+    quoted_task_value_key_working:
+      name: quoted_task_value_key_working
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: my-task
+          notebook_task:
+            notebook_path: ./quoted_task_value_key/working/producer.py
+          timeout_seconds: 300
+        - task_key: condition
+          depends_on:
+            - task_key: my-task
+          condition_task:
+            op: EQUAL_TO
+            left: "{{tasks.`my-task`.values.x}}"
+            right: "1"
+        - task_key: true_branch
+          depends_on:
+            - task_key: condition
+              outcome: "true"
+          notebook_task:
+            notebook_path: ./quoted_task_value_key/working/pass.py
+          timeout_seconds: 300
+        - task_key: false_branch
+          depends_on:
+            - task_key: condition
+              outcome: "false"
+          notebook_task:
+            notebook_path: ./quoted_task_value_key/working/fail.py
+          timeout_seconds: 300
+    sql_elseif_parameter_broken:
+      name: sql_elseif_parameter_broken
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          notebook_task:
+            notebook_path: ./sql_elseif_parameter/broken/main.py
+    sql_elseif_parameter_working:
+      name: sql_elseif_parameter_working
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          notebook_task:
+            notebook_path: ./sql_elseif_parameter/working/main.py
+            base_parameters:
+              flag: yes
+    gitignored_requirements_broken:
+      name: gitignored_requirements_broken
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          environment_key: default
+          spark_python_task:
+            python_file: ./gitignored_requirements/broken/main.py
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "5"
+            dependencies:
+              - -r ./gitignored_requirements/broken/requirements.txt
+    gitignored_requirements_working:
+      name: gitignored_requirements_working
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          environment_key: default
+          spark_python_task:
+            python_file: ./gitignored_requirements/working/main.py
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "5"
+            dependencies:
+              - -r ./gitignored_requirements/working/requirements.txt
+    environment_new_cluster_broken:
+      name: environment_new_cluster_broken
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          environment_key: default
+          spark_python_task:
+            python_file: ./environment_new_cluster/broken/main.py
+          new_cluster:
+            spark_version: 15.4.x-scala2.12
+            node_type_id: i3.xlarge
+            num_workers: 1
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "5"
+            dependencies: []
+    environment_new_cluster_classic_control:
+      name: environment_new_cluster_classic_control
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          spark_python_task:
+            python_file: ./environment_new_cluster/classic_control/main.py
+          new_cluster:
+            spark_version: 15.4.x-scala2.12
+            node_type_id: i3.xlarge
+            num_workers: 1
+    environment_new_cluster_working:
+      name: environment_new_cluster_working
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          environment_key: default
+          spark_python_task:
+            python_file: ./environment_new_cluster/working/main.py
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "5"
+            dependencies: []
+    multiple_trigger_types_broken:
+      name: multiple_trigger_types_broken
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          notebook_task:
+            notebook_path: ./multiple_trigger_types/broken/main.py
+      trigger:
+        pause_status: PAUSED
+        periodic:
+          interval: 1
+          unit: DAYS
+        file_arrival:
+          url: /Volumes/workspace/default/audit_probe/
+    multiple_trigger_types_working:
+      name: multiple_trigger_types_working
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          notebook_task:
+            notebook_path: ./multiple_trigger_types/working/main.py
+      trigger:
+        pause_status: PAUSED
+        periodic:
+          interval: 1
+          unit: DAYS
+    run_widget_inheritance_caller_created:
+      name: run_widget_inheritance_caller_created
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          notebook_task:
+            notebook_path: ./run_widget_inheritance/caller_created/main.py
+    runtime_19:
+      name: runtime_19
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          environment_key: default
+          spark_python_task:
+            python_file: ./environment_new_cluster/broken/main.py
+          new_cluster:
+            spark_version: 19.0.x-scala2.13
+            node_type_id: i3.xlarge
+            num_workers: 1
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "5"
+            dependencies: []
+    existing_cluster_unknown:
+      name: existing_cluster_unknown
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          environment_key: default
+          spark_python_task:
+            python_file: ./environment_new_cluster/broken/main.py
+          existing_cluster_id: 0000-000000-unknown
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "5"
+            dependencies: []
+    runtime_variable:
+      name: runtime_variable
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          environment_key: default
+          spark_python_task:
+            python_file: ./environment_new_cluster/broken/main.py
+          new_cluster:
+            spark_version: ${var.runtime}
+            node_type_id: i3.xlarge
+            num_workers: 1
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "5"
+            dependencies: []
+    sql_version_parameter_broken:
+      name: sql_version_parameter_broken
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          notebook_task:
+            notebook_path: ./sql_version_parameter/broken/main.py
+    sql_version_parameter_bound:
+      name: sql_version_parameter_bound
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          notebook_task:
+            notebook_path: ./sql_version_parameter/bound/main.py
+            base_parameters:
+              v: "0"
+    sql_version_parameter_working:
+      name: sql_version_parameter_working
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          notebook_task:
+            notebook_path: ./sql_version_parameter/working/main.py

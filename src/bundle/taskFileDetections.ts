@@ -839,7 +839,7 @@ const LEGACY_NOTE = "${param} is deprecated in Databricks Runtime 15.2 and above
 // After any other word (a column, a function's result) a colon is a JSON path.
 const EXPRESSION_START_KEYWORDS = new Set([
   "ALL", "AND", "ANY", "AS", "BETWEEN", "BY", "CASE", "COMMENT", "DATE", "DECLARE",
-  "DEFAULT", "DISTINCT", "ELSE", "ESCAPE", "EXCEPT", "EXECUTE", "EXISTS", "FROM",
+  "DEFAULT", "DISTINCT", "ELSE", "ELSEIF", "ESCAPE", "EXCEPT", "EXECUTE", "EXISTS", "FROM",
   "GROUP", "HAVING", "IF", "ILIKE", "IMMEDIATE", "IN", "INTERSECT", "INTERVAL", "INTO",
   "IS", "JOIN", "LIKE", "LIMIT", "LOCATION", "MINUS", "NOT", "OFFSET", "ON", "OPTIONS",
   "OR", "ORDER", "PARTITION", "QUALIFY", "REGEXP", "RETURN", "RLIKE", "SELECT", "SET",
@@ -881,8 +881,14 @@ function scanSqlWidgets(view: string, document: string, lineAt: (offset: number)
     const next = tokens[i + 1];
     if (token.kind === "op" && token.value === ":") {
       const afterName = tokens[i + 2];
+      // OF alone can be a column name (of:field is JSON extraction). Recognize
+      // the confirmed time-travel clause without turning every OF into a keyword.
+      const versionAsOf = ["VERSION", "AS", "OF"].every((word, offset) => {
+        const before = tokens[i - 3 + offset];
+        return before?.kind === "word" && before.value.toUpperCase() === word;
+      });
       const isJsonPath =
-        (previous !== undefined && endsExpression(previous)) ||
+        (previous !== undefined && endsExpression(previous) && !versionAsOf) ||
         (afterName?.kind === "op" && (afterName.value === "." || afterName.value === "[") && afterName.start === next?.end);
       if (!isJsonPath && next?.kind === "word" && next.start === token.end && WIDGET_NAME.test(next.value)) {
         reads.push({ ...at(token.start), name: next.value, method: "sqlParameterMarker" });
@@ -1749,15 +1755,12 @@ export async function detectWidgetUsageInFile(
   const python = facts ? factWidgets(facts, views.document, lineAt) : scanPythonWidgets(views.python, views.document, lineAt);
   const sql = scanSqlWidgets(views.sql, views.document, lineAt);
   const pythonDefaults = facts ? factWidgetDefaults(facts) : scanPythonWidgetDefaults(views.python);
-  const pythonCreateLines = new Map<string, number>();
   const pythonCreateSourceLines = new Map<string, number>();
   if (facts) {
     for (const call of facts.calls) {
       if (call.inFalseBranch || call.module !== "widgets" || !call.known || !WIDGET_CREATE_METHODS.has(call.method)) continue;
       const name = argumentFact(call.args, "name", 0)?.value ?? null;
       if (name === null) continue;
-      const line = getStartLine(views.document, call.start);
-      if (line < (pythonCreateLines.get(name) ?? Infinity)) pythonCreateLines.set(name, line);
       const source = lineAt(call.start);
       if (source < (pythonCreateSourceLines.get(name) ?? Infinity)) pythonCreateSourceLines.set(name, source);
     }
@@ -1817,7 +1820,26 @@ export async function detectWidgetUsageInFile(
     usage.hasDynamicCreates ||= child.hasDynamicCreates;
     usage.hasUnresolvedRuns ||= child.hasUnresolvedRuns;
     usage.runReadNames.push(...child.reads.map((read) => read.name), ...child.runReadNames);
-    usage.unsetRunReads.push(...child.unsetRunReads);
+    // %run shares the caller's widget state, including task parameters (checked
+    // when issues are built). A creation below this call is still too late.
+    const inheritedNames = new Set<string>();
+    const events = [
+      ...runCreates.filter((earlier) => earlier.line < run.line).map((earlier) => ({ line: earlier.line, creates: earlier.creates })),
+      ...[...sql.createLines].map(([name, line]) => ({ line, creates: new Set([name]) })),
+      ...(facts?.calls ?? []).filter((call) => !call.inFalseBranch && call.module === "widgets" && call.known).map((call) => ({
+        line: getStartLine(views.document, call.start),
+        method: call.method,
+        name: argumentFact(call.args, "name", 0)?.value,
+      })),
+    ].filter((event) => event.line < run.line).sort((a, b) => a.line - b.line);
+    for (const event of events) {
+      if ("creates" in event) for (const name of event.creates) inheritedNames.add(name);
+      else if (event.method === "removeAll") inheritedNames.clear();
+      else if (event.name && event.method === "remove") inheritedNames.delete(event.name);
+      else if (event.name && WIDGET_CREATE_METHODS.has(event.method)) inheritedNames.add(event.name);
+    }
+    const inherited = (name: string) => hasOwnKey(run.args, name) || inheritedNames.has(name) || (!facts && pythonDefaults.includes(name));
+    usage.unsetRunReads.push(...child.unsetRunReads.filter((read) => !inherited(read.name)));
     usage.runFiles.push(...child.runFiles);
     // A notebook that itself runs one we can't see may get its widgets from there. A read
     // by a name known only at runtime doesn't set a widget, so the child's named reads are
@@ -1828,12 +1850,9 @@ export async function detectWidgetUsageInFile(
     const reported = new Set<string>();
     for (const read of child.reads) {
       // A read before the run notebook creates its widget fails too, unless this one made it before the %run.
-      const createdBeforeRun = facts
-        ? (pythonCreateLines.get(read.name) ?? Infinity) < run.line ||
-          runCreates.some((earlier) => earlier.line < run.line && earlier.creates.has(read.name))
-        : pythonDefaults.includes(read.name);
+      const createdBeforeRun = inherited(read.name);
       const early = read.beforeCreate === true && !createdBeforeRun;
-      if (read.withDefault || read.guarded || hasOwnKey(run.args, read.name) || (childDefaults.has(read.name) && !early) || reported.has(read.name)) continue;
+      if (read.withDefault || read.guarded || createdBeforeRun || (childDefaults.has(read.name) && !early) || reported.has(read.name)) continue;
       reported.add(read.name);
       usage.unsetRunReads.push({ name: read.name, line: read.line, file: target, target: run.target, ...(early ? { beforeCreate: true as const } : {}) });
     }

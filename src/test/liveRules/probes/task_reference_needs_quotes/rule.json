@@ -1,0 +1,17 @@
+{
+  "check": "task_reference_needs_quotes",
+  "issue": 871,
+  "note": "Databricks CLI v1.30.0, 2026-12-06, two runs per variant. DEFAULT serverless. Bare hyphens fail deploy; backticks around the task key resolve its value. Temporary jobs and workspace folders removed.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid reference"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

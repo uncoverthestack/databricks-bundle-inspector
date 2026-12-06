@@ -1,0 +1,26 @@
+{
+  "check": "widget_not_set",
+  "issue": 871,
+  "note": "Databricks CLI v1.30.0, DEFAULT serverless, 2026-12-06: twice missing VERSION AS OF :v failed with UNBOUND_SQL_PARAMETER; bound and literal controls deployed and ran twice. Each variant passes an unrelated probe_sentinel parameter to exercise the binding path: an empty-widget missing-marker experiment produced a serverless parser error or timeout and was not counted. Table setup is idempotent to tolerate serverless retries. Tables, jobs and workspace folders removed.",
+  "tables": [
+    "workspace.default.__NAME__"
+  ],
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "UNBOUND_SQL_PARAMETER"
+    },
+    "bound": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

@@ -10,8 +10,11 @@ npm run live-rules -- --profile <profile> --probe widget_removed_then_read --run
 npm run live-rules -- --profile <profile> --variant broken --show-output   # why each step failed
 ```
 
-- It deploys and runs real jobs (serverless), so it needs a sign-in and is never run in GitHub Actions.
+- It deploys real jobs and runs serverless variants, so it needs a sign-in and is never run in GitHub Actions.
 - Each run uses its own bundle name. After each run it calls `bundle destroy`, deletes the run's `.bundle/<name>` folder and checks it is gone. Tables listed in `rule.json`'s `tables` (a pipeline's, which deleting the pipeline leaves behind) are dropped too. Anything it couldn't remove is listed and fails the run.
+- `--record <directory>` saves full step output, deployed job settings and task run errors locally. These records can contain workspace identities and paths; keep them out of git.
+- Silent-change probes may set `jobSettingsPresent` and `jobSettingsAbsent` to paths such as `trigger.periodic`. The runner reads the deployed job back and checks these even without `--record`; a successful manual run alone cannot confirm a scheduling change.
+- The `environment_on_legacy_compute` probe has deployment-only classic variants. Run those with a classic-capable profile; its `working` serverless variant can run separately on a serverless profile. No classic cluster is started.
 - Steps marked `unknown` are rules not confirmed yet: the run says what happened without failing. Once two runs agree, write the step in `rule.json`, `docs/checks.md` and `src/bundle/checkList.ts` (#648).
 - Run it on release day with the newest Databricks CLI, and after a CLI release that mentions bundles.
 - Every new check needs a probe before it ships: [Adding a check](../../../docs/adding-a-check.md).

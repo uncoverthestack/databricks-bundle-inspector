@@ -1,0 +1,29 @@
+{
+  "check": "multiple_trigger_types",
+  "issue": 871,
+  "note": "Databricks CLI v1.30.0, 2026-12-06, two runs per variant. DEFAULT serverless. Both variants deploy and run. jobs get returns periodic and drops file_arrival on broken; the runner asserts readback to verify this silent behavior. Temporary jobs and workspace folders removed.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "jobSettingsPresent": [
+        "trigger.periodic"
+      ],
+      "jobSettingsAbsent": [
+        "trigger.file_arrival"
+      ]
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "jobSettingsPresent": [
+        "trigger.periodic"
+      ],
+      "jobSettingsAbsent": [
+        "trigger.file_arrival"
+      ]
+    }
+  }
+}

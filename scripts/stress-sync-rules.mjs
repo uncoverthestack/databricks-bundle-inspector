@@ -13,6 +13,11 @@ const scratch = mkdtempSync(path.join(tmpdir(), "dbi-sync-rules-"));
 const notebook = "dbi_sync_probe.py";
 const cases = [
   { name: "unignored" },
+  { name: "pruned-directory-negation", source: "gitignore", file: "src/nb.py", patterns: "src/*\n!src/nb.py\n" },
+  { name: "narrow-file-glob", source: "gitignore", file: "src/nb.py", patterns: "src/*.tmp\n!src/nb.py\n" },
+  { name: "middle-slash", source: "gitignore", file: "jobs/config/local/nb.py", patterns: "config/local\n" },
+  { name: "middle-slash-near-miss", source: "gitignore", file: "jobs/config/local/nb.py", patterns: "config/local-only\n" },
+  { name: "leading-slash", source: "gitignore", file: "jobs/config/local/nb.py", patterns: "/config/local\n" },
   { name: "gitignore", source: "gitignore" },
   { name: "info-exclude", source: "info-exclude" },
   { name: "core-excludesfile", source: "core" },
@@ -24,7 +29,8 @@ const cases = [
   { name: "exclude-overrides-include", source: "gitignore", include: true, exclude: true },
 ];
 
-function makeBundle({ name, source, include, exclude, ignoreName = `${name}.ignore` }) {
+function makeBundle({ name, source, include, exclude, file = notebook, patterns, ignoreName = `${name}.ignore` }) {
+  const notebook = file;
   const dir = path.join(scratch, name);
   mkdirSync(dir);
   const git = (...args) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
@@ -35,7 +41,7 @@ function makeBundle({ name, source, include, exclude, ignoreName = `${name}.igno
   writeFileSync(ignore, notebook + "\n");
   git("config", "core.excludesfile", source === "core" ? ignore : emptyIgnore);
   if (source === "subsection") git("config", "core.custom.excludesfile", ignore);
-  if (source === "gitignore") writeFileSync(path.join(dir, ".gitignore"), notebook + "\n");
+  if (source === "gitignore") writeFileSync(path.join(dir, ".gitignore"), patterns ?? notebook + "\n");
   if (source === "info-exclude") writeFileSync(path.join(dir, ".git", "info", "exclude"), notebook + "\n");
   const sync = include || exclude
     ? `sync:\n${include ? `  include: [${notebook}]\n` : ""}${exclude ? `  exclude: [${notebook}]\n` : ""}`
@@ -55,6 +61,7 @@ resources:
           notebook_task:
             notebook_path: ./${notebook}
 ${sync}`);
+  mkdirSync(path.dirname(path.join(dir, notebook)), { recursive: true });
   writeFileSync(path.join(dir, notebook), '# Databricks notebook source\nprint("sync probe")\n');
   return dir;
 }
@@ -95,7 +102,7 @@ try {
     if (uploads === undefined || !uploads.split(",").map((file) => file.trim()).includes("databricks.yml")) {
       throw new Error(`${test.name}: the CLI dry run did not return the expected upload list`);
     }
-    const uploaded = uploads.split(",").map((file) => file.trim()).includes(notebook);
+    const uploaded = uploads.split(",").map((file) => file.trim()).includes(test.file ?? notebook);
     const result = await run(process.execPath, [cli, "check", dir, "--format", "json", "--fail-on", "never"], options);
     const [bundle] = JSON.parse(result.stdout).bundles;
     if (!bundle?.validated) throw new Error(`${test.name}: inspector could not validate the bundle`);

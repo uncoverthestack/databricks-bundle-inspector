@@ -24,6 +24,21 @@ export interface VariantExpectation {
   run?: Expected;
   /** Text the failing step's output must contain, so a failure for another reason isn't a match. */
   failsWith?: string;
+  /** Read back the deployed job: needed for silent drops that a manual run cannot expose. */
+  jobSettingsPresent?: string[];
+  jobSettingsAbsent?: string[];
+}
+
+export function jobSettingsProblems(expected: VariantExpectation, job: unknown): string[] {
+  const settings = (job as { settings?: unknown } | undefined)?.settings;
+  const valueAt = (path: string) => path.split(".").reduce<unknown>((value, key) =>
+    typeof value === "object" && value !== null && Object.hasOwn(value, key)
+      ? (value as Record<string, unknown>)[key] : undefined, settings);
+  if (!settings) return ["Could not read back the deployed job settings."];
+  return [
+    ...(expected.jobSettingsPresent ?? []).filter(path => valueAt(path) === undefined).map(path => `Deployed job is missing ${path}.`),
+    ...(expected.jobSettingsAbsent ?? []).filter(path => valueAt(path) !== undefined).map(path => `Deployed job unexpectedly retains ${path}.`),
+  ];
 }
 
 export interface Probe {

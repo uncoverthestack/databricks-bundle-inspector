@@ -1,0 +1,26 @@
+bundle:
+  name: requirements_target
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: requirements_target
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: check
+          timeout_seconds: 300
+          environment_key: default
+          spark_python_task:
+            python_file: ./main.py
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "5"
+            dependencies:
+              - -r ./requirements.txt

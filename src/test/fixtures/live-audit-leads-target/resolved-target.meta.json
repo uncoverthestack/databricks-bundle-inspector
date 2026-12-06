@@ -1,0 +1,10 @@
+{
+  "source": "databricks bundle validate --target probe --profile DEFAULT --output json",
+  "databricksCliVersion": "v1.30.0",
+  "generatedAt": "2026-12-06T20:22:26.844Z",
+  "bundleTarget": "probe",
+  "validatedBundleCanonicalSha256": "a69d0bf6bd28d40be1fb03eabe437ca7a05136bc117f0118a38c94cfb429f3fe",
+  "notes": [
+    "Recorded from a live target; workspace identity, host, bundle name and local temp root replaced with synthetic values. Path shapes are unchanged."
+  ]
+}

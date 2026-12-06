@@ -3,6 +3,7 @@ import { parse as parseToml } from "smol-toml";
 import type { Document, Node } from "yaml";
 import { closestName } from "./closestName.js";
 import type { YamlLocation, YamlLocationMap } from "./sourceLocations.js";
+import { requirementsFile } from "./localLibraries.js";
 
 /**
  * Mistakes in a job's task graph and parameter lists that `bundle validate` accepts
@@ -24,6 +25,10 @@ export interface JobStructureFinding {
     | "project_environment_conflict"
     | "missing_library"
     | "multiple_job_triggers"
+    | "multiple_trigger_types"
+    | "unknown_task_reference"
+    | "task_reference_needs_quotes"
+    | "environment_on_legacy_compute"
     | "invalid_job_parameter_name"
     | "invalid_task_key"
     | "outcome_without_condition"
@@ -720,6 +725,15 @@ export function findEnvironmentProblems(
       // "no files match pattern: <path>" for a glob. `bundle validate` passes.
       for (const dependency of list(spec.dependencies)) {
         if (typeof dependency !== "string" || dependency.includes("${")) continue;
+        // Requirements files are synced as ordinary files, unlike uploaded wheel
+        // libraries. Validate checks existence, but ignores do not fail until run.
+        const requirements = requirementsFile(dependency);
+        if (requirements && options.projectFileExcluded?.(jobKey, requirements)) {findings.push({
+          kind: "excluded_from_sync", jobKey, subject: `${key}:${dependency}`,
+          title: `Environment "${key}": requirements file "${requirements}" is excluded from upload, so the run may fail.`,
+          fixHint: "Remove the ignore rule or add the requirements file to sync.include. Environment installation needs this file in the deployed workspace.",
+          ...located(environmentDependencyLocation(files, locate, jobKey, key, dependency, options)),
+        });}
         if (!options.isLocalDependency?.(dependency)) continue;
         const missing = options.missingDependency?.(jobKey, dependency);
         if (!missing) continue;

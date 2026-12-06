@@ -16,11 +16,17 @@ const PACKAGE = new RegExp(String.raw`^[a-zA-Z0-9\-_]+\s?(\[.*\])?\s?((==|!=|<=|
 const PIP_FLAG = /(^|\s+)--?[a-zA-Z0-9-]+(([\s|=]+)|$)/;
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
+/** The simple unquoted requirements form confirmed by the live upload probes. */
+export function requirementsFile(dependency: string): string | undefined {
+  return /^-r\s+([^\s"']+)$/.exec(dependency)?.[1];
+}
+
 /**
  * Whether an environment dependency is a local file to the CLI (`IsLibraryLocal`): one
  * starting with `.`, or anything that isn't a pip flag, a package name, a URL lookup
  * (`name @ url`), a URI or an absolute path. `-r` and `-e` paths are handled elsewhere by
- * the CLI; a missing requirements file already fails `bundle validate`.
+ * the CLI; a missing requirements file already fails `bundle validate`. A local
+ * `-r ./file` excluded from sync is checked separately because installation needs it.
  */
 export function isLocalDependency(dependency: string): boolean {
   if (!dependency) return false;

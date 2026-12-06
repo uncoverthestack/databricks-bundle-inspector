@@ -4,7 +4,8 @@ import type { SourceDocument } from "./workspacePaths.js";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import ignore, { type Ignore } from "ignore";
+import ignore from "ignore";
+import { cliGitignore, type CliGitignore } from "./cliGitignore.js";
 import type { Sync } from "./graph/bundleGraph.js";
 
 /**
@@ -216,13 +217,13 @@ export function createSyncExclusion(
 ): (absolutePath: string, folder?: boolean) => SyncExclusion | undefined {
   const gitRoot = findGitRoot(bundleRoot);
   const topDir = gitRoot && isInside(bundleRoot, gitRoot) ? gitRoot : bundleRoot;
-  const gitignoreByDir = new Map<string, Ignore | undefined>();
+  const gitignoreByDir = new Map<string, CliGitignore | undefined>();
 
-  function gitignoreIn(dir: string): Ignore | undefined {
+  function gitignoreIn(dir: string): CliGitignore | undefined {
     if (gitignoreByDir.has(dir)) return gitignoreByDir.get(dir);
-    let rules: Ignore | undefined;
+    let rules: CliGitignore | undefined;
     try {
-      rules = ignore().add(readFileSync(join(dir, ".gitignore"), "utf8"));
+      rules = cliGitignore(readFileSync(join(dir, ".gitignore"), "utf8"));
     } catch {
       rules = undefined;
     }
@@ -232,7 +233,7 @@ export function createSyncExclusion(
 
   // Ignore files that aren't committed, read once, with patterns from the top folder.
   // `.git/info/exclude` only counts in a git repository; the global file always does.
-  let uncommitted: { file: string; source: "global" | "info_exclude"; rules: Ignore }[] | undefined;
+  let uncommitted: { file: string; source: "global" | "info_exclude"; rules: CliGitignore }[] | undefined;
   function uncommittedRules() {
     if (uncommitted) return uncommitted;
     const commonDir = gitRoot ? gitCommonDir(gitRoot) : undefined;
@@ -241,7 +242,7 @@ export function createSyncExclusion(
     files.push({ file: globalExcludesFile(gitUserDirs(), commonDir), source: "global" });
     uncommitted = files.flatMap(({ file, source }) => {
       const text = readText(file);
-      return text === undefined ? [] : [{ file, source, rules: ignore().add(text) }];
+      return text === undefined ? [] : [{ file, source, rules: cliGitignore(text) }];
     });
     return uncommitted;
   }
@@ -313,8 +314,11 @@ export function createSyncExclusion(
     if (alwaysSkipped.ignores(rel)) return { rule: "always" };
     if (excluded.ignores(rel)) return excludedBy(rel);
     if (included.ignores(rel)) return undefined;
-    const match = gitignoreMatching(absolutePath, folder);
-    return match ? { rule: "gitignore", ...match } : undefined;
+    for (let current = absolutePath; isInside(current, bundleRoot); current = dirname(current)) {
+      const match = gitignoreMatching(current, current !== absolutePath || folder);
+      if (match) return { rule: "gitignore", ...match };
+    }
+    return undefined;
   };
 }
 
