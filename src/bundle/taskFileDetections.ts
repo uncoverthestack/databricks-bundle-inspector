@@ -7,7 +7,6 @@ import {
   literalValue,
   readArguments,
   tokenizePython,
-  decodedString,
   type PythonArgument,
   type PythonToken,
 } from "./code/pythonTokenizer.js";
@@ -982,7 +981,7 @@ export async function detectWidgetsInFile(
 export interface QualifiedName {
   parts: string[];
   line: number;
-  /** True when extracted from a non-SQL string literal. */
+  /** True when extracted from a SQL string literal. */
   fromString?: true;
 }
 
@@ -1050,99 +1049,6 @@ function dottedNamesIn(text: string, offset: number, document: string, lineAt: (
     });
   }
   return found;
-}
-
-const PYTHON_SIMPLE_ESCAPES: Record<string, string> = {
-  "\\": "\\",
-  "'": "'",
-  '"': '"',
-  a: "\x07",
-  b: "\b",
-  f: "\f",
-  n: "\n",
-  r: "\r",
-  t: "\t",
-  v: "\v",
-};
-
-function decodePythonStringWithOffsets(
-  rawBody: string,
-  prefix: string,
-  bodyStart: number,
-): { text: string; offsets: number[] } | null {
-  const raw = /r/i.test(prefix);
-  const bytes = /b/i.test(prefix);
-  let out = "";
-  const offsets: number[] = [];
-  const push = (ch: string, at: number) => {
-    out += ch;
-    for (let k = 0; k < ch.length; k++) offsets.push(at);
-  };
-  for (let i = 0; i < rawBody.length; i++) {
-    const ch = rawBody[i]!;
-    if (ch === "\r") {
-      push("\n", bodyStart + i);
-      if (rawBody[i + 1] === "\n") i += 1;
-      continue;
-    }
-    if (raw || ch !== "\\" || i + 1 >= rawBody.length) {
-      push(ch, bodyStart + i);
-      continue;
-    }
-    const next = rawBody[i + 1]!;
-    if (next === "\r") {
-      i += rawBody[i + 2] === "\n" ? 2 : 1;
-      continue;
-    }
-    if (next === "\n") {
-      i += 1;
-      continue;
-    }
-    if (Object.hasOwn(PYTHON_SIMPLE_ESCAPES, next)) {
-      push(PYTHON_SIMPLE_ESCAPES[next]!, bodyStart + i);
-      i += 1;
-      continue;
-    }
-    const octal = /^[0-7]{1,3}/.exec(rawBody.slice(i + 1, i + 4));
-    if (octal) {
-      push(String.fromCodePoint(bytes ? parseInt(octal[0], 8) & 0xff : parseInt(octal[0], 8)), bodyStart + i);
-      i += octal[0].length;
-      continue;
-    }
-    const digits = next === "x" ? 2 : !bytes && next === "u" ? 4 : !bytes && next === "U" ? 8 : 0;
-    if (digits > 0) {
-      const hex = rawBody.slice(i + 2, i + 2 + digits);
-      const code = /^[0-9a-fA-F]+$/.test(hex) && hex.length === digits ? parseInt(hex, 16) : NaN;
-      if (Number.isNaN(code) || code > 0x10ffff) return null;
-      push(String.fromCodePoint(code), bodyStart + i);
-      i += 1 + digits;
-      continue;
-    }
-    if (!bytes && next === "N") return null;
-    push(ch, bodyStart + i);
-  }
-  return { text: out, offsets };
-}
-
-const PYTHON_MODULE_CALLS = new Set([
-  "import_module",
-  "__import__",
-  "getLogger",
-  "patch",
-  "find_spec",
-  "entry_points",
-]);
-
-function isModuleLoggerOrMockCall(tokens: readonly PythonToken[], openParenIndex: number): boolean {
-  const prev = tokens[openParenIndex - 1];
-  if (prev?.kind !== "name") return false;
-  if (PYTHON_MODULE_CALLS.has(prev.value)) return true;
-  return (
-    prev.value === "object" &&
-    isOp(tokens[openParenIndex - 2], ".") &&
-    tokens[openParenIndex - 3]?.kind === "name" &&
-    tokens[openParenIndex - 3]!.value === "patch"
-  );
 }
 
 const NON_ALIAS_SQL_KEYWORDS = new Set([
@@ -1514,7 +1420,6 @@ function collectSqlQualifiedNames(
   tokens: readonly SqlToken[],
   document: string,
   lineAt: (offset: number) => number,
-  fromPythonString = false,
 ): QualifiedName[] {
   const names: QualifiedName[] = [];
   for (const statement of splitSqlStatements(tokens)) {
@@ -1548,15 +1453,10 @@ function collectSqlQualifiedNames(
           parts[0]!.toLowerCase() === "www" &&
           DOMAIN_TLDS.has(parts[parts.length - 1]!.toLowerCase());
         const isAliasedColumn = !tablePositions.has(i) && aliases.has(parts[0]!.toLowerCase());
-        const markFromString = fromPythonString && !tablePositions.has(i) && !quoted.some(Boolean);
-        const isProseFilename =
-          markFromString &&
-          FILE_EXTENSIONS.has(parts[parts.length - 1]!.toLowerCase());
-        if (!hasAdjacentDelimiter && !isWwwDomain && !isAliasedColumn && !isProseFilename) {
+        if (!hasAdjacentDelimiter && !isWwwDomain && !isAliasedColumn) {
           names.push({
             parts,
             line: lineAt(token.start),
-            ...(markFromString ? { fromString: true as const } : {}),
           });
         }
       }
@@ -1566,12 +1466,9 @@ function collectSqlQualifiedNames(
   return names;
 }
 
-const SQL_IN_PYTHON_STRING = /\b(SELECT|FROM|JOIN|WITH|MERGE)\b/i;
-
 /**
- * Dotted names written in a file's code, for checks that look for a name the bundle
- * defines (issue 235): in SQL, names like `main.sales.orders` and those inside strings;
- * in Python, those inside strings, where table names are written. Never comments.
+ * Dotted names in SQL files and SQL notebook cells, for schema rename checks.
+ * Python strings are outside this check's coverage, including SQL passed to spark.sql.
  */
 export async function detectQualifiedNamesInFile(
   filePath: string,
@@ -1579,47 +1476,7 @@ export async function detectQualifiedNamesInFile(
 ): Promise<QualifiedName[]> {
   const views = viewsFor(filePath, await fs.readFile(filePath, "utf8"), fileTypeHint);
   const lineAt = (offset: number) => sourceLineAt(views, offset);
-  const names: QualifiedName[] = collectSqlQualifiedNames(tokenizeSql(views.sql), views.document, lineAt);
-  const pythonTokens = tokenizePython(views.python);
-  const brackets: Array<{ kind: string; skipStrings: boolean }> = [];
-  for (let i = 0; i < pythonTokens.length; i++) {
-    const token = pythonTokens[i]!;
-    if (token.kind === "op") {
-      if (token.value === "(") {
-        brackets.push({ kind: "(", skipStrings: isModuleLoggerOrMockCall(pythonTokens, i) });
-      } else if (token.value === "[" || token.value === "{") {
-        brackets.push({ kind: token.value, skipStrings: false });
-      } else if (token.value === ")" || token.value === "]" || token.value === "}") {
-        if (brackets.length > 0) brackets.pop();
-      }
-      continue;
-    }
-    if (token.kind !== "string") continue;
-    const enclosingCall = [...brackets].reverse().find((entry) => entry.kind === "(");
-    if (enclosingCall?.skipStrings) continue;
-
-    // Names are read as Python reads them, escapes decoded (#603), preserving source lines.
-    const [opening = "", prefix = ""] = /^([A-Za-z]*)("""|'''|"|')/.exec(views.python.slice(token.start, token.start + 5)) ?? [];
-    const bodyStart = token.start + opening.length;
-    const decoded = decodePythonStringWithOffsets(token.value, prefix, bodyStart);
-    if (decoded) {
-      if (SQL_IN_PYTHON_STRING.test(decoded.text)) {
-        const sqlLineAt = (offset: number) => lineAt(decoded.offsets[offset] ?? bodyStart);
-        names.push(...collectSqlQualifiedNames(tokenizeSql(decoded.text), decoded.text, sqlLineAt, true));
-      } else {
-        const strLineAt = (offset: number) => lineAt(decoded.offsets[offset] ?? bodyStart);
-        names.push(...dottedNamesIn(decoded.text, 0, decoded.text, strLineAt));
-      }
-      continue;
-    }
-    let offset = bodyStart;
-    for (const written of token.value.split("\n")) {
-      const at = offset;
-      names.push(...dottedNamesIn(decodedString(written, prefix) ?? written, at, views.document, () => sourceLineAt(views, at)));
-      offset += written.length + 1;
-    }
-  }
-  return names.sort(byLine);
+  return collectSqlQualifiedNames(tokenizeSql(views.sql), views.document, lineAt).sort(byLine);
 }
 
 /**
