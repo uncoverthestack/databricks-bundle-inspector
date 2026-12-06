@@ -78,9 +78,12 @@ jobs:
         run: |
           set -euo pipefail
           case "$RUNS" in ''|*[!0-9]*) echo "runs must be a number"; exit 1;; esac
+          out="$RUNNER_TEMP/perf.txt"
+          npm run --silent perf -- --runs "$RUNS" > "$out"
+          cat "$out"
           {
             echo "### Speed test (${{ matrix.name }})"
             echo '```'
-            npm run --silent perf -- --runs "$RUNS" | tee /dev/stderr
+            cat "$out"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
