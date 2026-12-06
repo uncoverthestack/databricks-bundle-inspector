@@ -1,3 +1,4 @@
+import type { FileCodeFacts } from "../analysis/fileFacts.js";
 import { readdirSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
@@ -14,7 +15,7 @@ import {
   detectWidgetsInFile,
 } from "../taskFileDetections.js";
 import { matchSecretScope } from "../resources/secretScope.js";
-import { bundleSecretScopes, type BundleGraph, type BundleGraphNode, type FileCodeFacts } from "./bundleGraph.js";
+import { bundleSecretScopes, type BundleGraph, type BundleGraphNode } from "./bundleGraph.js";
 import { buildPipelineDataFlow, type DataFlowFile } from "../pipelineDataFlow.js";
 import { readPipelineSql } from "../pipelineSql.js";
 import type { BundleEdge } from "./edges.js";
