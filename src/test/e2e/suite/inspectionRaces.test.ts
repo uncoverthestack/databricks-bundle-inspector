@@ -35,6 +35,9 @@ export function inspectionRacesSuite() {
         "databricksBundleInspector.test.graphData",
       );
     const graphName = async () => (await graphData())?.parsedBundle?.bundle?.name;
+    const displayed = () => vscode.commands.executeCommand<{ bundleRoot: string; checkedAt: string }>(
+      "databricksBundleInspector.test.displayedInspection",
+    );
     const idle = () => waitFor(async () => {
       const status = await vscode.commands.executeCommand<{ checksPending: boolean }>("databricksBundleInspector.test.statusBar");
       return status?.checksPending === false;
@@ -111,15 +114,20 @@ exec ${shellQuote(cli)} "$@"
       let earlier: Thenable<unknown> | undefined;
       try {
         await hold(1);
+        const previous = await displayed();
         await vscode.window.showTextDocument(alpha);
         earlier = inspect();
         await waitFor(() => existsSync(file("started")), "the slow alpha check");
+        assert.deepEqual(await displayed(), previous, "pending navigation keeps the published bundle and checked time together");
         await vscode.window.showTextDocument(beta);
         await inspect();
         assert.equal(await graphName(), "resource_beta");
+        const newer = await displayed();
+        assert.equal(newer?.bundleRoot, path.join(root, "beta"));
         await release();
         await earlier;
         assert.equal(await graphName(), "resource_beta", "an older completion must not replace the newer bundle");
+        assert.deepEqual(await displayed(), newer, "an older completion must not change the newer inspection's time");
       } finally {
         await release();
         await earlier;

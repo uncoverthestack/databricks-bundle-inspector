@@ -158,6 +158,11 @@ export function overviewSuite() {
         await evaluate(`document.querySelector('header button[aria-label="Copy review"]').click()`);
         await waitFor(async () => (await vscode.env.clipboard.readText()).includes("### Inventory"), "the copied bundle inventory");
         const report = await vscode.env.clipboard.readText();
+        const displayed = await vscode.commands.executeCommand<{ bundleRoot: string; checkedAt: string }>(
+          "databricksBundleInspector.test.displayedInspection",
+        );
+        assert.ok(displayed);
+        assert.ok(report.includes(`| Checked | ${displayed.checkedAt} |`), "report uses the displayed inspection's checked time");
         assert.equal(await evaluate(`document.querySelectorAll('[role="menuitem"]').length`), 0, "overview copies directly");
         assert.match(report, /6 resources, 0 variables/);
         assert.match(report, /#### SQL warehouses/);
