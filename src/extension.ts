@@ -2117,9 +2117,16 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   // A click on the status bar item. Inspect does the rest: it opens the graph with the
   // issues, or says what is wrong (for a missing CLI, with the install guide button).
   // With several bundles in the folder it first asks which one, the one in view on top.
+  const sqlPreviewProvider = new SqlPreviewContentProvider(sqlPreviewIndex);
   extensionContext.subscriptions.push(
+    sqlPreviewProvider,
     vscode.languages.registerHoverProvider([{ scheme: "file", pattern: "**/*.sql" }, { scheme: "file", language: "sql" }], new SqlPreviewHoverProvider(sqlPreviewIndex)),
-    vscode.workspace.registerTextDocumentContentProvider(SQL_PREVIEW_SCHEME, new SqlPreviewContentProvider(sqlPreviewIndex)),
+    vscode.workspace.registerTextDocumentContentProvider(SQL_PREVIEW_SCHEME, sqlPreviewProvider),
+    vscode.workspace.onDidChangeTextDocument((event) => {
+      if (event.document.uri.scheme === "file" && event.document.fileName.toLowerCase().endsWith(".sql")) {
+        sqlPreviewProvider.refresh(event.document.fileName);
+      }
+    }),
     vscode.commands.registerCommand(SQL_PREVIEW_COMMAND, (uri?: unknown) => openSqlPreview(sqlPreviewIndex, uri)),
     vscode.languages.registerCodeActionsProvider(
       [{ scheme: "file", language: "yaml" }],

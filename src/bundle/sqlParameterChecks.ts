@@ -62,7 +62,7 @@ export function sqlParameterIssues(context: SqlParameterContext): InspectorIssue
       const where = { ...issueLocation(ref.resolvedPath, use.line, use.column), endColumn: use.endColumn };
       // A reference such as {{job.id}} written in the file, with no parameter of that name:
       // Databricks leaves it as text, so IDENTIFIER() would not help.
-      const unfilledReference = !passed.has(use.name) && use.name.includes(".") && isReferenceName(use.name);
+      const unfilledReference = !passed.has(use.name) && isReferenceName(use.name);
       // Where SQL needs a name, the quoted value breaks the query whether or not it's passed
       // (#707, checked with job runs on Databricks CLI v1.28.0).
       if (use.asName && !unfilledReference) {

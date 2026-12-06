@@ -462,28 +462,33 @@ export function findJobSettingProblems(
       // two fresh deploys read back with `jobs get`, and a probe): beside a job_cluster_key a
       // task's own new_cluster is dropped, and beside autoscale num_workers is. Only a written
       // map counts, as a variable the preview leaves as text could resolve to anything.
-      const name = ownKey ?? taskKey;
-      const jobClusterKey = scalar(task.job_cluster_key);
-      if (jobClusterKey && isMap(task.new_cluster)) {
-        findings.push({
-          kind: "cluster_setting_dropped",
-          jobKey,
-          taskKey: graphKey,
-          subject: "job_cluster_key+new_cluster",
-          title: `Remove new_cluster or job_cluster_key from task "${name}": Databricks may keep only job_cluster_key.`,
-          fixHint: `Deploy passes, and the task runs on job cluster "${jobClusterKey}", not on the cluster written on the task.`,
-          ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["new_cluster"], options)),
-        });
-      } else if (isMap(task.new_cluster) && bothSizes(task.new_cluster)) {
-        findings.push({
-          kind: "cluster_setting_dropped",
-          jobKey,
-          taskKey: graphKey,
-          subject: "num_workers+autoscale",
-          title: `Remove num_workers or autoscale from task "${name}"'s cluster: Databricks may keep only autoscale.`,
-          fixHint: BOTH_SIZES_HINT,
-          ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["new_cluster", "num_workers"], options)),
-        });
+      for (const [prefix, body, name] of [
+        [[], task, ownKey ?? taskKey],
+        ...(Object.keys(inner).length ? [[["for_each_task", "task"], inner, innerKey ?? taskKey] as const] : []),
+      ] as const) {
+        const suffix = prefix.length ? "#inner" : "";
+        const jobClusterKey = scalar(body.job_cluster_key);
+        if (jobClusterKey && isMap(body.new_cluster)) {
+          findings.push({
+            kind: "cluster_setting_dropped",
+            jobKey,
+            taskKey: graphKey,
+            subject: `job_cluster_key+new_cluster${suffix}`,
+            title: `Remove new_cluster or job_cluster_key from task "${name}": Databricks may keep only job_cluster_key.`,
+            fixHint: `Deploy passes, and the task runs on job cluster "${jobClusterKey}", not on the cluster written on the task.`,
+            ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "new_cluster"], options)),
+          });
+        } else if (isMap(body.new_cluster) && bothSizes(body.new_cluster)) {
+          findings.push({
+            kind: "cluster_setting_dropped",
+            jobKey,
+            taskKey: graphKey,
+            subject: `num_workers+autoscale${suffix}`,
+            title: `Remove num_workers or autoscale from task "${name}"'s cluster: Databricks may keep only autoscale.`,
+            fixHint: BOTH_SIZES_HINT,
+            ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "new_cluster", "num_workers"], options)),
+          });
+        }
       }
 
       // A task can depend on the same task twice; each entry is its own finding, at its own line.

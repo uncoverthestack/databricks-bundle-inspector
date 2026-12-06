@@ -50,7 +50,7 @@ const RUN_TIME_LABELS: Array<[RegExp, (match: RegExpMatchArray) => string]> = [
 ];
 
 /** Names Databricks gives to its own references; written straight in a SQL file they stay as text. */
-const REFERENCE_NAMESPACE = /^(job|task|tasks|workspace|backfill|input)\b|^\(/;
+const REFERENCE_NAMESPACE = /^(?:(?:job|task|tasks|workspace|backfill)\.|input(?:\.|$)|\()/;
 /** Older reference names the docs list as deprecated. */
 const DEPRECATED_REFERENCES = new Set(["job_id", "run_id", "start_date", "start_time", "task_retry_count", "parent_run_id", "task_key"]);
 

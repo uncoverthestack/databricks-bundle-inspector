@@ -48,7 +48,12 @@ describe("SQL {{name}} preview", () => {
     expect(previewPlaceholder(old!, values({})).kind).toBe("reference_in_file");
     expect(isReferenceName("job.id")).toBe(true);
     expect(isReferenceName("task_key")).toBe(true);
+    expect(isReferenceName("input")).toBe(true);
     expect(isReferenceName("region")).toBe(false);
+    // Plain words or hyphenated names starting with a namespace word are ordinary parameters.
+    for (const plain of ["workspace", "job", "task", "tasks", "backfill", "job-env", "task-id", "workspace-name", "input-date"]) {
+      expect(isReferenceName(plain)).toBe(false);
+    }
   });
 
   it("quotes like Databricks", () => {
