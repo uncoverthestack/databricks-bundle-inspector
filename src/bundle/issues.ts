@@ -70,6 +70,10 @@ export const INSPECTOR_ISSUE_KINDS = [
   "project_environment_version_unsupported",
   "project_environment_conflict",
   "multiple_job_triggers",
+  "multiple_trigger_types",
+  "unknown_task_reference",
+  "task_reference_needs_quotes",
+  "environment_on_legacy_compute",
   "multiple_task_types",
   "serverless_task_libraries",
   "cluster_setting_dropped",
@@ -502,9 +506,11 @@ function widgetParameterIssues(
     // A notebook that uses %run can get widgets from the notebook it runs.
     if (!usage || taskData.parameterNamesUnknown) continue;
 
-    // Notebooks run with %run use their own widget defaults and the $name="value"
-    // values on the %run line, not the task's parameters.
+    const taskParameters = taskData.taskParameterReferences;
+    const passed = new Set([...taskParameters.map((p) => p.name), ...jobParameterNames]);
+    // %run inherits the caller's widgets, including task and job parameters.
     for (const unset of usage.unsetRunReads) {
+      if (passed.has(unset.name)) continue;
       const id = `run-widget-not-set:${task.id}:${unset.file}:${unset.name}`;
       if (issues.some((issue) => issue.id === id)) continue;
       issues.push({
@@ -517,15 +523,13 @@ function widgetParameterIssues(
         yamlPath: ref.yamlPath,
         fixHint: unset.beforeCreate
           ? `That notebook reads the widget before creating it. Move the line that creates it above the read, or pass it with %run ${unset.target} $${unset.name}="<value>".`
-          : `%run runs a notebook with its own widget defaults and the values on the %run line. Pass it with %run ${unset.target} $${unset.name}="<value>", or give the widget a default in that notebook.`,
+          : `Set "${unset.name}" before the %run, pass it in the task's base_parameters or the job's parameters, pass it with %run ${unset.target} $${unset.name}="<value>", or give the widget a default in that notebook.`,
         ...issueLocation(unset.file, unset.line),
       });
     }
     // A %run the inspector can't follow can define widgets it doesn't see.
     if (usage.hasUnresolvedRuns) continue;
 
-    const taskParameters = taskData.taskParameterReferences;
-    const passed = new Set([...taskParameters.map((p) => p.name), ...jobParameterNames]);
     const defaults = new Set(usage.defaults);
     const readNames = new Set([...usage.reads.map((read) => read.name), ...usage.runReadNames]);
     const unreadParameters = [...passed].filter((name) => !readNames.has(name));
@@ -1538,7 +1542,8 @@ function jobStructureIssues(graph: BundleGraph): InspectorIssue[] {
               finding.kind === "duplicate_job_parameter" ||
               finding.kind === "excluded_from_sync" ||
               // The job runs, on other compute than written (#752).
-              finding.kind === "cluster_setting_dropped"
+              finding.kind === "cluster_setting_dropped" ||
+              finding.kind === "multiple_trigger_types"
             ? "warning"
             : "error",
       kind: finding.kind,
@@ -2018,7 +2023,7 @@ function innerTaskKey(task: BundleGraphNode): string | undefined {
 }
 
 // `{{tasks.<task_key>.values.<key>}}` in task settings.
-const TASK_VALUE_REFERENCE = /\{\{\s*tasks\.([\w-]+)\.values\.([\w-]+)\s*\}\}/g;
+const TASK_VALUE_REFERENCE = /\{\{\s*tasks\.(`[\w-]+`|[\w-]+)\.values\.([\w-]+)\s*\}\}/g;
 
 /**
  * Checks task values (https://docs.databricks.com/aws/en/jobs/task-values), read with
@@ -2129,7 +2134,7 @@ function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
       } else {
         const settings = JSON.stringify(reader.data ?? {});
         for (const match of settings.matchAll(TASK_VALUE_REFERENCE)) {
-          reads.push({ taskKey: match[1]!, key: match[2]!, yamlPath: `tasks.${readerKey}` });
+          reads.push({ taskKey: match[1]!.replace(/^`|`$/g, ""), key: match[2]!, yamlPath: `tasks.${readerKey}` });
         }
       }
 

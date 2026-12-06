@@ -52,12 +52,12 @@ export interface TaskValueReference {
   sourceColumn?: number;
 }
 
-const TASK_VALUE_PATTERN = /\{\{\s*tasks\.([\w-]+)\.values\.([\w-]+)\s*\}\}/g;
+const TASK_VALUE_PATTERN = /\{\{\s*tasks\.(`[\w-]+`|[\w-]+)\.values\.([\w-]+)\s*\}\}/g;
 
 function extractTaskValueRefs(value: string, yamlPath: string, resolveSourceLocation?: SourceLocationResolver): TaskValueReference[] {
   const location = resolveSourceLocation?.(yamlPath);
   return [...value.matchAll(TASK_VALUE_PATTERN)].map((match) => ({
-    taskKey: match[1]!,
+    taskKey: match[1]!.replace(/^`|`$/g, ""),
     key: match[2]!,
     yamlPath,
     ...(location ? { sourceLine: location.line, sourceColumn: location.column } : {}),

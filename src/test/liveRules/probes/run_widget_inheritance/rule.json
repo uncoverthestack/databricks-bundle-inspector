@@ -1,0 +1,28 @@
+{
+  "check": "widget_not_set",
+  "issue": 871,
+  "note": "Databricks CLI v1.30.0, 2026-12-06, two runs per variant. DEFAULT serverless. Child reads inherit caller-created widgets and task base parameters; explicit %run arguments also work. Without any source, the child read fails. Temporary jobs and workspace folders removed.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "No input widget named env"
+    },
+    "caller_created": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "task_parameter": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

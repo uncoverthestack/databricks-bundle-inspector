@@ -1,0 +1,18 @@
+{
+  "check": "widget_not_set",
+  "issue": 871,
+  "note": "Databricks CLI v1.30.0, 2026-12-06, two runs per variant. DEFAULT serverless. ELSEIF :flag with no binding fails with UNBOUND_SQL_PARAMETER; a task parameter binds it. Temporary jobs and workspace folders removed.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "UNBOUND_SQL_PARAMETER"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

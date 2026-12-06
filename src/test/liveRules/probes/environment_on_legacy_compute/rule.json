@@ -1,0 +1,21 @@
+{
+  "check": "environment_on_legacy_compute",
+  "issue": 871,
+  "note": "Databricks CLI v1.30.0, 2026-12-06, two runs per variant. Broken and classic_control are deployment-only on classic-ireland-test: no cluster started. Runtime 15.4 plus an environment is rejected; removing the environment deploys. Serverless working deployed and ran on DEFAULT. Temporary jobs and workspace folders removed.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "A task environment can only be provided"
+    },
+    "classic_control": {
+      "validate": "pass",
+      "deploy": "pass"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

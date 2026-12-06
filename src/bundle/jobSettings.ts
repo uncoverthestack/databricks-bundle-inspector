@@ -327,6 +327,14 @@ export function findJobSettingProblems(
       });
     }
 
+    const triggerKinds = ["periodic", "file_arrival", "table_update"].filter((field) => isMap(record(settings.trigger)[field]));
+    if (triggerKinds.length > 1) {findings.push({
+      kind: "multiple_trigger_types", jobKey, subject: triggerKinds.join("+"),
+      title: `Job "${jobKey}" sets multiple trigger types: ${quoted(triggerKinds)}. Databricks may keep only one.`,
+      fixHint: "Keep one type inside trigger. Validate, deploy and manual runs can succeed while another trigger is silently dropped.",
+      ...located(jobFieldLocation(files, locate, jobKey, "trigger", options)?.location),
+    });}
+
     const reportedNames = new Set<string>();
     for (const parameter of list(settings.parameters)) {
       const name = keyOf(record(parameter).name, target, options);
@@ -417,6 +425,13 @@ export function findJobSettingProblems(
       if (!earlier) graphKeys.set(taskKey, String(task.task_key));
     }
 
+    const knownTasks = tasks.flatMap((body) => [
+      keyOf(body.task_key, target, options),
+      ...(isMap(body.for_each_task) ? [keyOf(record(body.for_each_task.task).task_key, target, options)] : []),
+    ]);
+    const taskNamesKnown = !knownTasks.includes(undefined);
+    const knownTaskNames = new Set(knownTasks);
+
     for (const [taskKey, task] of keyed) {
       const graphKey = graphKeys.get(taskKey) ?? taskKey;
       const ownKey = keyOf(task.task_key, target, options);
@@ -461,6 +476,18 @@ export function findJobSettingProblems(
         [[], task, ownKey ?? taskKey],
         [["for_each_task", "task"], inner, innerKey ?? taskKey],
       ] as const) {
+        const cluster = body.job_cluster_key !== undefined
+          ? list(settings.job_clusters).map(record).find((item) => item.job_cluster_key === body.job_cluster_key)?.new_cluster
+          : body.new_cluster;
+        const version = record(cluster).spark_version;
+        const major = typeof version === "string" ? /^(\d+)\./.exec(version)?.[1] : undefined;
+        // Existing cluster settings and unresolved/new runtimes cannot establish its dependency mode.
+        if (typeof body.environment_key === "string" && body.environment_key && !unresolved(body.environment_key) && major && Number(major) < 19) {findings.push({
+          kind: "environment_on_legacy_compute", jobKey, taskKey: graphKey, subject: name,
+          title: `Task "${name}" uses environment_key on classic Runtime ${version}, so deploy may fail.`,
+          fixHint: "Use serverless compute, or classic compute with Environments mode enabled (Runtime 19 or later). Otherwise remove environment_key and configure task libraries.",
+          ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "environment_key"], options)),
+        });}
         const types = TASK_PAYLOAD_KEYS.filter((type) => type !== "for_each_task" || prefix.length === 0).filter((type) => isMap(body[type]));
         if (types.length < 2) continue;
         const where = (sides: readonly boolean[]) =>
@@ -626,6 +653,27 @@ export function findJobSettingProblems(
           }
         }
         for (const { path, text } of fields) {
+          if (path[0] === "condition_task") {
+            for (const match of text.matchAll(/\{\{\s*tasks\.(?:`([\w-]+)`|([\w-]+))\.(result_state|error_code|values\.[\w-]+)\s*\}\}/g)) {
+              const referenced = match[1] ?? match[2]!;
+              const bareHyphen = match[2]?.includes("-") === true;
+              const unknown = taskNamesKnown && !knownTaskNames.has(referenced);
+              const kind = bareHyphen ? "task_reference_needs_quotes" : unknown && match[3] !== undefined && !match[3].startsWith("values.") ? "unknown_task_reference" : undefined;
+              if (!kind || reported.has(`${kind}:${referenced}:${prefix.length}`)) continue;
+              reported.add(`${kind}:${referenced}:${prefix.length}`);
+              findings.push({
+                kind, jobKey, taskKey: graphKey, subject: `${referenced}${prefix.length ? "#inner" : ""}`,
+                title: bareHyphen
+                  ? `Quote task key "${referenced}" in this reference: deploy may reject the hyphen.`
+                  : `Task reference names "${referenced}", which is not in this job, so deploy may fail.`,
+                fixHint: bareHyphen
+                  ? `Use {{tasks.\`${referenced}\`.${match[3]}}}: task keys containing hyphens need backticks in condition references.`
+                  : "Use the task_key of a task in the same job. Deploy rejects an unknown task in result_state or error_code references.",
+                ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
+              });
+            }
+          }
+
           for (const name of jobParameterReferences(text)) {
             const dotted = name.includes(".");
             if (!dotted && (!namesKnown || known.includes(name))) continue;

@@ -22,6 +22,11 @@ describe("widget reads before the widget is created (#807)", () => {
   }
   const early = async (main: string, child?: string) => (await usage(main, child)).reads.filter((read) => read.beforeCreate).length;
 
+  test("near miss (widget_not_set): OF used as a JSON column is not a parameter marker", async () => {
+    expect((await usage("# MAGIC %sql\n# MAGIC SELECT of:field FROM t")).reads).toEqual([]);
+    expect((await usage("# MAGIC %sql\n# MAGIC SELECT * FROM t VERSION AS OF :v")).reads).toMatchObject([{ name: "v" }]);
+  });
+
   test.each([
     ["a plain read", `${READ}\n${CREATE}`],
     ["a read inside a call and an f-string", `print(f'{${READ}}')\n${CREATE}`],
@@ -50,5 +55,21 @@ describe("widget reads before the widget is created (#807)", () => {
     expect((await usage(`${CREATE}${CELL}# MAGIC %run ./setup`, child)).unsetRunReads).toEqual([]);
     // Creating the widget below %run is too late for the child's read.
     expect((await usage(`# MAGIC %run ./setup${CELL}${CREATE}`, child)).unsetRunReads).toMatchObject([{ name: "region", beforeCreate: true }]);
+  });
+
+  test("near miss (widget_not_set): a run notebook inherits a widget even when it creates no default", async () => {
+    expect((await usage(`${CREATE}${CELL}# MAGIC %run ./setup`, READ)).unsetRunReads).toEqual([]);
+    expect((await usage(`# MAGIC %run ./setup${CELL}${CREATE}`, READ)).unsetRunReads).toMatchObject([{ name: "region" }]);
+  });
+
+  test("a widget removed before %run is not inherited", async () => {
+    expect((await usage(`${CREATE}\ndbutils.widgets.remove("region")${CELL}# MAGIC %run ./setup`, READ)).unsetRunReads).toMatchObject([{ name: "region" }]);
+    expect((await usage(`${CREATE}\ndbutils.widgets.removeAll()${CELL}# MAGIC %run ./setup`, READ)).unsetRunReads).toMatchObject([{ name: "region" }]);
+  });
+
+  test("near miss (widget_not_set): inherited widgets reach a nested %run", async () => {
+    await fs.writeFile(path.join(dir, "nested.py"), HEADER + READ);
+    expect((await usage(`${CREATE}${CELL}# MAGIC %run ./setup`, "# MAGIC %run ./nested")).unsetRunReads).toEqual([]);
+    expect((await usage("# MAGIC %run ./setup", "# MAGIC %run ./nested")).unsetRunReads).toMatchObject([{ name: "region" }]);
   });
 });

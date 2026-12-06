@@ -9,15 +9,16 @@
  * Exits 1 when a confirmed step differs or something couldn't be removed.
  */
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { judge, loadProbes, probeProblems, STEPS, type StepResult } from "./probes.js";
+import { jobSettingsProblems, judge, loadProbes, probeProblems, STEPS, type StepResult } from "./probes.js";
 
 const { values } = parseArgs({
   options: {
     profile: { type: "string" },
+    record: { type: "string" },
     cli: { type: "string", default: "databricks" },
     runs: { type: "string", default: "2" },
     probe: { type: "string", multiple: true },
@@ -35,9 +36,9 @@ const runs = Number(values.runs);
 /** A step's whole run can take a while: a serverless job starts in a few minutes. */
 const STEP_TIMEOUT_MS = 30 * 60 * 1000;
 
-function cli(args: string[], cwd?: string): { ok: boolean; output: string } {
+function cli(args: string[], cwd?: string): { ok: boolean; output: string; stdout: string } {
   const result = spawnSync(values.cli!, [...args, "-p", profile], { cwd, encoding: "utf8", timeout: STEP_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
-  return { ok: result.status === 0, output: `${result.stdout ?? ""}${result.stderr ?? ""}${result.error ? String(result.error) : ""}` };
+  return { ok: result.status === 0, stdout: result.stdout ?? "", output: `${result.stdout ?? ""}${result.stderr ?? ""}${result.error ? String(result.error) : ""}` };
 }
 
 const STEP_ARGS: Record<(typeof STEPS)[number], string[]> = {
@@ -74,11 +75,36 @@ for (const probe of probes) {
       cpSync(path.join(probe.folder, variant), dir, { recursive: true });
       for (const file of textFiles(dir)) writeFileSync(file, readFileSync(file, "utf8").replaceAll("__NAME__", name));
       const results: StepResult[] = [];
+      const readbackProblems: string[] = [];
+      const evidence: Record<string, unknown> = { name, profile, cliVersion, probe: probe.id, variant, run, results };
       try {
         for (const step of STEPS) {
           if (expected[step] === undefined) break;
           const { ok, output } = cli(STEP_ARGS[step], dir);
           results.push({ step, outcome: ok ? "pass" : "fail", output });
+          if ((values.record || expected.jobSettingsPresent || expected.jobSettingsAbsent) && step === "deploy" && ok) {
+            const summary = cli(["bundle", "summary", "-t", "probe", "-o", "json"], dir);
+            try {
+              const parsed = JSON.parse(summary.stdout) as { resources?: { jobs?: { probe?: { id?: string } } } };
+              if (parsed.resources?.jobs?.probe?.id) evidence.job = cli(["jobs", "get", parsed.resources.jobs.probe.id, "-o", "json"]).stdout;
+            } catch { evidence.summary = summary.output; }
+            if (expected.jobSettingsPresent || expected.jobSettingsAbsent) {
+              let job: unknown;
+              try { job = JSON.parse(String(evidence.job)); } catch { /* Report unavailable evidence below. */ }
+              readbackProblems.push(...jobSettingsProblems(expected, job));
+            }
+          }
+          if (values.record && step === "run") {
+            const id = /\/runs\/(\d+)/.exec(output)?.[1];
+            if (id) {
+              const details = cli(["jobs", "get-run", id, "-o", "json"]);
+              evidence.runDetails = details.stdout;
+              try {
+                const tasks = (JSON.parse(details.stdout) as { tasks?: Array<{ task_key: string; run_id: number }> }).tasks ?? [];
+                evidence.taskOutputs = tasks.map((task) => ({ task: task.task_key, runId: task.run_id, output: cli(["jobs", "get-run-output", String(task.run_id), "-o", "json"]).stdout }));
+              } catch { /* The step output remains available when details are unavailable. */ }
+            }
+          }
           if (!ok) break;
         }
       } finally {
@@ -93,12 +119,19 @@ for (const probe of probes) {
           cli(["tables", "delete", fullName]);
           if (cli(["tables", "get", fullName]).ok) leftovers.push(fullName);
         }
+        evidence.folderRemoved = !leftovers.includes(folder);
+        if (values.record) {
+          mkdirSync(values.record, { recursive: true });
+          writeFileSync(path.join(values.record, `${probe.id}-${variant}-${run}.json`), JSON.stringify(evidence, null, 2));
+        }
         rmSync(dir, { recursive: true, force: true });
       }
       const verdict = judge(expected, results);
-      if (!verdict.matches) differs++;
-      console.log(`${verdict.matches ? "ok     " : "DIFFERS"} ${probe.id} ${variant} run ${run}: first failure ${verdict.firstFailure}`);
+      const matches = verdict.matches && readbackProblems.length === 0;
+      if (!matches) differs++;
+      console.log(`${matches ? "ok     " : "DIFFERS"} ${probe.id} ${variant} run ${run}: first failure ${verdict.firstFailure}`);
       for (const line of verdict.lines) console.log(`          ${line}`);
+      for (const line of readbackProblems) console.log(`          ${line}`);
       if (!verdict.matches || values["show-output"]) {
         const failed = results.find((result) => result.outcome === "fail") ?? results.at(-1);
         if (failed) console.log(`          ${failed.step} said: ${failed.output.trim().split("\n").filter((line) => line.trim()).slice(-4).join(" / ").slice(0, 600)}`);

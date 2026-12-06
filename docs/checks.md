@@ -14,7 +14,7 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 
 - [Files and paths](#files-and-paths): `missing_file`, `notebook_missing_extension`, `missing_pipeline_source`, `unsupported_pipeline_file`, `missing_library`, `not_a_notebook`, `file_is_a_notebook`, `notebook_byte_order_mark`, `path_is_a_folder`, `excluded_from_sync`, `path_not_checked`, `same_workspace_path`, `file_scan_failed`, `check_incomplete`
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`
-- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
+- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `unknown_task_reference`, `task_reference_needs_quotes`, `environment_on_legacy_compute`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
 - [Compute](#compute): `runtime_end_of_support`
 - [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameters_not_checked`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`
 - [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `inspector_check_failed`
@@ -121,6 +121,8 @@ A task path that takes a notebook or a file, or a pipeline `notebook` or `file` 
 A task or pipeline points at a file that `bundle deploy` won't upload: it matches a `.gitignore` rule, a `sync.exclude` pattern, or sits in `.databricks` or `.git`, which are never synced. A `%run` or `dbutils.notebook.run` target gets it too.
 
 Two ignore files that aren't committed count too: the global git ignore file (`core.excludesfile` in git config, or else `~/.config/git/ignore`), even when the bundle isn't in a git repository, and `.git/info/exclude` inside one. Checked with `bundle sync --dry-run` (Databricks CLI v1.28.0). They are on one computer only, so the warning says so: a deploy from another computer, or from CI, may upload the file.
+
+The CLI's ignore parser differs from Git: `config/local` also matches a nested `jobs/config/local`, and `src/*` can prune `src/` before `!src/nb.py` is considered. These are checked with the CLI's pattern semantics. A local environment dependency `-r ./requirements.txt` gets this warning when its existing file is ignored: deploy succeeds, then environment installation fails because the requirements file was not uploaded. Confirmed with paired serverless runs on CLI v1.30.0, 2026-12-06, two per case, plus 15 local CLI dry-run comparisons. Other pip flag forms and transitive requirements are not covered by this dependency check.
 
 A symbolic link isn't uploaded either, whether it is the file or a folder above it: the Databricks CLI skips links, and `sync.include` doesn't bring them back. Checked by deploying a bundle (Databricks CLI v1.24.0): a task on a linked notebook, and a `%run` of one, deploy and then fail when the job runs, with "Unable to access the notebook" and "Notebook not found". A link above the bundle folder, or the bundle folder itself, is fine.
 
@@ -315,6 +317,45 @@ A job sets more than one of `schedule`, `trigger` and `continuous`.
 - **Fix:** keep only one of them.
 - **Limits:** checks the job as the CLI resolved it, so a trigger a target adds counts, and the finding points at it. A trigger from a variable the preview can't resolve is not counted.
 
+### `multiple_trigger_types`
+
+A job writes multiple types inside `trigger`, such as `periodic` and `file_arrival`.
+
+- **Severity:** warning.
+- **Example:** validate, deploy and a manual run succeed, but reading the deployed job back shows only `periodic`: the file arrival trigger was dropped.
+- **Fix:** keep one trigger type. This differs from setting both `schedule` and `trigger`, which deploy rejects.
+- **Checked:** CLI v1.30.0, 2026-12-06, two paired deployments and runs; `jobs get` confirmed the silent drop. The live probe asserts the readback, rather than inferring scheduling behavior from a manual run.
+- **Limits:** counts explicit `periodic`, `file_arrival` and `table_update` maps. An unresolved variable is not counted.
+
+### `unknown_task_reference`
+
+A condition operand references an unknown task through `result_state` or `error_code`.
+
+- **Severity:** error.
+- **Example:** `{{tasks.injest.result_state}}` when the job has only `ingest`. Validate passes; deploy rejects the reference.
+- **Fix:** use a task key from this job.
+- **Checked:** CLI v1.30.0, 2026-12-06, twice for each field, with controls using the existing task. Other fields are not covered by this check. Task value references keep their existing checks.
+
+### `task_reference_needs_quotes`
+
+A condition operand references a task key containing a hyphen without backticks.
+
+- **Severity:** error.
+- **Example:** `{{tasks.my-task.values.x}}` validates but fails deploy; ``{{tasks.`my-task`.values.x}}`` deploys and runs.
+- **Fix:** put backticks around the task key inside the reference.
+- **Checked:** CLI v1.30.0, 2026-12-06, twice with bare and quoted task keys. Quoted value references also participate in missing-key checks: a missing key fails the run, with two paired controls.
+- **Limits:** this quoting check covers condition operands. Other reference locations have not been confirmed.
+
+### `environment_on_legacy_compute`
+
+A task uses `environment_key` with explicitly configured classic compute on a runtime below 19.
+
+- **Severity:** error.
+- **Example:** an environment on a task with `new_cluster.spark_version: 15.4.x-scala2.12`. Validate passes; deploy rejects task environments on that compute.
+- **Fix:** use serverless, or classic compute with Environments mode enabled. Otherwise remove `environment_key` and configure task libraries.
+- **Checked:** CLI v1.30.0, 2026-12-06, two deployment-only tests on a classic-capable workspace. Removing the environment allowed deployment without starting a cluster; serverless controls deployed and ran twice on the serverless workspace.
+- **Limits:** existing clusters, unresolved runtime versions and runtime 19 or later are left alone. [Classic Environments mode](https://docs.databricks.com/aws/en/compute/environments-mode) supports newer standard compute, so combining a cluster and an environment is not itself a mistake.
+
 ### `multiple_task_types`
 
 A task has more than one task type, such as `notebook_task` and `spark_python_task`. Usually a target sets a different type than the base task: a target's task settings are joined with the base task's by `task_key`, so the new type is added beside the old one rather than replacing it.
@@ -506,6 +547,8 @@ A notebook reads a widget that may have no value when it runs as a job: neither 
 - **Defaults:** only a widget created on `dbutils` (`dbutils.widgets.text("run_date", "")`, also through a variable or `self.dbutils`) or with `CREATE WIDGET` in SQL counts. Widgets created in one language's cell (such as Python) also count for reads in another language's cell (such as `%sql`) in the same notebook (checked with job runs on serverless and classic compute, CLI v1.30.0, 2026-12-06). One removed with `remove("run_date")` before it is read doesn't: the read fails with the same error (checked with job runs on Databricks CLI v1.28.0). `removeAll()` is treated the same way.
 - **Not checked:** a notebook that creates a widget by a name that isn't a string literal, such as `dbutils.widgets.text(name, default)` in a helper function or a loop, in that notebook or one it runs with `%run`. That widget may be any of the ones it reads, so none is reported, and the file is listed as not checked (#767).
 - **Fix:** pass it in the task's `base_parameters` or the job's `parameters`, or give the widget a default in the notebook. When the name is close to one that is passed, the warning suggests it.
+
+The `%run` child shares widgets already created by its caller and parameters passed to the task. Caller creations below the `%run` do not count. Confirmed with CLI v1.30.0 serverless runs, 2026-12-06, two runs each for caller-created widgets, task base parameters and explicit `%run` arguments. SQL markers after `ELSEIF` also count as reads; two missing-binding runs failed with `UNBOUND_SQL_PARAMETER`, and bound controls succeeded.
 
 ### `unused_parameter`
 

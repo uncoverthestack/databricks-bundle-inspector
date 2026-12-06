@@ -1,7 +1,7 @@
 import { describe, expect, test } from "@jest/globals";
 import path from "node:path";
 import { INSPECTOR_ISSUE_KINDS } from "../../../bundle/issues.js";
-import { judge, loadProbes, probeProblems, type StepResult } from "../../liveRules/probes.js";
+import { jobSettingsProblems, judge, loadProbes, probeProblems, type StepResult } from "../../liveRules/probes.js";
 
 const probes = loadProbes(path.resolve(__dirname, "../../liveRules/probes"));
 const result = (step: StepResult["step"], outcome: StepResult["outcome"], output = ""): StepResult => ({ step, outcome, output });
@@ -18,7 +18,7 @@ describe("live rule probes (#650)", () => {
   });
 
   test("every working variant deploys and runs, as the control", () => {
-    expect(probes.filter((probe) => JSON.stringify(probe.variants.working) !== JSON.stringify({ validate: "pass", deploy: "pass", run: "pass" })).map((p) => p.id)).toEqual([]);
+    expect(probes.filter((probe) => [probe.variants.working?.validate, probe.variants.working?.deploy, probe.variants.working?.run].some(step => step !== "pass")).map((p) => p.id)).toEqual([]);
   });
 });
 
@@ -55,5 +55,18 @@ describe("probe file rules", () => {
   test("a step after a failing one is refused", () => {
     const probe = { ...probes[0]!, variants: { broken: { validate: "fail" as const, deploy: "pass" as const }, working: probes[0]!.variants.working! } };
     expect(probeProblems(probe)).toContain(`${probe.id}/broken: a step follows a failing one`);
+  });
+});
+
+
+describe("silent changes read back from jobs", () => {
+  const expected = { validate: "pass", jobSettingsPresent: ["trigger.periodic"], jobSettingsAbsent: ["trigger.file_arrival"] } as const;
+  const rule = { ...expected, jobSettingsPresent: [...expected.jobSettingsPresent], jobSettingsAbsent: [...expected.jobSettingsAbsent] };
+  test("confirms the kept and dropped trigger types", () => {
+    expect(jobSettingsProblems(rule, { settings: { trigger: { periodic: {} } } })).toEqual([]);
+  });
+  test("a changed service response or unavailable readback differs", () => {
+    expect(jobSettingsProblems(rule, { settings: { trigger: { file_arrival: {} } } })).toHaveLength(2);
+    expect(jobSettingsProblems(rule, undefined)).toEqual(["Could not read back the deployed job settings."]);
   });
 });

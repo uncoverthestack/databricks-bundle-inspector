@@ -1,0 +1,40 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      timeout_seconds: 600
+      performance_target: PERFORMANCE_OPTIMIZED
+      tags:
+        aidevkit_project: ai-dev-kit
+      tasks:
+        - task_key: ingest
+          notebook_task:
+            notebook_path: ./producer.py
+          timeout_seconds: 300
+        - task_key: condition
+          depends_on:
+            - task_key: ingest
+          condition_task:
+            op: EQUAL_TO
+            left: "{{tasks.ingest.error_code}}"
+            right: ""
+        - task_key: true_branch
+          depends_on:
+            - task_key: condition
+              outcome: "true"
+          notebook_task:
+            notebook_path: ./pass.py
+          timeout_seconds: 300
+        - task_key: false_branch
+          depends_on:
+            - task_key: condition
+              outcome: "false"
+          notebook_task:
+            notebook_path: ./fail.py
+          timeout_seconds: 300

@@ -34,6 +34,20 @@ function synced(relPaths: string[], sync?: { include?: string[]; exclude?: strin
 
 // Expected values match `databricks bundle sync --dry-run` on CLI v1.17.0.
 describe("createSyncFilter", () => {
+  test.each([
+    ["a directory pruned before its file exception", "src/*\n!src/nb.py\n", "src/nb.py", false],
+    ["a middle slash at nested depth", "config/local\n", "jobs/config/local/nb.py", false],
+    ["near miss (excluded_from_sync): a narrow file glob", "src/*.tmp\n!src/nb.py\n", "src/nb.py", true],
+    ["near miss (excluded_from_sync): a different folder name", "config/local-only\n", "jobs/config/local/nb.py", true],
+    ["near miss (excluded_from_sync): a leading slash anchors the pattern", "/config/local\n", "jobs/config/local/nb.py", true],
+  ])("matches CLI v1.30.0: %s", async (_name, pattern, file, expected) => {
+    const dir = await mkdtemp(path.join(tmpdir(), "dbi-cli-ignore-"));
+    try {
+      await writeFile(path.join(dir, ".gitignore"), pattern);
+      expect(createSyncFilter(dir)(path.join(dir, file))).toBe(expected);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
   test("skips files matched by .gitignore, even outside a git repository", () => {
     expect(
       synced(["src/kept.py", "src/ignored.py", "src/__pycache__/x.pyc"]),
