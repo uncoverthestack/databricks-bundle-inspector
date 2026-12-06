@@ -107,8 +107,10 @@ describe(`the command-line tool (${cli})`, () => {
       severity: "error",
       code: "cli_diagnostic",
       file: "bad/databricks.yml",
-      line: 4,
     });
+    // The oldest supported CLI (0.299) blames the line with the open bracket (3);
+    // newer ones blame the end of the file (4).
+    expect([3, 4]).toContain(json.bundles[0].findings[0].line);
     expect(json.bundles[1].findings).toEqual([]);
   });
 
