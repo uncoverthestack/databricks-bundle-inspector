@@ -231,7 +231,7 @@ describe("sync.paths coverage limitations (#639)", () => {
     expect(issues.filter((i) => i.kind === "excluded_from_sync").map((i) => [i.taskName, i.title, i.fixHint])).toEqual([
       [
         "outside_paths",
-        'Add "./notebooks/outside.py" to sync.include: sync.paths only deploys "src", so it may be missing at run time.',
+        'Add "notebooks/outside.py" to sync.include: sync.paths only deploys "src", so it may be missing at run time.',
         "Add the file to sync.include in databricks.yml, or add its folder to sync.paths in databricks.yml (line 4).",
       ],
     ]);
@@ -263,6 +263,30 @@ describe("sync.paths coverage limitations (#639)", () => {
     };
     const keptGraph = await enrichGraphWithFileContent(await extractBundleGraph(keptConfig, root));
     expect(buildInspectorIssues(keptGraph, keptConfig, [], root).filter((i) => i.kind === "excluded_from_sync")).toEqual([]);
+  });
+
+  test("sync.paths [src]: a %run notebook outside it gets a sync.include pattern from the bundle root", async () => {
+    // Live, CLI v1.30.0, 2 runs: run_out failed with "Notebook not found"; run_ctl (%run inside
+    // src) ran; and with "helpers/helper_out.py" in sync.include, bundle sync --dry-run uploads it.
+    writeBundleFiles({
+      "databricks.yml": stringify({ bundle: { name: "subset_run" }, sync: { paths: ["src"] } }),
+      "src/runner_out.py": "# Databricks notebook source\n# MAGIC %run ../helpers/helper_out\n",
+      "src/runner_ctl.py": "# Databricks notebook source\n# MAGIC %run ./helper_ctl\n",
+      "src/helper_ctl.py": "# Databricks notebook source\nHELPER = 1\n",
+      "helpers/helper_out.py": "# Databricks notebook source\nHELPER = 1\n",
+    });
+    const config: ParsedBundleConfig = {
+      bundle: { name: "subset_run" },
+      sync: { paths: ["src"] },
+      resources: { jobs: { j: { name: "j", tasks: [
+        { task_key: "run_out", notebook_task: { notebook_path: "./src/runner_out.py" } },
+        { task_key: "run_ctl", notebook_task: { notebook_path: "./src/runner_ctl.py" } },
+      ] } } },
+    };
+    const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
+    expect(buildInspectorIssues(graph, config, [], root).filter((i) => i.kind === "excluded_from_sync").map((i) => [i.taskName, i.title])).toEqual([
+      ["run_out", 'Add "helpers/helper_out.py" to sync.include: sync.paths only deploys "src", so it may be missing at run time.'],
+    ]);
   });
 
   test("sync.paths [src] with a target: still read from the YAML files, not validate's output", async () => {

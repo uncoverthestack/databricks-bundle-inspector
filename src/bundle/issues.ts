@@ -321,7 +321,7 @@ function runTargetIssues(
       };
       if (check.status === "notebook") {
         const exclusion = syncExclusionOf(check.file);
-        if (exclusion) issues.push({ ...base, severity: "warning", ...syncExclusionIssue(shown, exclusion, bundleRoot) });
+        if (exclusion) issues.push({ ...base, severity: "warning", ...syncExclusionIssue(shown, exclusion, bundleRoot, check.file) });
         continue;
       }
       // Out of the bundle folder: a notebook in the workspace that may be there (#768).

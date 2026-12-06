@@ -67,6 +67,8 @@ export function syncExclusionIssue(
   filePath: string,
   exclusion: SyncExclusion,
   bundleRoot: string,
+  /** The file itself: a sync.include pattern is read from the bundle root, not where the path is written. */
+  resolvedPath?: string,
 ): Pick<InspectorIssue, "kind" | "title" | "fixHint"> {
   // Action first, then why, then what it means at run time (#514). One line: the second
   // way to fix it goes in the fix hint. Not "this task": pipelines and %run get it too.
@@ -81,9 +83,11 @@ export function syncExclusionIssue(
     };
   }
   if (exclusion.rule === "sync_paths") {
+    // `../helpers/x` written in src/run.py is `helpers/x.py` to sync.include (live, CLI v1.30.0).
+    const pattern = resolvedPath ? path.relative(bundleRoot, resolvedPath).split(path.sep).join("/") : filePath;
     return {
       kind: "excluded_from_sync",
-      title: `Add "${filePath}" to sync.include: sync.paths only deploys ${syncPathsList(exclusion)}, ${missing}.`,
+      title: `Add "${pattern}" to sync.include: sync.paths only deploys ${syncPathsList(exclusion)}, ${missing}.`,
       fixHint: `Add the file to sync.include in databricks.yml, or add its folder to sync.paths${syncPathsPlace(exclusion)}.`,
     };
   }
@@ -284,7 +288,7 @@ export function taskUploadIssue(
   return {
     id: `excluded-from-sync:${task.id}:${ref.yamlPath}:${ref.path}`,
     severity: "warning",
-    ...syncExclusionIssue(ref.path, exclusion, bundleRoot),
+    ...syncExclusionIssue(ref.path, exclusion, bundleRoot, ref.resolvedPath),
     taskId: task.id,
     taskName: task.displayName,
     yamlPath: ref.yamlPath,
@@ -333,7 +337,7 @@ export function pipelineUploadCheck(
   });
   if (ref.kind !== "glob") {
     const exclusion = exclusionOf(ref.resolvedPath);
-    return result(exclusion ? excluded(syncExclusionIssue(ref.path, exclusion, bundleRoot)) : undefined);
+    return result(exclusion ? excluded(syncExclusionIssue(ref.path, exclusion, bundleRoot, ref.resolvedPath)) : undefined);
   }
   // Only `folder/**`: deploy refuses a `folder/*` glob whatever its files ("Single
   // asterisk glob pattern is not supported", live, CLI 1.27.0).
