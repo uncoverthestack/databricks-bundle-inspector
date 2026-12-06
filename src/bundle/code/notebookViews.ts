@@ -28,10 +28,10 @@ export interface NotebookViews {
   /** A `%run` cell, which can define widgets and variables in another notebook. */
   runsOtherNotebooks: boolean;
   /** Each `%run`: the notebook path as written, the `$name="value"` widget values it passes, and its line. */
-  runs: NotebookRun[];
+  runs: readonly NotebookRun[];
   /** Maps one-based joined source lines to lines in the Jupyter JSON file. */
-  sourceLines?: number[];
-  sourceSpans?: Array<{ start: number; end: number; line: number }>;
+  sourceLines?: readonly number[];
+  sourceSpans?: ReadonlyArray<{ start: number; end: number; line: number }>;
 }
 
 export interface NotebookRun {

@@ -2,6 +2,7 @@ import { placeholderAt, placeholdersIn, type SqlPlaceholder } from "./sqlPlaceho
 import fs from "node:fs/promises";
 import path from "node:path";
 import { notebookViews, type CodeLanguage, type NotebookViews } from "./code/notebookViews.js";
+import { textMemo } from "./code/textMemo.js";
 import {
   literalValue,
   readArguments,
@@ -309,12 +310,17 @@ function viewsFor(
   fileTypeHint?: "sql" | "python" | "notebook",
 ): NotebookViews {
   const ext = path.extname(filePath).toLowerCase();
-  return notebookViews(content, {
+  const options = {
     jupyter: fileTypeHint === "notebook" || ext === ".ipynb",
-    fileLanguage: fileTypeHint === "sql" || ext === ".sql" ? "sql" : "python",
+    fileLanguage: fileTypeHint === "sql" || ext === ".sql" ? ("sql" as const) : ("python" as const),
     scala: ext === ".scala" && fileTypeHint !== "notebook",
-  });
+  };
+  // Keyed by everything the views depend on, the text included: an edited file never matches.
+  return viewMemo(`${options.jupyter}|${options.fileLanguage}|${options.scala}|${content}`, () => notebookViews(content, options));
 }
+
+/** Each file's checks build the same views (#858); see {@link textMemo}. */
+const viewMemo = textMemo<NotebookViews>(32);
 
 /**
  * The Python view's facts, read with tree-sitter (#649). `undefined` for Scala, whose code
@@ -588,7 +594,7 @@ const SQL_PREVIEW_NOTE =
   "secret() and try_secret() are Databricks SQL preview features";
 
 /** The arguments of a SQL call whose `(` is at `tokens[open]`, split on top-level commas. */
-function sqlArguments(tokens: SqlToken[], open: number): SqlToken[][] {
+function sqlArguments(tokens: readonly SqlToken[], open: number): SqlToken[][] {
   const args: SqlToken[][] = [];
   let current: SqlToken[] = [];
   let depth = 0;

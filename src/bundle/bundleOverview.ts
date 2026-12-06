@@ -4,7 +4,7 @@
  * bundle says. Left column: what runs or shows something. Right column: what those use.
  */
 import { featureScheduleWords, scheduleWords, syncModeWords, type JobTriggerWords } from "./jobTrigger.js";
-import { buildJobUses, computeName, type UsesSource } from "./jobUses.js";
+import { buildJobUses, computeName, jobUsesIndex, type UsesSource } from "./jobUses.js";
 import { clusterSettings, jobOwnSettings, objectValue, serverlessSettings, warehouseSettings, type ComputeSettings } from "./computeSettings.js";
 import { buildLakebaseProjects } from "./lakebaseBranches.js";
 
@@ -349,8 +349,9 @@ export function buildBundleOverview(
   for (const node of graph.nodes) {
     if (node.nodeType === "task" && node.parentId && bundleItemIds.has(node.parentId)) taskNodes.set(node.id, node);
   }
+  const usesIndex = jobUsesIndex(graph);
   for (const job of jobs) {
-    for (const use of buildJobUses(graph, job.id, resolve)) {
+    for (const use of buildJobUses(graph, job.id, resolve, usesIndex)) {
       if (use.source === "runtime") {
         const item = items.get(job.id)!;
         (item.runtimeSecrets ??= []).push({ label: use.label, taskNames: use.taskNames });

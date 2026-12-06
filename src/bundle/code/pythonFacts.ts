@@ -621,22 +621,36 @@ function passesWidgetsOffset(root: SyntaxNode, resolve: (node: SyntaxNode) => Va
 /**
  * The last views read, by text. Each file's checks start together (see enrichGraph), so the
  * read is kept while it runs: the other checks wait for it instead of each parsing the whole
- * file again (#716). Larger than the number of files checked at once (FILE_SCAN_LIMIT), so a
- * read still running is never dropped.
+ * file again (#716). Never fewer than CACHE_MIN, which is larger than the number of files
+ * checked at once (FILE_SCAN_LIMIT), so a read still running is never dropped. Up to
+ * CACHE_CHARACTERS of text, so the check after a save reads a bundle's unchanged files from
+ * here instead of parsing them all again (#858).
  */
 const cache = new Map<string, Promise<PythonFacts>>();
-const CACHE_SIZE = 32;
+const CACHE_MIN = 32;
+const CACHE_CHARACTERS = 20_000_000;
+let cachedCharacters = 0;
+
+function forget(text: string): void {
+  if (cache.delete(text)) cachedCharacters -= text.length;
+}
 
 /** The facts of a Python view (see {@link notebookViews}): offsets are the view's, which are the document's. */
 export function pythonFacts(text: string): Promise<PythonFacts> {
   const cached = cache.get(text);
-  if (cached) return cached;
+  if (cached) {
+    // Used again: last to go.
+    cache.delete(text);
+    cache.set(text, cached);
+    return cached;
+  }
   const facts = text.trim() === "" ? Promise.resolve({ calls: [], passesWidgets: false }) : withPythonTree(text, readFacts);
   cache.set(text, facts);
+  cachedCharacters += text.length;
   // A failed read isn't kept, so the next check tries again. The callers still get the error.
   facts.catch(() => {
-    if (cache.get(text) === facts) cache.delete(text);
+    if (cache.get(text) === facts) forget(text);
   });
-  if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
+  while (cache.size > CACHE_MIN && cachedCharacters > CACHE_CHARACTERS) forget(cache.keys().next().value!);
   return facts;
 }

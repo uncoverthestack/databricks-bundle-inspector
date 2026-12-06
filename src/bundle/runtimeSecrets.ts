@@ -63,16 +63,17 @@ const NOT_A_VALUE = /\$\{|\{\{/;
  * parameter it comes from and the scope that parameter gives by default.
  *
  * @param resolve Turns an expression into its value for the shown target (identity if unknown).
+ * @param referencesBySource The graph's `references` edges by source, so a task's file isn't a search of every edge (#858).
  */
 export function taskRuntimeSecrets(
   graph: RuntimeSecretGraph,
   taskId: string,
   resolve: (value: string) => string = (value) => value,
   nodeById: ReadonlyMap<string, Node> = new Map(graph.nodes.map((node) => [node.id, node])),
+  referencesBySource?: ReadonlyMap<string, readonly Edge[]>,
 ): TaskRuntimeSecret[] {
   const task = nodeById.get(taskId);
-  const file = graph.edges
-    .filter((edge) => edge.source === taskId && edge.kind === "references")
+  const file = (referencesBySource ? referencesBySource.get(taskId) ?? [] : graph.edges.filter((edge) => edge.source === taskId && edge.kind === "references"))
     .map((edge) => nodeById.get(edge.target))
     .find((node) => node?.nodeType === "file");
   const reads = file?.codeFacts?.runtimeSecrets;

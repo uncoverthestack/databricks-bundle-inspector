@@ -4,10 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
-import { buildJobUses, type UsesItem } from "../../../bundle/jobUses.js";
+import { buildJobUses, jobUsesIndex, type UsesItem } from "../../../bundle/jobUses.js";
 
 let root: string;
 let uses: UsesItem[];
+let graph: Awaited<ReturnType<typeof enrichGraphWithFileContent>>;
 
 /** label, kind, source and task names, the parts the row shows. */
 function shown(items: UsesItem[]) {
@@ -48,7 +49,7 @@ beforeAll(async () => {
       },
     },
   } as unknown as ParsedBundleConfig;
-  const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
+  graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
   const job = graph.nodes.find((node) => node.nodeType === "job" && node.resourceKey === "daily")!;
   uses = buildJobUses(graph, job.id, (value) => (value === "${var.reporting_wh}" ? "abc123def4567890" : value));
 });
@@ -56,6 +57,13 @@ beforeAll(async () => {
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("buildJobUses", () => {
+  test("one index built for every job gives each job the same items as its own (#858)", () => {
+    const index = jobUsesIndex(graph);
+    for (const job of graph.nodes.filter((node) => node.nodeType === "job")) {
+      expect(buildJobUses(graph, job.id, undefined, index)).toEqual(buildJobUses(graph, job.id));
+    }
+  });
+
   test("lists each warehouse, cluster and secret scope once, with the tasks that use it", () => {
     expect(shown(uses)).toEqual([
       ["warehouse", "abc123def4567890", "variable", ["refresh"]],

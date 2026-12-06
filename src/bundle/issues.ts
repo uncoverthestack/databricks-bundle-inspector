@@ -317,7 +317,7 @@ function parentJobHasGitSource(
 ): boolean {
   const parentJobId = task.parentId ?? task.taskData?.parentJobId;
   if (!parentJobId) return false;
-  const parentJob = graph.nodes.find((node) => node.id === parentJobId);
+  const parentJob = nodeWithId(graph, parentJobId);
   const gitSource = parentJob?.data?.git_source;
   return Boolean(gitSource && typeof gitSource === "object");
 }
@@ -426,7 +426,7 @@ function runTargetIssues(
   const issues: InspectorIssue[] = [];
   for (const ref of taskData.fileReferences) {
     if (ref.referenceType !== "notebook" || ref.source === "GIT" || !ref.exists) continue;
-    const fileNode = graph.nodes.find((node) => node.id === `file:${ref.resolvedPath ?? ref.path}`);
+    const fileNode = nodeWithId(graph, `file:${ref.resolvedPath ?? ref.path}`);
     const runs = fileNode?.codeFacts?.runTargets ?? [];
     for (const run of runs) {
       // Only the task's own notebook: how a notebook reached with %run resolves its
@@ -495,7 +495,7 @@ function widgetParameterIssues(
   const issues: InspectorIssue[] = [];
   for (const ref of taskData.fileReferences) {
     if (ref.referenceType !== "notebook" || ref.source === "GIT" || !ref.exists) continue;
-    const fileNode = graph.nodes.find((node) => node.id === `file:${ref.resolvedPath ?? ref.path}`);
+    const fileNode = nodeWithId(graph, `file:${ref.resolvedPath ?? ref.path}`);
     const usage = fileNode?.codeFacts?.widgetUsage;
     // A notebook that uses %run can get widgets from the notebook it runs.
     if (!usage) continue;
@@ -791,7 +791,7 @@ function schemaRenameIssues(
     for (const data of taskData.nestedTask ? [taskData, taskData.nestedTask] : [taskData]) {
       for (const ref of data.fileReferences) {
         if (ref.source === "GIT" || !ref.exists) continue;
-        const fileNode = graph.nodes.find((node) => node.id === `file:${ref.resolvedPath ?? ref.path}`);
+        const fileNode = nodeWithId(graph, `file:${ref.resolvedPath ?? ref.path}`);
         const names = fileNode?.codeFacts?.qualifiedNames ?? [];
         for (const written of names) {
           const schema = matching(written.parts.join("."), { nonSqlString: Boolean(written.fromString) });
@@ -925,6 +925,18 @@ function replacedEnumValue(
   };
 }
 
+/**
+ * Lookup tables for the graph being checked (#858), so finding a node or a task's file is
+ * not a search of the whole graph each time. Set for one {@link buildInspectorIssues} call,
+ * which runs start to end with nothing else in between, and cleared after it.
+ */
+let activeIndex: { graph: BundleGraph; nodeById: Map<string, BundleGraphNode>; referencesBySource: Map<string, BundleGraph["edges"]> } | undefined;
+
+/** The first node with this id, as `graph.nodes.find` gives it. */
+function nodeWithId(graph: BundleGraph, id: string): BundleGraphNode | undefined {
+  return activeIndex?.graph === graph ? activeIndex.nodeById.get(id) : graph.nodes.find((node) => node.id === id);
+}
+
 export function buildInspectorIssues(
   graph: BundleGraph,
   parsedBundle: ParsedBundleConfig,
@@ -932,6 +944,32 @@ export function buildInspectorIssues(
   bundleRoot: string,
   targetName?: string | null,
   /** With a target, the structural preview of the same bundle: names as written. */
+  preview?: ParsedBundleConfig,
+): InspectorIssue[] {
+  const nodeById = new Map<string, BundleGraphNode>();
+  for (const node of graph.nodes) if (!nodeById.has(node.id)) nodeById.set(node.id, node);
+  const referencesBySource = new Map<string, BundleGraph["edges"]>();
+  for (const edge of graph.edges) {
+    if (edge.kind !== "references") continue;
+    const list = referencesBySource.get(edge.source);
+    if (list) list.push(edge);
+    else referencesBySource.set(edge.source, [edge]);
+  }
+  const outer = activeIndex;
+  activeIndex = { graph, nodeById, referencesBySource };
+  try {
+    return buildInspectorIssuesIndexed(graph, parsedBundle, validationIssues, bundleRoot, targetName, preview);
+  } finally {
+    activeIndex = outer;
+  }
+}
+
+function buildInspectorIssuesIndexed(
+  graph: BundleGraph,
+  parsedBundle: ParsedBundleConfig,
+  validationIssues: ValidationIssue[],
+  bundleRoot: string,
+  targetName?: string | null,
   preview?: ParsedBundleConfig,
 ): InspectorIssue[] {
   const issues: InspectorIssue[] = [];
@@ -1804,7 +1842,7 @@ function secretScopeNameIssues(graph: BundleGraph): InspectorIssue[] {
   const scopes = bundleSecretScopes(graph.nodes);
   for (const task of graph.nodes) {
     if (task.nodeType !== "task") continue;
-    for (const read of taskRuntimeSecrets(graph, task.id, undefined, nodeById)) {
+    for (const read of taskRuntimeSecrets(graph, task.id, undefined, nodeById, activeIndex?.graph === graph ? activeIndex.referencesBySource : undefined)) {
       if (!read.scope || scopes.some((scope) => scope.name === read.scope)) continue;
       const byKey = scopes.find((scope) => scope.resourceKey === read.scope);
       if (!byKey) continue;
