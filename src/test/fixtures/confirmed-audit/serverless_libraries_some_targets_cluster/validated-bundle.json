@@ -1,0 +1,82 @@
+{
+  "bundle": {
+    "name": "audit_serverless_libraries_some_targets_cluster"
+  },
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "audit_serverless_libraries_some_targets_cluster",
+        "tasks": [
+          {
+            "libraries": [
+              {
+                "pypi": {
+                  "package": "requests==2.32.3"
+                }
+              }
+            ],
+            "notebook_task": {
+              "notebook_path": "./nb.py"
+            },
+            "task_key": "t"
+          },
+          {
+            "for_each_task": {
+              "inputs": "[1, 2]",
+              "task": {
+                "libraries": [
+                  {
+                    "pypi": {
+                      "package": "requests==2.32.3"
+                    }
+                  }
+                ],
+                "notebook_task": {
+                  "notebook_path": "./nb.py"
+                },
+                "task_key": "loop_inner"
+              }
+            },
+            "task_key": "loop"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "resources": {
+        "jobs": {
+          "j": {
+            "tasks": [
+              {
+                "existing_cluster_id": "0000-000000-audit00",
+                "task_key": "t"
+              },
+              {
+                "for_each_task": {
+                  "task": {
+                    "existing_cluster_id": "0000-000000-audit00"
+                  }
+                },
+                "task_key": "loop"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "prod": {
+      "resources": {
+        "jobs": {
+          "j": {
+            "tags": {
+              "team": "data"
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -104,7 +104,7 @@ describe("confirmed audit regressions, from CLI v1.30.0 structural previews", ()
     const { issues } = await inspect("widget_guards");
     const reads = issues.filter((issue) => issue.kind === "widget_not_set");
     expect(reads.map((issue) => issue.taskName).sort()).toEqual([
-      "delayed_function_broken", "ipy_python_before_sql_broken", "ipy_sql_before_python_broken",
+      "analysis_exception_broken", "delayed_function_broken", "ipy_python_before_sql_broken", "ipy_sql_before_python_broken",
       "mutated_snapshot_broken", "nested_raise_broken",
       "python_before_sql_broken", "sql_before_python_broken", "wrong_exception_broken",
     ]);
@@ -114,6 +114,32 @@ describe("confirmed audit regressions, from CLI v1.30.0 structural previews", ()
     const root = path.resolve(__dirname, "../../liveRules/probes/serverless_task_libraries/broken");
     const { issues } = await inspect("", root);
     expect(issues.filter((issue) => issue.kind === "serverless_task_libraries")).toHaveLength(1);
+  });
+
+  test("near miss (serverless_task_libraries): every target puts the task on a cluster", async () => {
+    const { issues } = await inspect("serverless_libraries_all_targets_cluster");
+    expect(issues.filter((issue) => issue.kind === "serverless_task_libraries")).toEqual([]);
+  });
+
+  test("serverless_task_libraries: a target that leaves the task on serverless still fails deploy", async () => {
+    const { issues } = await inspect("serverless_libraries_some_targets_cluster");
+    const found = issues.filter((issue) => issue.kind === "serverless_task_libraries");
+    expect(found.map((issue) => issue.title)).toEqual([
+      'Move the libraries of task "t" to an environment: serverless tasks can\'t have them, so deploy may fail.',
+      'Move the libraries of task "loop_inner" to an environment: serverless tasks can\'t have them, so deploy may fail.',
+    ]);
+  });
+
+  test("a ! sync pattern below the bundle root is joined as the CLI does, so it no longer re-includes", async () => {
+    const { issues } = await inspect("sync_subfolder_negation");
+    const excluded = issues.filter((issue) => issue.kind === "excluded_from_sync");
+    expect(excluded).toHaveLength(1);
+    expect(excluded[0]?.title).toContain("keep.py");
+  });
+
+  test("near miss: a ! sync pattern in the root file still re-includes", async () => {
+    const { issues } = await inspect("sync_root_negation");
+    expect(issues.filter((issue) => issue.kind === "excluded_from_sync")).toEqual([]);
   });
 
   test("near miss (serverless_task_libraries): a serverless task without task-level libraries", async () => {

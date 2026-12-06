@@ -53,3 +53,15 @@ resources:
         - task_key: ipy_sql_before_python_working
           notebook_task:
             notebook_path: ./ipy_sql_before_python_working.ipynb
+        - task_key: py4j_guard_working
+          notebook_task:
+            notebook_path: ./py4j_guard_working.py
+        - task_key: py4j_tuple_working
+          notebook_task:
+            notebook_path: ./py4j_tuple_working.py
+        - task_key: conditional_raise_working
+          notebook_task:
+            notebook_path: ./conditional_raise_working.py
+        - task_key: analysis_exception_broken
+          notebook_task:
+            notebook_path: ./analysis_exception_broken.py

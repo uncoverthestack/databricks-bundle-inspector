@@ -1,0 +1,42 @@
+bundle:
+  name: audit_serverless_libraries_some_targets_cluster
+resources:
+  jobs:
+    j:
+      name: audit_serverless_libraries_some_targets_cluster
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ./nb.py
+          libraries:
+            - pypi:
+                package: requests==2.32.3
+        - task_key: loop
+          for_each_task:
+            inputs: "[1, 2]"
+            task:
+              task_key: loop_inner
+              notebook_task:
+                notebook_path: ./nb.py
+              libraries:
+                - pypi:
+                    package: requests==2.32.3
+targets:
+  dev:
+    default: true
+    resources:
+      jobs:
+        j:
+          tasks:
+            - task_key: t
+              existing_cluster_id: 0000-000000-audit00
+            - task_key: loop
+              for_each_task:
+                task:
+                  existing_cluster_id: 0000-000000-audit00
+  prod:
+    resources:
+      jobs:
+        j:
+          tags:
+            team: data

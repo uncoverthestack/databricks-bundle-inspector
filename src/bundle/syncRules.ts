@@ -291,20 +291,18 @@ export function createSyncExclusion(
   };
 }
 
-/** Normalize preview rules from their defining YAML folder, as the CLI does before sync. */
+/**
+ * Rules from the YAML folder that defines them, as the CLI rewrites them once a target is
+ * picked: Go's `filepath.Join(folder, rule)`, `!` included. So `!../src/a.py` written in
+ * `resources/sync.yml` becomes `resources/!../src/a.py`, which no longer re-includes anything
+ * (CLI v1.30.0, 2026-12-06: the file wasn't uploaded and the run failed). The preview output
+ * leaves the rules as written, so they are rewritten here; a picked target's are already.
+ */
 export function bundleSyncRules(bundleRoot: string, bundle: ParsedBundleConfig, files: readonly SourceDocument[]): { sync: Sync; needsTarget: boolean } {
   const target = bundle.bundle?.target;
   const selected = target !== undefined && target !== "__bundle_inspector_probe__";
   const needsTarget = !selected && Object.values(bundle.targets ?? {}).some((settings) => settings?.sync !== undefined);
-  const clean = (rule: string, folder = "") => {
-    const negated = rule.startsWith("!");
-    const body = (negated ? rule.slice(1) : rule).replace(/^\/+/, "");
-    const normalized = posix.normalize(posix.join(folder, body));
-    return (negated ? "!" : "") + normalized;
-  };
-  if (selected || files.length === 0) {
-    return { sync: { ...bundle.sync, include: (bundle.sync?.include ?? []).map((rule) => clean(rule)), exclude: (bundle.sync?.exclude ?? []).map((rule) => clean(rule)) }, needsTarget };
-  }
+  if (selected || files.length === 0) return { sync: bundle.sync ?? {}, needsTarget };
   const include: string[] = [];
   const exclude: string[] = [];
   const paths: string[] = [];
@@ -314,10 +312,16 @@ export function bundleSyncRules(bundleRoot: string, bundle: ParsedBundleConfig, 
     if (!settings) continue;
     found = true;
     const folder = toPosix(relative(bundleRoot, dirname(file)));
-    include.push(...(settings.include ?? []).map((rule) => clean(rule, folder)));
-    exclude.push(...(settings.exclude ?? []).map((rule) => clean(rule, folder)));
+    include.push(...(settings.include ?? []).map((rule) => goJoin(folder, rule)));
+    exclude.push(...(settings.exclude ?? []).map((rule) => goJoin(folder, rule)));
     paths.push(...(settings.paths ?? []).map((entry) => resolve(dirname(file), entry)));
   }
   const effectivePaths = paths.length ? paths : bundle.sync?.paths;
   return { sync: found ? { include, exclude, ...(effectivePaths ? { paths: effectivePaths } : {}) } : bundle.sync ?? {}, needsTarget };
+}
+
+/** Go's `path.Join` then `Clean`: no trailing slash, and "." for nothing. */
+function goJoin(folder: string, rule: string): string {
+  const joined = posix.normalize(posix.join(folder || ".", rule));
+  return joined.length > 1 && joined.endsWith("/") ? joined.slice(0, -1) : joined;
 }

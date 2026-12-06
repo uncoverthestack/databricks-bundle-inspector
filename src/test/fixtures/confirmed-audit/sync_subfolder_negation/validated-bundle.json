@@ -1,0 +1,32 @@
+{
+  "bundle": {
+    "name": "audit_sync_subfolder_negation"
+  },
+  "include": [
+    "resources/sync.yml"
+  ],
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "audit_sync_subfolder_negation",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/keep.py"
+            },
+            "task_key": "keep"
+          }
+        ]
+      }
+    }
+  },
+  "sync": {
+    "exclude": [
+      "../src/*",
+      "!../src/keep.py"
+    ]
+  },
+  "targets": {
+    "default": {}
+  }
+}

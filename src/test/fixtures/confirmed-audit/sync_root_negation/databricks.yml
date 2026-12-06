@@ -1,0 +1,14 @@
+bundle:
+  name: audit_sync_root_negation
+resources:
+  jobs:
+    j:
+      name: audit_sync_root_negation
+      tasks:
+        - task_key: keep
+          notebook_task:
+            notebook_path: ./src/keep.py
+sync:
+  exclude:
+    - "src/*"
+    - "!src/keep.py"

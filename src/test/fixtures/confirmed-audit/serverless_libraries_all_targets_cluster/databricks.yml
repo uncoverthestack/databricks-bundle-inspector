@@ -1,0 +1,53 @@
+bundle:
+  name: audit_serverless_libraries_all_targets_cluster
+resources:
+  jobs:
+    j:
+      name: audit_serverless_libraries_all_targets_cluster
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ./nb.py
+          libraries:
+            - pypi:
+                package: requests==2.32.3
+        - task_key: loop
+          for_each_task:
+            inputs: "[1, 2]"
+            task:
+              task_key: loop_inner
+              notebook_task:
+                notebook_path: ./nb.py
+              libraries:
+                - pypi:
+                    package: requests==2.32.3
+targets:
+  dev:
+    default: true
+    resources:
+      jobs:
+        j:
+          tasks:
+            - task_key: t
+              existing_cluster_id: 0000-000000-audit00
+            - task_key: loop
+              for_each_task:
+                task:
+                  existing_cluster_id: 0000-000000-audit00
+  prod:
+    resources:
+      jobs:
+        j:
+          job_clusters:
+            - job_cluster_key: c
+              new_cluster:
+                spark_version: 16.4.x-scala2.12
+                node_type_id: i3.xlarge
+                num_workers: 1
+          tasks:
+            - task_key: t
+              job_cluster_key: c
+            - task_key: loop
+              for_each_task:
+                task:
+                  job_cluster_key: c
