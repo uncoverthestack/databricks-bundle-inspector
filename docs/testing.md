@@ -113,7 +113,8 @@ known at run time. Those come from setup tasks (a notebook that sets task values
 task whose first row is read) or for-each loops, where every item's query is compared.
 A case that `bundle deploy` rejects is saved with its error and marked `skipLive`.
 A known gap, a query that fails but that the check does not claim to read, has
-`"inspector": "quiet"` and a `knownGap` note.
+`"inspector": "quiet"` and a `knownGap` note. It is listed as `KNOWN MISS` and counted
+apart from passes. If the check starts reporting it, the run fails until the marks are removed.
 Cases named `target_*` change the run's target: a task parameter, the file, a task only
 the target has, a job parameter default and a variable. The preview must use the values
 the CLI merges for that target. They also cover a `null` from the target, a target task key

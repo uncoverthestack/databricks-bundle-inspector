@@ -13,7 +13,8 @@
 //
 // Then the inspector checks the three files of each case on their own. Expected: the control and
 // the fix are quiet; the variant warns when it breaks, is quiet when it works, and is "Not
-// checked" when the case says the inspector can't tell. Exits 1 on any disagreement.
+// checked" when the case says the inspector can't tell. A case with `knownGap` is listed and
+// counted as a known miss. Exits 1 on any unexpected disagreement.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -303,6 +304,8 @@ function inspect() {
   const built = run(process.execPath, ["scripts/build-cli.mjs"], { cwd: root, stdio: "inherit" });
   if (!built.ok) throw new Error("building the inspector CLI failed");
   let failures = 0;
+  // Queries that fail on Databricks and the check doesn't claim to read (`knownGap`): not a pass.
+  let knownMisses = 0;
   console.log("");
   for (const c of cases.filter((c) => !c.previewOnly)) {
     const expected = {
@@ -326,18 +329,22 @@ function inspect() {
         continue;
       }
       const pass = got === expected[role];
+      const gap = role === "variant" && c.knownGap;
       if (!pass) failures++;
+      else if (gap) knownMisses++;
       const why = role === "variant" && c.recorded ? ` [live: ${c.recorded.variant.error ?? (c.recorded.variant.wrongRows ? "ran with other rows" : "ran, same rows")}]` : "";
-      console.log(`${pass ? "PASS" : "FAIL"} ${c.name}/${role}: expected ${expected[role]}, got ${got} (${detail})${why}`);
+      const label = !pass ? "FAIL" : gap ? "KNOWN MISS" : "PASS";
+      const stale = !pass && gap ? " A known gap is no longer missed: remove its `inspector` and `knownGap`." : "";
+      console.log(`${label} ${c.name}/${role}: expected ${expected[role]}, got ${got} (${detail})${why}${stale}`);
     }
   }
-  return failures;
+  return { failures, knownMisses };
 }
 
 try {
   const liveProblems = values.profile ? live() : 0;
-  const failures = inspect();
-  console.log(`\n${failures} inspector disagreements${values.profile ? `, ${liveProblems} live problems` : ""}`);
+  const { failures, knownMisses } = inspect();
+  console.log(`\n${failures} unexpected inspector disagreements, ${knownMisses} known misses${values.profile ? `, ${liveProblems} live problems` : ""}`);
   if (failures || liveProblems) process.exitCode = 1;
 } finally {
   rmSync(scratch, { recursive: true, force: true });
