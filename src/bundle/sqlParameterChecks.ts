@@ -1,7 +1,7 @@
 /** Parameter checks for SQL file tasks. SQL syntax and workspace objects are outside this family's scope. */
 import type { FileReference } from "./resources/task.js";
 import type { SqlTextParameter } from "./taskFileDetections.js";
-import type { InspectorIssue } from "./issues.js";
+import type { InspectorIssue } from "./analysis/findings.js";
 import { closestName } from "./closestName.js";
 import type { EffectiveParameter } from "./parameterValues.js";
 import { isReferenceName } from "./sqlPreview.js";

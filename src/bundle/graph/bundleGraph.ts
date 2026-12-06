@@ -1,3 +1,5 @@
+import type { FileCodeFacts, FileScanFailure } from "../analysis/fileFacts.js";
+export type { FileCodeFacts } from "../analysis/fileFacts.js";
 import { jobTriggerWords, type JobTriggerWords } from "../jobTrigger.js";
 import { readFileSync, statSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
@@ -348,7 +350,7 @@ export type BundleNodeType =
 
 export interface BundleGraphNode {
   /** File checks that failed; a failed scan never means the source was clean. */
-  scanFailures?: Array<{ file: string; checks: string[]; directory?: true }>;
+  scanFailures?: FileScanFailure[];
   id: string;
   kind: string;
   nodeType: BundleNodeType;
@@ -390,23 +392,6 @@ export interface BundleGraphNode {
   codeFacts?: FileCodeFacts;
   /** Secrets a pipeline's source code reads with a scope only known at run time (pipeline nodes only). */
   pipelineRuntimeSecrets?: Array<{ file: string; line: number }>;
-}
-
-/**
- * What reading a file's code found, kept on its node for the checks. Each field is left out
- * when the reader found nothing or doesn't apply to the file's kind of task.
- */
-export interface FileCodeFacts {
-  widgetUsage?: import("../taskFileDetections.js").WidgetUsage;
-  /** First line where the file reads widgets dynamically or passes dbutils.widgets (Item 8). */
-  dynamicWidgetReadLine?: number;
-  taskValueUsage?: import("../taskFileDetections.js").TaskValueUsage;
-  runTargets?: import("../taskFileDetections.js").RunTarget[];
-  sqlParameterMarkers?: Array<{ name: string; line: number }>;
-  sqlTextParameters?: import("../taskFileDetections.js").SqlTextParameter[];
-  qualifiedNames?: import("../taskFileDetections.js").QualifiedName[];
-  /** Secrets whose scope isn't written in the code (issue 535). */
-  runtimeSecrets?: import("../runtimeSecrets.js").RuntimeSecretRead[];
 }
 
 /** @deprecated use BundleEdge from edges.ts — kept for callers that destructure relationship */

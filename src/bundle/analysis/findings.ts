@@ -1,0 +1,135 @@
+/** Shared finding contract and stable codes. No graph or consumer dependencies. */
+export type InspectorIssueSeverity = "error" | "warning" | "info";
+
+/**
+ * The code each finding shows in the Problems panel, and its section in docs/checks.md,
+ * in the order the page lists them. A code that has shipped is never renamed or removed:
+ * users write them down, and quick fixes, telemetry and the docs rely on them. Each code
+ * means one fix.
+ */
+export const INSPECTOR_ISSUE_KINDS = [
+  "missing_file",
+  "notebook_missing_extension",
+  "missing_pipeline_source",
+  "unsupported_pipeline_file",
+  "missing_library",
+  "not_a_notebook",
+  "file_is_a_notebook",
+  "notebook_byte_order_mark",
+  "path_is_a_folder",
+  "excluded_from_sync",
+  "path_not_checked",
+  "same_workspace_path",
+  "file_scan_failed",
+  "check_incomplete",
+  "include_matches_nothing",
+  "resource_not_included",
+  "unknown_task_dependency",
+  "task_dependency_loop",
+  "duplicate_task_key",
+  "task_key_case_mismatch",
+  "duplicate_job_parameter",
+  "environment_version_missing",
+  "unknown_environment_key",
+  "environments_not_checked",
+  "project_environment_version_missing",
+  "project_environment_version_unsupported",
+  "project_environment_conflict",
+  "multiple_job_triggers",
+  "multiple_trigger_types",
+  "unknown_task_reference",
+  "task_reference_needs_quotes",
+  "environment_on_legacy_compute",
+  "multiple_task_types",
+  "serverless_task_libraries",
+  "cluster_setting_dropped",
+  "invalid_job_parameter_name",
+  "invalid_task_key",
+  "outcome_without_condition",
+  "invalid_outcome",
+  "for_each_inputs_not_array",
+  "for_each_inputs_too_long",
+  "unknown_job_parameter",
+  "run_job_parameter_not_declared",
+  "job_parameter_reference_with_dot",
+  "job_parameter_in_default",
+  "dollar_job_parameter_reference",
+  "pipeline_selection_not_found",
+  "job_only_in_target",
+  "alert_column_not_found",
+  "runtime_end_of_support",
+  "widget_not_set",
+  "unused_parameter",
+  "parameters_not_checked",
+  "parameter_name_case",
+  "sql_parameter_not_set",
+  "sql_parameter_quoted",
+  "sql_parameter_as_name",
+  "schema_renamed_in_target",
+  "task_value_unknown_task",
+  "task_value_not_upstream",
+  "task_value_key_not_set",
+  "secret_scope_name_mismatch",
+  "run_target_not_found",
+  "missing_bundle_name",
+  "empty_bundle_name_in_root_path",
+  "unresolved_variable",
+  "variable_reference_loop",
+  "resource_key_has_dot",
+  "internal_resource_set",
+  "resource_not_defined",
+  "variable_in_auth_field",
+  "variable_in_bundle_name",
+  "invalid_engine",
+  "terraform_engine_removed",
+  "terraform_setting_has_no_effect",
+  "script_no_content",
+  "variable_in_script_content",
+  "script_env_reference_not_resolved",
+  "secret_value_not_variable",
+  "secret_variable_has_default",
+  "cli_diagnostic",
+  "unknown_or_deprecated_field",
+  "unknown_task_type",
+  "git_source_not_recommended",
+  "inspector_check_failed",
+] as const;
+
+export type InspectorIssueKind = (typeof INSPECTOR_ISSUE_KINDS)[number];
+
+/**
+ * A fix that is one exact replacement in the issue's file, on the issue's line: the
+ * value written as `oldText` becomes `newText`. Only offered while the file still says
+ * `oldText` there, so it never edits a value that came from somewhere else.
+ */
+export interface IssueFix {
+  oldText: string;
+  newText: string;
+  /** What the Quick Fix menu says, e.g. `Change to "src/etl.py"`. */
+  title: string;
+  /** A file the fix points to, offered as "Open … to the side" next to the change. */
+  opens?: string;
+}
+
+export interface InspectorIssue {
+  id: string;
+  severity: InspectorIssueSeverity;
+  kind: InspectorIssueKind;
+  title: string;
+  detail?: string;
+  taskId?: string;
+  taskName?: string;
+  /**
+   * The job or other resource an issue belongs to, when it is not tied to a task
+   * (e.g. `resources.pipelines.bronze`). Issues with neither this nor a taskId are bundle-wide.
+   */
+  resourceId?: string;
+  file?: string;
+  line?: number;
+  column?: number;
+  /** 1-based column the highlight ends before, when it is not the rest of the line. */
+  endColumn?: number;
+  yamlPath?: string;
+  fixHint?: string;
+  fix?: IssueFix;
+}

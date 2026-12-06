@@ -1,5 +1,4 @@
 import { rootIncludedFiles } from "./includeFiles.js";
-import { effectiveParameters } from "./parameterValues.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { withVisibleDirectionControls } from "./visibleText.js";
 import path from "node:path";
@@ -30,143 +29,15 @@ import { findWorkspacePathClashes } from "./workspacePathClashes.js";
 import type { VariableSources } from "./variableSources.js";
 import { own } from "./ownKeys.js";
 import { issueLocation, replacementFix, sourceFileForTask } from "./issueParts.js";
-import { sqlParameterIssues } from "./sqlParameterChecks.js";
+import { type SqlTaskAnalysis } from "./analysis/sqlParameters.js";
+import { prepareAnalysis } from "./analysis/prepare.js";
+import type { PreparedAnalysis } from "./analysis/snapshot.js";
+import { analysisFactsFromGraph } from "./graph/analysisSnapshot.js";
 import { pipelineGlobIssue, pipelineUploadCheck, syncExclusionIssue, taskUploadIssue } from "./uploadChecks.js";
 
-export type InspectorIssueSeverity = "error" | "warning" | "info";
-
-/**
- * The code each finding shows in the Problems panel, and its section in docs/checks.md,
- * in the order the page lists them. A code that has shipped is never renamed or removed:
- * users write them down, and quick fixes, telemetry and the docs rely on them. Each code
- * means one fix.
- */
-export const INSPECTOR_ISSUE_KINDS = [
-  "missing_file",
-  "notebook_missing_extension",
-  "missing_pipeline_source",
-  "unsupported_pipeline_file",
-  "missing_library",
-  "not_a_notebook",
-  "file_is_a_notebook",
-  "notebook_byte_order_mark",
-  "path_is_a_folder",
-  "excluded_from_sync",
-  "path_not_checked",
-  "same_workspace_path",
-  "file_scan_failed",
-  "check_incomplete",
-  "include_matches_nothing",
-  "resource_not_included",
-  "unknown_task_dependency",
-  "task_dependency_loop",
-  "duplicate_task_key",
-  "task_key_case_mismatch",
-  "duplicate_job_parameter",
-  "environment_version_missing",
-  "unknown_environment_key",
-  "environments_not_checked",
-  "project_environment_version_missing",
-  "project_environment_version_unsupported",
-  "project_environment_conflict",
-  "multiple_job_triggers",
-  "multiple_trigger_types",
-  "unknown_task_reference",
-  "task_reference_needs_quotes",
-  "environment_on_legacy_compute",
-  "multiple_task_types",
-  "serverless_task_libraries",
-  "cluster_setting_dropped",
-  "invalid_job_parameter_name",
-  "invalid_task_key",
-  "outcome_without_condition",
-  "invalid_outcome",
-  "for_each_inputs_not_array",
-  "for_each_inputs_too_long",
-  "unknown_job_parameter",
-  "run_job_parameter_not_declared",
-  "job_parameter_reference_with_dot",
-  "job_parameter_in_default",
-  "dollar_job_parameter_reference",
-  "pipeline_selection_not_found",
-  "job_only_in_target",
-  "alert_column_not_found",
-  "runtime_end_of_support",
-  "widget_not_set",
-  "unused_parameter",
-  "parameters_not_checked",
-  "parameter_name_case",
-  "sql_parameter_not_set",
-  "sql_parameter_quoted",
-  "sql_parameter_as_name",
-  "schema_renamed_in_target",
-  "task_value_unknown_task",
-  "task_value_not_upstream",
-  "task_value_key_not_set",
-  "secret_scope_name_mismatch",
-  "run_target_not_found",
-  "missing_bundle_name",
-  "empty_bundle_name_in_root_path",
-  "unresolved_variable",
-  "variable_reference_loop",
-  "resource_key_has_dot",
-  "internal_resource_set",
-  "resource_not_defined",
-  "variable_in_auth_field",
-  "variable_in_bundle_name",
-  "invalid_engine",
-  "terraform_engine_removed",
-  "terraform_setting_has_no_effect",
-  "script_no_content",
-  "variable_in_script_content",
-  "script_env_reference_not_resolved",
-  "secret_value_not_variable",
-  "secret_variable_has_default",
-  "cli_diagnostic",
-  "unknown_or_deprecated_field",
-  "unknown_task_type",
-  "git_source_not_recommended",
-  "inspector_check_failed",
-] as const;
-
-export type InspectorIssueKind = (typeof INSPECTOR_ISSUE_KINDS)[number];
-
-/**
- * A fix that is one exact replacement in the issue's file, on the issue's line: the
- * value written as `oldText` becomes `newText`. Only offered while the file still says
- * `oldText` there, so it never edits a value that came from somewhere else.
- */
-export interface IssueFix {
-  oldText: string;
-  newText: string;
-  /** What the Quick Fix menu says, e.g. `Change to "src/etl.py"`. */
-  title: string;
-  /** A file the fix points to, offered as "Open … to the side" next to the change. */
-  opens?: string;
-}
-
-export interface InspectorIssue {
-  id: string;
-  severity: InspectorIssueSeverity;
-  kind: InspectorIssueKind;
-  title: string;
-  detail?: string;
-  taskId?: string;
-  taskName?: string;
-  /**
-   * The job or other resource an issue belongs to, when it is not tied to a task
-   * (e.g. `resources.pipelines.bronze`). Issues with neither this nor a taskId are bundle-wide.
-   */
-  resourceId?: string;
-  file?: string;
-  line?: number;
-  column?: number;
-  /** 1-based column the highlight ends before, when it is not the rest of the line. */
-  endColumn?: number;
-  yamlPath?: string;
-  fixHint?: string;
-  fix?: IssueFix;
-}
+import { type InspectorIssue } from "./analysis/findings.js";
+export { INSPECTOR_ISSUE_KINDS } from "./analysis/findings.js";
+export type { InspectorIssue, InspectorIssueKind, InspectorIssueSeverity, IssueFix } from "./analysis/findings.js";
 
 /**
  * A local path the structural preview leaves unresolved because it uses a variable, so
@@ -951,7 +822,16 @@ export function buildInspectorIssues(
   targetName?: string | null,
   /** With a target, the structural preview of the same bundle: names as written. */
   preview?: ParsedBundleConfig,
+  analysis?: PreparedAnalysis,
 ): InspectorIssue[] {
+  const snapshot = analysis ?? prepareAnalysis(analysisFactsFromGraph(graph, { bundleRoot, ...(targetName !== undefined ? { target: targetName } : {}) }));
+  const taskIds = graph.nodes.filter(node => node.nodeType === "task").map(task => task.id);
+  if (snapshot.tasks.length !== taskIds.length || snapshot.sqlParameters.length !== taskIds.length || snapshot.tasks.some((task, index) =>
+    task.id !== taskIds[index] || snapshot.sqlParameters[index]?.taskId !== task.id ||
+    snapshot.sqlParameters[index]?.parts.length !== (task.data ? (task.data.nestedTask ? 2 : 1) : 0))) {
+    throw new Error("Analysis snapshot does not match the graph's task order");
+  }
+  const sqlAnalysis = snapshot.sqlParameters;
   const nodeById = new Map<string, BundleGraphNode>();
   for (const node of graph.nodes) if (!nodeById.has(node.id)) nodeById.set(node.id, node);
   const referencesBySource = new Map<string, BundleGraph["edges"]>();
@@ -964,7 +844,7 @@ export function buildInspectorIssues(
   const outer = activeIndex;
   activeIndex = { graph, nodeById, referencesBySource };
   try {
-    return buildInspectorIssuesIndexed(graph, parsedBundle, validationIssues, bundleRoot, targetName, preview);
+    return buildInspectorIssuesIndexed(graph, parsedBundle, validationIssues, bundleRoot, sqlAnalysis, targetName, preview);
   } finally {
     activeIndex = outer;
   }
@@ -975,12 +855,12 @@ function buildInspectorIssuesIndexed(
   parsedBundle: ParsedBundleConfig,
   validationIssues: ValidationIssue[],
   bundleRoot: string,
+  sqlAnalysis: readonly SqlTaskAnalysis[],
   targetName?: string | null,
   preview?: ParsedBundleConfig,
 ): InspectorIssue[] {
   const issues: InspectorIssue[] = [];
   const tasks = graph.nodes.filter((node) => node.nodeType === "task");
-  const fileFacts = new Map(graph.nodes.filter(node => node.nodeType === "file").map(node => [node.id, node.codeFacts]));
   for (const node of graph.nodes) {
     for (const failure of node.scanFailures ?? []) {
       const owners = node.nodeType === "file" ? tasks.filter((task) =>
@@ -1012,7 +892,7 @@ function buildInspectorIssuesIndexed(
   const bundleFiles = () => (bundleFileList ??= filesUnder(bundleRoot));
   const excludedFromSync = (file: string) => syncExclusionOf(file) !== undefined;
 
-  for (const task of tasks) {
+  for (const [taskIndex, task] of tasks.entries()) {
     const taskData = task.taskData;
     if (!taskData) continue;
 
@@ -1039,19 +919,9 @@ function buildInspectorIssuesIndexed(
 
     if (!parentJobHasGitSource(graph, task)) {
       const jobParameterNames = new Set(taskData.jobParameterReferences.map((p) => p.name));
-      for (const data of checkedTaskData) {
+      for (const [partIndex, data] of checkedTaskData.entries()) {
         issues.push(...widgetParameterIssues(graph, task, data, jobParameterNames));
-        if (!data.parameterNamesUnknown) {
-          issues.push(...sqlParameterIssues({
-          taskId: task.id,
-          taskName: task.displayName,
-          parameters: effectiveParameters(data),
-          files: data.fileReferences.map(reference => {
-            const facts = fileFacts.get(`file:${reference.resolvedPath ?? reference.path}`);
-            return { reference, markers: facts?.sqlParameterMarkers ?? [], textParameters: facts?.sqlTextParameters ?? [] };
-          }),
-          }));
-        }
+        issues.push(...(sqlAnalysis[taskIndex]?.parts[partIndex]?.findings ?? []));
         issues.push(...runTargetIssues(graph, task, data, syncExclusionOf, bundleRoot));
       }
     }

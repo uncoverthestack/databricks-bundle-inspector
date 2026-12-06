@@ -1,0 +1,23 @@
+/**
+ * Shared facts collected from a file's code. Each field is left out
+ * when the reader found nothing or doesn't apply to the file's kind of task.
+ */
+export interface FileCodeFacts {
+  widgetUsage?: import("../taskFileDetections.js").WidgetUsage;
+  /** First line where the file reads widgets dynamically or passes dbutils.widgets (Item 8). */
+  dynamicWidgetReadLine?: number;
+  taskValueUsage?: import("../taskFileDetections.js").TaskValueUsage;
+  runTargets?: import("../taskFileDetections.js").RunTarget[];
+  sqlParameterMarkers?: Array<{ name: string; line: number }>;
+  sqlTextParameters?: import("../taskFileDetections.js").SqlTextParameter[];
+  qualifiedNames?: import("../taskFileDetections.js").QualifiedName[];
+  /** Secrets whose scope isn't written in the code (issue 535). */
+  runtimeSecrets?: import("../runtimeSecrets.js").RuntimeSecretRead[];
+}
+
+/** A source read that failed; absence of facts must not imply a clean check. */
+export interface FileScanFailure {
+  file: string;
+  checks: string[];
+  directory?: true;
+}
