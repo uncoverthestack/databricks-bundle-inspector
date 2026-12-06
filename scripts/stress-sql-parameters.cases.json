@@ -188,8 +188,6 @@
     },
     {
       "name": "spaced_dots_middle",
-      "inspector": "quiet",
-      "knownGap": "Fails live; the check does not read this way of writing it (#825).",
       "parameters": {
         "schema": "information_schema"
       },
@@ -236,8 +234,6 @@
     },
     {
       "name": "spaced_braces",
-      "inspector": "quiet",
-      "knownGap": "Fails live; the check does not read this way of writing it (#825).",
       "parameters": {
         "cat": "system"
       },
@@ -343,8 +339,6 @@
     },
     {
       "name": "value_inside_longer_string",
-      "inspector": "quiet",
-      "knownGap": "Fails live; the check does not read this way of writing it (#825).",
       "parameters": {
         "cat": "system"
       },
@@ -1449,6 +1443,550 @@
         },
         "fix": {
           "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_sp_unpassed_value",
+      "parameters": {},
+      "control": "SELECT 'a' AS v;",
+      "variant": "SELECT {{ nope }} AS v;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near '{'. SQLSTATE: 42601 (line 1, pos 8)",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_sp_unpassed_quoted",
+      "parameters": {},
+      "control": "SELECT 'a' AS v;",
+      "variant": "SELECT '{{ nope }}' AS v;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "wrongRows": {
+            "control": [
+              [
+                "a"
+              ]
+            ],
+            "variant": [
+              [
+                "{{ nope }}"
+              ]
+            ]
+          },
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_sp_passed_quoted",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT 'system' AS v;",
+      "variant": "SELECT '{{ cat }}' AS v;",
+      "fix": "SELECT {{cat}} AS v;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_sp_backticks",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT count(*) AS n FROM system.information_schema.catalogs;",
+      "variant": "SELECT count(*) AS n FROM `{{ cat }}`.information_schema.catalogs;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[TABLE_OR_VIEW_NOT_FOUND] The table or view `'system'`.`information_schema`.`catalogs` cannot be found. Verify the spelling and correctness of the schema and catalog.",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_sp_use_schema",
+      "parameters": {
+        "s": "information_schema"
+      },
+      "control": "USE CATALOG system;\nUSE information_schema;\nSELECT count(*) AS n FROM catalogs;",
+      "variant": "USE CATALOG system;\nUSE SCHEMA {{ s }};\nSELECT count(*) AS n FROM catalogs;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''information_schema'': extra input ''information_schema''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_sp_use_catalog_ok",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "USE CATALOG system;\nSELECT count(*) AS n FROM information_schema.catalogs;",
+      "variant": "USE CATALOG {{ cat }};\nSELECT count(*) AS n FROM information_schema.catalogs;",
+      "recorded": {
+        "variant": {
+          "result": "works",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_sp_identifier_ok",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT count(*) AS n FROM system.information_schema.catalogs;",
+      "variant": "SELECT count(*) AS n FROM IDENTIFIER({{ cat }} || '.information_schema.catalogs');",
+      "recorded": {
+        "variant": {
+          "result": "works",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_nm_dash_from",
+      "parameters": {
+        "my-cat": "system"
+      },
+      "control": "SELECT count(*) AS n FROM system.information_schema.catalogs;",
+      "variant": "SELECT count(*) AS n FROM {{my-cat}}.information_schema.catalogs;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''system''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_nm_dot_from",
+      "parameters": {
+        "a.b": "system"
+      },
+      "control": "SELECT count(*) AS n FROM system.information_schema.catalogs;",
+      "variant": "SELECT count(*) AS n FROM {{a.b}}.information_schema.catalogs;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''system''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_nm_dash_unpassed",
+      "parameters": {},
+      "control": "SELECT 'a' AS v;",
+      "variant": "SELECT {{my-cat}} AS v;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near '{'. SQLSTATE: 42601 (line 1, pos 8)",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_nm_dot_unpassed",
+      "parameters": {},
+      "control": "SELECT 'a' AS v;",
+      "variant": "SELECT {{a.b}} AS v;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near '{'. SQLSTATE: 42601 (line 1, pos 8)",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_nm_dash_quoted",
+      "parameters": {
+        "my-cat": "system"
+      },
+      "control": "SELECT 'system' AS v;",
+      "variant": "SELECT '{{my-cat}}' AS v;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_dot_before_only",
+      "parameters": {
+        "s": "information_schema"
+      },
+      "control": "SELECT count(*) AS n FROM system.information_schema.catalogs;",
+      "variant": "SELECT count(*) AS n FROM system .{{s}}.catalogs;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''information_schema''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_dot_after_only",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT count(*) AS n FROM system.information_schema.catalogs;",
+      "variant": "SELECT count(*) AS n FROM {{cat}} .information_schema.catalogs;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''system''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_dot_newline",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT count(*) AS n FROM system.information_schema.catalogs;",
+      "variant": "SELECT count(*) AS n FROM {{cat}}\n  .information_schema.catalogs;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''system''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_dot_before_newline",
+      "parameters": {
+        "s": "information_schema"
+      },
+      "control": "SELECT count(*) AS n FROM system.information_schema.catalogs;",
+      "variant": "SELECT count(*) AS n FROM system.\n  {{s}}.catalogs;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''information_schema''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_in_start",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT 'system tail' AS v;",
+      "variant": "SELECT '{{cat}} tail' AS v;",
+      "fix": "SELECT {{cat}} || ' tail' AS v;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near '' tail''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_in_end",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT 'head system' AS v;",
+      "variant": "SELECT 'head {{cat}}' AS v;",
+      "fix": "SELECT 'head ' || {{cat}} AS v;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_in_middle",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT 'a/system/b' AS v;",
+      "variant": "SELECT 'a/{{cat}}/b' AS v;",
+      "fix": "SELECT 'a/' || {{cat}} || '/b' AS v;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''/b''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_in_touching",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT 'xsystemy' AS v;",
+      "variant": "SELECT 'x{{cat}}y' AS v;",
+      "fix": "SELECT 'x' || {{cat}} || 'y' AS v;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''y''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "fix": {
+          "result": "works"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_in_double_quotes",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT \"head system\" AS v;",
+      "variant": "SELECT \"head {{cat}}\" AS v;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "wrongRows": {
+            "control": [
+              [
+                "head system"
+              ]
+            ],
+            "variant": [
+              [
+                "head 'system'"
+              ]
+            ]
+          },
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_in_where",
+      "parameters": {
+        "p": "tem"
+      },
+      "control": "SELECT count(*) AS n FROM system.information_schema.catalogs WHERE catalog_name = 'system';",
+      "variant": "SELECT count(*) AS n FROM system.information_schema.catalogs WHERE catalog_name = 'sys{{p}}';",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near 'tem'. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_in_two",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT 'system-system' AS v;",
+      "variant": "SELECT '{{cat}}-{{cat}}' AS v;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''-''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_in_raw",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT r'head system' AS v;",
+      "variant": "SELECT r'head {{cat}}' AS v;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_in_escaped_quote",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT 'it''s system' AS v;",
+      "variant": "SELECT 'it''s {{cat}}' AS v;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''''. SQLSTATE: 42601",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_in_empty_value",
+      "parameters": {
+        "e": ""
+      },
+      "control": "SELECT 'head ' AS v;",
+      "variant": "SELECT 'head {{e}}' AS v;",
+      "recorded": {
+        "variant": {
+          "result": "works",
+          "preview": "matches"
+        },
+        "cli": "v1.30.0",
+        "date": "2026-12-05",
+        "runs": 2,
+        "warehouse": "Serverless Starter Warehouse"
+      }
+    },
+    {
+      "name": "form_in_spaced",
+      "parameters": {
+        "cat": "system"
+      },
+      "control": "SELECT 'head system' AS v;",
+      "variant": "SELECT 'head {{ cat }}' AS v;",
+      "recorded": {
+        "variant": {
+          "result": "breaks",
+          "error": "[PARSE_SYNTAX_ERROR] Syntax error at or near ''''. SQLSTATE: 42601",
+          "preview": "matches"
         },
         "cli": "v1.30.0",
         "date": "2026-12-05",

@@ -15,8 +15,8 @@ The SQL files are the ones run live on 2026-11-24 (Databricks CLI v1.27.0, serve
 Not run live, so only the cases above are trusted as facts. The rest follow from them or are left alone:
 
 - `p_double.sql`: `"{{run_date}}"` is a string in Databricks SQL like `'...'`, so it gets `sql_parameter_quoted`.
-- `p_part.sql`: a passed parameter inside a longer string (`'%{{run_date}}%'`) was not tested: no finding.
-- `not_checked.sql`: `{{ run_date }}` with spaces and dotted names like `{{job.start_time}}` were not tested: no finding.
+- `p_part.sql`: a passed parameter inside a longer string (`'%{{run_date}}%'`) fails (live, CLI v1.30.0, issue 831).
+- `not_checked.sql`: `{{ run_date }}` with spaces, and a reference such as `{{job.start_time}}`, stay as text when not passed (live, CLI v1.30.0, issue 831).
 - `u_twice.sql`: one warning per name and place, like `:name`.
 - Task `near_name` passes `run_dt`: the warning ends with "Did you mean".
 - Job `sql_text_job_parameter` passes `run_date` as a job parameter to `p_value.sql`; job parameters fill `{{name}}` too (2026-11-11): no finding.
