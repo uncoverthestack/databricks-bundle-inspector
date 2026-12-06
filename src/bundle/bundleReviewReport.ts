@@ -1,6 +1,6 @@
 import type { BundleGraph, BundleGraphNode, ParsedBundleConfig } from "./graph/bundleGraph.js";
 import type { InspectorIssue } from "./issues.js";
-import { resolveExpressionForTarget, resolveVariableForTarget } from "./targetResolution.js";
+import { resolveExpressionForPreview, resolveVariableForTarget } from "./targetResolution.js";
 import { outsideReportVariables, type OutsideReportVariable } from "./reportVariableSources.js";
 import { reportLocation } from "./reportLocation.js";
 import { REVIEW_REPORT_MAX_CHARACTERS, REVIEW_REPORT_TASK_LIMIT, startsText, type ReviewReportContext } from "./reviewReport.js";
@@ -86,7 +86,8 @@ export function bundleReviewReport(
   const inline = (value: unknown) => markdownText(publicText(value));
   const nodes = new Map(graph.nodes.map(node => [node.id, node]));
   const resources = graph.nodes.filter(node => node.resourceGroup && node.resourceKey && node.id === `resources.${node.resourceGroup}.${node.resourceKey}`);
-  const resolveLakebase = (value: string) => resolveExpressionForTarget(value, resolution, target).value;
+  // With no target, a value no target deploys stays as written.
+  const resolveLakebase = (value: string) => resolveExpressionForPreview(value, resolution, target);
   const overview = buildBundleOverview(graph, issues, undefined, resolveLakebase);
   const boxes = new Map(overview.groups.flatMap(group => group.items).map(item => [item.id, item]));
   const owner = (issue: InspectorIssue): string | undefined => {

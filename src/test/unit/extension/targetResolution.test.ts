@@ -1,6 +1,7 @@
 import { describe, expect, test } from "@jest/globals";
 import {
   isVariableResolvedForTarget,
+  resolveExpressionForPreview,
   resolveExpressionForTarget,
   resolveVariableForTarget,
   splitVariableReference,
@@ -348,5 +349,44 @@ describe("escaped references and chained variables (#609)", () => {
     expect(resolveVariableForTarget(b, "mixed_req_missing", null).status).toBe("unresolved");
     expect(resolveVariableForTarget(b, "mixed_lk_missing", null).status).toBe("unresolved");
     expect(isVariableResolvedForTarget(b, "derived_missing", null)).toBe(false);
+  });
+});
+
+describe("resolveExpressionForPreview: no target shows only values some target deploys", () => {
+  const bundle = (extra: Partial<ParsedBundleConfig>): ParsedBundleConfig => ({ bundle: { name: "b" }, ...extra });
+  const everyTargetReplaces = bundle({
+    variables: { max_cu: { default: "1" } },
+    targets: { dev: { variables: { max_cu: "2" } }, prod: { variables: { max_cu: "8" } } },
+  });
+
+  test("a default every target replaces stays as written; a picked target gives its value", () => {
+    expect(resolveExpressionForPreview("up to ${var.max_cu}", everyTargetReplaces)).toBe("up to ${var.max_cu}");
+    expect(resolveExpressionForPreview("up to ${var.max_cu}", everyTargetReplaces, "prod")).toBe("up to 8");
+  });
+
+  test("control: shown when one target keeps the default, or one sets the same value", () => {
+    const oneKeeps = bundle({ variables: { max_cu: { default: "1" } }, targets: { dev: {}, prod: { variables: { max_cu: "8" } } } });
+    expect(resolveExpressionForPreview("${var.max_cu}", oneKeeps)).toBe("1");
+    const sameValue = bundle({ variables: { max_cu: { default: "1" } }, targets: { dev: { variables: { max_cu: "1" } } } });
+    expect(resolveExpressionForPreview("${var.max_cu}", sameValue)).toBe("1");
+    expect(resolveExpressionForPreview("${var.max_cu}", bundle({ variables: { max_cu: { default: "1" } } }))).toBe("1");
+  });
+
+  test("a chain whose end every target replaces stays as written", () => {
+    const chain = bundle({
+      variables: { b: { default: "1" }, a: { default: "${var.b}" } },
+      targets: { dev: { variables: { b: "2" } }, prod: { variables: { b: "8" } } },
+    });
+    expect(resolveExpressionForPreview("${var.a}", chain)).toBe("${var.a}");
+  });
+
+  test("each reference is judged on its own; $${...} and bundle.name as before", () => {
+    const mixed = bundle({
+      variables: { max_cu: { default: "1" }, region: { default: "eu" } },
+      targets: { dev: { variables: { max_cu: "2" } } },
+    });
+    expect(resolveExpressionForPreview("${var.region}/${var.max_cu}", mixed)).toBe("eu/${var.max_cu}");
+    expect(resolveExpressionForPreview("$${var.region}", mixed)).toBe("$${var.region}");
+    expect(resolveExpressionForPreview("${bundle.name}-${var.region}", mixed)).toBe("b-eu");
   });
 });

@@ -4,7 +4,7 @@ import path from "node:path";
 import { parse } from "yaml";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { buildBundleOverview } from "../../../bundle/bundleOverview.js";
-import { resolveExpressionForTarget } from "../../../bundle/targetResolution.js";
+import { resolveExpressionForPreview, resolveExpressionForTarget } from "../../../bundle/targetResolution.js";
 import { itemNote } from "../../../webview/lib/overviewView.js";
 import {
   branchById,
@@ -367,5 +367,41 @@ describe("Lakebase words", () => {
     expect(cadenceWords({ weekly_schedule: { day_of_week: "SUNDAY", hour: 22 } })).toBe("Weekly on Sunday at 22:00 UTC");
     expect(cadenceWords({ monthly_schedule: { day: 1 } })).toBe("Monthly on day 1");
     expect(cadenceWords({ retention: "60s" })).toBeUndefined();
+  });
+});
+
+describe("Lakebase page with no target: a value no target deploys stays as written", () => {
+  const nodes = [
+    { id: "resources.postgres_projects.app", resourceGroup: "postgres_projects", resourceKey: "app", nodeType: "resource", data: { project_id: "app" } },
+    {
+      id: "resources.postgres_endpoints.rw",
+      resourceGroup: "postgres_endpoints",
+      resourceKey: "rw",
+      nodeType: "resource",
+      data: { parent: "${resources.postgres_projects.app.name}/branches/production", endpoint_type: "ENDPOINT_TYPE_READ_WRITE", autoscaling_limit_max_cu: "${var.max_cu}" },
+    },
+  ];
+  const capacity = (config: ParsedBundleConfig, target: string | null) => {
+    const [project] = buildLakebaseProjects(nodes as never, [], (value) => resolveExpressionForPreview(value, config, target));
+    return project?.branches.flatMap((branch) => branch.endpoints)[0]?.capacity;
+  };
+
+  test("every target replaces the default: not shown as 1 CU, which no target deploys", () => {
+    const config: ParsedBundleConfig = {
+      bundle: { name: "lb" },
+      variables: { max_cu: { default: "1" } },
+      targets: { dev: { variables: { max_cu: "2" } }, prod: { variables: { max_cu: "8" } } },
+    };
+    expect(capacity(config, null)).toBe("up to ${var.max_cu} CU");
+    expect(capacity(config, "prod")).toBe("up to 8 CU");
+  });
+
+  test("control: a target that keeps the default shows it", () => {
+    const config: ParsedBundleConfig = {
+      bundle: { name: "lb" },
+      variables: { max_cu: { default: "1" } },
+      targets: { dev: {}, prod: { variables: { max_cu: "8" } } },
+    };
+    expect(capacity(config, null)).toBe("up to 1 CU");
   });
 });

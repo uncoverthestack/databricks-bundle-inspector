@@ -311,6 +311,27 @@ export function resolveExpressionForTarget(
   };
 }
 
+/**
+ * A value for display. With a target, that target's value. With none (the structural preview),
+ * each `${var.*}` is filled in only when some target deploys that value: a default every target
+ * replaces, directly or further down a chain, isn't deployed anywhere, so it stays as written.
+ * `$${...}` stays as written: the CLI doesn't resolve it.
+ */
+export function resolveExpressionForPreview(
+  value: string,
+  parsedBundle: ParsedBundleConfig | null | undefined,
+  targetName?: string | null,
+): string {
+  if (targetName) return resolveExpressionForTarget(value, parsedBundle, targetName).value;
+  const targets = Object.keys(parsedBundle?.targets ?? {});
+  return value.replace(/\$\{(?:bundle\.name|bundle\.target|var\.[^}]+)\}/g, (match: string, offset: number) => {
+    if (offset > 0 && value[offset - 1] === "$") return match;
+    const preview = resolveExpressionForTarget(match, parsedBundle, null).value;
+    if (preview === match || !match.startsWith("${var.") || targets.length === 0) return preview;
+    return targets.some((target) => resolveExpressionForTarget(match, parsedBundle, target).value === preview) ? preview : match;
+  });
+}
+
 /** Whether every declared target replaces the root value of this variable. */
 export function defaultUnusedByTargets(bundle: ParsedBundleConfig | null | undefined, reference: string): boolean {
   const { name } = splitVariableReference(reference);
