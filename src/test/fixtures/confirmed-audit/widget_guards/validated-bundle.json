@@ -1,0 +1,113 @@
+{
+  "bundle": {
+    "name": "audit_widget_guards"
+  },
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "audit_widget_guards",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./delayed_function_broken.py"
+            },
+            "task_key": "delayed_function_broken"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./delayed_function_working.py"
+            },
+            "task_key": "delayed_function_working"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./mutated_snapshot_broken.py"
+            },
+            "task_key": "mutated_snapshot_broken"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./mutated_snapshot_working.py"
+            },
+            "task_key": "mutated_snapshot_working"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./nested_raise_broken.py"
+            },
+            "task_key": "nested_raise_broken"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./nested_raise_working.py"
+            },
+            "task_key": "nested_raise_working"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./python_before_sql_broken.py"
+            },
+            "task_key": "python_before_sql_broken"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./python_before_sql_working.py"
+            },
+            "task_key": "python_before_sql_working"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./sql_before_python_broken.py"
+            },
+            "task_key": "sql_before_python_broken"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./sql_before_python_working.py"
+            },
+            "task_key": "sql_before_python_working"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./wrong_exception_broken.py"
+            },
+            "task_key": "wrong_exception_broken"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./wrong_exception_working.py"
+            },
+            "task_key": "wrong_exception_working"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./ipy_python_before_sql_broken.ipynb"
+            },
+            "task_key": "ipy_python_before_sql_broken"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./ipy_python_before_sql_working.ipynb"
+            },
+            "task_key": "ipy_python_before_sql_working"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./ipy_sql_before_python_broken.ipynb"
+            },
+            "task_key": "ipy_sql_before_python_broken"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./ipy_sql_before_python_working.ipynb"
+            },
+            "task_key": "ipy_sql_before_python_working"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "default": {}
+  }
+}

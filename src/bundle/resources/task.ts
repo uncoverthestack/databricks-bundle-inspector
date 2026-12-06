@@ -25,6 +25,8 @@ export interface TaskNodeData {
   resourceReferences: ResourceReference[];
   jobParameterReferences: JobParameterReference[];
   taskParameterReferences: TaskParameterReference[];
+  /** A whole parameter list or map is unresolved in the structural preview. */
+  parameterNamesUnknown?: true;
   /** `{{tasks.<task>.values.<key>}}` written in the task's settings, each where it is written. */
   taskValueReferences?: TaskValueReference[];
   /** A pipeline task's selected tables and flows (issue 539), when it sets any. */
@@ -1091,6 +1093,11 @@ export function buildTaskNodeData(
     resourceReferences,
     jobParameterReferences,
     taskParameterReferences,
+    ...(typeof rawJob.parameters === "string" || Object.values(rawTask).some((value) => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+      const payload = value as Record<string, unknown>;
+      return typeof payload.base_parameters === "string" || typeof payload.parameters === "string";
+    }) ? { parameterNamesUnknown: true as const } : {}),
     ...(pipelineSelections.length > 0 ? { pipelineSelections } : {}),
     dependsOn,
     runIf,

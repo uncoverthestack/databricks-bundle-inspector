@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
-import { parse } from "yaml";
+import { parseBundleYaml } from "./bundleYaml.js";
+import { globSync } from "./goGlob.js";
 
 export const BUNDLE_FILE_NAMES = ["databricks.yml", "databricks.yaml"];
 
@@ -44,7 +45,7 @@ export function readIncludeEntries(bundleRoot: string): RootIncludeEntries {
     }
     let parsed: unknown;
     try {
-      parsed = parse(text);
+      parsed = parseBundleYaml(text);
     } catch {
       return { file: name, text, entries: [] };
     }
@@ -69,11 +70,29 @@ function isMentioned(bundleText: string, file: string): boolean {
   return new RegExp(`(^|[^\\w./-])(\\./)?${escaped}($|[^\\w.-])`, "m").test(bundleText);
 }
 
+// Resource groups accepted by the bundle schema, rather than arbitrary resources maps.
+const DATABRICKS_RESOURCE_GROUPS = new Set([
+  "jobs", "pipelines", "models", "experiments", "model_serving_endpoints", "registered_models",
+  "quality_monitors", "catalogs", "schemas", "volumes", "external_locations", "clusters",
+  "dashboards", "apps", "secret_scopes", "alerts", "sql_warehouses", "database_instances",
+  "database_catalogs", "synced_database_tables", "postgres_projects", "postgres_branches",
+  "postgres_endpoints", "genie_spaces", "genie_agents", "vector_search_endpoints", "vector_search_indexes",
+  "model_services", "model_provider_services", "mcp_services", "data_quality_monitors",
+]);
+
+/** Only the root file's includes load config; nested include fields can leak into CLI JSON. */
+export function rootIncludedFiles(bundleRoot: string, fallback: readonly string[] = []): string[] {
+  const root = readIncludeEntries(bundleRoot);
+  if (!root.file) return [...fallback];
+  return [...new Set(root.entries.flatMap(({ entry }) => globSync(bundleRoot, entry) ?? []))];
+}
+
 function definesResources(parsed: unknown): boolean {
   const resources = (parsed as { resources?: unknown } | null)?.resources;
   if (typeof resources !== "object" || resources === null || Array.isArray(resources)) return false;
-  return Object.values(resources).some(
-    (group) =>
+  return Object.entries(resources).some(
+    ([name, group]) =>
+      DATABRICKS_RESOURCE_GROUPS.has(name) &&
       typeof group === "object" && group !== null && !Array.isArray(group) && Object.keys(group).length > 0,
   );
 }
@@ -157,7 +176,7 @@ export function findUnloadedResourceFiles(
     try {
       if (!existsSync(absolute) || statSync(absolute).size > MAX_FILE_BYTES) continue;
       const text = readFileSync(absolute, "utf8");
-      if (!definesResources(parse(text))) continue;
+      if (!definesResources(parseBundleYaml(text))) continue;
       const index = text.split("\n").findIndex((line) => /^resources\s*:/.test(line));
       found.push({ file, line: index === -1 ? 1 : index + 1 });
     } catch {

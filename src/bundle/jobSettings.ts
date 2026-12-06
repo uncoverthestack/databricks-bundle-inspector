@@ -325,7 +325,7 @@ export function findJobSettingProblems(
 
     const parameterNames = list(settings.parameters).map((parameter) => keyOf(record(parameter).name, target, options));
     // A name the preview can't resolve could be any name: no reference can be called unknown.
-    const namesKnown = parameterNames.every((name) => name !== undefined);
+    const namesKnown = typeof settings.parameters !== "string" && parameterNames.every((name) => name !== undefined);
     const known = parameterNames.filter((name): name is string => name !== undefined);
 
     for (const parameter of list(settings.parameters).map(record)) {
@@ -467,6 +467,18 @@ export function findJobSettingProblems(
         ...(Object.keys(inner).length ? [[["for_each_task", "task"], inner, innerKey ?? taskKey] as const] : []),
       ] as const) {
         const suffix = prefix.length ? "#inner" : "";
+        const clusterKeys = ["job_cluster_key", "existing_cluster_id", "new_cluster"];
+        const onServerless = clusterKeys.every((key) => body[key] === undefined) &&
+          ["notebook_task", "spark_python_task", "python_wheel_task", "spark_jar_task"].some((key) => isMap(body[key]));
+        if (onServerless && Array.isArray(body.libraries) && body.libraries.length > 0) {
+          findings.push({
+            kind: "serverless_task_libraries", jobKey, taskKey: graphKey, subject: `libraries${suffix}`,
+            title: `Move libraries from serverless task "${name}" to an environment: deploy refuses task-level libraries.`,
+            fixHint: "Remove the task's libraries list. For Python script or wheel tasks, use an environment's dependencies and environment_key; for notebooks, install dependencies in the notebook environment.",
+            ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "libraries"], options)),
+          });
+        }
+
         const jobClusterKey = scalar(body.job_cluster_key);
         if (jobClusterKey && isMap(body.new_cluster)) {
           findings.push({

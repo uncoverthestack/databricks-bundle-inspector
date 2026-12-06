@@ -1,0 +1,7 @@
+bundle:
+  name: b6
+include:
+  - resources/*.yml
+targets:
+  dev:
+    default: true

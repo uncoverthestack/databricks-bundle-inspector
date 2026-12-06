@@ -36,6 +36,7 @@ export interface JobStructureFinding {
     | "job_parameter_in_default"
     | "dollar_job_parameter_reference"
     | "multiple_task_types"
+    | "serverless_task_libraries"
     | "cluster_setting_dropped"
     | "task_key_case_mismatch";
   /** The job's resource key, e.g. `nightly` for `resources.jobs.nightly`. */

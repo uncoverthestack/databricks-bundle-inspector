@@ -1,0 +1,29 @@
+{
+  "bundle": {
+    "name": "b11"
+  },
+  "include": [
+    "resources/a.yml",
+    "extra/*.yml"
+  ],
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "j",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../nb.py"
+            },
+            "task_key": "t"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true
+    }
+  }
+}

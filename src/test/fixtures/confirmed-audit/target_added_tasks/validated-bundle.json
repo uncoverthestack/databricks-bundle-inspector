@@ -1,0 +1,41 @@
+{
+  "bundle": {
+    "name": "b10"
+  },
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "j",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./nb.py"
+            },
+            "task_key": "t"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true
+    },
+    "prod": {
+      "resources": {
+        "jobs": {
+          "j": {
+            "tasks": [
+              {
+                "notebook_task": {
+                  "notebook_path": "./missing_nb.py"
+                },
+                "task_key": "extra"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

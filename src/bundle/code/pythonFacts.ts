@@ -47,6 +47,8 @@ export interface PythonCallFact {
   known: boolean;
   /** A widget read that runs whenever the file gets there: no function, branch, loop or `try` around it. */
   unconditional?: true;
+  /** Latest direct invocation of a locally defined helper containing this read. */
+  executedAt?: number;
   /** The call is in the body of an if or elif with a literal False condition. */
   inFalseBranch?: true;
   /** A widget read guarded by a `try/except` fallback or `"<name>" in dbutils.widgets.getAll()`. */
@@ -63,6 +65,8 @@ export interface PythonFacts {
    * argument, a list, a `return`), which may read widgets by names the inspector can't see.
    */
   passesWidgets: boolean;
+  /** dbutils or its task-values API handed to code this file cannot inspect. */
+  passesTaskValues?: true;
   /** Offset in the Python view of the first expression counted by `passesWidgets`. */
   passesWidgetsOffset?: number;
 }
@@ -325,7 +329,7 @@ function inFalseBranch(node: SyntaxNode): boolean {
 }
 
 /** Inside a `try` body with at least one `except` block that does not unconditionally end in `raise`. */
-function inTryFallback(node: SyntaxNode): boolean {
+function inTryFallback(node: SyntaxNode, bindings: ReadonlyMap<string, Binding[]>): boolean {
   for (let part = node, parent = node.parent; parent; part = parent, parent = parent.parent) {
     if (parent.type === "function_definition" || parent.type === "class_definition" || parent.type === "lambda") {
       return false;
@@ -333,12 +337,12 @@ function inTryFallback(node: SyntaxNode): boolean {
     if (parent.type !== "try_statement") continue;
     if (child(parent, "body")?.id !== part.id) continue;
     const excepts = namedChildren(parent).filter((c) => c.type === "except_clause" || c.type === "except_group_clause");
-    const hasFallback = excepts.some((clause) => {
-      const block = namedChildren(clause).find((c) => c.type === "block");
-      if (!block) return false;
-      const statements = namedChildren(block).filter((c) => c.type !== "comment");
-      return statements[statements.length - 1]?.type !== "raise_statement";
+    const handler = excepts.find((clause) => {
+      const match = /^except(?:\s+(Exception|BaseException)(?:\s+as\s+\w+)?)?\s*:/.exec(clause.text);
+      return match !== null && (!match[1] || !bindings.has(match[1]));
     });
+    const block = handler && namedChildren(handler).find((c) => c.type === "block");
+    const hasFallback = block !== undefined && block !== null && block.descendantsOfType("raise_statement").length === 0;
     if (hasFallback) return true;
   }
   return false;
@@ -415,6 +419,21 @@ function readFacts(root: SyntaxNode): PythonFacts {
   // A bare `getArgument(...)` is the notebook's own, unless the file binds the name itself.
   const getArgumentShadowed = (bindings.get("getArgument") ?? []).length > 0;
 
+  // These mutations invalidate a membership snapshot or an earlier widget guard.
+  const stateChanges = root.descendantsOfType(["assignment", "augmented_assignment", "delete_statement", "call"])
+    .filter((node): node is SyntaxNode => node !== null)
+    .filter((node) => {
+      if (inFalseBranch(node)) return false;
+      for (let scope = node.parent; scope; scope = scope.parent) {
+        if (["function_definition", "class_definition", "lambda"].includes(scope.type)) return false;
+      }
+      if (node.type === "delete_statement") return true;
+      if (node.type !== "call") return child(node, "left")?.type === "subscript";
+      const fn = child(node, "function");
+      return fn?.type === "attribute" && /^(remove|removeAll|clear|pop|popitem|update|setdefault|__setitem__)$/.test(child(fn, "attribute")?.text ?? "");
+    });
+  const changedBetween = (start: number, end: number) => stateChanges.some((node) => node.startIndex >= start && node.startIndex < end);
+
   const isGetAllExpr = (node: SyntaxNode, depth = 0): boolean => {
     if (depth > 25) return false;
     const target = unwrapParens(node);
@@ -423,7 +442,7 @@ function readFacts(root: SyntaxNode): PythonFacts {
       const list = bindings.get(target.text) ?? [];
       let binding: Binding | undefined;
       for (const candidate of list) if (candidate.at <= target.startIndex) binding = candidate;
-      if (!binding || binding.how !== "assign") return false;
+      if (!binding || binding.how !== "assign" || changedBetween(binding.at, target.startIndex)) return false;
       return isGetAllExpr(binding.value, depth + 1);
     }
     if (target.type === "call") {
@@ -470,6 +489,9 @@ function readFacts(root: SyntaxNode): PythonFacts {
 
   const isGuardedByGetAll = (node: SyntaxNode, widgetName: string): boolean => {
     for (let part = node, parent = node.parent; parent; part = parent, parent = parent.parent) {
+      if (parent.type === "function_definition" || parent.type === "class_definition" || parent.type === "lambda") return false;
+      const condition = child(parent, "condition");
+      if (condition && changedBetween(condition.endIndex, node.startIndex)) return false;
       if (parent.type === "if_statement") {
         if (child(parent, "consequence")?.id === part.id) {
           if (guardedWidgetsInCondition(child(parent, "condition"), false).has(widgetName)) return true;
@@ -555,12 +577,26 @@ function readFacts(root: SyntaxNode): PythonFacts {
       }
     }
     const isWidgetRead = fact.module === "widgets" && WIDGET_READS.has(fact.method);
+    let executedAt: number | undefined;
+    let enclosing = node.parent;
+    while (enclosing && enclosing.type !== "function_definition" && enclosing.type !== "lambda" && enclosing.type !== "class_definition") enclosing = enclosing.parent;
+    const helperName = enclosing?.type === "function_definition" ? child(enclosing, "name")?.text : undefined;
+    if (isWidgetRead && helperName && bindings.get(helperName)?.length === 1) {
+      for (const invocation of root.descendantsOfType("call")) {
+        if (!invocation || invocation.startIndex <= enclosing!.endIndex || child(invocation, "function")?.type !== "identifier" || child(invocation, "function")?.text !== helperName) continue;
+        let scope = invocation.parent;
+        while (scope && !["function_definition", "lambda", "class_definition"].includes(scope.type)) scope = scope.parent;
+        if (!scope) executedAt = Math.max(executedAt ?? 0, invocation.startIndex);
+      }
+    }
+
     const widgetName = isWidgetRead ? (argumentFact(args, "name", 0)?.value ?? null) : null;
-    const guarded = isWidgetRead && (inTryFallback(node) || (widgetName !== null && isGuardedByGetAll(node, widgetName)));
+    const guarded = isWidgetRead && (inTryFallback(node, bindings) || (widgetName !== null && isGuardedByGetAll(node, widgetName)));
     const literalMembershipOnly =
       fact.known && fact.module === "widgets" && fact.method === "getAll" && isLiteralMembershipOnly(node);
     calls.push({
       ...fact, args, start: node.startIndex, end: node.endIndex, node, argNodes,
+      ...(executedAt !== undefined ? { executedAt } : {}),
       ...(isWidgetRead && runsWhenReached(node) ? { unconditional: true } : {}),
       ...(inFalseBranch(node) ? { inFalseBranch: true } : {}),
       ...(guarded ? { guarded: true } : {}),
@@ -591,9 +627,11 @@ function readFacts(root: SyntaxNode): PythonFacts {
   }
 
   const widgetPassOffset = passesWidgetsOffset(root, resolve);
+  const taskValuePassOffset = passesWidgetsOffset(root, resolve, "jobs.taskValues");
   return {
     calls: calls.map(({ node: _node, argNodes: _argNodes, ...fact }) => fact),
     passesWidgets: widgetPassOffset !== undefined,
+    ...(taskValuePassOffset !== undefined ? { passesTaskValues: true as const } : {}),
     ...(widgetPassOffset !== undefined ? { passesWidgetsOffset: widgetPassOffset } : {}),
   };
 }
@@ -601,7 +639,7 @@ function readFacts(root: SyntaxNode): PythonFacts {
 /** Where a value goes when its parent is one of these: into other code. */
 const HANDED_ON = new Set(["argument_list", "keyword_argument", "return_statement", "list", "tuple", "set", "pair", "yield"]);
 
-function passesWidgetsOffset(root: SyntaxNode, resolve: (node: SyntaxNode) => Value): number | undefined {
+function passesWidgetsOffset(root: SyntaxNode, resolve: (node: SyntaxNode) => Value, module = "widgets"): number | undefined {
   const candidates = root.descendantsOfType(["identifier", "attribute", "call"]).filter((node): node is SyntaxNode => node !== null);
   for (const node of candidates) {
     if (inFalseBranch(node)) continue;
@@ -611,7 +649,7 @@ function passesWidgetsOffset(root: SyntaxNode, resolve: (node: SyntaxNode) => Va
     if (parent.type === "keyword_argument" && child(parent, "value")?.id !== node.id) continue;
     if (parent.type === "pair" && child(parent, "value")?.id !== node.id) continue;
     const value = resolve(node);
-    if (value.kind === "dbutils" || (value.kind === "module" && value.module === "widgets") || (value.kind === "method" && value.module === "widgets")) {
+    if (value.kind === "dbutils" || (value.kind === "module" && (value.module === module || (module === "jobs.taskValues" && value.module === "jobs"))) || (value.kind === "method" && value.module === module)) {
       return node.startIndex;
     }
   }

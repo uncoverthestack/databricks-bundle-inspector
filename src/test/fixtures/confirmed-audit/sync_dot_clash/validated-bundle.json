@@ -1,0 +1,28 @@
+{
+  "bundle": {
+    "name": "t"
+  },
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "j",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/a.py"
+            },
+            "task_key": "a"
+          }
+        ]
+      }
+    }
+  },
+  "sync": {
+    "exclude": [
+      "./src/a.sql"
+    ]
+  },
+  "targets": {
+    "default": {}
+  }
+}

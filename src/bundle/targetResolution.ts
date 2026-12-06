@@ -224,13 +224,62 @@ export function resolveExpressionForTarget(
   };
 }
 
+/** Whether every declared target replaces the root value of this variable. */
+export function defaultUnusedByTargets(bundle: ParsedBundleConfig | null | undefined, reference: string): boolean {
+  const { name } = splitVariableReference(reference);
+  const targets = Object.values(bundle?.targets ?? {});
+  return targets.length > 0 && targets.every((target) => hasOwnKey(target?.variables, name));
+}
+
 export function isVariableResolvedForTarget(
   parsedBundle: ParsedBundleConfig | null | undefined,
   variableName: string,
   targetName?: string | null,
 ): boolean {
-  return (
-    resolveVariableForTarget(parsedBundle, variableName, targetName).status !==
-    "unresolved"
-  );
+  if (!targetName && resolveVariableForTarget(parsedBundle, variableName).status === "unresolved" && defaultUnusedByTargets(parsedBundle, variableName)) {
+    return Object.keys(parsedBundle?.targets ?? {}).every((target) => resolveVariableForTarget(parsedBundle, variableName, target).status !== "unresolved");
+  }
+  return resolveVariableForTarget(parsedBundle, variableName, targetName).status !== "unresolved";
+}
+
+/** Resolve only parameter containers, preserving strings inside those containers. */
+export function resolveParameterContainers(bundle: ParsedBundleConfig): ParsedBundleConfig {
+  const target = bundle.bundle?.target === "__bundle_inspector_probe__" ? undefined : bundle.bundle?.target;
+  const container = (value: unknown): unknown => {
+    if (typeof value !== "string" || !/^\$\{var\.[^}]+\}$/.test(value)) return value;
+    const reference = value.slice(6, -1);
+    if (!target && defaultUnusedByTargets(bundle, reference)) return value;
+    const resolution = resolveVariableForTarget(bundle, reference, target);
+    if (resolution.status !== "resolved") return value;
+    const { name, path } = splitVariableReference(reference);
+    const definition = own(bundle.variables, name);
+    const raw = resolution.source === "target_override"
+      ? targetOverrideRaw(own(own(bundle.targets, target ?? "")?.variables, name))
+      : rawValue(definition, resolution.source === "global_default" ? "default" : "value");
+    const field = valueAtPath(raw.value, path);
+    return field.found && typeof field.value === "object" && field.value !== null ? field.value : value;
+  };
+  const task = (value: unknown): unknown => {
+    if (!isRecord(value)) return value;
+    const out = { ...value };
+    for (const key of ["notebook_task", "sql_task", "spark_python_task", "python_wheel_task", "spark_jar_task", "dbt_task", "dbt_platform_task"]) {
+      const payload = value[key];
+      if (!isRecord(payload)) continue;
+      out[key] = { ...payload,
+        ...(payload.parameters !== undefined ? { parameters: container(payload.parameters) } : {}),
+        ...(payload.base_parameters !== undefined ? { base_parameters: container(payload.base_parameters) } : {}),
+      };
+    }
+    if (isRecord(value.for_each_task)) out.for_each_task = { ...value.for_each_task, task: task(value.for_each_task.task) };
+    return out;
+  };
+  if (!bundle.resources?.jobs) return bundle;
+  const jobs = Object.fromEntries(Object.entries(bundle.resources.jobs).map(([key, value]) => {
+    if (!isRecord(value)) return [key, value];
+    return [key, { ...value,
+      ...(value.parameters !== undefined ? { parameters: container(value.parameters) } : {}),
+      ...(Array.isArray(value.tasks) ? { tasks: value.tasks.map(task) } : {}),
+    }];
+  }));
+  return { ...bundle, resources: { ...bundle.resources, jobs: jobs as NonNullable<typeof bundle.resources.jobs> } };
 }

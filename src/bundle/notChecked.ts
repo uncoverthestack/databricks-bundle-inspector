@@ -16,6 +16,9 @@ import { hasTemplate, isRemotePath } from "./fileStatus.js";
 import type { FileReference, TaskNodeData } from "./resources/task.js";
 
 export type NotCheckedReason =
+  | "sync_rules_in_targets"
+  | "dynamic_task_value_sets"
+  | "parameter_names"
   /** A task's file in the workspace, a volume, DBFS or cloud storage. */
   | "code_in_workspace"
   /** A task's file in the job's Git repository (`source: GIT`). */
@@ -69,6 +72,7 @@ function fileNodeOf(graph: BundleGraph, ref: FileReference): BundleGraphNode | u
 function forTask(graph: BundleGraph, task: BundleGraphNode, data: TaskNodeData, key: string): NotChecked[] {
   const items: NotChecked[] = [];
   const at = { taskId: task.id };
+  if (data.parameterNamesUnknown) items.push({ reason: "parameter_names", text: `Parameter names depend on an unresolved variable (task ${key}); select a target to check parameter reads.`, ...at });
   const packaged = PACKAGED[data.taskType];
   if (packaged) items.push({ reason: "packaged_code", text: `${packaged} code isn't read (task ${key}).`, ...at });
 
@@ -91,6 +95,9 @@ function forTask(graph: BundleGraph, task: BundleGraphNode, data: TaskNodeData, 
     const language = PARTLY_READ_EXTENSIONS[extension(ref.resolvedPath)];
     if (language) {
       items.push({ reason: "language_partly_read", text: `${language} code is read for dbutils calls only: ${ref.path} (task ${key}).`, file: ref.resolvedPath, ...at });
+    }
+    if (fileNodeOf(graph, ref)?.codeFacts?.taskValueUsage?.dynamicSets) {
+      items.push({ reason: "dynamic_task_value_sets", text: `Task-value keys set by external helpers aren't checked: ${ref.path} (task ${key}).`, file: ref.resolvedPath, ...at });
     }
     const usage = fileNodeOf(graph, ref)?.codeFacts?.widgetUsage;
     if (usage?.hasUnresolvedRuns) {
@@ -133,6 +140,7 @@ export function dataFlowNotChecked(flow: PipelineDataFlow, name: string, resourc
  */
 export function notCheckedIn(graph: BundleGraph): NotChecked[] {
   const items: NotChecked[] = [];
+  if (graph.uploadNeedsTarget) items.push({ reason: "sync_rules_in_targets", text: "Upload exclusions depend on target sync settings; select a target to check them." });
   for (const node of graph.nodes) {
     if (node.nodeType === "task" && node.taskData) {
       const key = node.taskKey ?? node.displayName;

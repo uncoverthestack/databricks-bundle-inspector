@@ -1,3 +1,6 @@
+import { posix } from "node:path";
+import type { ParsedBundleConfig } from "./graph/bundleGraph.js";
+import type { SourceDocument } from "./workspacePaths.js";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -286,4 +289,35 @@ export function createSyncExclusion(
     const match = gitignoreMatching(absolutePath, folder);
     return match ? { rule: "gitignore", ...match } : undefined;
   };
+}
+
+/** Normalize preview rules from their defining YAML folder, as the CLI does before sync. */
+export function bundleSyncRules(bundleRoot: string, bundle: ParsedBundleConfig, files: readonly SourceDocument[]): { sync: Sync; needsTarget: boolean } {
+  const target = bundle.bundle?.target;
+  const selected = target !== undefined && target !== "__bundle_inspector_probe__";
+  const needsTarget = !selected && Object.values(bundle.targets ?? {}).some((settings) => settings?.sync !== undefined);
+  const clean = (rule: string, folder = "") => {
+    const negated = rule.startsWith("!");
+    const body = (negated ? rule.slice(1) : rule).replace(/^\/+/, "");
+    const normalized = posix.normalize(posix.join(folder, body));
+    return (negated ? "!" : "") + normalized;
+  };
+  if (selected || files.length === 0) {
+    return { sync: { ...bundle.sync, include: (bundle.sync?.include ?? []).map((rule) => clean(rule)), exclude: (bundle.sync?.exclude ?? []).map((rule) => clean(rule)) }, needsTarget };
+  }
+  const include: string[] = [];
+  const exclude: string[] = [];
+  const paths: string[] = [];
+  let found = false;
+  for (const { file, doc } of files) {
+    const settings = (doc as { sync?: Sync } | null)?.sync;
+    if (!settings) continue;
+    found = true;
+    const folder = toPosix(relative(bundleRoot, dirname(file)));
+    include.push(...(settings.include ?? []).map((rule) => clean(rule, folder)));
+    exclude.push(...(settings.exclude ?? []).map((rule) => clean(rule, folder)));
+    paths.push(...(settings.paths ?? []).map((entry) => resolve(dirname(file), entry)));
+  }
+  const effectivePaths = paths.length ? paths : bundle.sync?.paths;
+  return { sync: found ? { include, exclude, ...(effectivePaths ? { paths: effectivePaths } : {}) } : bundle.sync ?? {}, needsTarget };
 }
