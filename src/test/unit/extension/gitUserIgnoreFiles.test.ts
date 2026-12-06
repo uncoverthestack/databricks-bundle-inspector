@@ -218,7 +218,7 @@ describe("the finding", () => {
       },
       {
         at: "tasks.global_skip.spark_python_task.python_file",
-        title: 'Add "./src/global_skip.py" to sync.include: ~/.config/git/ignore on this computer stops it from being deployed, so it may be missing at run time.',
+        title: 'Add "src/global_skip.py" to sync.include: ~/.config/git/ignore on this computer stops it from being deployed, so it may be missing at run time.',
         fixHint: `Add the file to sync.include in databricks.yml, or remove the rule that matches it from ~/.config/git/ignore. ${note}`,
       },
     ]);

@@ -62,10 +62,10 @@ describe("files excluded from sync", () => {
   // Expected values match `databricks bundle sync --dry-run`; see the fixture README.
   test("warns about task files skipped by .gitignore, naming the .gitignore", () => {
     expect(issueAt("tasks.gitignored.spark_python_task.python_file")?.title).toBe(
-      'Add "../src/ignored.py" to sync.include: .gitignore stops it from being deployed, so it may be missing at run time.',
+      'Add "src/ignored.py" to sync.include: .gitignore stops it from being deployed, so it may be missing at run time.',
     );
     expect(issueAt("tasks.nested_gitignored.spark_python_task.python_file")?.title).toBe(
-      'Add "../src/nested/nested_ignored.py" to sync.include: src/nested/.gitignore stops it from being deployed, so it may be missing at run time.',
+      'Add "src/nested/nested_ignored.py" to sync.include: src/nested/.gitignore stops it from being deployed, so it may be missing at run time.',
     );
   });
 

@@ -73,18 +73,20 @@ export function syncExclusionIssue(
   // Action first, then why, then what it means at run time (#514). One line: the second
   // way to fix it goes in the fix hint. Not "this task": pipelines and %run get it too.
   const missing = "so it may be missing at run time";
+  // sync.include reads a pattern from the bundle root, not from where the path is written:
+  // `../helpers/helper` written in src/run.py is `helpers/helper.py` (live, CLI v1.30.0,
+  // bundle sync --dry-run: the written form brought nothing back, this one did).
+  const pattern = resolvedPath ? path.relative(bundleRoot, resolvedPath).split(path.sep).join("/") : filePath;
   if (exclusion.rule === "gitignore") {
     const gitignore = ignoreFileLabel(exclusion, bundleRoot);
     const where = exclusion.source ? `${gitignore} on this computer` : gitignore;
     return {
       kind: "excluded_from_sync",
-      title: `Add "${filePath}" to sync.include: ${where} stops it from being deployed, ${missing}.`,
+      title: `Add "${pattern}" to sync.include: ${where} stops it from being deployed, ${missing}.`,
       fixHint: `Add the file to sync.include in databricks.yml, or remove the rule that matches it from ${gitignore}.${uncommittedNote(exclusion)}`,
     };
   }
   if (exclusion.rule === "sync_paths") {
-    // `../helpers/x` written in src/run.py is `helpers/x.py` to sync.include (live, CLI v1.30.0).
-    const pattern = resolvedPath ? path.relative(bundleRoot, resolvedPath).split(path.sep).join("/") : filePath;
     return {
       kind: "excluded_from_sync",
       title: `Add "${pattern}" to sync.include: sync.paths only deploys ${syncPathsList(exclusion)}, ${missing}.`,
