@@ -1,0 +1,86 @@
+name: Speed test
+
+# A manual run of `npm run perf` on the GitHub machines (Windows, Linux, macOS), so the
+# speed of the checks can be compared on all three without a local setup (#823). It signs
+# in to nothing, uses no secrets and has no pass or fail limit: the numbers go to the run
+# summary. Runner speed varies from run to run, so read them as a rough guide only.
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "How many times to run the check (each in a new process)."
+        required: false
+        default: "5"
+
+permissions:
+  contents: read
+
+jobs:
+  perf:
+    name: Speed test (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+            cli: linux_amd64
+          - name: Windows
+            os: windows-latest
+            cli: windows_amd64
+          - name: macOS
+            os: macos-latest
+            cli: darwin_arm64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --include=optional
+
+      - name: Install Databricks CLI
+        run: |
+          set -euo pipefail
+          latest_url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/databricks/cli/releases/latest)"
+          CLI_VERSION="${latest_url##*/v}"
+          echo "Installing Databricks CLI ${CLI_VERSION} (${{ matrix.cli }})"
+          archive="databricks_cli_${CLI_VERSION}_${{ matrix.cli }}.tar.gz"
+          base="https://github.com/databricks/cli/releases/download/v${CLI_VERSION}"
+          workdir="$RUNNER_TEMP/databricks-cli"
+          mkdir -p "$workdir"
+          cd "$workdir"
+          curl -fsSLO "$base/$archive"
+          curl -fsSLO "$base/databricks_cli_${CLI_VERSION}_SHA256SUMS"
+          if command -v sha256sum >/dev/null; then check=(sha256sum --check -); else check=(shasum -a 256 --check -); fi
+          grep " ${archive}\$" "databricks_cli_${CLI_VERSION}_SHA256SUMS" | "${check[@]}"
+          tar -xzf "$archive"
+          if [ "$RUNNER_OS" = "Windows" ]; then cygpath -w "$workdir" >> "$GITHUB_PATH"; else echo "$workdir" >> "$GITHUB_PATH"; fi
+
+      - name: Show CLI version
+        run: databricks --version
+
+      - name: Run the speed test
+        env:
+          RUNS: ${{ inputs.runs }}
+        run: |
+          set -euo pipefail
+          case "$RUNS" in ''|*[!0-9]*) echo "runs must be a number"; exit 1;; esac
+          {
+            echo "### Speed test (${{ matrix.name }})"
+            echo '```'
+            npm run --silent perf -- --runs "$RUNS" | tee /dev/stderr
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
