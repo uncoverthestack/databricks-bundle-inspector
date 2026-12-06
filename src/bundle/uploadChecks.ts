@@ -2,6 +2,7 @@
  * Files a bundle points to that deploy would leave out of the upload, and pipeline globs
  * that deploy or the pipeline refuses.
  */
+import type { AnalysisResult } from "./analysisResult.js";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { BundleGraphNode } from "./graph/bundleGraph.js";
@@ -68,20 +69,17 @@ export function syncExclusionIssue(
   };
 }
 
-/** Most files read from one glob folder: past it, no finding rather than a slow check. */
+/** Bound work on a large glob while retaining the reason its checks are incomplete. */
 const MAX_GLOB_FOLDER_FILES = 2000;
 
-/**
- * Every file under a pipeline glob's folder, hidden files included, or undefined past
- * {@link MAX_GLOB_FOLDER_FILES}, so a huge folder can't slow the check.
- */
-function globFolderFiles(folder: string): string[] | undefined {
-  const files: string[] = [];
+function globFolderFiles(folder: string): AnalysisResult<string[]> {
+  const result: AnalysisResult<string[]> = { value: [], limitations: [] };
   const walk = (dir: string): boolean => {
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
     } catch {
+      result.limitations.push({ reason: "unreadable_directory", file: dir, detail: "The folder could not be read." });
       return true;
     }
     for (const entry of entries) {
@@ -89,13 +87,17 @@ function globFolderFiles(folder: string): string[] | undefined {
       if (entry.isDirectory()) {
         if (!walk(full)) return false;
       } else {
-        files.push(full);
-        if (files.length > MAX_GLOB_FOLDER_FILES) return false;
+        if (result.value.length === MAX_GLOB_FOLDER_FILES) {
+          result.limitations.push({ reason: "file_limit", file: folder, detail: `The upload checks stop after ${MAX_GLOB_FOLDER_FILES.toLocaleString("en-US")} files.` });
+          return false;
+        }
+        result.value.push(full);
       }
     }
     return true;
   };
-  return walk(folder) ? files : undefined;
+  walk(folder);
+  return result;
 }
 
 /**
@@ -114,27 +116,14 @@ function failsPipelineGlob(file: string): boolean {
   return !PIPELINE_GLOB_ACCEPTS.has(path.extname(path.basename(file)).toLowerCase());
 }
 
-/** The deployed files under a glob's folder that fail the pipeline update (#531). */
-function unsupportedPipelineFiles(folder: string, exclusionOf: (file: string) => SyncExclusion | undefined): string[] {
-  return (globFolderFiles(folder) ?? []).filter((file) => !exclusionOf(file) && failsPipelineGlob(file));
-}
-
-/**
- * The rule that leaves out every file under a pipeline glob's folder (`folder/**`), when
- * each one is left out. Hidden files count: deploy uploads them, and the pipeline reads
- * them (a `.gitignore` in the folder failed the update as UNSUPPORTED_LIBRARY_FILE_TYPE,
- * live, CLI 1.27.0). Undefined when any file is deployed, or when the folder holds more
- * than {@link MAX_GLOB_FOLDER_FILES}.
- */
+/** The rule excluding every file; never infer this from an incomplete folder listing. */
 function everyFileExcluded(
-  folder: string,
+  files: readonly string[],
   exclusionOf: (file: string) => SyncExclusion | undefined,
 ): SyncExclusion | undefined {
-  const files = globFolderFiles(folder);
-  if (!files || files.length === 0) return undefined;
+  if (files.length === 0) return undefined;
   const exclusions = files.map(exclusionOf);
   if (exclusions.some((exclusion) => exclusion === undefined)) return undefined;
-  // One rule named only when it is the same for every file.
   const [first] = exclusions;
   const same = exclusions.every((exclusion) =>
     exclusion!.rule === first!.rule &&
@@ -267,13 +256,14 @@ export function pipelineGlobIssue(pipeline: BundleGraphNode, ref: PipelineLibrar
 }
 
 /** The first upload problem of a pipeline library: its file, or the files under its `folder/**`. */
-export function pipelineUploadIssue(
+export function pipelineUploadCheck(
   pipeline: BundleGraphNode,
   ref: PipelineLibrary,
   exclusionOf: ExclusionOf,
   bundleRoot: string,
-): InspectorIssue | undefined {
-  if (!ref.checked || !ref.exists || !ref.resolvedPath) return undefined;
+): AnalysisResult<InspectorIssue | undefined> {
+  const result = (value?: InspectorIssue): AnalysisResult<InspectorIssue | undefined> => ({ value, limitations: [] });
+  if (!ref.checked || !ref.exists || !ref.resolvedPath) return result();
   const excluded = (parts: Pick<InspectorIssue, "kind" | "title" | "fixHint">): InspectorIssue => ({
     id: `excluded-from-sync:${pipeline.id}:${ref.yamlPath}`,
     severity: "warning",
@@ -282,22 +272,25 @@ export function pipelineUploadIssue(
   });
   if (ref.kind !== "glob") {
     const exclusion = exclusionOf(ref.resolvedPath);
-    return exclusion ? excluded(syncExclusionIssue(ref.path, exclusion, bundleRoot)) : undefined;
+    return result(exclusion ? excluded(syncExclusionIssue(ref.path, exclusion, bundleRoot)) : undefined);
   }
   // Only `folder/**`: deploy refuses a `folder/*` glob whatever its files ("Single
   // asterisk glob pattern is not supported", live, CLI 1.27.0).
-  if (!ref.path.endsWith("/**")) return undefined;
+  if (!ref.path.endsWith("/**")) return result();
   // A glob whose every file is left out of the upload: the folder isn't in the workspace,
   // and the update fails with LIBRARY_FILE_NOT_FOUND (live, CLI 1.27.0, #526). One file
   // deployed is enough: with some files ignored, the update completed.
-  const exclusion = everyFileExcluded(ref.resolvedPath, exclusionOf);
-  if (exclusion) return excluded(globExclusionIssue(ref.path, ref.resolvedPath, exclusion, bundleRoot));
+  const scan = globFolderFiles(ref.resolvedPath);
+  // Do not make claims about the complete upload from a partial directory listing.
+  if (scan.limitations.length) return { value: undefined, limitations: scan.limitations };
+  const exclusion = everyFileExcluded(scan.value, exclusionOf);
+  if (exclusion) return result(excluded(globExclusionIssue(ref.path, ref.resolvedPath, exclusion, bundleRoot)));
   // Deployed files the pipeline refuses, next to its sources (#531).
-  const refused = unsupportedPipelineFiles(ref.resolvedPath, exclusionOf);
-  if (refused.length === 0) return undefined;
+  const refused = scan.value.filter((file) => !exclusionOf(file) && failsPipelineGlob(file));
+  if (refused.length === 0) return result();
   const shown = refused.map((file) => path.relative(bundleRoot, file).split(path.sep).join("/")).sort();
   const others = shown.length > 1 ? ` and ${shown.length - 1} other file${shown.length > 2 ? "s" : ""}` : "";
-  return {
+  return result({
     id: `unsupported-pipeline-file:${pipeline.id}:${ref.yamlPath}`,
     severity: "error",
     kind: "unsupported_pipeline_file",
@@ -306,5 +299,5 @@ export function pipelineUploadIssue(
     fixHint:
       'The pipeline update fails with "UNSUPPORTED_LIBRARY_FILE_TYPE ... does not have .py or .sql suffix". Add the file to sync.exclude or .gitignore, or move it out of the folder.',
     ...pipelineLibraryPlace(pipeline, ref),
-  };
+  });
 }

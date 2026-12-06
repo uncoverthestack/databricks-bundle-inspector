@@ -201,6 +201,8 @@ export function bundleReviewReport(
     `**${errors.length} errors, ${warnings.length} warnings**, ${resources.length} resources, ${variableNames.length} variables, ${files.size} files.`,
   ].join("\n");
   const notChecked = ["### Not checked", "",
+    ...issues.filter(issue => issue.kind === "check_incomplete")
+      .map(issue => `- ${inline(issue.title)}${issue.file ? ` (${where(issue.file, issue.line)})` : ""}`),
     ...(context.structuralPreview ? ["- The workspace: this structural preview reads the bundle's files without a login."] : []),
     "- Whether the workspace objects named in the bundle exist.",
     "- Code that the bundle's files import.",

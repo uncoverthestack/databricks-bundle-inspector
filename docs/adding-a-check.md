@@ -26,6 +26,19 @@ The inspector warns about common mistakes. It does not judge whether code is val
 2. **Is it something the docs already say we catch?** Fix it, if the fix is small.
 3. **Is it a new way of writing it that we never claimed?** Record it as a known gap in the check's limits (and as `knownGap` in a stress test's cases), and act only when a real bundle needs it.
 
+## When a check cannot finish
+
+Keep incomplete work separate from an empty set of findings. The upload checks return an
+`AnalysisResult` containing both their result and their limitations; `issues.ts` turns those
+limitations into located `check_incomplete` notes for the editor, CLI and reports. A file
+limit or unreadable folder must not establish that all files are uploaded or supported.
+
+The SQL parameter rule family consumes an explicit context of file facts and effective
+parameters. Keep recognition shared with the preview, and keep SQL interpretation in the
+rule family. New consumers of effective values should use `effectiveParameters` rather
+than deciding job-versus-task precedence again. This is an incremental boundary, not a
+requirement to build a general rule registry.
+
 ## The bar
 
 All four are needed before a check ships. A unit test (`checkList.test.ts`, "the bar every check meets before it ships") fails for any code that isn't in `src/bundle/shippedCodes.json` yet and misses 1, 3 or 4.

@@ -4,6 +4,7 @@
  */
 
 const KIND_LABELS: Record<string, string> = {
+  check_incomplete: "Check incomplete",
   file_scan_failed: "Source check failed",
   inspector_check_failed: "Inspector check failed",
   project_environment_version_unsupported: "Project environment version",
@@ -81,6 +82,7 @@ const GROUP_NAMES: Record<string, string> = {
   task_value_not_upstream: "Task Values",
   task_value_key_not_set: "Task Values",
   excluded_from_sync: "Files Not Deployed",
+  check_incomplete: "Incomplete Checks",
   path_not_checked: "Paths Not Checked",
   job_only_in_target: "Jobs Not Checked",
   alert_column_not_found: "Alert Columns Not Found",
