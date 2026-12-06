@@ -7,6 +7,8 @@ import type { YamlLocation, YamlLocationMap } from "./sourceLocations.js";
  */
 export interface TargetOnlyJob {
   jobKey: string;
+  /** Tasks added only by targets to a job that also exists in the preview. */
+  taskKeys?: string[];
   /** Every target that writes the job, in the order the bundle lists them. */
   targets: string[];
   /**
@@ -24,9 +26,23 @@ export function findTargetOnlyJobs(cliOutput: unknown, keyLines: ReadonlyMap<str
   const bundle = record(cliOutput);
   const ownJobs = record(record(bundle.resources).jobs);
   const byJob = new Map<string, string[]>();
+  const addedTasks = new Map<string, Set<string>>();
   for (const [target, settings] of Object.entries(record(bundle.targets))) {
     for (const jobKey of Object.keys(record(record(record(settings).resources).jobs))) {
-      if (Object.hasOwn(ownJobs, jobKey)) continue;
+      if (Object.hasOwn(ownJobs, jobKey)) {
+        const baseTasks = record(ownJobs[jobKey]).tasks;
+        // A variable task list may already contain every target task. Do not call
+        // an override an addition when the preview cannot enumerate that list.
+        if (typeof baseTasks === "string") continue;
+        const known = new Set((Array.isArray(baseTasks) ? baseTasks : []).map((task) => record(task).task_key));
+        const targetTasks = record(record(record(record(settings).resources).jobs)[jobKey]).tasks;
+        const added = (Array.isArray(targetTasks) ? targetTasks : []).map((task) => record(task).task_key)
+          .filter((key): key is string => typeof key === "string" && !known.has(key));
+        if (added.length === 0) continue;
+        const keys = addedTasks.get(jobKey) ?? new Set<string>();
+        for (const key of added) keys.add(key);
+        addedTasks.set(jobKey, keys);
+      }
       byJob.set(jobKey, [...(byJob.get(jobKey) ?? []), target]);
     }
   }
@@ -35,6 +51,6 @@ export function findTargetOnlyJobs(cliOutput: unknown, keyLines: ReadonlyMap<str
     const location =
       targets.map((target) => written(`targets.${target}.resources.jobs.${jobKey}`)).find((found) => found !== undefined) ??
       written(`targets.${targets[0]}`);
-    return { jobKey, targets, ...(location ? { location } : {}) };
+    return { jobKey, targets, ...(addedTasks.has(jobKey) ? { taskKeys: [...addedTasks.get(jobKey)!] } : {}), ...(location ? { location } : {}) };
   });
 }

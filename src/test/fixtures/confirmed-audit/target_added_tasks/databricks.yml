@@ -1,0 +1,21 @@
+bundle:
+  name: b10
+targets:
+  dev:
+    default: true
+  prod:
+    resources:
+      jobs:
+        j:
+          tasks:
+            - task_key: extra
+              notebook_task:
+                notebook_path: ./missing_nb.py
+resources:
+  jobs:
+    j:
+      name: j
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ./nb.py

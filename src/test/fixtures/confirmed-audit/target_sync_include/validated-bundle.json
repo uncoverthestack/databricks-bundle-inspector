@@ -1,0 +1,37 @@
+{
+  "bundle": {
+    "name": "t"
+  },
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "j",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./gen/nb.py"
+            },
+            "task_key": "a"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "sync": {
+        "include": [
+          "gen/*"
+        ]
+      }
+    },
+    "prod": {
+      "sync": {
+        "include": [
+          "gen/*"
+        ]
+      }
+    }
+  }
+}

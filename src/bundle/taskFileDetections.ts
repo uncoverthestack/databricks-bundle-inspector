@@ -411,7 +411,7 @@ function factWidgetDefaults(facts: PythonFacts): string[] {
   const created: string[] = [];
   const live = new Set<string>();
   const readAfterRemove = new Set<string>();
-  for (const call of facts.calls) {
+  for (const call of [...facts.calls].sort((a, b) => (a.executedAt ?? a.start) - (b.executedAt ?? b.start))) {
     if (call.inFalseBranch || call.module !== "widgets" || !call.known) continue;
     const name = argumentFact(call.args, "name", 0)?.value ?? null;
     if (WIDGET_CREATE_METHODS.has(call.method)) {
@@ -865,11 +865,12 @@ function endsExpression(token: SqlToken): boolean {
  * - Legacy `${name}` references, in code, strings or backtick identifiers.
  * - `CREATE WIDGET TEXT|DROPDOWN|COMBOBOX|MULTISELECT name DEFAULT ...` sets a default.
  */
-function scanSqlWidgets(view: string, document: string, lineAt: (offset: number) => number = (offset) => getStartLine(document, offset)): { reads: WidgetDetection[]; defaults: string[] } {
+function scanSqlWidgets(view: string, document: string, lineAt: (offset: number) => number = (offset) => getStartLine(document, offset)): { reads: WidgetDetection[]; defaults: string[]; createLines: Map<string, number> } {
   const tokens = tokenizeSql(view);
   const reads: WidgetDetection[] = [];
   const legacy: WidgetDetection[] = [];
   const defaults: string[] = [];
+  const createLines = new Map<string, number>();
   const at = (offset: number) => ({
     line: lineAt(offset),
     raw: getLineText(document, offset),
@@ -916,12 +917,13 @@ function scanSqlWidgets(view: string, document: string, lineAt: (offset: number)
       const name = tokens[i + 3];
       if ((name?.kind === "word" || name?.kind === "quoted_identifier") && WIDGET_NAME.test(name.value)) {
         defaults.push(name.value);
+        if (!createLines.has(name.value)) createLines.set(name.value, lineAt(name.start));
       }
     }
   });
 
   legacy.sort((a, b) => a.line - b.line);
-  return { reads: [...reads, ...legacy].sort((a, b) => a.line - b.line), defaults };
+  return { reads: [...reads, ...legacy].sort((a, b) => a.line - b.line), defaults, createLines };
 }
 
 function byLine<T extends { line: number }>(a: T, b: T): number {
@@ -1748,6 +1750,7 @@ export async function detectWidgetUsageInFile(
   const sql = scanSqlWidgets(views.sql, views.document, lineAt);
   const pythonDefaults = facts ? factWidgetDefaults(facts) : scanPythonWidgetDefaults(views.python);
   const pythonCreateLines = new Map<string, number>();
+  const pythonCreateSourceLines = new Map<string, number>();
   if (facts) {
     for (const call of facts.calls) {
       if (call.inFalseBranch || call.module !== "widgets" || !call.known || !WIDGET_CREATE_METHODS.has(call.method)) continue;
@@ -1755,6 +1758,8 @@ export async function detectWidgetUsageInFile(
       if (name === null) continue;
       const line = getStartLine(views.document, call.start);
       if (line < (pythonCreateLines.get(name) ?? Infinity)) pythonCreateLines.set(name, line);
+      const source = lineAt(call.start);
+      if (source < (pythonCreateSourceLines.get(name) ?? Infinity)) pythonCreateSourceLines.set(name, source);
     }
   }
   const defaultLanguages = emptyRecord<CodeLanguage[]>();
@@ -1833,13 +1838,17 @@ export async function detectWidgetUsageInFile(
       usage.unsetRunReads.push({ name: read.name, line: read.line, file: target, target: run.target, ...(early ? { beforeCreate: true as const } : {}) });
     }
   }
-  // Marked after the loop, which tells what each %run creates. A widget a SQL cell creates
-  // is left to the other-language warning.
+  // Marked after the loop, which tells what each %run creates.
   for (const early of facts ? readsBeforeCreate(facts, views.document, runCreates) : []) {
-    if (sql.defaults.includes(early.name)) continue;
     const line = lineAt(early.offset);
     const read = usage.reads.find((candidate) => candidate.language === "python" && candidate.name === early.name && candidate.line === line);
     if (read) read.beforeCreate = true;
+  }
+  // Sharing widgets between languages does not make a later cell's creation available.
+  for (const read of usage.reads) {
+    const firstCreate = Math.min(pythonCreateSourceLines.get(read.name) ?? Infinity, sql.createLines.get(read.name) ?? Infinity);
+    const unconditional = read.language === "sql" || facts?.calls.some((call) => call.unconditional && lineAt(call.start) === read.line);
+    if (unconditional && firstCreate !== Infinity && firstCreate > read.line) read.beforeCreate = true;
   }
   return usage;
 }
@@ -1856,6 +1865,8 @@ export interface TaskValueUsage {
   gets: Array<{ taskKey: string | null; key: string | null; hasDefault: boolean; line: number }>;
   /** A `%run`, which can set task values in a notebook the scan doesn't cover. */
   runsOtherNotebooks: boolean;
+  /** A helper receiving dbutils may set keys the scanner cannot see. */
+  dynamicSets?: true;
 }
 
 /**
@@ -1906,6 +1917,7 @@ export async function detectTaskValuesInFile(
   const views = viewsFor(filePath, await fs.readFile(filePath, "utf8"), fileTypeHint);
   const usage: TaskValueUsage = { sets: [], gets: [], runsOtherNotebooks: views.runs.length > 0 };
   const facts = await factsFor(filePath, views, fileTypeHint);
+  if (facts?.passesTaskValues) usage.dynamicSets = true;
   const calls = facts
     ? facts.calls
         .filter((call) => call.module === "jobs.taskValues" && !call.inFalseBranch && (call.method === "set" || call.method === "get"))

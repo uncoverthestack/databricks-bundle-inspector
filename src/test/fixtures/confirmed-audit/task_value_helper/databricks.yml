@@ -1,0 +1,17 @@
+bundle:
+  name: tv
+resources:
+  jobs:
+    j:
+      name: j
+      tasks:
+        - task_key: producer
+          notebook_task:
+            notebook_path: ./producer.py
+        - task_key: consumer
+          depends_on:
+            - task_key: producer
+          condition_task:
+            op: GREATER_THAN
+            left: "{{tasks.producer.values.row_count}}"
+            right: "0"

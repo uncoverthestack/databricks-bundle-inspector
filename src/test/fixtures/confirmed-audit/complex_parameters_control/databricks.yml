@@ -1,0 +1,20 @@
+bundle:
+  name: cc
+resources:
+  jobs:
+    j:
+      name: j
+      parameters:
+        - name: run_date
+          default: "2026-01-01"
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ./nb.py
+            base_parameters:
+              env: dev
+        - task_key: t2
+          notebook_task:
+            notebook_path: ./nb2.py
+            base_parameters:
+              x: "{{job.parameters.run_date}}"

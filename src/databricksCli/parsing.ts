@@ -7,7 +7,7 @@
  * @returns The matched version string if found, otherwise `undefined`.
  */
 export function extractDatabricksVersion(stdout: string): string | undefined {
-  const match = stdout.match(/v\d+\.\d+\.\d+/);
+  const match = stdout.match(/v\d+\.\d+\.\d+(?:-dev(?:[+.][\w.-]+)?)?/);
   return match ? match[0] : undefined;
 }
 
@@ -72,6 +72,7 @@ export function isAtLeastVersion(version: string, minimum: string): boolean | un
  * @returns `false` when the version is missing or can't be read, so nothing is claimed.
  */
 export function isOlderThanSupported(version: string | undefined): boolean {
+  if (/^v?0\.0\.0-dev(?:$|[+.])/.test(version ?? "")) return false;
   const parts = version ? versionParts(version) : undefined;
   const minimum = versionParts(MIN_SUPPORTED_CLI_VERSION)!;
   if (!parts) return false;

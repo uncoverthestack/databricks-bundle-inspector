@@ -1,0 +1,19 @@
+resources:
+  jobs:
+    j:
+      name: j
+      tags:
+        team: a
+      tags:
+        team: b
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ../src/missing_nb.py
+        - task_key: u
+          depends_on:
+            - task_key: t
+          notebook_task:
+            notebook_path: ../src/nb.py
+            base_parameters:
+              x: "1"

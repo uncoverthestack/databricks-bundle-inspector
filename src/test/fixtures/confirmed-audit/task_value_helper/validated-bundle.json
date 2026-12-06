@@ -1,0 +1,36 @@
+{
+  "bundle": {
+    "name": "tv"
+  },
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "j",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./producer.py"
+            },
+            "task_key": "producer"
+          },
+          {
+            "condition_task": {
+              "left": "{{tasks.producer.values.row_count}}",
+              "op": "GREATER_THAN",
+              "right": "0"
+            },
+            "depends_on": [
+              {
+                "task_key": "producer"
+              }
+            ],
+            "task_key": "consumer"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "default": {}
+  }
+}

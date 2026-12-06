@@ -1,0 +1,31 @@
+{
+  "bundle": {
+    "name": "t"
+  },
+  "include": [
+    "resources/sync.yml"
+  ],
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "j",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./gen/nb.py"
+            },
+            "task_key": "a"
+          }
+        ]
+      }
+    }
+  },
+  "sync": {
+    "include": [
+      "gen/*.py"
+    ]
+  },
+  "targets": {
+    "default": {}
+  }
+}

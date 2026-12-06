@@ -1,0 +1,16 @@
+bundle:
+  name: t
+sync:
+  include:
+    - ./gen/*.py
+resources:
+  jobs:
+    j:
+      name: j
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ./gen/nb.py
+targets:
+  dev:
+    default: true

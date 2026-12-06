@@ -1,0 +1,31 @@
+{
+  "bundle": {
+    "name": "json_parameter_string"
+  },
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "j",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "parameters": "${var.json}"
+              },
+              "notebook_path": "./main.py"
+            },
+            "task_key": "t"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "default": {}
+  },
+  "variables": {
+    "json": {
+      "default": "{\"hello\":\"world\"}"
+    }
+  }
+}

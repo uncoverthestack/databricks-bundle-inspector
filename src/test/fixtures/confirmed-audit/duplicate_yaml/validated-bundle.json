@@ -1,0 +1,45 @@
+{
+  "bundle": {
+    "name": "b4"
+  },
+  "include": [
+    "resources/job.yml"
+  ],
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "j",
+        "tags": {
+          "team": "b"
+        },
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/missing_nb.py"
+            },
+            "task_key": "t"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "t"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "x": "1"
+              },
+              "notebook_path": "../src/nb.py"
+            },
+            "task_key": "u"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true
+    }
+  }
+}

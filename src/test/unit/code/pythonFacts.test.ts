@@ -467,3 +467,30 @@ describe("passesWidgetsOffset (Item 8)", () => {
     );
   });
 });
+
+
+describe("widget guard evidence", () => {
+  test("dead or deferred dictionary mutation does not invalidate a live membership guard", async () => {
+    const facts = await pythonFacts([
+      "widgets = dbutils.widgets.getAll()",
+      "if False:",
+      '    widgets["env"] = "dev"',
+      "def unused():",
+      '    widgets["env"] = "dev"',
+      'if "env" in widgets:',
+      '    value = dbutils.widgets.get("env")',
+    ].join("\n"));
+    expect(facts.calls.find((call) => call.method === "get")?.guarded).toBe(true);
+  });
+
+  test("a shadowed Exception name is not proof of a broad fallback", async () => {
+    const facts = await pythonFacts([
+      "Exception = ValueError",
+      "try:",
+      '    value = dbutils.widgets.get("env")',
+      "except Exception:",
+      '    value = "dev"',
+    ].join("\n"));
+    expect(facts.calls.find((call) => call.method === "get")?.guarded).toBeUndefined();
+  });
+});

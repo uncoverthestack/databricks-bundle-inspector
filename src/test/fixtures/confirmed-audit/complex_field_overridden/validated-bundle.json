@@ -1,0 +1,56 @@
+{
+  "bundle": {
+    "name": "b3"
+  },
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "j",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "schema": "${var.cfg.schema}"
+              },
+              "notebook_path": "./nb.py"
+            },
+            "task_key": "t"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "variables": {
+        "cfg": {
+          "default": {
+            "catalog": "dev_cat",
+            "schema": "dev_schema"
+          },
+          "type": "complex"
+        }
+      }
+    },
+    "prod": {
+      "variables": {
+        "cfg": {
+          "default": {
+            "catalog": "prod_cat",
+            "schema": "prod_schema"
+          },
+          "type": "complex"
+        }
+      }
+    }
+  },
+  "variables": {
+    "cfg": {
+      "default": {
+        "catalog": "main"
+      },
+      "type": "complex"
+    }
+  }
+}

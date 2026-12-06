@@ -1,0 +1,30 @@
+{
+  "bundle": {
+    "name": "__NAME__"
+  },
+  "resources": {
+    "jobs": {
+      "probe": {
+        "name": "__NAME__",
+        "performance_target": "PERFORMANCE_OPTIMIZED",
+        "tags": {
+          "aidevkit_project": "ai-dev-kit"
+        },
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./main.py"
+            },
+            "task_key": "check"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "probe": {
+      "default": true,
+      "mode": "development"
+    }
+  }
+}

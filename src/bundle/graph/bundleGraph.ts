@@ -4,7 +4,8 @@ import { readFile, readdir } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { hasGlobCharacters } from "../goGlob.js";
 import { buildOutputs, isLocalDependency, localLibrary, mayBeBuilt, wheelBuildHint, withoutWheelExtras, type BuildOutputs } from "../localLibraries.js";
-import { parse as parseYaml } from "yaml";
+import { parseBundleYaml } from "../bundleYaml.js";
+import { rootIncludedFiles } from "../includeFiles.js";
 import {
   buildTaskNodeData,
   getTaskPayloadKey,
@@ -34,14 +35,14 @@ import {
   type JobStructureFinding,
 } from "../jobStructure.js";
 import { findJobSettingProblems } from "../jobSettings.js";
-import { resolveExpressionForTarget } from "../targetResolution.js";
+import { resolveExpressionForTarget, resolveParameterContainers, defaultUnusedByTargets } from "../targetResolution.js";
 import { findRuntimeSupportProblems, type RuntimeSupportFinding } from "../runtimeSupport.js";
 import { BUNDLE_PROBE_TARGET } from "../validateBundle.js";
 import type { NotebookHeaderRule } from "../notebookFiles.js";
 import { findTargetCheckProblems, type TargetCheckFinding } from "../targetChecks.js";
 import { findResourceKeyProblems, type ResourceKeyFinding } from "../resourceKeys.js";
 import { findTargetOnlyJobs, type TargetOnlyJob } from "../targetOnlyJobs.js";
-import { createSyncExclusion, syncsFromBundleRoot } from "../syncRules.js";
+import { createSyncExclusion, syncsFromBundleRoot, bundleSyncRules } from "../syncRules.js";
 import { localizeBundleRootPaths, localizeWorkspacePaths, type SourceDocument } from "../workspacePaths.js";
 import {
   findClusterSecretReferences,
@@ -432,6 +433,8 @@ export interface BundleGraph {
   buildOutputs?: BuildOutputs;
   /** Upload rules for local source scans. Absent when external sync roots are not modelled. */
   sourceUpload?: { root: string; sync?: Sync };
+  effectiveSync?: Sync;
+  uploadNeedsTarget?: true;
   /**
    * Local files the environment checks read: `project_environment` files and local
    * `dependencies`, as absolute paths that may hold Go glob characters. Watched, so
@@ -1264,9 +1267,9 @@ async function buildSourceIndex(
       const keyLocations: YamlLocationMap = new Map();
       yamlLocationMaps.set(filePath, parseYamlLocations(filePath, content, keyLocations));
       keyLocationMaps.set(filePath, keyLocations);
-      const yaml = parseYaml(content) as Record<string, unknown> | null;
+      const yaml = parseBundleYaml(content) as Record<string, unknown> | null;
       // With `<<` merge keys resolved, as the CLI does, so jobs built from YAML anchors are found.
-      sourceDocuments.push({ file: filePath, doc: parseYaml(content, { merge: true }) });
+      sourceDocuments.push({ file: filePath, doc: yaml });
       const resources = (yaml?.resources ?? {}) as Record<string, Record<string, unknown>>;
       for (const [resourceGroup, resourceMap] of Object.entries(resources)) {
         for (const [resourceKey, resource] of Object.entries(resourceMap ?? {})) {
@@ -1389,6 +1392,7 @@ async function buildBundleGraph(
   options: ExtractBundleGraphOptions,
 ): Promise<BundleGraph> {
   const notebookRule = options.notebookRule ?? "contains";
+  if (bundleRoot) cliOutput = { ...cliOutput, include: rootIncludedFiles(bundleRoot, cliOutput.include) };
   const nodeMap = new Map<string, BundleGraphNode>();
   const edgeIds = new Set<string>();
   const edges: BundleEdge[] = [];
@@ -1429,7 +1433,7 @@ async function buildBundleGraph(
   };
   // Real-target paths, read back as the YAML has them: uploaded paths first, then paths the
   // CLI left relative to the bundle root because one of them failed its check.
-  const parsedBundle = bundleRoot
+  const localizedBundle = bundleRoot
     ? localizeBundleRootPaths(
         localizeWorkspacePaths(cliOutput, sourceIndex.sourceDocuments, dirOf),
         sourceIndex.sourceDocuments,
@@ -1438,6 +1442,7 @@ async function buildBundleGraph(
       )
     : cliOutput;
 
+  const parsedBundle = resolveParameterContainers(localizedBundle);
   const resourceNodes = extractResourceNodes(parsedBundle);
 
   // Variable nodes from bundle definition (always, when bundleRoot provided)
@@ -1720,7 +1725,8 @@ async function buildBundleGraph(
   const jobStructureOptions = {
     ...(activeTarget ? { activeTarget } : {}),
     resolve: (value: string, target: string | undefined) =>
-      setOutsideFiles(value) ? undefined : resolveExpressionForTarget(value, parsedBundle, target).value,
+      setOutsideFiles(value) || (!target && [...value.matchAll(/\$\{var\.([^}]+)\}/g)].some((match) => defaultUnusedByTargets(parsedBundle, match[1]!)))
+        ? undefined : resolveExpressionForTarget(value, parsedBundle, target).value,
   };
   // An artifact's relative paths are read from the folder of the YAML file defining it.
   const artifactDir = (name: string) => {
@@ -1732,8 +1738,10 @@ async function buildBundleGraph(
     return bundleRoot!;
   };
   const outputs = bundleRoot ? buildOutputs(parsedBundle, bundleRoot, artifactDir) : undefined;
-  const projectExclusion = bundleRoot && syncsFromBundleRoot(bundleRoot, parsedBundle.sync)
-    ? createSyncExclusion(bundleRoot, parsedBundle.sync) : () => undefined;
+  const uploadRules = bundleSyncRules(bundleRoot ?? "", parsedBundle, sourceIndex.sourceDocuments);
+  const canCheckUploads = !uploadRules.needsTarget && syncsFromBundleRoot(bundleRoot ?? "", uploadRules.sync);
+  const projectExclusion = bundleRoot && canCheckUploads
+    ? createSyncExclusion(bundleRoot, uploadRules.sync) : () => undefined;
   // Filled in while the environment checks below read their files.
   const environmentPaths: string[] = [];
   return {
@@ -1741,9 +1749,11 @@ async function buildBundleGraph(
     edges,
     notebookRule,
     environmentPaths,
+    effectiveSync: uploadRules.sync,
+    ...(uploadRules.needsTarget ? { uploadNeedsTarget: true as const } : {}),
     ...(outputs ? { buildOutputs: outputs } : {}),
-    ...(bundleRoot && syncsFromBundleRoot(bundleRoot, parsedBundle.sync)
-      ? { sourceUpload: { root: bundleRoot, ...(parsedBundle.sync ? { sync: parsedBundle.sync } : {}) } } : {}),
+    ...(bundleRoot && canCheckUploads
+      ? { sourceUpload: { root: bundleRoot, sync: uploadRules.sync } } : {}),
     variableSources: findVariableSources(
       loadOrder(bundleRoot, cliOutput.include).flatMap((file) => {
         const text = sourceIndex.sourceTexts.get(file);
