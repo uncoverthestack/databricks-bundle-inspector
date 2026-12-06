@@ -50,6 +50,7 @@ export const CHECKS = {
   path_not_checked: { family: "files", stops: "coverage" },
   same_workspace_path: { family: "files", stops: "deploy" },
   file_scan_failed: { family: "files", stops: "coverage" },
+  check_incomplete: { family: "files", stops: "coverage" },
   // include
   include_matches_nothing: { family: "include", stops: "silent" },
   resource_not_included: { family: "include", stops: "silent" },

@@ -12,7 +12,7 @@ Most findings are worded as "may": the inspector reads your local files, while t
 
 How a new check is confirmed before it ships: [Adding a check](adding-a-check.md).
 
-- [Files and paths](#files-and-paths): `missing_file`, `notebook_missing_extension`, `missing_pipeline_source`, `unsupported_pipeline_file`, `missing_library`, `not_a_notebook`, `file_is_a_notebook`, `notebook_byte_order_mark`, `path_is_a_folder`, `excluded_from_sync`, `path_not_checked`, `same_workspace_path`, `file_scan_failed`
+- [Files and paths](#files-and-paths): `missing_file`, `notebook_missing_extension`, `missing_pipeline_source`, `unsupported_pipeline_file`, `missing_library`, `not_a_notebook`, `file_is_a_notebook`, `notebook_byte_order_mark`, `path_is_a_folder`, `excluded_from_sync`, `path_not_checked`, `same_workspace_path`, `file_scan_failed`, `check_incomplete`
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`
 - [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_task_types`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
 - [Compute](#compute): `runtime_end_of_support`
@@ -159,6 +159,14 @@ The inspector could not finish one or more checks on a local source file. This r
 - **Example:** a notebook exists but its contents cannot be read because of file permissions. The warning names the checks that failed and belongs to its task. Pipeline source read failures are reported on the pipeline too.
 - **Fix:** make the file or folder readable and check the bundle again. An unreadable pipeline folder marks the data flow incomplete and suppresses missing-table suggestions, because its tables are unknown. The error points at the pipeline YAML and names the folder. Findings from other checks do not cover the failed checks.
 - **Limits:** the warning records the file and check names. It does not expose the exception's text, source contents or variable values.
+
+### `check_incomplete`
+
+A check stopped before it could examine all its inputs. This is a note about coverage, not a mistake in the bundle. Pipeline glob upload checks stop after 2,000 files and report folders they cannot read. They do not infer that all files are uploaded or supported from a partial listing.
+
+- **Severity:** note.
+- **Fix:** narrow the pipeline glob or inspect its uploaded files separately. Make unreadable folders readable and check again.
+
 
 ## `include`
 
