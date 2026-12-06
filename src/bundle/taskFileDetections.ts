@@ -358,7 +358,7 @@ const WIDGET_READ_METHODS = new Set(["get", "getArgument", "getAll"]);
 /** {@link scanPythonWidgets} from facts, including a bare `getArgument(...)` and a bound `read = dbutils.widgets.get`. */
 function factWidgets(facts: PythonFacts, document: string, lineAt: LineAt): WidgetDetection[] {
   return facts.calls
-    .filter((call) => call.module === "widgets" && WIDGET_READ_METHODS.has(call.method))
+    .filter((call) => !call.inFalseBranch && call.module === "widgets" && WIDGET_READ_METHODS.has(call.method))
     .map((call) => {
       const method = call.method as WidgetMethod;
       const detection: WidgetDetection = {
@@ -375,6 +375,7 @@ function factWidgets(facts: PythonFacts, document: string, lineAt: LineAt): Widg
         // when the widget wasn't set, for both spellings of the call.
         if (call.args.filter((arg) => arg.keyword === undefined).length >= 2) detection.withDefault = true;
       }
+      if (call.guarded) detection.guarded = true;
       return detection;
     });
 }
@@ -388,7 +389,7 @@ const WIDGET_CREATE_METHODS = new Set(["text", "dropdown", "combobox", "multisel
  */
 function factCreatesDynamicWidget(facts: PythonFacts): boolean {
   return facts.calls.some((call) => {
-    if (call.module !== "widgets" || !call.known || !WIDGET_CREATE_METHODS.has(call.method)) return false;
+    if (call.inFalseBranch || call.module !== "widgets" || !call.known || !WIDGET_CREATE_METHODS.has(call.method)) return false;
     const name = argumentFact(call.args, "name", 0);
     // No name argument after `*args` means the name is in there; none at all is no widget.
     return name === undefined ? call.args.some((arg) => arg.splat) : name.value === null;
@@ -406,7 +407,7 @@ function factWidgetDefaults(facts: PythonFacts): string[] {
   const live = new Set<string>();
   const readAfterRemove = new Set<string>();
   for (const call of facts.calls) {
-    if (call.module !== "widgets" || !call.known) continue;
+    if (call.inFalseBranch || call.module !== "widgets" || !call.known) continue;
     const name = argumentFact(call.args, "name", 0)?.value ?? null;
     if (WIDGET_CREATE_METHODS.has(call.method)) {
       if (name === null) continue;
@@ -431,7 +432,7 @@ const WIDGET_READS = new Set(["get", "getArgument"]);
  * widget isn't passed (#807). Only reads certain to run where they are written.
  */
 function readsBeforeCreate(facts: PythonFacts, document: string, runs: Array<{ line: number; creates: ReadonlySet<string> }>): Array<{ name: string; offset: number }> {
-  const widgets = facts.calls.filter((call) => call.module === "widgets" && call.known);
+  const widgets = facts.calls.filter((call) => !call.inFalseBranch && call.module === "widgets" && call.known);
   const nameOf = (call: (typeof widgets)[number]) => argumentFact(call.args, "name", 0)?.value ?? null;
   return widgets.flatMap((read) => {
     const name = nameOf(read);
@@ -684,6 +685,10 @@ export interface WidgetDetection {
    * instead of failing, so it never needs the task to pass the widget.
    */
   withDefault?: true;
+  /**
+   * A widget read guarded by a `try/except` fallback or `"<name>" in dbutils.widgets.getAll()`.
+   */
+  guarded?: true;
 }
 
 /**
@@ -780,11 +785,12 @@ function inImportList(tokens: PythonToken[], index: number): boolean {
   return false;
 }
 
-function passesWidgetsObject(view: string): boolean {
+function passesWidgetsObjectOffset(view: string): number | undefined {
   const tokens = tokenizePython(view);
   const names = dbutilsNames(tokens);
-  return tokens.some((token, i) => {
-    if (token.kind !== "name") return false;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if (token.kind !== "name") continue;
     // dbutils itself handed to other code, `run(dbutils)` or `run(dbu=dbutils)`,
     // which can read widgets where the inspector can't see.
     if (
@@ -794,7 +800,7 @@ function passesWidgetsObject(view: string): boolean {
       (isOp(tokens[i - 1], "(") || isOp(tokens[i - 1], ",") || (isOp(tokens[i - 1], "=") && tokens[i - 2]?.kind === "name" && (isOp(tokens[i - 3], "(") || isOp(tokens[i - 3], ",")))) &&
       (isOp(tokens[i + 1], ")") || isOp(tokens[i + 1], ","))
     ) {
-      return true;
+      return token.start;
     }
     // `dbutils.widgets` passed on, but not `w = dbutils.widgets`, which is followed instead.
     if (
@@ -803,16 +809,23 @@ function passesWidgetsObject(view: string): boolean {
       tokens[i + 2]?.value === "widgets" &&
       !isOp(tokens[i + 3], ".")
     ) {
-      return !names.assignedModuleOffsets.has(token.start);
+      if (!names.assignedModuleOffsets.has(token.start)) return token.start;
     }
     // A variable holding dbutils.widgets, passed on: `helper(w)`.
-    return (
+    if (
       moduleAt(names, token.value, token.start) === "widgets" &&
       !isOp(tokens[i - 1], ".") &&
       !isOp(tokens[i + 1], ".") &&
       !isOp(tokens[i + 1], "=")
-    );
-  });
+    ) {
+      return token.start;
+    }
+  }
+  return undefined;
+}
+
+function passesWidgetsObject(view: string): boolean {
+  return passesWidgetsObjectOffset(view) !== undefined;
 }
 
 const WIDGET_NAME = /^[A-Za-z_]\w*$/;
@@ -963,17 +976,591 @@ export async function detectWidgetsInFile(
 export interface QualifiedName {
   parts: string[];
   line: number;
+  /** True when extracted from a non-SQL string literal. */
+  fromString?: true;
 }
 
 const DOTTED_IN_TEXT = /[A-Za-z_`][\w`]*(?:\.[A-Za-z_`][\w`]*)+/g;
 
+/** Unambiguous file extensions skipped when matching dotted names inside string literals. */
+export const FILE_EXTENSIONS = new Set([
+  "csv", "parquet", "json", "jsonl", "ndjson", "avro", "orc", "txt", "tsv", "xml",
+  "yml", "yaml", "py", "pyc", "ipynb", "sql", "scala", "sh", "md", "log",
+  "zip", "gz", "bz2", "xz", "tar", "whl", "jar", "egg", "xlsx", "xls", "pdf",
+  "toml", "ini", "cfg", "conf", "properties", "pkl", "pickle", "feather", "arrow",
+  "ipc", "lance", "h5", "hdf5", "onnx", "safetensors", "bin", "html", "css",
+  "js", "ts", "png", "jpg", "jpeg", "svg", "sqlite", "db",
+]);
+
+const DOMAIN_TLDS = new Set(["com", "org", "net", "edu", "gov"]);
+const URL_SCHEME_PREFIX = /^(?:https?|s3|abfss|gs|wasbs):\/\/|^dbfs:\//i;
+const URL_CUE_IN_TOKEN = /:\/\/|[/?#]|:\d+|^www\./i;
+
+function isUrlOrFilePathMatch(text: string, index: number, end: number, parts: string[]): boolean {
+  const prev = index > 0 ? text[index - 1]! : "";
+  const next = end < text.length ? text[end]! : "";
+  if (prev !== "" && "/\\:@".includes(prev)) return true;
+  if (next !== "" && "/\\:?#".includes(next)) return true;
+
+  let tokenStart = index;
+  while (tokenStart > 0 && !/\s/.test(text[tokenStart - 1]!)) tokenStart -= 1;
+  let tokenEnd = end;
+  while (tokenEnd < text.length && !/\s/.test(text[tokenEnd]!)) tokenEnd += 1;
+  const wordToken = text.slice(tokenStart, tokenEnd);
+
+  const scheme = URL_SCHEME_PREFIX.exec(wordToken);
+  if (scheme) {
+    const afterScheme = tokenStart + scheme[0].length;
+    let authorityEnd = tokenEnd;
+    for (let k = afterScheme; k < tokenEnd; k++) {
+      if ("/?#".includes(text[k]!)) {
+        authorityEnd = k;
+        break;
+      }
+    }
+    if (index >= afterScheme && end <= authorityEnd) return true;
+  }
+
+  const last = parts[parts.length - 1]!.toLowerCase();
+  if (FILE_EXTENSIONS.has(last)) return true;
+  if (DOMAIN_TLDS.has(last) && (parts[0]!.toLowerCase() === "www" || URL_CUE_IN_TOKEN.test(wordToken))) {
+    return true;
+  }
+  return false;
+}
+
 /** The dotted names inside a string's text (`"SELECT * FROM main.sales.orders"`). */
 function dottedNamesIn(text: string, offset: number, document: string, lineAt: (offset: number) => number = (at) => getStartLine(document, at)): QualifiedName[] {
-  return [...text.matchAll(DOTTED_IN_TEXT)].map((match) => ({
-    parts: match[0].split(".").map((part) => part.replace(/`/g, "")),
-    line: lineAt(offset + match.index!),
-  }));
+  const found: QualifiedName[] = [];
+  for (const match of text.matchAll(DOTTED_IN_TEXT)) {
+    const index = match.index!;
+    const end = index + match[0].length;
+    const parts = match[0].split(".").map((part) => part.replace(/`/g, ""));
+    if (isUrlOrFilePathMatch(text, index, end, parts)) continue;
+    found.push({
+      parts,
+      line: lineAt(offset + index),
+      fromString: true,
+    });
+  }
+  return found;
 }
+
+const PYTHON_SIMPLE_ESCAPES: Record<string, string> = {
+  "\\": "\\",
+  "'": "'",
+  '"': '"',
+  a: "\x07",
+  b: "\b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  v: "\v",
+};
+
+function decodePythonStringWithOffsets(
+  rawBody: string,
+  prefix: string,
+  bodyStart: number,
+): { text: string; offsets: number[] } | null {
+  const raw = /r/i.test(prefix);
+  const bytes = /b/i.test(prefix);
+  let out = "";
+  const offsets: number[] = [];
+  const push = (ch: string, at: number) => {
+    out += ch;
+    for (let k = 0; k < ch.length; k++) offsets.push(at);
+  };
+  for (let i = 0; i < rawBody.length; i++) {
+    const ch = rawBody[i]!;
+    if (ch === "\r") {
+      push("\n", bodyStart + i);
+      if (rawBody[i + 1] === "\n") i += 1;
+      continue;
+    }
+    if (raw || ch !== "\\" || i + 1 >= rawBody.length) {
+      push(ch, bodyStart + i);
+      continue;
+    }
+    const next = rawBody[i + 1]!;
+    if (next === "\r") {
+      i += rawBody[i + 2] === "\n" ? 2 : 1;
+      continue;
+    }
+    if (next === "\n") {
+      i += 1;
+      continue;
+    }
+    if (Object.hasOwn(PYTHON_SIMPLE_ESCAPES, next)) {
+      push(PYTHON_SIMPLE_ESCAPES[next]!, bodyStart + i);
+      i += 1;
+      continue;
+    }
+    const octal = /^[0-7]{1,3}/.exec(rawBody.slice(i + 1, i + 4));
+    if (octal) {
+      push(String.fromCodePoint(bytes ? parseInt(octal[0], 8) & 0xff : parseInt(octal[0], 8)), bodyStart + i);
+      i += octal[0].length;
+      continue;
+    }
+    const digits = next === "x" ? 2 : !bytes && next === "u" ? 4 : !bytes && next === "U" ? 8 : 0;
+    if (digits > 0) {
+      const hex = rawBody.slice(i + 2, i + 2 + digits);
+      const code = /^[0-9a-fA-F]+$/.test(hex) && hex.length === digits ? parseInt(hex, 16) : NaN;
+      if (Number.isNaN(code) || code > 0x10ffff) return null;
+      push(String.fromCodePoint(code), bodyStart + i);
+      i += 1 + digits;
+      continue;
+    }
+    if (!bytes && next === "N") return null;
+    push(ch, bodyStart + i);
+  }
+  return { text: out, offsets };
+}
+
+const PYTHON_MODULE_CALLS = new Set([
+  "import_module",
+  "__import__",
+  "getLogger",
+  "patch",
+  "find_spec",
+  "entry_points",
+]);
+
+function isModuleLoggerOrMockCall(tokens: readonly PythonToken[], openParenIndex: number): boolean {
+  const prev = tokens[openParenIndex - 1];
+  if (prev?.kind !== "name") return false;
+  if (PYTHON_MODULE_CALLS.has(prev.value)) return true;
+  return (
+    prev.value === "object" &&
+    isOp(tokens[openParenIndex - 2], ".") &&
+    tokens[openParenIndex - 3]?.kind === "name" &&
+    tokens[openParenIndex - 3]!.value === "patch"
+  );
+}
+
+const NON_ALIAS_SQL_KEYWORDS = new Set([
+  "WHERE", "ON", "USING", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS",
+  "NATURAL", "LATERAL", "GROUP", "ORDER", "HAVING", "QUALIFY", "LIMIT", "OFFSET",
+  "FETCH", "UNION", "INTERSECT", "EXCEPT", "SET", "VALUES", "SELECT", "WHEN",
+  "THEN", "ELSE", "END", "AS", "PIVOT", "UNPIVOT", "TABLESAMPLE", "WINDOW",
+  "CLUSTER", "DISTRIBUTE", "SORT", "FOR", "AT", "ASOF", "MATCHED", "NOT",
+  "AND", "OR", "INTO", "SEMI", "ANTI", "OUTER", "WITH", "RETURNING",
+]);
+
+const TABLE_POSITION_MODIFIERS = new Set([
+  "TABLE", "IF", "NOT", "EXISTS", "LATERAL", "ONLY", "DETAIL", "HISTORY", "EXTENDED", "FORMATTED",
+]);
+
+const SQL_CLAUSE_ENDERS = new Set([
+  "WHERE", "GROUP", "ORDER", "HAVING", "QUALIFY", "LIMIT", "OFFSET", "FETCH",
+  "UNION", "INTERSECT", "EXCEPT", "SET", "VALUES", "SELECT", "WINDOW",
+  "CLUSTER", "DISTRIBUTE", "SORT", "RETURNING",
+]);
+
+function readSqlTableRefEnd(tokens: readonly SqlToken[], start: number): number {
+  let i = start;
+  const consumeSegment = (at: number): number => {
+    const tok = tokens[at];
+    if (!tok) return -1;
+    if (tok.kind === "word" || tok.kind === "quoted_identifier" || tok.kind === "legacy_reference") return at;
+    if (tok.kind === "op" && tok.value === "{") {
+      let depth = 0;
+      for (let k = at; k < tokens.length; k++) {
+        if (tokens[k]!.kind === "op" && tokens[k]!.value === "{") depth += 1;
+        else if (tokens[k]!.kind === "op" && tokens[k]!.value === "}") {
+          depth -= 1;
+          if (depth === 0) return k;
+        }
+      }
+    }
+    return -1;
+  };
+  let end = consumeSegment(i);
+  if (end === -1) return -1;
+  i = end;
+  while (tokens[i + 1]?.kind === "op" && tokens[i + 1]!.value === ".") {
+    const nextEnd = consumeSegment(i + 2);
+    if (nextEnd === -1) break;
+    i = nextEnd;
+  }
+  return i;
+}
+
+interface SqlAnalysisFrame {
+  inFromList: boolean;
+  expectingTable: boolean;
+  aliasAllowed: boolean;
+  inFunctionCall: boolean;
+  withState: "none" | "expectName" | "afterName" | "afterAs" | "afterBody";
+  isCteBody: boolean;
+  openedAsTableExpr: boolean;
+  openedAliasAllowed: boolean;
+  afterTableExpr: boolean;
+  sawAsAfterTable: boolean;
+}
+
+function newSqlFrame(): SqlAnalysisFrame {
+  return {
+    inFromList: false,
+    expectingTable: false,
+    aliasAllowed: false,
+    inFunctionCall: false,
+    withState: "none",
+    isCteBody: false,
+    openedAsTableExpr: false,
+    openedAliasAllowed: false,
+    afterTableExpr: false,
+    sawAsAfterTable: false,
+  };
+}
+
+function analyzeSqlStatement(tokens: readonly SqlToken[]): { aliases: Set<string>; tablePositions: Set<number> } {
+  const aliases = new Set<string>();
+  const tablePositions = new Set<number>();
+  const stack: SqlAnalysisFrame[] = [newSqlFrame()];
+  const top = () => stack[stack.length - 1]!;
+
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    const frame = top();
+
+    if (token.kind === "op" && token.value === "(") {
+      const prev = tokens[i - 1];
+      if (frame.withState === "afterAs") {
+        const nextFrame = newSqlFrame();
+        nextFrame.isCteBody = true;
+        stack.push(nextFrame);
+        continue;
+      }
+      if (frame.withState === "afterName") {
+        stack.push(newSqlFrame());
+        continue;
+      }
+      const next = tokens[i + 1];
+      const isSubqueryStart = next?.kind === "word" && /^(SELECT|WITH|VALUES)$/i.test(next.value);
+      const nextFrame = newSqlFrame();
+      if (frame.expectingTable) {
+        nextFrame.openedAsTableExpr = true;
+        nextFrame.openedAliasAllowed = frame.aliasAllowed;
+      } else if (frame.afterTableExpr) {
+        nextFrame.openedAsTableExpr = true;
+        nextFrame.openedAliasAllowed = true;
+        nextFrame.inFunctionCall = !isSubqueryStart;
+      } else {
+        nextFrame.inFunctionCall =
+          !isSubqueryStart &&
+          prev?.kind === "word" &&
+          !NOT_A_FUNCTION.has(prev.value.toUpperCase());
+      }
+      frame.expectingTable = false;
+      frame.aliasAllowed = false;
+      frame.afterTableExpr = false;
+      frame.sawAsAfterTable = false;
+      stack.push(nextFrame);
+      continue;
+    }
+
+    if (token.kind === "op" && token.value === ")") {
+      if (stack.length > 1) {
+        const closed = stack.pop()!;
+        const parent = top();
+        if (closed.isCteBody) {
+          parent.withState = "afterBody";
+        } else if (closed.openedAsTableExpr && closed.openedAliasAllowed) {
+          parent.afterTableExpr = true;
+          parent.sawAsAfterTable = false;
+        }
+      }
+      continue;
+    }
+
+    if (token.kind === "op" && token.value === ",") {
+      if (frame.withState === "afterBody") {
+        frame.withState = "expectName";
+        continue;
+      }
+      if (frame.inFromList) {
+        frame.expectingTable = true;
+        frame.aliasAllowed = true;
+        frame.afterTableExpr = false;
+        frame.sawAsAfterTable = false;
+        continue;
+      }
+      frame.expectingTable = false;
+      frame.aliasAllowed = false;
+      frame.afterTableExpr = false;
+      frame.sawAsAfterTable = false;
+      continue;
+    }
+
+    if (frame.withState !== "none") {
+      if (frame.withState === "expectName") {
+        if (token.kind === "word" && token.value.toUpperCase() === "RECURSIVE") continue;
+        if (token.kind === "word" || token.kind === "quoted_identifier") {
+          aliases.add(token.value.toLowerCase());
+          frame.withState = "afterName";
+          continue;
+        }
+        frame.withState = "none";
+      } else if (frame.withState === "afterName") {
+        if (token.kind === "word" && token.value.toUpperCase() === "AS") {
+          frame.withState = "afterAs";
+          continue;
+        }
+        frame.withState = "none";
+      } else if (frame.withState === "afterAs") {
+        if (
+          token.kind === "word" &&
+          (token.value.toUpperCase() === "NOT" || token.value.toUpperCase() === "MATERIALIZED")
+        ) {
+          continue;
+        }
+        frame.withState = "none";
+      } else if (frame.withState === "afterBody") {
+        frame.withState = "none";
+      }
+    }
+
+    if (frame.sawAsAfterTable) {
+      frame.sawAsAfterTable = false;
+      frame.afterTableExpr = false;
+      if (token.kind === "word" || token.kind === "quoted_identifier") {
+        const upper = token.value.toUpperCase();
+        if (token.kind === "quoted_identifier" || (!NON_ALIAS_SQL_KEYWORDS.has(upper) && upper !== "OF")) {
+          aliases.add(token.value.toLowerCase());
+          continue;
+        }
+      }
+    }
+
+    if (frame.afterTableExpr) {
+      if (token.kind === "word" && token.value.toUpperCase() === "AS") {
+        frame.sawAsAfterTable = true;
+        continue;
+      }
+      if (token.kind === "word" || token.kind === "quoted_identifier") {
+        const upper = token.value.toUpperCase();
+        const nextUpper = tokens[i + 1]?.kind === "word" ? tokens[i + 1]!.value.toUpperCase() : "";
+        if ((upper === "TIMESTAMP" || upper === "VERSION") && nextUpper === "AS") {
+          frame.afterTableExpr = false;
+          continue;
+        }
+        if (token.kind === "quoted_identifier" || !NON_ALIAS_SQL_KEYWORDS.has(upper)) {
+          aliases.add(token.value.toLowerCase());
+          frame.afterTableExpr = false;
+          continue;
+        }
+      }
+      frame.afterTableExpr = false;
+    }
+
+    if (frame.expectingTable) {
+      if (token.kind === "word") {
+        const upper = token.value.toUpperCase();
+        if (TABLE_POSITION_MODIFIERS.has(upper)) continue;
+        if (upper === "SELECT" || upper === "WITH" || upper === "VALUES") {
+          frame.expectingTable = false;
+          frame.aliasAllowed = false;
+        }
+      }
+      if (frame.expectingTable) {
+        const refEnd = readSqlTableRefEnd(tokens, i);
+        if (refEnd !== -1) {
+          for (let k = i; k <= refEnd; k++) tablePositions.add(k);
+          const allowAlias = frame.aliasAllowed;
+          frame.expectingTable = false;
+          frame.aliasAllowed = false;
+          if (allowAlias) {
+            frame.afterTableExpr = true;
+            frame.sawAsAfterTable = false;
+          }
+          i = refEnd;
+          continue;
+        }
+        frame.expectingTable = false;
+        frame.aliasAllowed = false;
+      }
+    }
+
+    if (token.kind !== "word") continue;
+    const upper = token.value.toUpperCase();
+    const prevWord = tokens[i - 1]?.kind === "word" ? tokens[i - 1]!.value.toUpperCase() : "";
+
+    if (upper === "WITH" && isWithCteStart(tokens, i)) {
+      frame.withState = "expectName";
+      continue;
+    }
+    if (upper === "FROM" && prevWord !== "DISTINCT" && !frame.inFunctionCall) {
+      frame.inFromList = true;
+      frame.expectingTable = true;
+      frame.aliasAllowed = true;
+      continue;
+    }
+    if (upper === "JOIN") {
+      frame.inFromList = true;
+      frame.expectingTable = true;
+      frame.aliasAllowed = true;
+      continue;
+    }
+    if (upper === "USING") {
+      const next = tokens[i + 1];
+      const nextInside = tokens[i + 2];
+      const isJoinColumnList =
+        next?.kind === "op" &&
+        next.value === "(" &&
+        !(nextInside?.kind === "word" && /^(SELECT|WITH|VALUES)$/i.test(nextInside.value));
+      if (!isJoinColumnList) {
+        frame.expectingTable = true;
+        frame.aliasAllowed = true;
+      }
+      continue;
+    }
+    if (upper === "INTO" && (prevWord === "INSERT" || prevWord === "MERGE")) {
+      frame.expectingTable = true;
+      frame.aliasAllowed = prevWord === "MERGE";
+      continue;
+    }
+    if (upper === "UPDATE" && prevWord !== "THEN") {
+      frame.expectingTable = true;
+      frame.aliasAllowed = true;
+      continue;
+    }
+    if (
+      upper === "TABLE" ||
+      upper === "DESCRIBE" ||
+      upper === "TRUNCATE" ||
+      upper === "OPTIMIZE" ||
+      upper === "VACUUM" ||
+      upper === "ANALYZE" ||
+      upper === "REFRESH"
+    ) {
+      frame.expectingTable = true;
+      frame.aliasAllowed = false;
+      continue;
+    }
+    if (SQL_CLAUSE_ENDERS.has(upper)) {
+      frame.inFromList = false;
+      frame.expectingTable = false;
+      frame.aliasAllowed = false;
+      continue;
+    }
+    if (upper === "ON" || upper === "WHEN" || upper === "PIVOT" || upper === "UNPIVOT" || upper === "TABLESAMPLE" || upper === "LATERAL") {
+      frame.expectingTable = false;
+      frame.aliasAllowed = false;
+      if (upper === "LATERAL") frame.inFromList = false;
+    }
+  }
+
+  return { aliases, tablePositions };
+}
+
+function isWithCteStart(tokens: readonly SqlToken[], withIndex: number): boolean {
+  let idx = withIndex + 1;
+  if (tokens[idx]?.kind === "word" && tokens[idx]!.value.toUpperCase() === "RECURSIVE") idx += 1;
+  const name = tokens[idx];
+  if (!name || (name.kind !== "word" && name.kind !== "quoted_identifier")) return false;
+  idx += 1;
+  if (tokens[idx]?.kind === "op" && tokens[idx]!.value === "(") {
+    let depth = 0;
+    while (idx < tokens.length) {
+      if (tokens[idx]!.kind === "op" && tokens[idx]!.value === "(") depth += 1;
+      else if (tokens[idx]!.kind === "op" && tokens[idx]!.value === ")") {
+        depth -= 1;
+        if (depth === 0) {
+          idx += 1;
+          break;
+        }
+      }
+      idx += 1;
+    }
+  }
+  if (tokens[idx]?.kind !== "word" || tokens[idx]!.value.toUpperCase() !== "AS") return false;
+  idx += 1;
+  if (tokens[idx]?.kind === "word" && tokens[idx]!.value.toUpperCase() === "NOT") idx += 1;
+  if (tokens[idx]?.kind === "word" && tokens[idx]!.value.toUpperCase() === "MATERIALIZED") idx += 1;
+  return tokens[idx]?.kind === "op" && tokens[idx]!.value === "(";
+}
+
+function splitSqlStatements(tokens: readonly SqlToken[]): SqlToken[][] {
+  const statements: SqlToken[][] = [];
+  let current: SqlToken[] = [];
+  for (const token of tokens) {
+    if (token.kind === "op" && token.value === ";") {
+      if (current.length > 0) {
+        statements.push(current);
+        current = [];
+      }
+      continue;
+    }
+    current.push(token);
+  }
+  if (current.length > 0) statements.push(current);
+  return statements;
+}
+
+/** Declared table aliases and CTE names per semicolon-delimited SQL statement. */
+export function sqlAliasesByStatement(tokens: readonly SqlToken[]): Set<string>[] {
+  return splitSqlStatements(tokens).map((statement) => analyzeSqlStatement(statement).aliases);
+}
+
+function collectSqlQualifiedNames(
+  tokens: readonly SqlToken[],
+  document: string,
+  lineAt: (offset: number) => number,
+  fromPythonString = false,
+): QualifiedName[] {
+  const names: QualifiedName[] = [];
+  for (const statement of splitSqlStatements(tokens)) {
+    const { aliases, tablePositions } = analyzeSqlStatement(statement);
+    for (let i = 0; i < statement.length; i++) {
+      const token = statement[i]!;
+      if (token.kind === "string") {
+        names.push(...dottedNamesIn(token.value, token.bodyStart ?? token.start, document, lineAt));
+        continue;
+      }
+      if (token.kind !== "word" && token.kind !== "quoted_identifier") continue;
+      // A run of identifiers joined by dots with nothing between them: a.b, `a`.b.c
+      const parts = [token.value];
+      const quoted = [token.kind === "quoted_identifier"];
+      let j = i;
+      while (statement[j + 1]?.value === "." && statement[j + 1]!.kind === "op" && statement[j + 1]!.start === statement[j]!.end) {
+        const next = statement[j + 2];
+        if (!next || (next.kind !== "word" && next.kind !== "quoted_identifier") || next.start !== statement[j + 1]!.end) break;
+        parts.push(next.value);
+        quoted.push(next.kind === "quoted_identifier");
+        j += 2;
+      }
+      if (parts.length > 1) {
+        const prevTok = statement[i - 1];
+        const nextTok = statement[j + 1];
+        const hasAdjacentDelimiter =
+          (prevTok?.kind === "op" && prevTok.end === token.start && "/\\:@".includes(prevTok.value)) ||
+          (nextTok?.kind === "op" && nextTok.start === statement[j]!.end && "/\\:?#".includes(nextTok.value));
+        const isWwwDomain =
+          !quoted.some(Boolean) &&
+          parts[0]!.toLowerCase() === "www" &&
+          DOMAIN_TLDS.has(parts[parts.length - 1]!.toLowerCase());
+        const isAliasedColumn = !tablePositions.has(i) && aliases.has(parts[0]!.toLowerCase());
+        const markFromString = fromPythonString && !tablePositions.has(i) && !quoted.some(Boolean);
+        const isProseFilename =
+          markFromString &&
+          FILE_EXTENSIONS.has(parts[parts.length - 1]!.toLowerCase());
+        if (!hasAdjacentDelimiter && !isWwwDomain && !isAliasedColumn && !isProseFilename) {
+          names.push({
+            parts,
+            line: lineAt(token.start),
+            ...(markFromString ? { fromString: true as const } : {}),
+          });
+        }
+      }
+      i = j;
+    }
+  }
+  return names;
+}
+
+const SQL_IN_PYTHON_STRING = /\b(SELECT|FROM|JOIN|WITH|MERGE)\b/i;
 
 /**
  * Dotted names written in a file's code, for checks that look for a name the bundle
@@ -985,33 +1572,41 @@ export async function detectQualifiedNamesInFile(
   fileTypeHint?: "sql" | "python" | "notebook",
 ): Promise<QualifiedName[]> {
   const views = viewsFor(filePath, await fs.readFile(filePath, "utf8"), fileTypeHint);
-  const names: QualifiedName[] = [];
-  const sql = tokenizeSql(views.sql);
-  for (let i = 0; i < sql.length; i++) {
-    const token = sql[i]!;
-    if (token.kind === "string") {
-      names.push(...dottedNamesIn(token.value, token.bodyStart ?? token.start, views.document, (offset) => sourceLineAt(views, offset)));
+  const lineAt = (offset: number) => sourceLineAt(views, offset);
+  const names: QualifiedName[] = collectSqlQualifiedNames(tokenizeSql(views.sql), views.document, lineAt);
+  const pythonTokens = tokenizePython(views.python);
+  const brackets: Array<{ kind: string; skipStrings: boolean }> = [];
+  for (let i = 0; i < pythonTokens.length; i++) {
+    const token = pythonTokens[i]!;
+    if (token.kind === "op") {
+      if (token.value === "(") {
+        brackets.push({ kind: "(", skipStrings: isModuleLoggerOrMockCall(pythonTokens, i) });
+      } else if (token.value === "[" || token.value === "{") {
+        brackets.push({ kind: token.value, skipStrings: false });
+      } else if (token.value === ")" || token.value === "]" || token.value === "}") {
+        if (brackets.length > 0) brackets.pop();
+      }
       continue;
     }
-    if (token.kind !== "word" && token.kind !== "quoted_identifier") continue;
-    // A run of identifiers joined by dots with nothing between them: a.b, `a`.b.c
-    const parts = [token.value];
-    let j = i;
-    while (sql[j + 1]?.value === "." && sql[j + 1]!.kind === "op" && sql[j + 1]!.start === sql[j]!.end) {
-      const next = sql[j + 2];
-      if (!next || (next.kind !== "word" && next.kind !== "quoted_identifier") || next.start !== sql[j + 1]!.end) break;
-      parts.push(next.value);
-      j += 2;
-    }
-    if (parts.length > 1) names.push({ parts, line: sourceLineAt(views, token.start) });
-    i = j;
-  }
-  for (const token of tokenizePython(views.python)) {
     if (token.kind !== "string") continue;
-    // Names are read as Python reads them, escapes decoded (#603). One written line at a
-    // time, so an escaped newline doesn't move the line a name is reported on.
+    const enclosingCall = [...brackets].reverse().find((entry) => entry.kind === "(");
+    if (enclosingCall?.skipStrings) continue;
+
+    // Names are read as Python reads them, escapes decoded (#603), preserving source lines.
     const [opening = "", prefix = ""] = /^([A-Za-z]*)("""|'''|"|')/.exec(views.python.slice(token.start, token.start + 5)) ?? [];
-    let offset = token.start + opening.length;
+    const bodyStart = token.start + opening.length;
+    const decoded = decodePythonStringWithOffsets(token.value, prefix, bodyStart);
+    if (decoded) {
+      if (SQL_IN_PYTHON_STRING.test(decoded.text)) {
+        const sqlLineAt = (offset: number) => lineAt(decoded.offsets[offset] ?? bodyStart);
+        names.push(...collectSqlQualifiedNames(tokenizeSql(decoded.text), decoded.text, sqlLineAt, true));
+      } else {
+        const strLineAt = (offset: number) => lineAt(decoded.offsets[offset] ?? bodyStart);
+        names.push(...dottedNamesIn(decoded.text, 0, decoded.text, strLineAt));
+      }
+      continue;
+    }
+    let offset = bodyStart;
     for (const written of token.value.split("\n")) {
       const at = offset;
       names.push(...dottedNamesIn(decodedString(written, prefix) ?? written, at, views.document, () => sourceLineAt(views, at)));
@@ -1050,9 +1645,10 @@ export interface SqlTextParameter {
   inQuotes?: true;
   /**
    * Used where SQL needs a name, not a value (#707): inside backticks, joined to a name with a
-   * dot, or right after `FROM`, `JOIN`, `USE`, `USE SCHEMA` or `USE DATABASE`. The pasted-in
-   * value is quoted (`'system'`), so the run fails whether or not it is passed. Not set for
-   * `USE CATALOG {{name}}` or `IDENTIFIER({{name}})`, which take a quoted name and run.
+   * dot, or right after `FROM`, `JOIN`, `USE`, `USE SCHEMA`, `USE DATABASE`, `INSERT INTO`,
+   * `MERGE INTO` or `INSERT INTO TABLE`. The pasted-in value is quoted (`'system'`), so the run
+   * fails whether or not it is passed. Not set for `USE CATALOG {{name}}` or
+   * `IDENTIFIER({{name}})`, which take a quoted name and run.
    */
   asName?: true;
 }
@@ -1070,8 +1666,11 @@ function usedAsName(tokens: readonly SqlToken[], at: number, last: number, inFun
   if (before?.kind !== "word") return false;
   const word = before.value.toUpperCase();
   const wordBefore = tokens[at - 2]?.kind === "word" ? tokens[at - 2]!.value.toUpperCase() : "";
+  const wordTwoBefore = tokens[at - 3]?.kind === "word" ? tokens[at - 3]!.value.toUpperCase() : "";
   if (word === "USE") return true;
   if ((word === "SCHEMA" || word === "DATABASE") && wordBefore === "USE") return true;
+  if (word === "INTO" && (wordBefore === "INSERT" || wordBefore === "MERGE")) return true;
+  if (word === "TABLE" && wordBefore === "INTO" && wordTwoBefore === "INSERT") return true;
   // FROM also comes before values: EXTRACT(YEAR FROM x), a IS DISTINCT FROM x.
   if (word === "JOIN") return true;
   return word === "FROM" && wordBefore !== "DISTINCT" && !inFunctionCall;
@@ -1157,7 +1756,7 @@ export async function detectSqlTextParametersInFile(filePath: string): Promise<S
  */
 export interface WidgetUsage {
   /** `withDefault`: `getArgument(name, default)`, which works whether or not the widget is set. */
-  reads: Array<{ name: string; line: number; language: CodeLanguage; withDefault?: true; beforeCreate?: true }>;
+  reads: Array<{ name: string; line: number; language: CodeLanguage; withDefault?: true; beforeCreate?: true; guarded?: true }>;
   /**
    * Widgets created with a default: `text`, `dropdown`, `combobox`, `multiselect` in
    * Python, `CREATE WIDGET` in SQL. Includes widgets created by notebooks run with `%run`.
@@ -1216,6 +1815,59 @@ function resolveRunTarget(fromFile: string, target: string, rule: NotebookHeader
   return SCANNED_NOTEBOOK_EXTENSIONS.includes(path.extname(check.file).toLowerCase()) ? check.file : undefined;
 }
 
+function isDynamicWidgetCall(call: PythonFacts["calls"][number]): boolean {
+  if (call.inFalseBranch || call.module !== "widgets" || !WIDGET_READ_METHODS.has(call.method)) return false;
+  if (call.literalMembershipOnly) return false;
+  return call.method === "getAll" || !call.known || (argumentFact(call.args, "name", 0)?.value ?? null) === null;
+}
+
+/**
+ * First source line in `filePath` (or of a `%run` line whose child has dynamic reads)
+ * responsible for `hasDynamicReads` (Item 8). Kept separate from {@link WidgetUsage} so
+ * existing callers and snapshots of `WidgetUsage` stay unchanged.
+ */
+export async function detectDynamicWidgetReadLineInFile(
+  filePath: string,
+  fileTypeHint?: "sql" | "python" | "notebook",
+  visited: ReadonlySet<string> = new Set([path.resolve(filePath)]),
+  rule: NotebookHeaderRule = "contains",
+): Promise<number | undefined> {
+  const views = viewsFor(filePath, await fs.readFile(filePath, "utf8"), fileTypeHint);
+  const lineAt = (offset: number) => sourceLineAt(views, offset);
+  const facts = await factsFor(filePath, views, fileTypeHint);
+
+  if (facts) {
+    let firstOffset = Infinity;
+    for (const call of facts.calls) {
+      if (isDynamicWidgetCall(call) && call.start < firstOffset) firstOffset = call.start;
+    }
+    const callLine = firstOffset !== Infinity ? lineAt(firstOffset) : undefined;
+    const passLine = facts.passesWidgetsOffset !== undefined ? lineAt(facts.passesWidgetsOffset) : undefined;
+    if (callLine !== undefined && passLine !== undefined) return Math.min(callLine, passLine);
+    if (callLine !== undefined) return callLine;
+    if (passLine !== undefined) return passLine;
+  } else {
+    const firstDynamic = scanPythonWidgets(views.python, views.document, lineAt).find((d) => d.name === null);
+    const passOffset = passesWidgetsObjectOffset(views.python);
+    const passLine = passOffset !== undefined ? lineAt(passOffset) : undefined;
+    if (firstDynamic && passLine !== undefined) return Math.min(firstDynamic.line, passLine);
+    if (firstDynamic) return firstDynamic.line;
+    if (passLine !== undefined) return passLine;
+  }
+
+  for (const run of views.runs) {
+    const target = resolveRunTarget(filePath, run.target, rule);
+    if (!target || visited.size > MAX_RUN_DEPTH || visited.has(target)) continue;
+    try {
+      const child = await detectWidgetUsageInFile(target, undefined, new Set([...visited, target]), rule);
+      if (child.hasDynamicReads) return sourceLine(views, run.line);
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Reads how a Python or SQL notebook takes widget parameters, following `%run` into
  * the notebooks it runs.
@@ -1235,7 +1887,7 @@ export async function detectWidgetUsageInFile(
   const pythonCreateLines = new Map<string, number>();
   if (facts) {
     for (const call of facts.calls) {
-      if (call.module !== "widgets" || !call.known || !WIDGET_CREATE_METHODS.has(call.method)) continue;
+      if (call.inFalseBranch || call.module !== "widgets" || !call.known || !WIDGET_CREATE_METHODS.has(call.method)) continue;
       const name = argumentFact(call.args, "name", 0)?.value ?? null;
       if (name === null) continue;
       const line = getStartLine(views.document, call.start);
@@ -1247,12 +1899,23 @@ export async function detectWidgetUsageInFile(
     for (const name of names) defaultLanguages[name] = [...(own(defaultLanguages, name) ?? []), language];
   }
   const withLanguage = (language: CodeLanguage) => (d: WidgetDetection) =>
-    d.name && d.method !== "getAll" ? [{ name: d.name, line: d.line, language, ...(d.withDefault ? { withDefault: true as const } : {}) }] : [];
+    d.name && d.method !== "getAll"
+      ? [{
+          name: d.name,
+          line: d.line,
+          language,
+          ...(d.withDefault ? { withDefault: true as const } : {}),
+          ...(d.guarded ? { guarded: true as const } : {}),
+        }]
+      : [];
+  const hasOwnDynamicReads = facts
+    ? facts.calls.some(isDynamicWidgetCall) || facts.passesWidgets
+    : python.some((d) => d.name === null) || passesWidgetsObject(views.python);
   const usage: WidgetUsage = {
     reads: [...python.flatMap(withLanguage("python")), ...sql.reads.flatMap(withLanguage("sql"))].sort(byLine),
     defaults: [...pythonDefaults, ...sql.defaults],
     defaultLanguages,
-    hasDynamicReads: python.some((d) => d.name === null) || (facts ? facts.passesWidgets : passesWidgetsObject(views.python)),
+    hasDynamicReads: hasOwnDynamicReads,
     hasDynamicCreates: facts ? factCreatesDynamicWidget(facts) : scanCreatesDynamicWidget(views.python),
     hasUnresolvedRuns: false,
     runReadNames: [],
@@ -1302,7 +1965,7 @@ export async function detectWidgetUsageInFile(
           runCreates.some((earlier) => earlier.line < run.line && earlier.creates.has(read.name))
         : pythonDefaults.includes(read.name);
       const early = read.beforeCreate === true && !createdBeforeRun;
-      if (read.withDefault || hasOwnKey(run.args, read.name) || (childDefaults.has(read.name) && !early) || reported.has(read.name)) continue;
+      if (read.withDefault || read.guarded || hasOwnKey(run.args, read.name) || (childDefaults.has(read.name) && !early) || reported.has(read.name)) continue;
       reported.add(read.name);
       usage.unsetRunReads.push({ name: read.name, line: read.line, file: target, target: run.target, ...(early ? { beforeCreate: true as const } : {}) });
     }

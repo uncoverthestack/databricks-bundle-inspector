@@ -2,6 +2,7 @@ import { readdirSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import {
+  detectDynamicWidgetReadLineInFile,
   detectQualifiedNamesInFile,
   detectSecretInNotebook,
   detectSqlParameterMarkersInFile,
@@ -134,6 +135,9 @@ export async function enrichGraphWithFileContent(graph: BundleGraph): Promise<Bu
         ? detectQualifiedNamesInFile(resolvedPath, fileTypeHint).catch(() => { failed(fileNode.id, resolvedPath, "schema references"); return undefined; })
         : undefined,
     ]);
+    const dynamicWidgetReadLine = widgetUsage?.hasDynamicReads
+      ? ((await detectDynamicWidgetReadLineInFile(resolvedPath, fileTypeHint, undefined, graph.notebookRule).catch(() => undefined)) ?? 1)
+      : undefined;
     // Secrets whose scope isn't written in the code: kept, so the task never looks like it
     // reads none, with the parameter the scope comes from when the code shows it (issue 535).
     const runtimeSecrets: RuntimeSecretRead[] = secrets
@@ -162,6 +166,7 @@ export async function enrichGraphWithFileContent(graph: BundleGraph): Promise<Bu
     // doesn't do for keys spread in from another object.
     const codeFacts: FileCodeFacts = {};
     if (widgetUsage) codeFacts.widgetUsage = widgetUsage;
+    if (dynamicWidgetReadLine !== undefined) codeFacts.dynamicWidgetReadLine = dynamicWidgetReadLine;
     if (taskValueUsage) codeFacts.taskValueUsage = taskValueUsage;
     if (runTargets?.length) codeFacts.runTargets = runTargets;
     if (sqlParameterMarkers?.length) codeFacts.sqlParameterMarkers = sqlParameterMarkers;

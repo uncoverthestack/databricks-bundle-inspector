@@ -1,12 +1,19 @@
 import { describe, test, expect, afterAll } from "@jest/globals";
+import { mkdtemp, rm } from "node:fs/promises";
 import { writeFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
+import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
+import { tokenizeSql } from "../../../bundle/code/sqlTokenizer.js";
 import {
+  detectDynamicWidgetReadLineInFile,
+  detectQualifiedNamesInFile,
   detectSecretInNotebook,
   detectWidgetsInFile,
   detectWidgetUsageInFile,
   getNotebookType,
+  sqlAliasesByStatement,
 } from "../../../bundle/taskFileDetections.js";
 
 // Secret scope Detection & Retrieval
@@ -889,5 +896,340 @@ describe("notebook detection: Detects the kind of notebook", () => {
   test("Source SQL Format Notebook", async () => {
     const inferredNotebookType = await getNotebookType(sourceSqlNotebookPath);
     expect(inferredNotebookType).toBe("SQLSourceNotebook");
+  });
+});
+
+describe("widget guards, dead branches, and dynamicWidgetReadLine (Items 3, 4, 8)", () => {
+  const dirs: string[] = [];
+
+  afterAll(async () => {
+    await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+
+  test("skips widget reads, defaults, dynamic creates, and early creates inside if False:", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "dbi-dead-branch-"));
+    dirs.push(dir);
+    const childPath = path.join(dir, "child.py");
+    const parentPath = path.join(dir, "parent.py");
+    await writeFile(
+      childPath,
+      [
+        "# Databricks notebook source",
+        'dbutils.widgets.text("later", "x")',
+        'v = dbutils.widgets.get("later")',
+      ].join("\n"),
+      "utf8",
+    );
+    await writeFile(
+      parentPath,
+      [
+        "# Databricks notebook source",
+        "if False:",
+        '    dead_read = dbutils.widgets.get("dead_widget")',
+        '    dbutils.widgets.text("live_only_in_dead", "dev")',
+        '    dbutils.widgets.text(dynamic_dead_name, "dev")',
+        '    dbutils.widgets.text("later", "early")',
+        '    dyn = dbutils.widgets.get(dead_var)',
+        'live_read = dbutils.widgets.get("live_only_in_dead")',
+        "# COMMAND ----------",
+        "# MAGIC %run ./child",
+        "# COMMAND ----------",
+        'dbutils.widgets.text("live_only_in_dead", "after")',
+      ].join("\n"),
+      "utf8",
+    );
+    const detected = await detectWidgetsInFile(parentPath);
+    expect(detected.map((d) => [d.name, d.line])).toEqual([["live_only_in_dead", 8]]);
+
+    const usage = await detectWidgetUsageInFile(parentPath);
+    expect(usage.reads).toEqual([
+      { name: "live_only_in_dead", line: 8, language: "python", beforeCreate: true },
+    ]);
+    expect(usage.defaults).toEqual(["live_only_in_dead", "later"]);
+    expect(usage.hasDynamicCreates).toBe(false);
+    expect(usage.hasDynamicReads).toBe(false);
+  });
+
+  test("propagates guarded on WidgetDetection and WidgetUsage.reads and skips guarded %run child reads", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "dbi-guarded-run-"));
+    dirs.push(dir);
+    const childPath = path.join(dir, "child.py");
+    const parentPath = path.join(dir, "parent.py");
+    await writeFile(
+      childPath,
+      [
+        "# Databricks notebook source",
+        "try:",
+        '    env = dbutils.widgets.get("env")',
+        "except Exception:",
+        '    env = "dev"',
+        'if "region" in dbutils.widgets.getAll():',
+        '    region = dbutils.widgets.get("region")',
+        'unguarded = dbutils.widgets.get("required_param")',
+      ].join("\n"),
+      "utf8",
+    );
+    await writeFile(
+      parentPath,
+      [
+        "# Databricks notebook source",
+        "# MAGIC %run ./child",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const childDetections = await detectWidgetsInFile(childPath);
+    expect(childDetections.map((d) => [d.name, d.method, d.guarded])).toEqual([
+      ["env", "get", true],
+      [null, "getAll", undefined],
+      ["region", "get", true],
+      ["required_param", "get", undefined],
+    ]);
+
+    const childUsage = await detectWidgetUsageInFile(childPath);
+    expect(childUsage.hasDynamicReads).toBe(false);
+    expect(childUsage.reads).toEqual([
+      { name: "env", line: 3, language: "python", guarded: true },
+      { name: "region", line: 7, language: "python", guarded: true },
+      { name: "required_param", line: 8, language: "python" },
+    ]);
+
+    const parentUsage = await detectWidgetUsageInFile(parentPath);
+    expect(parentUsage.runReadNames).toEqual(["env", "region", "required_param"]);
+    expect(parentUsage.unsetRunReads).toEqual([
+      { name: "required_param", line: 8, file: childPath, target: "./child" },
+    ]);
+  });
+
+  test("computes dynamicWidgetReadLine for variable reads, passesWidgets, scala, and specific %run child", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "dbi-dyn-line-"));
+    dirs.push(dir);
+
+    const varReadFile = path.join(dir, "var_read.py");
+    await writeFile(
+      varReadFile,
+      [
+        "# Databricks notebook source",
+        'if "env" in dbutils.widgets.getAll():',
+        '    env = dbutils.widgets.get("env")',
+        "x = dbutils.widgets.get(widget_name)",
+      ].join("\n"),
+      "utf8",
+    );
+    expect(await detectDynamicWidgetReadLineInFile(varReadFile)).toBe(4);
+
+    const passFile = path.join(dir, "pass_widgets.py");
+    await writeFile(
+      passFile,
+      [
+        "# Databricks notebook source",
+        "if False:",
+        "    helper(dbutils.widgets)",
+        "def load():",
+        "    return helper(dbutils.widgets)",
+      ].join("\n"),
+      "utf8",
+    );
+    expect(await detectDynamicWidgetReadLineInFile(passFile)).toBe(5);
+
+    const scalaFile = path.join(dir, "scala_pass.scala");
+    await writeFile(
+      scalaFile,
+      [
+        "// Databricks notebook source",
+        "val x = 1",
+        "helper(dbutils.widgets)",
+      ].join("\n"),
+      "utf8",
+    );
+    expect(await detectDynamicWidgetReadLineInFile(scalaFile)).toBe(3);
+
+    const cleanChild = path.join(dir, "clean_child.py");
+    const dynChild = path.join(dir, "dyn_child.py");
+    const runParent = path.join(dir, "run_parent.py");
+    await writeFile(cleanChild, '# Databricks notebook source\nx = dbutils.widgets.get("a")\n', "utf8");
+    await writeFile(dynChild, "# Databricks notebook source\nall_w = dbutils.widgets.getAll()\n", "utf8");
+    await writeFile(
+      runParent,
+      [
+        "# Databricks notebook source",
+        "# MAGIC %run ./clean_child",
+        "# COMMAND ----------",
+        "# MAGIC %run ./dyn_child",
+      ].join("\n"),
+      "utf8",
+    );
+    expect(await detectDynamicWidgetReadLineInFile(runParent)).toBe(4);
+
+    const ipynbFile = path.join(dir, "nb.ipynb");
+    const ipynbRaw = JSON.stringify(
+      {
+        cells: [
+          { cell_type: "markdown", source: ["title\n"] },
+          { cell_type: "code", source: ["x = 1\n", "helper(dbutils.widgets)\n"] },
+        ],
+        metadata: {},
+        nbformat: 4,
+      },
+      null,
+      2,
+    );
+    await writeFile(ipynbFile, ipynbRaw, "utf8");
+    const expectedIpynbLine = ipynbRaw.split("\n").findIndex((l) => l.includes("helper(dbutils.widgets)")) + 1;
+    expect(await detectDynamicWidgetReadLineInFile(ipynbFile)).toBe(expectedIpynbLine);
+
+    const passFirstFile = path.join(dir, "pass_first.py");
+    await writeFile(
+      passFirstFile,
+      [
+        "# Databricks notebook source",
+        "helper(dbutils.widgets)",
+        "x = dbutils.widgets.get(widget_name)",
+      ].join("\n"),
+      "utf8",
+    );
+    expect(await detectDynamicWidgetReadLineInFile(passFirstFile)).toBe(2);
+
+    const bundle: ParsedBundleConfig = {
+      bundle: { name: "dyn_line" },
+      resources: {
+        jobs: {
+          j: {
+            name: "j",
+            tasks: [
+              { task_key: "t_var", notebook_task: { notebook_path: "./var_read.py" } },
+              { task_key: "t_run", notebook_task: { notebook_path: "./run_parent.py" } },
+              { task_key: "t_clean", notebook_task: { notebook_path: "./clean_child.py" } },
+            ],
+          },
+        },
+      },
+    };
+    const graph = await enrichGraphWithFileContent(await extractBundleGraph(bundle, dir));
+    const nodeFor = (filePath: string) => graph.nodes.find((n) => n.id === `file:${filePath}`)?.codeFacts;
+    expect(nodeFor(varReadFile)?.dynamicWidgetReadLine).toBe(4);
+    expect(nodeFor(runParent)?.dynamicWidgetReadLine).toBe(4);
+    expect(nodeFor(cleanChild)?.dynamicWidgetReadLine).toBeUndefined();
+  });
+});
+
+describe("qualified name filtering for URLs, paths, Python module calls, and SQL aliases (Item 2)", () => {
+  test("filters filenames, URLs, and paths while preserving domain-like table names without URL cues", async () => {
+    const file = await py(
+      "qn-urls-paths",
+      [
+        "# Databricks notebook source",
+        'a = "sales.csv"',
+        'b = "sales.parquet"',
+        'c = "/data/sales.csv"',
+        'd = "./sales.parquet"',
+        'e = "https://docs.sales.com/v1"',
+        'f = "s3://sales.bucket/prefix"',
+        'g = "dbfs:/mnt/sales.dir"',
+        'h = "abfss://c@sales.dfs.core.windows.net/path"',
+        'i = "www.sales.com"',
+        'j = "docs.sales.com:8080"',
+        'k = "user@sales.com"',
+        'keep_org = spark.table("sales.org")',
+        'keep_net = spark.table("main.sales.net")',
+        'keep_tbl = spark.table("main.sales.orders")',
+      ].join("\n"),
+    );
+    const names = await detectQualifiedNamesInFile(file);
+    expect(names).toEqual([
+      { parts: ["sales", "org"], line: 13, fromString: true },
+      { parts: ["main", "sales", "net"], line: 14, fromString: true },
+      { parts: ["main", "sales", "orders"], line: 15, fromString: true },
+    ]);
+  });
+
+  test("skips strings inside Python module, logger, and mock calls while keeping nested table calls", async () => {
+    const file = await py(
+      "qn-py-calls",
+      [
+        "# Databricks notebook source",
+        "import importlib, logging",
+        'm = importlib.import_module("company.sales.utils")',
+        'm2 = __import__("company.sales.utils")',
+        'log = logging.getLogger("company.sales.utils")',
+        'p1 = mock.patch("company.sales.utils.fn")',
+        'p2 = mock.patch.object(mod, "company.sales.utils")',
+        'fs = find_spec("company.sales.utils")',
+        'ep = entry_points(group="company.sales.utils")',
+        'p3 = patch("company.sales.utils.fn", new=spark.table("main.sales.orders"))',
+      ].join("\n"),
+    );
+    const names = await detectQualifiedNamesInFile(file);
+    expect(names).toEqual([
+      { parts: ["main", "sales", "orders"], line: 10, fromString: true },
+    ]);
+  });
+
+  test("skips SQL table aliases and CTEs while still detecting table references", async () => {
+    const file = await sql(
+      "qn-sql-aliases",
+      [
+        "WITH sales AS (SELECT id, amount FROM main.other.orders)",
+        "SELECT sales.amount FROM sales;",
+        "SELECT sales.amount FROM main.sales.orders AS sales;",
+        "SELECT sales.amount FROM main.other.orders sales WHERE sales.id > 0;",
+        "SELECT sales.amount FROM main.other.orders AS sales, sales.orders;",
+        "MERGE INTO main.other.orders AS sales USING main.other.src AS s ON sales.id = s.id WHEN MATCHED THEN UPDATE SET sales.amount = s.amount;",
+        "UPDATE main.other.orders AS sales SET sales.amount = 1 WHERE sales.id = 2;",
+        "DELETE FROM main.other.orders sales WHERE sales.id = 3;",
+        "SELECT sub.amount FROM (SELECT amount FROM main.other.orders) AS sub;",
+      ].join("\n"),
+    );
+    const names = await detectQualifiedNamesInFile(file);
+    expect(names).toEqual([
+      { parts: ["main", "other", "orders"], line: 1 },
+      { parts: ["main", "sales", "orders"], line: 3 },
+      { parts: ["main", "other", "orders"], line: 4 },
+      { parts: ["main", "other", "orders"], line: 5 },
+      { parts: ["sales", "orders"], line: 5 },
+      { parts: ["main", "other", "orders"], line: 6 },
+      { parts: ["main", "other", "src"], line: 6 },
+      { parts: ["main", "other", "orders"], line: 7 },
+      { parts: ["main", "other", "orders"], line: 8 },
+      { parts: ["main", "other", "orders"], line: 9 },
+    ]);
+  });
+
+  test("handles multi-line SQL inside Python strings with comments and exact source lines", async () => {
+    const file = await py(
+      "qn-py-sql-multiline",
+      [
+        "# Databricks notebook source",
+        'df = spark.sql("""',
+        "  SELECT",
+        "    -- sales.commented_col",
+        "    sales.amount",
+        "  FROM main.sales.orders AS sales",
+        '""")',
+        'note = "Download from https://docs.sales.com/v1 or read sales.csv from disk"',
+        'cfg = "Loaded spark.sales.enabled from config"',
+        'sql_spark = spark.sql("SELECT * FROM spark.sales.orders")',
+      ].join("\n"),
+    );
+    const names = await detectQualifiedNamesInFile(file);
+    expect(names).toEqual([
+      { parts: ["main", "sales", "orders"], line: 6 },
+      { parts: ["spark", "sales", "enabled"], line: 9, fromString: true },
+      { parts: ["spark", "sales", "orders"], line: 10 },
+    ]);
+  });
+
+  test("sqlAliasesByStatement splits statements and extracts CTEs and aliases", () => {
+    const tokens = tokenizeSql(
+      [
+        "WITH cte1 AS (SELECT 1), cte2 (c) AS (SELECT 2) SELECT cte1.a FROM main.t AS tbl JOIN other o ON tbl.id = o.id;",
+        "SELECT CAST(x.y AS INT) FROM z AS alias2;",
+      ].join("\n"),
+    );
+    const perStmt = sqlAliasesByStatement(tokens);
+    expect(perStmt.map((s) => [...s].sort())).toEqual([
+      ["cte1", "cte2", "o", "tbl"],
+      ["alias2"],
+    ]);
   });
 });

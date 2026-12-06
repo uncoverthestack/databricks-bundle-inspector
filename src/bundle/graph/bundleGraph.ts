@@ -397,6 +397,8 @@ export interface BundleGraphNode {
  */
 export interface FileCodeFacts {
   widgetUsage?: import("../taskFileDetections.js").WidgetUsage;
+  /** First line where the file reads widgets dynamically or passes dbutils.widgets (Item 8). */
+  dynamicWidgetReadLine?: number;
   taskValueUsage?: import("../taskFileDetections.js").TaskValueUsage;
   runTargets?: import("../taskFileDetections.js").RunTarget[];
   sqlParameterMarkers?: Array<{ name: string; line: number }>;

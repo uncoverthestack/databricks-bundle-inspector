@@ -1,0 +1,23 @@
+{
+  "check": "sql_parameter_as_name",
+  "issue": 707,
+  "note": "docs/checks.md#sql_parameter_as_name: INSERT INTO {{tbl}}, INSERT INTO TABLE {{tbl}}, and MERGE INTO {{tbl}} fail the run with PARSE_SYNTAX_ERROR; IDENTIFIER({{tbl}}) runs (Databricks CLI v1.30.0, 2026-12-06, needs a warehouse named \"Serverless Starter Warehouse\").",
+  "tables": [
+    "workspace.default.__NAME___insert",
+    "workspace.default.__NAME___insert_table",
+    "workspace.default.__NAME___merge"
+  ],
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "PARSE_SYNTAX_ERROR"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

@@ -49,6 +49,10 @@ export interface PythonCallFact {
   unconditional?: true;
   /** The call is in the body of an if or elif with a literal False condition. */
   inFalseBranch?: true;
+  /** A widget read guarded by a `try/except` fallback or `"<name>" in dbutils.widgets.getAll()`. */
+  guarded?: true;
+  /** A `getAll()` call used only on the right side of `"<literal>" in ...` or `"<literal>" not in ...`. */
+  literalMembershipOnly?: true;
 }
 
 export interface PythonFacts {
@@ -59,6 +63,8 @@ export interface PythonFacts {
    * argument, a list, a `return`), which may read widgets by names the inspector can't see.
    */
   passesWidgets: boolean;
+  /** Offset in the Python view of the first expression counted by `passesWidgets`. */
+  passesWidgetsOffset?: number;
 }
 
 /** The argument called `keyword`, or else the positional one at `position`. After a `*args`, positions aren't known. */
@@ -260,17 +266,80 @@ function runsWhenReached(node: SyntaxNode): boolean {
   return false;
 }
 
+function unwrapParens(node: SyntaxNode | null): SyntaxNode | null {
+  let current = node;
+  while (current?.type === "parenthesized_expression") {
+    const parts = namedChildren(current).filter((item) => item.type !== "comment");
+    current = parts.length === 1 ? parts[0]! : null;
+  }
+  return current;
+}
+
+function hasNoArgs(callNode: SyntaxNode): boolean {
+  const args = child(callNode, "arguments");
+  if (!args) return false;
+  return namedChildren(args).every((item) => item.type === "comment");
+}
+
+function parseInComparison(node: SyntaxNode): { left: SyntaxNode; negated: boolean; right: SyntaxNode } | null {
+  if (node.type !== "comparison_operator") return null;
+  const parts = node.children.filter((item): item is SyntaxNode => item !== null && item.type !== "comment");
+  if (parts.length !== 3) return null;
+  const [left, op, right] = parts;
+  if (!left || !op || !right || !left.isNamed || !right.isNamed) return null;
+  if (op.type === "in") return { left, negated: false, right };
+  if (op.type === "not in") return { left, negated: true, right };
+  return null;
+}
+
+function isLiteralMembershipOnly(node: SyntaxNode): boolean {
+  let expr = node;
+  while (expr.parent?.type === "parenthesized_expression") expr = expr.parent;
+  const attr = expr.parent;
+  if (
+    attr?.type === "attribute" &&
+    child(attr, "object")?.id === expr.id &&
+    child(attr, "attribute")?.text === "keys" &&
+    attr.parent?.type === "call" &&
+    child(attr.parent, "function")?.id === attr.id &&
+    hasNoArgs(attr.parent)
+  ) {
+    expr = attr.parent;
+    while (expr.parent?.type === "parenthesized_expression") expr = expr.parent;
+  }
+  const comp = expr.parent;
+  if (comp?.type !== "comparison_operator") return false;
+  const parsed = parseInComparison(comp);
+  return parsed !== null && parsed.right.id === expr.id && literalOf(parsed.left) !== null;
+}
+
 /** A literal False skips the body only. Its else and later elif clauses can still run. */
 function inFalseBranch(node: SyntaxNode): boolean {
   for (let part = node, parent = node.parent; parent; part = parent, parent = parent.parent) {
     if (parent.type !== "if_statement" && parent.type !== "elif_clause") continue;
     if (child(parent, "consequence")?.id !== part.id) continue;
-    let condition = child(parent, "condition");
-    while (condition?.type === "parenthesized_expression") {
-      const parts = namedChildren(condition).filter((item) => item.type !== "comment");
-      condition = parts.length === 1 ? parts[0]! : null;
-    }
+    const condition = unwrapParens(child(parent, "condition"));
     if (condition?.type === "false") return true;
+  }
+  return false;
+}
+
+/** Inside a `try` body with at least one `except` block that does not unconditionally end in `raise`. */
+function inTryFallback(node: SyntaxNode): boolean {
+  for (let part = node, parent = node.parent; parent; part = parent, parent = parent.parent) {
+    if (parent.type === "function_definition" || parent.type === "class_definition" || parent.type === "lambda") {
+      return false;
+    }
+    if (parent.type !== "try_statement") continue;
+    if (child(parent, "body")?.id !== part.id) continue;
+    const excepts = namedChildren(parent).filter((c) => c.type === "except_clause" || c.type === "except_group_clause");
+    const hasFallback = excepts.some((clause) => {
+      const block = namedChildren(clause).find((c) => c.type === "block");
+      if (!block) return false;
+      const statements = namedChildren(block).filter((c) => c.type !== "comment");
+      return statements[statements.length - 1]?.type !== "raise_statement";
+    });
+    if (hasFallback) return true;
   }
   return false;
 }
@@ -346,6 +415,98 @@ function readFacts(root: SyntaxNode): PythonFacts {
   // A bare `getArgument(...)` is the notebook's own, unless the file binds the name itself.
   const getArgumentShadowed = (bindings.get("getArgument") ?? []).length > 0;
 
+  const isGetAllExpr = (node: SyntaxNode, depth = 0): boolean => {
+    if (depth > 25) return false;
+    const target = unwrapParens(node);
+    if (!target) return false;
+    if (target.type === "identifier") {
+      const list = bindings.get(target.text) ?? [];
+      let binding: Binding | undefined;
+      for (const candidate of list) if (candidate.at <= target.startIndex) binding = candidate;
+      if (!binding || binding.how !== "assign") return false;
+      return isGetAllExpr(binding.value, depth + 1);
+    }
+    if (target.type === "call") {
+      const callee = child(target, "function");
+      if (!callee) return false;
+      const value = resolve(callee);
+      if (value.kind === "method" && value.module === "widgets" && value.method === "getAll") return true;
+      const unwrappedCallee = unwrapParens(callee);
+      if (
+        unwrappedCallee?.type === "attribute" &&
+        child(unwrappedCallee, "attribute")?.text === "keys" &&
+        hasNoArgs(target)
+      ) {
+        const obj = child(unwrappedCallee, "object");
+        return obj ? isGetAllExpr(obj, depth + 1) : false;
+      }
+    }
+    return false;
+  };
+
+  const guardedWidgetsInCondition = (cond: SyntaxNode | null, wantNegated: boolean): Set<string> => {
+    const target = unwrapParens(cond);
+    if (!target) return new Set();
+    if (target.type === "comparison_operator") {
+      const parsed = parseInComparison(target);
+      if (!parsed || parsed.negated !== wantNegated) return new Set();
+      const name = literalOf(parsed.left);
+      if (name === null || !isGetAllExpr(parsed.right)) return new Set();
+      return new Set([name]);
+    }
+    if (target.type === "not_operator") {
+      return guardedWidgetsInCondition(child(target, "argument"), !wantNegated);
+    }
+    if (target.type === "boolean_operator") {
+      const op = child(target, "operator")?.type;
+      if ((!wantNegated && op === "and") || (wantNegated && op === "or")) {
+        const result = guardedWidgetsInCondition(child(target, "left"), wantNegated);
+        for (const name of guardedWidgetsInCondition(child(target, "right"), wantNegated)) result.add(name);
+        return result;
+      }
+    }
+    return new Set();
+  };
+
+  const isGuardedByGetAll = (node: SyntaxNode, widgetName: string): boolean => {
+    for (let part = node, parent = node.parent; parent; part = parent, parent = parent.parent) {
+      if (parent.type === "if_statement") {
+        if (child(parent, "consequence")?.id === part.id) {
+          if (guardedWidgetsInCondition(child(parent, "condition"), false).has(widgetName)) return true;
+        } else {
+          const alternatives = parent.childrenForFieldName("alternative").filter((c): c is SyntaxNode => c !== null);
+          const altIndex = alternatives.findIndex((c) => c.id === part.id);
+          if (altIndex !== -1) {
+            if (guardedWidgetsInCondition(child(parent, "condition"), true).has(widgetName)) return true;
+            for (let i = 0; i < altIndex; i++) {
+              const earlier = alternatives[i]!;
+              if (earlier.type === "elif_clause" && guardedWidgetsInCondition(child(earlier, "condition"), true).has(widgetName)) {
+                return true;
+              }
+            }
+          }
+        }
+      } else if (parent.type === "elif_clause") {
+        if (child(parent, "consequence")?.id === part.id) {
+          if (guardedWidgetsInCondition(child(parent, "condition"), false).has(widgetName)) return true;
+        }
+      } else if (parent.type === "conditional_expression") {
+        const exprs = namedChildren(parent).filter((c) => c.type !== "comment");
+        if (exprs.length === 3) {
+          if (exprs[0]!.id === part.id && guardedWidgetsInCondition(exprs[1]!, false).has(widgetName)) return true;
+          if (exprs[2]!.id === part.id && guardedWidgetsInCondition(exprs[1]!, true).has(widgetName)) return true;
+        }
+      } else if (parent.type === "boolean_operator") {
+        const op = child(parent, "operator")?.type;
+        if (child(parent, "right")?.id === part.id) {
+          if (op === "and" && guardedWidgetsInCondition(child(parent, "left"), false).has(widgetName)) return true;
+          if (op === "or" && guardedWidgetsInCondition(child(parent, "left"), true).has(widgetName)) return true;
+        }
+      }
+    }
+    return false;
+  };
+
   /** For `<unknown>.widgets.get(...)`: the module the call's shape names, though its receiver is unknown. */
   const shapeModule = (callee: SyntaxNode): DbutilsModule | undefined => {
     if (callee.type !== "attribute") return undefined;
@@ -393,10 +554,17 @@ function readFacts(root: SyntaxNode): PythonFacts {
         argNodes.push(arg);
       }
     }
+    const isWidgetRead = fact.module === "widgets" && WIDGET_READS.has(fact.method);
+    const widgetName = isWidgetRead ? (argumentFact(args, "name", 0)?.value ?? null) : null;
+    const guarded = isWidgetRead && (inTryFallback(node) || (widgetName !== null && isGuardedByGetAll(node, widgetName)));
+    const literalMembershipOnly =
+      fact.known && fact.module === "widgets" && fact.method === "getAll" && isLiteralMembershipOnly(node);
     calls.push({
       ...fact, args, start: node.startIndex, end: node.endIndex, node, argNodes,
-      ...(fact.module === "widgets" && WIDGET_READS.has(fact.method) && runsWhenReached(node) ? { unconditional: true } : {}),
-      ...(fact.module === "jobs.taskValues" && inFalseBranch(node) ? { inFalseBranch: true } : {}),
+      ...(isWidgetRead && runsWhenReached(node) ? { unconditional: true } : {}),
+      ...(inFalseBranch(node) ? { inFalseBranch: true } : {}),
+      ...(guarded ? { guarded: true } : {}),
+      ...(literalMembershipOnly ? { literalMembershipOnly: true } : {}),
     });
   }
 
@@ -422,26 +590,32 @@ function readFacts(root: SyntaxNode): PythonFacts {
     });
   }
 
+  const widgetPassOffset = passesWidgetsOffset(root, resolve);
   return {
     calls: calls.map(({ node: _node, argNodes: _argNodes, ...fact }) => fact),
-    passesWidgets: passesWidgets(root, resolve),
+    passesWidgets: widgetPassOffset !== undefined,
+    ...(widgetPassOffset !== undefined ? { passesWidgetsOffset: widgetPassOffset } : {}),
   };
 }
 
 /** Where a value goes when its parent is one of these: into other code. */
 const HANDED_ON = new Set(["argument_list", "keyword_argument", "return_statement", "list", "tuple", "set", "pair", "yield"]);
 
-function passesWidgets(root: SyntaxNode, resolve: (node: SyntaxNode) => Value): boolean {
+function passesWidgetsOffset(root: SyntaxNode, resolve: (node: SyntaxNode) => Value): number | undefined {
   const candidates = root.descendantsOfType(["identifier", "attribute", "call"]).filter((node): node is SyntaxNode => node !== null);
-  return candidates.some((node) => {
+  for (const node of candidates) {
+    if (inFalseBranch(node)) continue;
     const parent = node.parent;
-    if (!parent || !HANDED_ON.has(parent.type)) return false;
+    if (!parent || !HANDED_ON.has(parent.type)) continue;
     // `f(name=value)`: the value, not the keyword.
-    if (parent.type === "keyword_argument" && child(parent, "value")?.id !== node.id) return false;
-    if (parent.type === "pair" && child(parent, "value")?.id !== node.id) return false;
+    if (parent.type === "keyword_argument" && child(parent, "value")?.id !== node.id) continue;
+    if (parent.type === "pair" && child(parent, "value")?.id !== node.id) continue;
     const value = resolve(node);
-    return value.kind === "dbutils" || (value.kind === "module" && value.module === "widgets") || (value.kind === "method" && value.module === "widgets");
-  });
+    if (value.kind === "dbutils" || (value.kind === "module" && value.module === "widgets") || (value.kind === "method" && value.module === "widgets")) {
+      return node.startIndex;
+    }
+  }
+  return undefined;
 }
 
 /**

@@ -200,3 +200,203 @@ describe("only the schema's place in a name counts (issue 603)", () => {
     expect(await lines('q = """\nSELECT 1\\n\\n\nFROM main.old_schema.orders\n"""')).toEqual([4]);
   });
 });
+
+describe("different catalog and non-schema dotted strings (Items 1 and 2)", () => {
+  const inspectNotebook = async (
+    fileName: string,
+    content: string,
+    opts: {
+      catalog?: string | undefined;
+      taskParameters?: Record<string, string>;
+      jobParameters?: Array<{ name: string; default: string }>;
+    } = {},
+  ): Promise<InspectorIssue[]> => {
+    const root = mkdtempSync(path.join(tmpdir(), "schema-fp-"));
+    try {
+      writeFileSync(path.join(root, fileName), content);
+      const schemaDef: Record<string, unknown> = { name: "old_schema" };
+      if ("catalog" in opts) {
+        if (opts.catalog !== undefined) schemaDef.catalog_name = opts.catalog;
+      } else {
+        schemaDef.catalog_name = "main";
+      }
+      const taskKey = fileName.endsWith(".sql") ? "sql_task" : "notebook_task";
+      const taskPayload = fileName.endsWith(".sql")
+        ? { file: { path: `./${fileName}` }, warehouse_id: "wh", ...(opts.taskParameters ? { parameters: opts.taskParameters } : {}) }
+        : { notebook_path: `./${fileName}`, ...(opts.taskParameters ? { base_parameters: opts.taskParameters } : {}) };
+      const config = recordedPreview();
+      config.resources = {
+        schemas: { s: schemaDef },
+        jobs: {
+          j: {
+            name: "j",
+            ...(opts.jobParameters ? { parameters: opts.jobParameters } : {}),
+            tasks: [{ task_key: "t", [taskKey]: taskPayload }],
+          },
+        },
+      };
+      const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
+      return buildInspectorIssues(graph, config, [], root).filter((issue) => issue.kind === "schema_renamed_in_target");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  test("Item 1: ignores 3-part names in a different catalog when schema catalog is known", async () => {
+    expect(
+      await inspectNotebook("nb.py", '# Databricks notebook source\nspark.table("archive.old_schema.orders")\n', { catalog: "main" }),
+    ).toEqual([]);
+    const sameCatalog = await inspectNotebook(
+      "nb.py",
+      '# Databricks notebook source\nspark.table("main.old_schema.orders")\n',
+      { catalog: "main" },
+    );
+    expect(sameCatalog.map((i) => i.line)).toEqual([2]);
+  });
+
+  test("Item 1: still warns on 3-part names when schema catalog is a variable or omitted", async () => {
+    const varCatalog = await inspectNotebook(
+      "nb.py",
+      '# Databricks notebook source\nspark.table("archive.old_schema.orders")\n',
+      { catalog: "${var.catalog}" },
+    );
+    expect(varCatalog.map((i) => i.line)).toEqual([2]);
+
+    const omittedCatalog = await inspectNotebook(
+      "nb.py",
+      '# Databricks notebook source\nspark.table("archive.old_schema.orders")\n',
+      { catalog: undefined },
+    );
+    expect(omittedCatalog.map((i) => i.line)).toEqual([2]);
+  });
+
+  test("Item 1: checks catalog on YAML task and job parameters", async () => {
+    expect(
+      await inspectNotebook("nb.py", "# Databricks notebook source\nprint(1)\n", {
+        catalog: "main",
+        taskParameters: { tbl: "archive.old_schema.orders" },
+        jobParameters: [{ name: "jt", default: "archive.old_schema.orders" }],
+      }),
+    ).toEqual([]);
+
+    const same = await inspectNotebook("nb.py", "# Databricks notebook source\nprint(1)\n", {
+      catalog: "main",
+      taskParameters: { tbl: "main.old_schema.orders", dyn: "${var.catalog}.old_schema.orders" },
+    });
+    expect(same).toHaveLength(2);
+  });
+
+  test.each([
+    'path = "old_schema.csv"',
+    'path = "old_schema.parquet"',
+    'path = "/data/old_schema.csv"',
+    'path = "my.old_schema.json"',
+    'url = "https://docs.old_schema.com/v1"',
+    'url = "www.old_schema.com"',
+    'host = "old_schema.com:8080"',
+    'email = "user@old_schema.com"',
+    'mod = importlib.import_module("company.old_schema.utils")',
+    'log = logging.getLogger("company.old_schema.utils")',
+    'mock.patch("company.old_schema.utils.fn")',
+    'spark.conf.set("spark.old_schema.enabled", "true")',
+    'msg = "Loaded spark.old_schema.enabled from config"',
+    'msg = "Set spark.old_schema.enabled with default"',
+    'cfg = "databricks.old_schema.mode"',
+    'uri = "mlflow.old_schema.tracking"',
+  ])("Item 2: ignores non-schema string %s even when catalog is unknown", async (code) => {
+    expect(
+      await inspectNotebook("nb.py", `# Databricks notebook source\n${code}\n`, { catalog: undefined }),
+    ).toEqual([]);
+  });
+
+  test("Item 2: ignores filenames, URLs, and SDK config keys in YAML parameters", async () => {
+    expect(
+      await inspectNotebook("nb.py", "# Databricks notebook source\nprint(1)\n", {
+        catalog: undefined,
+        taskParameters: {
+          file: "old_schema.csv",
+          parquet: "/data/old_schema.parquet",
+          url: "https://docs.old_schema.com/v1",
+          www_host: "www.old_schema.org",
+          port_host: "old_schema.net:8443",
+          email: "user@old_schema.com",
+          sdk_conf: "spark.old_schema.enabled",
+        },
+      }),
+    ).toEqual([]);
+  });
+
+  test("Item 2: keeps valid backticked spaces, domain-like table names, and SQL identifiers", async () => {
+    const spaced = await inspectNotebook(
+      "nb.py",
+      '# Databricks notebook source\nspark.table("`old_schema`.`my table`")\n',
+      { catalog: "main" },
+    );
+    expect(spaced.map((i) => i.line)).toEqual([2]);
+
+    const orgTable = await inspectNotebook(
+      "q.sql",
+      "SELECT * FROM main.old_schema.org;\n",
+      { catalog: "main" },
+    );
+    expect(orgTable.map((i) => i.line)).toEqual([1]);
+
+    const quotedCsvInSql = await inspectNotebook(
+      "q.sql",
+      "SELECT * FROM `old_schema`.`csv`;\n",
+      { catalog: "main" },
+    );
+    expect(quotedCsvInSql.map((i) => i.line)).toEqual([1]);
+
+    const sparkCatalog = await inspectNotebook(
+      "nb.py",
+      '# Databricks notebook source\nspark.table("spark.old_schema.orders")\n',
+      { catalog: "spark" },
+    );
+    expect(sparkCatalog.map((i) => i.line)).toEqual([2]);
+
+    const sparkSqlTable = await inspectNotebook(
+      "nb.py",
+      '# Databricks notebook source\nspark.sql("SELECT * FROM spark.old_schema.orders")\n',
+      { catalog: undefined },
+    );
+    expect(sparkSqlTable.map((i) => i.line)).toEqual([2]);
+  });
+
+  test("Item 2: ignores SQL table aliases and CTEs while keeping real table references", async () => {
+    expect(
+      await inspectNotebook("q.sql", "SELECT old_schema.amount FROM main.other.orders AS old_schema;\n", { catalog: "main" }),
+    ).toEqual([]);
+    expect(
+      await inspectNotebook("q.sql", "SELECT old_schema.amount FROM main.other.orders old_schema;\n", { catalog: "main" }),
+    ).toEqual([]);
+    expect(
+      await inspectNotebook(
+        "q.sql",
+        "WITH old_schema AS (SELECT 1 AS amount)\nSELECT old_schema.amount FROM old_schema;\n",
+        { catalog: "main" },
+      ),
+    ).toEqual([]);
+    expect(
+      await inspectNotebook(
+        "nb.py",
+        '# Databricks notebook source\nspark.sql("""\nSELECT old_schema.amount\nFROM main.other.orders AS old_schema\n""")\n',
+        { catalog: "main" },
+      ),
+    ).toEqual([]);
+
+    const realTableWithAlias = await inspectNotebook(
+      "q.sql",
+      "SELECT old_schema.amount\nFROM main.old_schema.orders AS old_schema;\n",
+      { catalog: "main" },
+    );
+    expect(realTableWithAlias.map((i) => i.line)).toEqual([2]);
+
+    const commaJoined = await inspectNotebook(
+      "q.sql",
+      "SELECT * FROM main.other.a AS t,\nold_schema.orders;\n",
+      { catalog: "main" },
+    );
+    expect(commaJoined.map((i) => i.line)).toEqual([2]);
+  });
+});

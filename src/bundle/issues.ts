@@ -10,7 +10,7 @@ import { bundleSecretScopes } from "./graph/bundleGraph.js";
 import { taskRuntimeSecrets } from "./runtimeSecrets.js";
 import type { ValidationIssue } from "./validateBundle.js";
 import type { FileReference, TaskNodeData } from "./resources/task.js";
-import type { TaskValueUsage } from "./taskFileDetections.js";
+import { FILE_EXTENSIONS, type TaskValueUsage } from "./taskFileDetections.js";
 import { isVariableResolvedForTarget } from "./targetResolution.js";
 import { notebookHeaderFor, NOTEBOOK_MARKER_RULE_CLI_VERSION, type NotebookHeaderRule, type NotebookPathProblem } from "./notebookFiles.js";
 import { createSyncExclusion, ignoreFileLabel, syncsFromBundleRoot, type SyncExclusion } from "./syncRules.js";
@@ -88,6 +88,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "runtime_end_of_support",
   "widget_not_set",
   "unused_parameter",
+  "parameters_not_checked",
   "parameter_name_case",
   "sql_parameter_not_set",
   "sql_parameter_quoted",
@@ -533,27 +534,8 @@ function widgetParameterIssues(
     // as unset (#767). Parameters the notebook never reads are still checked below.
     for (const read of usage.hasDynamicCreates ? [] : usage.reads) {
       // getArgument(name, default) returns the default when the widget isn't set.
-      if (read.withDefault || passed.has(read.name) || reported.has(read.name)) continue;
-      // A default created in the other language's cells doesn't reach this read when
-      // the notebook runs as a job; one from a %run notebook is not language-bound here.
-      const ownLanguages = own(usage.defaultLanguages, read.name);
-      if (ownLanguages && !ownLanguages.includes(read.language)) {
-        reported.add(read.name);
-        const where = read.language === "sql" ? "a SQL cell" : "a Python cell";
-        const created = ownLanguages[0] === "sql" ? "a SQL cell" : "a Python cell";
-        issues.push({
-          id: `widget-other-language:${task.id}:${ref.resolvedPath}:${read.name}`,
-          severity: "warning",
-          kind: "widget_not_set",
-          title: `Widget "${read.name}" is read in ${where} but created in ${created}, so it may not be set when the notebook runs as a job.`,
-          taskId: task.id,
-          taskName: task.displayName,
-          yamlPath: ref.yamlPath,
-          fixHint: `Widgets can't pass between languages under Run All or in a job. Pass "${read.name}" in the task's base_parameters or the job's parameters, or create it in ${where}.`,
-          ...issueLocation(ref.resolvedPath, read.line),
-        });
-        continue;
-      }
+      // Reads guarded by try/except fallbacks or getAll() membership checks also handle unset widgets.
+      if (read.withDefault || read.guarded || passed.has(read.name) || reported.has(read.name)) continue;
       if (defaults.has(read.name) && !read.beforeCreate) continue;
       reported.add(read.name);
       const suggestion = closestName(read.name, unreadParameters);
@@ -624,14 +606,14 @@ function widgetParameterIssues(
       issues.push({
         id: `parameters-not-checked:${task.id}:${ref.yamlPath}`,
         severity: "info",
-        kind: "unused_parameter",
+        kind: "parameters_not_checked",
         title: `Not checked whether the notebook uses ${names}: it reads widgets by names only known at runtime.`,
         taskId: task.id,
         taskName: task.displayName,
         yamlPath: ref.yamlPath,
         fixHint:
           "The notebook reads a widget name from a variable, calls dbutils.widgets.getAll(), or passes dbutils.widgets to other code, so the inspector can't match these parameters to reads.",
-        ...issueLocation(ref.resolvedPath),
+        ...issueLocation(ref.resolvedPath, fileNode?.codeFacts?.dynamicWidgetReadLine ?? 1),
       });
       continue;
     }
@@ -728,17 +710,49 @@ function schemasRenamedByTarget(parsedBundle: ParsedBundleConfig, preview: Parse
   return { targets: [target], schemas };
 }
 
+const DOMAIN_TLDS = new Set(["com", "org", "net", "edu", "gov"]);
+const PYTHON_SDK_ROOTS = new Set([
+  "spark",
+  "pyspark",
+  "databricks",
+  "dbutils",
+  "mlflow",
+  "delta",
+  "sys",
+  "os",
+  "logging",
+  "importlib",
+]);
+
 /**
  * The bundle schema a written name points at. Only the schema's place is compared: the middle
- * of `catalog.schema.table`, or the first of `schema.table`. Two parts can also be
- * `catalog.schema`, so the second counts after the schema's own catalog.
+ * of `catalog.schema.table` (when its catalog matches or is unknown), or the first of `schema.table`.
+ * Two parts can also be `catalog.schema`, so the second counts after the schema's own catalog.
  */
-function schemaNamedIn(text: string, schemas: RenamedSchema[]): RenamedSchema | undefined {
+function schemaNamedIn(
+  text: string,
+  schemas: RenamedSchema[],
+  options?: { nonSqlString?: boolean },
+): RenamedSchema | undefined {
+  if (/[/\\?#@]/.test(text)) return undefined;
   // A reference such as `${var.catalog}` is one part, whatever dots it holds.
   const parts = text.replace(/\$\{[^}]*\}|\{\{[^}]*\}\}/g, "_").split(".").map((part) => part.replace(/`/g, "").toLowerCase());
+  const lastPart = parts[parts.length - 1] ?? "";
+  const tld = lastPart.replace(/:\d+$/, "");
+  if (parts.length >= 2 && DOMAIN_TLDS.has(tld) && (parts[0] === "www" || /:\d+/.test(text) || /:\/\/|[/?#]/.test(text))) {
+    return undefined;
+  }
+  if (options?.nonSqlString && parts.length >= 2 && FILE_EXTENSIONS.has(lastPart)) {
+    return undefined;
+  }
   return schemas.find((schema) => {
+    if (options?.nonSqlString && schema.catalog === undefined && parts.length >= 2 && PYTHON_SDK_ROOTS.has(parts[0]!)) {
+      return false;
+    }
     const name = schema.name.toLowerCase();
-    if (parts.length > 2) return parts[1] === name;
+    if (parts.length > 2) {
+      return parts[1] === name && (schema.catalog === undefined || parts[0] === "_" || schema.catalog.toLowerCase() === parts[0]);
+    }
     if (parts[0] === name) return true;
     return parts[1] === name && (schema.catalog === undefined || schema.catalog.toLowerCase() === parts[0]);
   });
@@ -765,7 +779,7 @@ function schemaRenameIssues(
    */
   const renamed = (reader: string, schema: RenamedSchema) =>
     `${reader} reads "${schema.name}", but in ${list(targets)}, the bundle's "${schema.name}" schema ${schema.becomes}.`;
-  const matching = (text: string) => schemaNamedIn(text, schemas);
+  const matching = (text: string, options?: { nonSqlString?: boolean }) => schemaNamedIn(text, schemas, options);
   const issues: InspectorIssue[] = [];
   const add = (issue: InspectorIssue) => {
     if (!issues.some((existing) => existing.id === issue.id)) issues.push(issue);
@@ -780,7 +794,7 @@ function schemaRenameIssues(
         const fileNode = graph.nodes.find((node) => node.id === `file:${ref.resolvedPath ?? ref.path}`);
         const names = fileNode?.codeFacts?.qualifiedNames ?? [];
         for (const written of names) {
-          const schema = matching(written.parts.join("."));
+          const schema = matching(written.parts.join("."), { nonSqlString: Boolean(written.fromString) });
           if (!schema) continue;
           add({
             id: `schema-renamed:${task.id}:${ref.resolvedPath}:${schema.key}`,
@@ -796,7 +810,7 @@ function schemaRenameIssues(
         }
       }
       for (const parameter of data.taskParameterReferences) {
-        const schema = parameter.value ? matching(parameter.value) : undefined;
+        const schema = parameter.value ? matching(parameter.value, { nonSqlString: true }) : undefined;
         if (!schema) continue;
         add({
           id: `schema-renamed-parameter:${task.id}:${parameter.yamlPath}`,
@@ -812,7 +826,7 @@ function schemaRenameIssues(
       }
     }
     for (const parameter of taskData.jobParameterReferences) {
-      const schema = parameter.default ? matching(parameter.default) : undefined;
+      const schema = parameter.default ? matching(parameter.default, { nonSqlString: true }) : undefined;
       if (!schema) continue;
       add({
         id: `schema-renamed-job-parameter:${taskData.parentJobId}:${parameter.name}`,

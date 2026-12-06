@@ -1,5 +1,6 @@
 import { describe, test, expect, beforeAll } from "@jest/globals";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse } from "yaml";
 import {
@@ -38,7 +39,10 @@ describe("widget and parameter mismatches", () => {
     const config = fixtureConfig();
     const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, bundleRoot));
     issues = buildInspectorIssues(graph, config, [], bundleRoot).filter(
-      (issue) => issue.kind === "widget_not_set" || issue.kind === "unused_parameter",
+      (issue) =>
+        issue.kind === "widget_not_set" ||
+        issue.kind === "unused_parameter" ||
+        issue.kind === "parameters_not_checked",
     );
   });
 
@@ -50,16 +54,20 @@ describe("widget and parameter mismatches", () => {
   // See the fixture README for why each case is or isn't reported.
   test("reports widgets no one passes, task parameters the notebook never reads, and what it couldn't check", () => {
     expect(issues.map(summary).sort()).toEqual([
-      'info dynamic_reads: Not checked whether the notebook uses "a", "c": it reads widgets by names only known at runtime. @ src/dynamic_reads.py:undefined',
+      'info dynamic_reads: Not checked whether the notebook uses "a", "c": it reads widgets by names only known at runtime. @ src/dynamic_reads.py:3',
       'info python_notebook: Parameter "unused_flag" may not be used: the notebook doesn\'t read a widget with that name. @ resources/widget_parameters.job.yml:14',
-      'info widgets_object: Not checked whether the notebook uses "warehouse_id": it reads widgets by names only known at runtime. @ src/widgets_object.py:undefined',
+      'info widgets_object: Not checked whether the notebook uses "warehouse_id": it reads widgets by names only known at runtime. @ src/widgets_object.py:6',
       'warning for_each_item: Notebook reads widget "missing_inner", which this task may not pass. @ src/item_notebook.py:3',
-      'warning mixed_languages: Widget "region" is read in a SQL cell but created in a Python cell, so it may not be set when the notebook runs as a job. @ src/mixed_languages.py:7',
       'warning python_notebook: Notebook reads widget "run_date", which this task may not pass. @ src/py_notebook.py:9',
       'warning python_notebook: Notebook reads widget "schema", which this task may not pass. Did you mean "schema_name"? @ src/py_notebook.py:7',
       'warning runs_child: Notebook "./child_setup", run with %run, reads widget "batch_id", which may not be set. @ src/child_setup.py:5',
       'warning sql_notebook: Notebook reads widget "region", which this task may not pass. @ src/sql_notebook.sql:10',
     ]);
+    expect(issues.filter((issue) => issue.kind === "parameters_not_checked").map((issue) => `${issue.taskName}:${issue.line}`).sort()).toEqual([
+      "dynamic_reads:3",
+      "widgets_object:6",
+    ]);
+    expect(issues.filter((issue) => issue.taskName === "mixed_languages")).toEqual([]);
   });
 
   test("does not report the parameter already offered as a suggestion", () => {
@@ -74,5 +82,167 @@ describe("%run in a notebook with CRLF line endings", () => {
     expect(notebookViews(content, { jupyter: false, fileLanguage: "python" }).runs).toEqual([
       { target: "./child_setup", args: { region: "eu" }, line: 2 },
     ]);
+  });
+});
+
+describe("guarded widget reads, dead code, cross-language defaults, and parameters_not_checked", () => {
+  async function inspectTempNotebook(
+    code: string,
+    baseParameters?: Record<string, string>,
+  ): Promise<InspectorIssue[]> {
+    const dir = mkdtempSync(path.join(tmpdir(), "widget-guards-"));
+    try {
+      writeFileSync(path.join(dir, "nb.py"), `# Databricks notebook source\n${code}\n`);
+      const config = fixtureConfig();
+      config.bundle = { name: "widget_guards" };
+      config.include = [];
+      config.resources = {
+        jobs: {
+          j: {
+            name: "j",
+            tasks: [
+              {
+                task_key: "t",
+                notebook_task: {
+                  notebook_path: "./nb.py",
+                  ...(baseParameters ? { base_parameters: baseParameters } : {}),
+                },
+              },
+            ],
+          },
+        },
+      };
+      const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, dir));
+      return buildInspectorIssues(graph, config, [], dir).filter(
+        (issue) =>
+          issue.kind === "widget_not_set" ||
+          issue.kind === "unused_parameter" ||
+          issue.kind === "parameters_not_checked",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("Item 3: skips try/except fallback and getAll() membership guards", async () => {
+    expect(
+      await inspectTempNotebook(
+        [
+          "try:",
+          '    env = dbutils.widgets.get("env")',
+          "except Exception:",
+          '    env = "dev"',
+        ].join("\n"),
+      ),
+    ).toEqual([]);
+
+    expect(
+      await inspectTempNotebook(
+        [
+          'if "env" in dbutils.widgets.getAll():',
+          '    env = dbutils.widgets.get("env")',
+        ].join("\n"),
+      ),
+    ).toEqual([]);
+
+    expect(
+      await inspectTempNotebook(
+        [
+          "widgets = dbutils.widgets.getAll()",
+          'if "env" in widgets:',
+          '    env = dbutils.widgets.get("env")',
+          'mode = dbutils.widgets.get("mode") if "mode" in dbutils.widgets.getAll() else "fast"',
+        ].join("\n"),
+      ),
+    ).toEqual([]);
+
+    // Passing a parameter used inside a guard must not emit unused_parameter or parameters_not_checked.
+    expect(
+      await inspectTempNotebook(
+        [
+          'if "env" in dbutils.widgets.getAll():',
+          '    env = dbutils.widgets.get("env")',
+        ].join("\n"),
+        { env: "prod" },
+      ),
+    ).toEqual([]);
+  });
+
+  test("Item 3: still warns when except re-raises or getAll() checks another name", async () => {
+    const reraises = await inspectTempNotebook(
+      [
+        "try:",
+        '    env = dbutils.widgets.get("env")',
+        "except Exception:",
+        "    raise",
+      ].join("\n"),
+    );
+    expect(reraises.map((i) => `${i.kind}:${i.line}`)).toEqual(["widget_not_set:3"]);
+
+    const wrongGuard = await inspectTempNotebook(
+      [
+        'if "other" in dbutils.widgets.getAll():',
+        '    env = dbutils.widgets.get("env")',
+      ].join("\n"),
+    );
+    expect(wrongGuard.map((i) => `${i.kind}:${i.line}`)).toEqual(["widget_not_set:3"]);
+  });
+
+  test("Item 4: ignores widget reads and creates inside if False:", async () => {
+    expect(
+      await inspectTempNotebook(
+        [
+          "if False:",
+          '    env = dbutils.widgets.get("env")',
+        ].join("\n"),
+      ),
+    ).toEqual([]);
+
+    const deadCreateBeforeLiveRead = await inspectTempNotebook(
+      [
+        "if False:",
+        '    dbutils.widgets.text("env", "dev")',
+        'env = dbutils.widgets.get("env")',
+      ].join("\n"),
+    );
+    expect(deadCreateBeforeLiveRead.map((i) => `${i.kind}:${i.line}`)).toEqual(["widget_not_set:4"]);
+  });
+
+  test("Item 9: allows SQL-created widgets read in Python and still flags uncreated reads", async () => {
+    expect(
+      await inspectTempNotebook(
+        [
+          "# MAGIC %sql",
+          "# MAGIC CREATE WIDGET TEXT sql_w DEFAULT 'from_sql'",
+          "",
+          "# COMMAND ----------",
+          "",
+          'val = dbutils.widgets.get("sql_w")',
+        ].join("\n"),
+      ),
+    ).toEqual([]);
+
+    const uncreated = await inspectTempNotebook(
+      [
+        "# MAGIC %sql",
+        "# MAGIC SELECT :never_created",
+        "",
+        "# COMMAND ----------",
+        "",
+        'val = dbutils.widgets.get("also_never_created")',
+      ].join("\n"),
+    );
+    expect(uncreated.map((i) => i.kind)).toEqual(["widget_not_set", "widget_not_set"]);
+  });
+
+  test("near miss (parameters_not_checked): stays quiet when every task parameter is read by name", async () => {
+    const issues = await inspectTempNotebook(
+      [
+        'env = dbutils.widgets.get("env")',
+        "all_widgets = dbutils.widgets.getAll()",
+      ].join("\n"),
+      { env: "prod" },
+    );
+    expect(issues).toEqual([]);
   });
 });
