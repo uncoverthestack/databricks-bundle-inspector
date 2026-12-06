@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, readdirSync } from "node:fs";
 import {
   checkNotebookPath,
@@ -333,25 +334,23 @@ export function containsTemplate(p: string): boolean {
  * the folder, and each check starts afresh, so a rename is always seen. A folder's
  * modified time can't tell instead: on Windows it didn't change for a rename in CI.
  */
-let folderNames: Map<string, Set<string>> | undefined;
-let checksRunning = 0;
+const folderNames = new AsyncLocalStorage<Map<string, Set<string>>>();
 function namesIn(folder: string): Set<string> {
-  let names = folderNames?.get(folder);
+  const known = folderNames.getStore();
+  let names = known?.get(folder);
   if (!names) {
     names = new Set(readdirSync(folder));
-    folderNames?.set(folder, names);
+    known?.set(folder, names);
   }
   return names;
 }
 
-/** Runs one check with folder names read once. Checks running at the same time share them. */
-export async function withFolderNames<T>(check: () => Promise<T>): Promise<T> {
-  if (checksRunning++ === 0) folderNames = new Map();
-  try {
-    return await check();
-  } finally {
-    if (--checksRunning === 0) folderNames = undefined;
-  }
+/**
+ * Runs one check with folder names read once. Each check has its own, so a check that
+ * starts while another runs reads the folders as they are now (#856).
+ */
+export function withFolderNames<T>(check: () => Promise<T>): Promise<T> {
+  return folderNames.run(new Map(), check);
 }
 
 export function existsWithCase(candidate: string, anchor: string): boolean {

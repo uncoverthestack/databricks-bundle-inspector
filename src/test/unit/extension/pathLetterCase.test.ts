@@ -73,6 +73,32 @@ describe("paths with the wrong letter case (#475)", () => {
     }
   });
 
+  test("a check that starts while another runs reads the folders as they are now (#856)", async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), "bdi-case-overlap-"));
+    const renameTo = (from: string, to: string) => {
+      renameSync(path.join(folder, from), path.join(folder, "tmp.py"));
+      renameSync(path.join(folder, "tmp.py"), path.join(folder, to));
+    };
+    try {
+      writeFileSync(path.join(folder, "Main.py"), "print(1)\n");
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      // Check A lists the folder, then keeps running.
+      const first = withFolderNames(async () => {
+        expect(existsWithCase(path.join(folder, "Main.py"), folder)).toBe(true);
+        await held;
+      });
+      renameTo("Main.py", "main.py");
+      // Check B starts after the rename, while A still runs.
+      const second = await withFolderNames(async () => existsWithCase(path.join(folder, "main.py"), folder));
+      release();
+      await first;
+      expect(second).toBe(true);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
   test("a wrong-case path is not found, with the right one suggested, and nothing reads it", async () => {
     const config = CONFIG;
     const graph = await extractBundleGraph(config, root);
