@@ -15,7 +15,7 @@ function probe(id, check, variants, tables) {
   probes.push(id);
   for (const [variant, spec] of Object.entries(variants)) {
     const dir = path.join(root, id, variant); mkdirSync(dir, { recursive: true });
-    const settings = { name: "__NAME__", timeout_seconds: 600, performance_target: "PERFORMANCE_OPTIMIZED", tags: { aidevkit_project: "ai-dev-kit" }, tasks: spec.tasks ?? [notebook(spec.file, spec.params)], ...spec.job };
+    const settings = { name: "__NAME__", timeout_seconds: 600, performance_target: "PERFORMANCE_OPTIMIZED", tags: { aidevkit_project: "ai-dev-kit" }, tasks: spec.tasks ?? [{ ...notebook(spec.file, spec.params), ...(spec.taskTimeout ? { timeout_seconds: spec.taskTimeout } : {}) }], ...spec.job };
     writeFileSync(path.join(dir, "databricks.yml"), stringify({ bundle: { name: "__NAME__" }, targets: { probe: { mode: "development", default: true } }, resources: { jobs: { probe: settings } } }));
     for (const [file, text] of Object.entries(spec.files ?? { "main.py": nb('print("control")') })) { const dest = path.join(dir, file); mkdirSync(path.dirname(dest), { recursive: true }); writeFileSync(dest, text); }
   }
@@ -51,9 +51,9 @@ probe("quoted_task_value_key", "task_value_key_not_set", {
 const setup = 'spark.sql("CREATE TABLE IF NOT EXISTS workspace.default.`__NAME__` USING DELTA AS SELECT 1 AS id")';
 const versionRead = '# MAGIC %sql\n# MAGIC SELECT * FROM workspace.default.`__NAME__` VERSION AS OF :v';
 probe("sql_version_parameter", "widget_not_set", {
-  broken: { files: { "main.py": nb(setup + cell + versionRead) } },
-  bound: { params: { v: "0" }, files: { "main.py": nb(setup + cell + versionRead) } },
-  working: { files: { "main.py": nb(setup + cell + versionRead.replace(":v", "0")) } },
+  broken: { params: { probe_sentinel: "present" }, taskTimeout: 120, files: { "main.py": nb(setup + cell + versionRead) } },
+  bound: { params: { probe_sentinel: "present", v: "0" }, taskTimeout: 120, files: { "main.py": nb(setup + cell + versionRead) } },
+  working: { params: { probe_sentinel: "present" }, taskTimeout: 120, files: { "main.py": nb(setup + cell + versionRead.replace(":v", "0")) } },
 }, ["workspace.default.__NAME__"]);
 const elseif = '# MAGIC %sql\n# MAGIC BEGIN\n# MAGIC   IF 1 = 2 THEN SELECT 1;\n# MAGIC   ELSEIF :flag = \'yes\' THEN SELECT 2;\n# MAGIC   ELSE SELECT 3;\n# MAGIC   END IF;\n# MAGIC END;';
 probe("sql_elseif_parameter", "widget_not_set", {

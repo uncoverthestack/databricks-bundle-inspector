@@ -27,12 +27,14 @@
  * SOFTWARE.
  *
  */
+import { RE2JS } from "re2js";
+
 export interface CliGitignore {
   ignores(path: string): boolean;
 }
 
 export function cliGitignore(text: string): CliGitignore {
-  const patterns: { expression: RegExp; negate: boolean }[] = [];
+  const patterns: { expression: RE2JS; negate: boolean }[] = [];
   for (const raw of text.split("\n")) {
     let line = raw.replace(/\r+$/, "");
     if (line.startsWith("#")) continue;
@@ -42,25 +44,28 @@ export function cliGitignore(text: string): CliGitignore {
     if (negate) line = line.slice(1);
     if (/^\\[#!]/.test(line)) line = line.slice(1);
     if (/([^/\\+])\/.*\*\./.test(line) && !line.startsWith("/")) line = "/" + line;
-    line = line.replace(/\./g, "\\.");
+    // This compiles the CLI's pattern language; backslashes and RE2 operators
+    // intentionally retain their meaning. It is not a plaintext regex escaper.
+    line = [...line].map(character => character === "." ? "\\." : character).join("");
     const star = "#$~";
     if (line.startsWith("/**/")) line = line.slice(1);
     line = line.replace(/\/\*\*\//g, "(/|/.+/)")
       .replace(/\*\*\//g, `(|.${star}/)`)
       .replace(/\/\*\*/g, `(|/.${star})`)
       .replace(/\\\*/g, `\\${star}`)
-      .replace(/\*/g, "([^/]*)")
-      .replace(/\?/g, "\\?")
-      .replaceAll(star, "*");
+      .replace(/\*/g, "([^/]*)");
+    line = [...line].map(character => character === "?" ? "\\?" : character).join("").replaceAll(star, "*");
     const end = line.endsWith("/") ? "(|.*)$" : "(|/.*)$";
     const expression = line.startsWith("/") ? "^(|/)" + line.slice(1) + end : "^(|.*/)" + line + end;
-    try { patterns.push({ expression: new RegExp(expression), negate }); }
+    // Go's regexp engine is not a backtracking JavaScript RegExp. Use RE2 so
+    // nested repetitions in a repository's patterns cannot stall inspection.
+    try { patterns.push({ expression: RE2JS.compile(expression), negate }); }
     catch { /* The CLI parser also drops a pattern that does not compile. */ }
   }
   return { ignores(path) {
     let ignored = false;
     for (const { expression, negate } of patterns) {
-      if (expression.test(path)) ignored = !negate;
+      if (expression.matcher(path).find()) ignored = !negate;
     }
     return ignored;
   } };

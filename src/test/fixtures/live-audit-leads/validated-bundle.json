@@ -1,8 +1,6 @@
 {
   "bundle": {
-    "environment": "default",
-    "name": "live_audit_leads",
-    "target": "default"
+    "name": "live_audit_leads"
   },
   "resources": {
     "jobs": {
@@ -883,12 +881,7 @@
       }
     }
   },
-  "sync": {
-    "paths": [
-      "."
-    ]
-  },
-  "workspace": {
-    "profile": "DEFAULT"
+  "targets": {
+    "default": {}
   }
 }

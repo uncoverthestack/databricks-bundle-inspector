@@ -63,7 +63,7 @@ describe("remaining audit leads", () => {
 describe("requirements after a target is selected", () => {
   test("reports the same ignored file after the CLI rewrites the requirements flag", async () => {
     const targetRoot = path.resolve(__dirname, "../../fixtures/live-audit-leads-target");
-    const config = JSON.parse(readFileSync(path.join(targetRoot, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
+    const config = JSON.parse(readFileSync(path.join(targetRoot, "resolved-target.json"), "utf8")) as ParsedBundleConfig;
     const graph = await extractBundleGraph(config, targetRoot);
     expect(buildInspectorIssues(graph, config, [], targetRoot).filter(i => i.kind === "excluded_from_sync")).toHaveLength(1);
     expect(graph.environmentPaths).toContain(path.join(targetRoot, "requirements.txt"));
@@ -74,7 +74,7 @@ describe("requirements after a target is selected", () => {
     try {
       cpSync(source, targetRoot, { recursive: true });
       writeFileSync(path.join(targetRoot, ".gitignore"), "# requirements file is uploaded\n");
-      const config = JSON.parse(readFileSync(path.join(targetRoot, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
+      const config = JSON.parse(readFileSync(path.join(targetRoot, "resolved-target.json"), "utf8")) as ParsedBundleConfig;
       const graph = await extractBundleGraph(config, targetRoot);
       expect(buildInspectorIssues(graph, config, [], targetRoot).filter(i => i.kind === "excluded_from_sync")).toEqual([]);
     } finally { rmSync(targetRoot, { recursive: true, force: true }); }

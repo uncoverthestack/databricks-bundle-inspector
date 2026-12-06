@@ -1,7 +1,7 @@
 {
   "check": "widget_not_set",
   "issue": 871,
-  "note": "Databricks CLI v1.30.0, DEFAULT serverless, 2026-12-06. Bound and literal controls ran twice. Missing-marker repeat confirmation is in progress; the first idempotent probe recorded a parser error followed by timeout. Initial non-idempotent table setup failures are not evidence for this rule.",
+  "note": "Databricks CLI v1.30.0, DEFAULT serverless, 2026-12-06: twice missing VERSION AS OF :v failed with UNBOUND_SQL_PARAMETER; bound and literal controls deployed and ran twice. Each variant passes an unrelated probe_sentinel parameter to exercise the binding path: an empty-widget missing-marker experiment produced a serverless parser error or timeout and was not counted. Table setup is idempotent to tolerate serverless retries. Tables, jobs and workspace folders removed.",
   "tables": [
     "workspace.default.__NAME__"
   ],
@@ -9,7 +9,8 @@
     "broken": {
       "validate": "pass",
       "deploy": "pass",
-      "run": "unknown"
+      "run": "fail",
+      "failsWith": "UNBOUND_SQL_PARAMETER"
     },
     "bound": {
       "validate": "pass",

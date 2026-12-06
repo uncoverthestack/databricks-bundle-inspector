@@ -14,6 +14,8 @@ resources:
         aidevkit_project: ai-dev-kit
       tasks:
         - task_key: check
-          timeout_seconds: 300
+          timeout_seconds: 120
           notebook_task:
             notebook_path: ./main.py
+            base_parameters:
+              probe_sentinel: present
