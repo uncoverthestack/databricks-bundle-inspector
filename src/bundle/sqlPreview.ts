@@ -12,6 +12,10 @@
  */
 import { classifyValue } from "./parameterValues.js";
 
+import { placeholdersIn, type SqlPlaceholder } from "./sqlPlaceholders.js";
+
+export { placeholdersIn, type SqlPlaceholder };
+
 /** One value a task passes to its SQL file. */
 export interface SqlPreviewValue {
   /** As written in the bundle, after the target's variables. */
@@ -20,29 +24,6 @@ export interface SqlPreviewValue {
   source: string;
   /** Set from a job parameter, so "Run now" can change it. */
   fromJobParameter?: boolean;
-}
-
-/** One `{{...}}` in a line of SQL. */
-export interface SqlPlaceholder {
-  /** 0-based columns: `end` is just after the closing braces. */
-  start: number;
-  end: number;
-  /** The text between the braces, without padding spaces. */
-  name: string;
-  /** Padded with a tab or other whitespace that is not a space: never filled. */
-  badPadding: boolean;
-}
-
-const PLACEHOLDER = /\{\{([ \t]*)([^{}\s]+)([ \t]*)\}\}/g;
-
-/** Every `{{name}}` in the line. */
-export function placeholdersIn(line: string): SqlPlaceholder[] {
-  return [...line.matchAll(PLACEHOLDER)].map((match) => ({
-    start: match.index!,
-    end: match.index! + match[0].length,
-    name: match[2]!,
-    badPadding: /[^ ]/.test(match[1]! + match[3]!),
-  }));
 }
 
 /** References Databricks fills only when the job runs, by the start of what is inside the braces. */

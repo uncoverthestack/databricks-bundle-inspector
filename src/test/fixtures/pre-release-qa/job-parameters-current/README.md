@@ -10,3 +10,4 @@ Expected behavior:
 - Job parameters show defaults backed by bundle variables.
 - Task `base_parameters` using `{{job.parameters.*}}` are treated as runtime parameter references, not unresolved bundle variables.
 - The SQL file reference opens from the graph.
+- The SQL file writes `{{job.parameters.*}}` straight in the text. Databricks does not fill that in a SQL file (checked on a real run), so the inspector warns on both lines. Pass the value through a task parameter instead.
