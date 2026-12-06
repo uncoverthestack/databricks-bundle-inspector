@@ -126,6 +126,17 @@ describe("the newest requested check owns findings", () => {
     expect(messages()).toEqual([]);
     expect(bundleLoadedFiles().has(root)).toBe(false);
   });
+  test("a forgotten scan cannot replace findings for a bundle re-added at the same path", async () => {
+    const slow = deferred<Awaited<ReturnType<typeof inspector.checkedGraphOf>>>();
+    jest.mocked(inspector.checkedGraphOf).mockReturnValueOnce(slow.promise);
+    const old = updateBundleDiagnostics(result("removed bundle"), root, collection, new Map());
+    forgetBundleDiagnostics(root, collection);
+    await updateBundleDiagnostics(result("re-added bundle"), root, collection, new Map());
+    slow.resolve({ nodes: [], edges: [] });
+    await old;
+    expect(messages()).toEqual(["re-added bundle"]);
+    expect(completeCheckFindings(root)).toHaveLength(1);
+  });
 });
 
 
