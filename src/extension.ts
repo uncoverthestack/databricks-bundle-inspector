@@ -141,6 +141,7 @@ import { NEW_ISSUE_URL, usageDocsUrl } from "./bundle/issueDocs.js";
 import { BundleRefreshQueue } from "./extension/bundleRefreshQueue.js";
 import { RequestOwner } from "./extension/requestOwnership.js";
 import { BundleChecks } from "./extension/bundleCheckState.js";
+import { BundleRefreshScheduler, type RefreshFlags } from "./extension/bundleRefreshScheduler.js";
 import { PanelInspectionState } from "./extension/panelInspectionState.js";
 import { SignInFlow, type SignInBanner } from "./extension/signInFlow.js";
 
@@ -521,13 +522,10 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   // deleted. Saves and watcher events share one debounce, so a save (which also
   // fires a change event) or a branch switch runs a single check.
   const REFRESH_DEBOUNCE_MS = 500;
-  interface PendingRefresh {
-    timer: ReturnType<typeof setTimeout>;
-    config: boolean;
-    saved: boolean;
-    bundleFileSaved: boolean;
-  }
-  const pendingRefreshes = new Map<string, PendingRefresh>();
+  const refreshScheduler = new BundleRefreshScheduler(REFRESH_DEBOUNCE_MS, (root, flags) => {
+    void refreshBundle(root, flags);
+  });
+  extensionContext.subscriptions.push(refreshScheduler);
   // At most two checks run the CLI at once; the others wait their turn, in order.
   const refreshQueue = new BundleRefreshQueue(2, () => refreshSidebar?.());
 
@@ -536,24 +534,17 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     change: BundleChange,
     save?: { bundleFile: boolean },
   ): void {
-    const pending = pendingRefreshes.get(bundleRoot);
-    if (pending) clearTimeout(pending.timer);
-    const next: PendingRefresh = {
-      config: Boolean(pending?.config) || change === "config",
-      saved: Boolean(pending?.saved) || save !== undefined,
-      bundleFileSaved: Boolean(pending?.bundleFileSaved) || Boolean(save?.bundleFile),
-      timer: setTimeout(() => {
-        pendingRefreshes.delete(bundleRoot);
-        void refreshBundle(bundleRoot, next);
-      }, REFRESH_DEBOUNCE_MS),
-    };
-    pendingRefreshes.set(bundleRoot, next);
+    refreshScheduler.schedule(bundleRoot, {
+      config: change === "config",
+      saved: save !== undefined,
+      bundleFileSaved: Boolean(save?.bundleFile),
+    });
   }
 
   /** Returns the check's result, or undefined when it was put off behind one already running. */
   async function refreshBundle(
     bundleRoot: string,
-    flags: Omit<PendingRefresh, "timer">,
+    flags: RefreshFlags,
   ): Promise<BundleValidationResult | undefined> {
     // One check per bundle at a time, so an older result never overwrites a newer one.
     if (refreshQueue.has(bundleRoot)) {
@@ -690,9 +681,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     watch?.rootWatcher.dispose();
     watch?.outsideWatchers.forEach((watcher) => watcher.dispose());
     bundleWatches.delete(bundleRoot);
-    const pending = pendingRefreshes.get(bundleRoot);
-    if (pending) clearTimeout(pending.timer);
-    pendingRefreshes.delete(bundleRoot);
+    refreshScheduler.forget(bundleRoot);
     foundBundles.delete(bundleRoot);
     if (lastStatusBarBundle === bundleRoot) lastStatusBarBundle = undefined;
     renderStatusBar();
@@ -700,8 +689,6 @@ export function activate(extensionContext: vscode.ExtensionContext) {
 
   extensionContext.subscriptions.push({
     dispose: () => {
-      for (const pending of pendingRefreshes.values()) clearTimeout(pending.timer);
-      pendingRefreshes.clear();
       for (const watch of bundleWatches.values()) {
         watch.rootWatcher.dispose();
         watch.outsideWatchers.forEach((watcher) => watcher.dispose());
@@ -1756,7 +1743,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       vscode.commands.registerCommand("databricksBundleInspector.test.statusBar", () => ({
         view: shownStatusBar,
         folderCount: folderProblemCount(foundBundles, diagnosticCollection),
-        checksPending: checksRunning > 0 || pendingRefreshes.size > 0 || refreshQueue.hasPending,
+        checksPending: checksRunning > 0 || refreshScheduler.hasPending || refreshQueue.hasPending,
       })),
       vscode.commands.registerCommand(
         "databricksBundleInspector.test.chooseProfileFromGraph",
