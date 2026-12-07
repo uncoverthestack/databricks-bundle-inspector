@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import App from "./App";
 import { contextMenuContext } from "./lib/textSelection";
 import { PROFILE_SOURCES } from "./lib/signsInAs";
-import { panelResetKey, resourceForBundle } from "./lib/jobSelection";
+import { nextInitialResource, panelResetKey, resourceForBundle } from "./lib/jobSelection";
 
 // acquireVsCodeApi is injected by VS Code into webview scripts at runtime.
 // It is declared as a global in eslint.config.js so the linter doesn't flag it.
@@ -122,16 +122,14 @@ export default function Bootstrap() {
         } else if (!data.preserveView) {
           setFocusIssuesNonce(null);
         }
-        // Kept until the next one, so a target switch stays on what the user is viewing.
-        // Tagged with its bundle: another bundle with the same key must not open on it (issue 894).
-        if (
+        const askedResource =
           data.initialResource &&
           (data.initialResource.group === "jobs" || data.initialResource.group === "pipelines") &&
           typeof data.initialResource.key === "string" &&
           typeof data.initialResource.nonce === "number"
-        ) {
-          setInitialResource({ ...data.initialResource, bundleRoot: data.bundleRoot });
-        }
+            ? data.initialResource
+            : undefined;
+        setInitialResource((previous) => nextInitialResource(previous, askedResource, data.bundleRoot) ?? null);
       }
       // The sign-in banner moves on without new bundle data: terminal opened, profile saved, checking.
       if (data.type === "signIn") {

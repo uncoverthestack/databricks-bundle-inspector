@@ -1,5 +1,6 @@
 import { describe, test, expect } from "@jest/globals";
 import {
+  nextInitialResource,
   panelResetKey,
   resourceForBundle,
   parseSelectionValue,
@@ -91,5 +92,23 @@ describe("resourceForBundle", () => {
   });
   test("no resource asked for", () => {
     expect(resourceForBundle(null, "/repo/a")).toBeUndefined();
+  });
+});
+
+describe("nextInitialResource", () => {
+  const probe = { group: "jobs" as const, key: "probe", nonce: 1 };
+  test("a new request replaces it, tagged with its bundle", () => {
+    expect(nextInitialResource(undefined, probe, "/repo/a")).toEqual({ ...probe, bundleRoot: "/repo/a" });
+  });
+  test("a refresh or target switch of the same bundle keeps it", () => {
+    const kept = nextInitialResource(undefined, probe, "/repo/a");
+    expect(nextInitialResource(kept, undefined, "/repo/a")).toBe(kept);
+  });
+  test("A, then B, then A again opens A's overview, not the job asked for before (issue 894)", () => {
+    let remembered = nextInitialResource(undefined, probe, "/repo/a");
+    remembered = nextInitialResource(remembered, undefined, "/repo/b");
+    expect(remembered).toBeUndefined();
+    remembered = nextInitialResource(remembered, undefined, "/repo/a");
+    expect(resolveSelection(["probe"], [], undefined, resourceForBundle(remembered, "/repo/a"))).toBeUndefined();
   });
 });
