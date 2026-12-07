@@ -23,6 +23,18 @@ export function panelResetKey(
   return JSON.stringify([bundleRoot ?? "", focusIssuesNonce ?? "inspector", resourceNonce ?? ""]);
 }
 
+/**
+ * The resource the extension asked the panel to open, while the panel still shows the bundle
+ * it was asked for. It is kept across refreshes and target switches, but another bundle with
+ * the same key must not open on it (issue 894).
+ */
+export function resourceForBundle<T extends { bundleRoot: string | undefined }>(
+  resource: T | null | undefined,
+  bundleRoot: string | undefined,
+): T | undefined {
+  return resource && resource.bundleRoot === bundleRoot ? resource : undefined;
+}
+
 /** The picker's value for the bundle overview. */
 export const OVERVIEW_VALUE = "overview";
 
