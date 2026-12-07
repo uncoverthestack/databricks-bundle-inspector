@@ -30,7 +30,8 @@ describe("Run Job source parameters", () => {
       const line = readFileSync(issue.file!, "utf8").split(/\r?\n/)[issue.line! - 1];
       expect(line).toMatch(/\{\{\s*job\.parameters\./);
     }
-    expect(issues.filter((issue) => issue.severity === "error")).toEqual([]);
+    // The one error is wrong_namespace's {{job.parameter.typo}} (#790), tested below.
+    expect(issues.filter((issue) => issue.severity === "error" && issue.kind !== "run_job_parameter_singular")).toEqual([]);
   });
 
   test("near miss (run_job_parameter_not_declared): declared names, extra keys and other references stay quiet", async () => {
@@ -47,5 +48,42 @@ describe("Run Job source parameters", () => {
     const findings = issues.filter((issue) => issue.kind === CODE && issue.taskId === "resources.jobs.unknown_reference.tasks.call");
     expect(findings).toHaveLength(1);
     expect(readFileSync(findings[0]!.file!, "utf8").split(/\r?\n/)[findings[0]!.line! - 1]).toContain('"again": "{{job.parameters.typo}}"');
+  });
+});
+
+describe("Run Job values written {{job.parameter.x}}, without the s (#790)", () => {
+  const SINGULAR = "run_job_parameter_singular";
+  const SINGULAR_ROOT = path.resolve("src/test/fixtures/run-job-parameter-singular");
+  async function singular() {
+    const bundle = JSON.parse(readFileSync(path.join(SINGULAR_ROOT, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
+    const graph = await extractBundleGraph(bundle, SINGULAR_ROOT);
+    return buildInspectorIssues(graph, bundle, [], SINGULAR_ROOT).filter((issue) => issue.kind === SINGULAR);
+  }
+
+  test("each form that failed live is an error on the passed value, pointing to {{job.parameters.<name>}}", async () => {
+    const findings = await singular();
+    expect(findings.map((issue) => issue.taskId).sort()).toEqual([
+      "resources.jobs.declared_name.tasks.call",
+      "resources.jobs.embedded.tasks.call",
+      "resources.jobs.loop.tasks.loop",
+      "resources.jobs.undeclared_name.tasks.call",
+    ]);
+    for (const finding of findings) {
+      expect(finding.severity).toBe("error");
+      expect(finding.title).toMatch(/to \{\{job\.parameters\.(source|typo)\}\}/);
+      expect(finding.fixHint).toContain("Unexpected error while resolving references");
+      expect(readFileSync(finding.file!, "utf8").split(/\r?\n/)[finding.line! - 1]).toMatch(/env: ".*\{\{job\.parameter\./);
+    }
+    expect(findings.find((issue) => issue.taskId === "resources.jobs.loop.tasks.loop")!.title).toContain('task "call_inner"');
+  });
+
+  test("the #789 matrix's wrong_namespace case is reported too", async () => {
+    const { issues } = await inspect();
+    expect(issues.filter((issue) => issue.kind === SINGULAR).map((issue) => issue.taskId)).toEqual(["resources.jobs.wrong_namespace.tasks.call"]);
+  });
+
+  test("near miss (run_job_parameter_singular): {{job.parameters.x}}, {{not_a_reference}} and untested forms stay quiet", async () => {
+    const quiet = ["control", "literal_braces", "spaced_untested", "notebook_field_untested"];
+    expect((await singular()).filter((issue) => quiet.includes(issue.taskId?.split(".")[2] ?? ""))).toEqual([]);
   });
 });
