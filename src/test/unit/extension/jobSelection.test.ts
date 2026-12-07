@@ -1,6 +1,7 @@
 import { describe, test, expect } from "@jest/globals";
 import {
   panelResetKey,
+  resourceForBundle,
   parseSelectionValue,
   resolveSelection,
   selectionValue,
@@ -76,5 +77,19 @@ describe("panelResetKey", () => {
   });
   test("a folder name with the separator cannot match another bundle", () => {
     expect(panelResetKey("/a:1", null, undefined)).not.toBe(panelResetKey("/a", 1, undefined));
+  });
+});
+
+describe("resourceForBundle", () => {
+  const probeInA = { group: "jobs" as const, key: "probe", nonce: 1, bundleRoot: "/repo/a" };
+  test("keeps the resource while its bundle is shown, through refreshes and target switches", () => {
+    expect(resourceForBundle(probeInA, "/repo/a")).toBe(probeInA);
+  });
+  test("drops it when another bundle is shown, even one with the same job key (issue 894)", () => {
+    expect(resourceForBundle(probeInA, "/repo/b")).toBeUndefined();
+    expect(resolveSelection(["probe"], [], undefined, resourceForBundle(probeInA, "/repo/b"))).toBeUndefined();
+  });
+  test("no resource asked for", () => {
+    expect(resourceForBundle(null, "/repo/a")).toBeUndefined();
   });
 });
