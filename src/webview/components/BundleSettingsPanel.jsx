@@ -128,7 +128,7 @@ export default function BundleSettingsPanel({ bundle, hasTarget = false, onOpenF
                       </span>
                     </button>
                   ) : (
-                    <div className="flex items-center gap-2 py-2" title={section.rows[0]?.label} data-yaml-path={section.rows[0]?.yamlPath}>
+                    <div className="flex items-center gap-2 py-2" title={section.rows[0] ? `${section.rows[0].label}: ${section.rows[0].value}` : undefined} data-yaml-path={section.rows[0]?.yamlPath}>
                       {line}
                     </div>
                   )}

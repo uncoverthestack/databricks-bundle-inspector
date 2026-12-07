@@ -54,11 +54,13 @@ export default function SettingsList({ settings, onOpenFile }) {
  */
 export function SettingRows({ rows }) {
   return (
-    <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+    // A long label (a service principal's ID, an email) takes at most half the width and wraps,
+    // so the value always keeps room.
+    <dl className="grid grid-cols-[fit-content(50%)_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
       {rows.map((row, index) => (
         <div key={`${row.label}-${index}`} className="contents" data-yaml-path={row.yamlPath}>
-          <dt className="text-muted">{row.label}</dt>
-          <dd className={`min-w-0 break-words ${row.expression ? "text-muted" : "text-fg"}`}>
+          <dt className="min-w-0 text-muted wrap-anywhere">{row.label}</dt>
+          <dd className={`min-w-0 wrap-anywhere ${row.expression ? "text-muted" : "text-fg"}`}>
             {row.lines ? (
               row.lines.map((line, lineIndex) => (
                 <div key={`${line}-${lineIndex}`} className="break-all font-mono text-[11px]">

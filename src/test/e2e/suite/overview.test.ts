@@ -600,6 +600,14 @@ export function overviewSuite() {
         assert.match(cardText, /Pick a target to see its values\./, "the card says no target is picked");
         assert.equal(await has("[data-overview-bundle]"), false, "no box stands for the bundle");
 
+        // A long label never squeezes its value to a letter per line.
+        await evaluate(`document.querySelector('[data-bundle-section="Permissions"] button').click()`);
+        await waitFor(async () => Boolean(await evaluate(`document.querySelector('[data-bundle-section="Permissions"] dd')`)), "the permissions opened");
+        const values = await evaluate(`[...document.querySelectorAll('[data-bundle-section="Permissions"] dd')].map((dd) => { const range = document.createRange(); range.selectNodeContents(dd); return { text: dd.textContent, width: Math.round(dd.getBoundingClientRect().width), lines: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size }; })`) as { text: string; width: number; lines: number }[];
+        assert.equal(values.length, 2, `both permissions listed: ${JSON.stringify(values)}`);
+        for (const value of values) assert.ok(value.width >= 60 && value.lines === 1, `"${value.text}" keeps one line: ${JSON.stringify(values)}`);
+        await evaluate(`document.querySelector('[data-bundle-section="Permissions"] button').click()`);
+
         await click(CLUSTER);
         await waitFor(async () => (await read()).details === CLUSTER && !(await has(card)), "the cluster's details in place of the card");
         assert.match(String(await evaluate(`document.querySelector('${back}')?.textContent ?? ""`)), /overview_check/, "the back link names the bundle");
