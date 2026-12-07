@@ -1,7 +1,9 @@
 // @ts-check
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import BundleSettingsPanel, { BundleProblemIcon } from "./BundleSettingsPanel";
 import PipelineDetails from "./PipelineDetails";
 import ProblemBadge from "./ProblemBadge";
+import SettingsList from "./SettingsList";
 import TypeDot from "./TypeDot";
 import { problemTone, problemWords as wordsForProblems } from "../lib/taskProblems";
 import {
@@ -21,7 +23,14 @@ import {
   sourceSentence,
   typeWords,
 } from "../lib/overviewView";
+import { hasTextSelection } from "../lib/textSelection";
 import { UI_COLOR } from "../lib/vscodeTheme";
+
+/**
+ * The overview's bare background: the scroll area, the grid, a column, or the space inside a
+ * group between its boxes. Not a box, a heading, a button, a note or any other text.
+ */
+const BACKGROUND = "[data-overview-scroller], [data-overview-canvas], section, [data-overview-group]";
 
 /** @typedef {import("../../bundle/bundleOverview").OverviewItem} OverviewItem */
 /** @typedef {import("../../bundle/bundleOverview").OverviewLink} OverviewLink */
@@ -180,71 +189,6 @@ function OverviewRow({ item, note, state, onHover, onToggle, onOpen, register, p
   );
 }
 
-/**
- * A compute box's settings (issue 417): sections of label and value in Databricks' words,
- * then "Also set", the other fields the bundle sets, each opening the line it is on.
- * @param {{ settings: import("../../bundle/computeSettings").ComputeSettings, onOpenFile: (file: string | undefined, line?: number) => void }} props
- */
-function ComputeSettingsList({ settings, onOpenFile }) {
-  const heading = (/** @type {string} */ text) => <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">{text}</div>;
-  return (
-    <div data-overview-settings className="flex flex-col gap-3">
-      {settings.sections.map((section) => (
-        <div key={section.title} className="flex flex-col gap-1.5">
-          {heading(section.title)}
-          <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
-            {section.rows.map((row, index) => (
-              <div key={`${row.label}-${index}`} className="contents">
-                <dt className="text-muted">{row.label}</dt>
-                <dd className={`min-w-0 break-words ${row.expression ? "text-muted" : "text-fg"}`}>
-                  {row.lines ? (
-                    row.lines.map((line) => (
-                      <div key={line} className="break-all font-mono text-[11px]">
-                        {line}
-                      </div>
-                    ))
-                  ) : (
-                    <>
-                      {row.value}
-                      {row.raw && <span className="ml-1.5 font-mono text-[10px] text-muted">{row.raw}</span>}
-                    </>
-                  )}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      ))}
-      {settings.alsoSet.length > 0 && (
-        <div className="flex flex-col gap-1.5">
-          {heading("Also set")}
-          <div className="flex flex-wrap gap-x-2.5 gap-y-1">
-            {settings.alsoSet.map((field) => {
-              const text = `${field.field}${field.count !== undefined ? ` (${field.count})` : ""}`;
-              return field.line && (field.file ?? settings.file) ? (
-                <button
-                  key={field.field}
-                  type="button"
-                  data-overview-also-set={field.field}
-                  title={`Open line ${field.line}`}
-                  onClick={() => onOpenFile?.(field.file ?? settings.file, field.line)}
-                  className="font-mono text-[11px] text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                >
-                  {text}
-                </button>
-              ) : (
-                <span key={field.field} data-overview-also-set={field.field} className="font-mono text-[11px] text-fg-soft">
-                  {text}
-                </span>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** What the selected box is, where it is defined, and what it is linked to. */
 /**
  * @param {{
@@ -260,6 +204,8 @@ function ComputeSettingsList({ settings, onOpenFile }) {
  * }} props
  */
 function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFile, onClose, pipelines, resolveName }) {
+  // The bundle's settings card shows while no box is selected (issue 903); this goes back to it.
+  const bundle = overview.bundle;
   const pipeline = item.kind === "pipeline" ? pipelines?.get(item.id) : undefined;
   const links = linksOf(overview, item.id);
   const uses = links.filter((link) => link.from === item.id);
@@ -296,6 +242,19 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
       data-overview-details={item.id}
       className="flex max-h-[45%] min-h-0 shrink-0 flex-col gap-3 overflow-y-auto border-t border-line bg-panel p-4 @5xl:max-h-none @5xl:w-80 @5xl:border-l @5xl:border-t-0"
     >
+      {bundle && (
+        <button
+          type="button"
+          data-overview-back-to-bundle
+          onClick={onClose}
+          title={`Back to ${bundle.label} bundle settings`}
+          className="flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-md px-1.5 py-0.5 text-xs text-link hover:bg-hover hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <span aria-hidden="true">‹</span>
+          <span className="min-w-0 truncate">{bundle.label}</span>
+          <BundleProblemIcon problems={bundle.problems} />
+        </button>
+      )}
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <div className="text-[11px] text-muted">{typeWords(item)}</div>
@@ -360,7 +319,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
           ))}
         </div>
       )}
-      {item.settings && <ComputeSettingsList settings={item.settings} onOpenFile={(file, line) => file && onOpenFile?.(file, line, undefined, item.kind)} />}
+      {item.settings && <SettingsList settings={item.settings} onOpenFile={(file, line) => file && onOpenFile?.(file, line, undefined, item.kind)} />}
       {pipeline && (
         <PipelineDetails
           view={pipeline.view}
@@ -413,6 +372,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
  *   onSelect: (id: string | null) => void,
  *   onOpen: (item: OverviewItem) => void,
  *   onOpenFile?: OpenFile | undefined,
+ *   hasTarget?: boolean | undefined,
  *   find?: string,
  *   problemsOnly?: boolean,
  *   onShowAll?: () => void,
@@ -430,6 +390,8 @@ export default function BundleOverview({
   onSelect,
   onOpen,
   onOpenFile,
+  // A target is picked, so the bundle settings card shows that target's values.
+  hasTarget = false,
   // Typed in the header's search box: matching boxes stay lit, the rest fade.
   find = "",
   // The header's Issues switch: only boxes with a problem, and what they link to.
@@ -447,6 +409,15 @@ export default function BundleOverview({
 }) {
   const [hoverId, setHoverId] = useState(/** @type {string | null} */ (null));
   const setSelectedId = onSelect;
+  // The bundle card's opened sections, kept here so they stay open after visiting a box.
+  const [openSections, setOpenSections] = useState(() => /** @type {Set<string>} */ (new Set()));
+  const toggleSection = (/** @type {string} */ title) =>
+    setOpenSections((current) => {
+      const next = new Set(current);
+      if (next.has(title)) next.delete(title);
+      else next.add(title);
+      return next;
+    });
   const [localOpened, setLocalOpened] = useState(() => /** @type {Set<string>} */ (new Set()));
   const opened = useMemo(() => {
     const ids = new Set(openedGroups ?? localOpened);
@@ -611,6 +582,12 @@ export default function BundleOverview({
         onScroll={(event) => {
           if (scrollMemoryRef) scrollMemoryRef.current = event.currentTarget.scrollTop;
         }}
+        // A click on the bare background goes back to the bundle settings card, as a click on
+        // the job graph's background clears its task (issue 903). Esc does the same by keyboard.
+        onClick={(event) => {
+          const target = /** @type {Element} */ (event.target);
+          if (selectedId && target.matches?.(BACKGROUND) && !hasTextSelection()) setSelectedId(null);
+        }}
         className="min-h-0 flex-1 overflow-auto"
       >
         <div ref={canvasRef} data-overview-canvas className="relative grid grid-cols-1 gap-x-28 gap-y-8 px-4 py-6 @3xl:grid-cols-2 @3xl:px-10">
@@ -720,6 +697,15 @@ export default function BundleOverview({
           })}
         </div>
       </div>
+      {!selected && overview.bundle && (
+        <BundleSettingsPanel
+          bundle={overview.bundle}
+          hasTarget={hasTarget}
+          onOpenFile={onOpenFile}
+          openSections={openSections}
+          onToggleSection={toggleSection}
+        />
+      )}
       {selected && (
         <OverviewDetails
           overview={overview}

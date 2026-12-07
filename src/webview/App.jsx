@@ -2402,6 +2402,7 @@ export default function App({
               onSelect={handleOverviewSelect}
               onOpen={openFromOverview}
               onOpenFile={onOpenFile}
+              hasTarget={Boolean(effectiveTargetName)}
               find={searchValue}
               problemsOnly={graphMode === "issues"}
               onShowAll={() => handleGraphModeChange("all")}

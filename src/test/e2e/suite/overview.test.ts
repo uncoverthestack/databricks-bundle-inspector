@@ -570,7 +570,7 @@ export function overviewSuite() {
           const link = document.querySelector("[data-overview-open-file]");
           link.textContent = "${"a".repeat(150)}.yml:12";
           // And a very long resource name in the Uses list, found by a random-action stress run.
-          const used = document.querySelector("[data-overview-details] button:not([data-overview-open-file]):not([aria-label]):not([data-overview-details-open]) span");
+          const used = document.querySelector("[data-overview-details] button:not([data-overview-open-file]):not([aria-label]):not([data-overview-details-open]):not([data-overview-back-to-bundle]) span");
           if (used) used.textContent = "${"n".repeat(150)}";
           const details = document.querySelector("[data-overview-details]");
           return { width: innerWidth, details: details.scrollWidth, room: details.clientWidth, page: document.scrollingElement.scrollWidth, usesRow: Boolean(used) };
@@ -581,6 +581,79 @@ export function overviewSuite() {
       }
       assert.equal(shown.usesRow, true, "the cluster's details list what it uses, or the long name went nowhere");
       assert.ok(shown.details <= shown.room + 1 && shown.page <= shown.width + 1, `no sideways scroll: ${JSON.stringify(shown)}`);
+    });
+
+    it("the bundle settings card shows when no box is selected, and a box's details link back to it (#903)", async () => {
+      await showPanel();
+      const card = "[data-bundle-settings-panel]";
+      const back = "[data-overview-back-to-bundle]";
+      const has = (selector: string) => evaluate(`Boolean(document.querySelector('${selector}'))`);
+      try {
+        // Wide enough for the card to sit beside the boxes, open; below 1024px it folds to a line.
+        await sizer.set({ width: 1280, height: STANDARD_PANEL.height });
+        await sleep(300);
+        await waitFor(async () => (await read()).details === null && (await has(card)), "the bundle settings card");
+        await screenshot("overview-bundle-card-wide");
+        const cardText = String(await evaluate(`document.querySelector('${card}')?.innerText ?? ""`));
+        assert.match(cardText, /overview_check/, "the card names the bundle");
+        assert.match(cardText, /Presets\s+overview_/i, "a one-row section shows its value on its line");
+        assert.match(cardText, /Pick a target to see its values\./, "the card says no target is picked");
+        assert.equal(await has("[data-overview-bundle]"), false, "no box stands for the bundle");
+
+        // A long label never squeezes its value to a letter per line.
+        await evaluate(`document.querySelector('[data-bundle-section="Permissions"] button').click()`);
+        await waitFor(async () => Boolean(await evaluate(`document.querySelector('[data-bundle-section="Permissions"] dd')`)), "the permissions opened");
+        const values = await evaluate(`[...document.querySelectorAll('[data-bundle-section="Permissions"] dd')].map((dd) => { const range = document.createRange(); range.selectNodeContents(dd); return { text: dd.textContent, width: Math.round(dd.getBoundingClientRect().width), lines: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size }; })`) as { text: string; width: number; lines: number }[];
+        assert.equal(values.length, 2, `both permissions listed: ${JSON.stringify(values)}`);
+        for (const value of values) assert.ok(value.width >= 60 && value.lines === 1, `"${value.text}" keeps one line: ${JSON.stringify(values)}`);
+        await evaluate(`document.querySelector('[data-bundle-section="Permissions"] button').click()`);
+
+        await click(CLUSTER);
+        await waitFor(async () => (await read()).details === CLUSTER && !(await has(card)), "the cluster's details in place of the card");
+        assert.match(String(await evaluate(`document.querySelector('${back}')?.textContent ?? ""`)), /overview_check/, "the back link names the bundle");
+        await evaluate(`document.querySelector('${back}').click()`);
+        await waitFor(async () => (await read()).details === null && (await has(card)), "the card again after going back");
+
+        // A click on the background goes back too; a click on a heading does not.
+        await click(CLUSTER);
+        await waitFor(async () => (await read()).details === CLUSTER, "the cluster selected again");
+        await evaluate(`document.querySelector("[data-overview-group] h3").click()`);
+        await sleep(200);
+        assert.equal((await read()).details, CLUSTER, "a click on a group heading keeps the selection");
+        await evaluate(`document.querySelector("[data-overview-canvas]").click()`);
+        await waitFor(async () => (await read()).details === null && (await has(card)), "the card after a click on the background");
+
+        await sizer.set({ width: 420, height: STANDARD_PANEL.height });
+        await sleep(300);
+        const narrow = () =>
+          evaluate(`(() => {
+            const panel = document.querySelector('${card}');
+            const body = panel.querySelector("[data-bundle-settings-body]");
+            const scroller = document.querySelector("[data-overview-scroller]").getBoundingClientRect();
+            return {
+              width: innerWidth,
+              page: document.scrollingElement.scrollWidth,
+              bodyShown: body.getBoundingClientRect().height > 0,
+              panelHeight: Math.round(panel.getBoundingClientRect().height),
+              panelScroll: panel.scrollWidth,
+              panelRoom: panel.clientWidth,
+              stacked: panel.getBoundingClientRect().top >= scroller.bottom - 1,
+            };
+          })()`);
+        const folded = await narrow();
+        assert.equal(folded.bodyShown, false, `the card is one line in a narrow panel: ${JSON.stringify(folded)}`);
+        assert.ok(folded.panelHeight <= 60, `one line high: ${JSON.stringify(folded)}`);
+        assert.equal(folded.stacked, true, `the card sits below the boxes: ${JSON.stringify(folded)}`);
+        await evaluate(`document.querySelector("[data-bundle-settings-toggle]").click()`);
+        await waitFor(async () => (await narrow()).bodyShown, "the card opened in a narrow panel");
+        await screenshot("overview-bundle-card-narrow");
+        const opened = await narrow();
+        assert.ok(opened.page <= opened.width + 1, `no sideways page scroll at 420px: ${JSON.stringify(opened)}`);
+        assert.ok(opened.panelScroll <= opened.panelRoom + 1, `the card does not scroll sideways at 420px: ${JSON.stringify(opened)}`);
+      } finally {
+        if (await has(back)) await evaluate(`document.querySelector('${back}').click()`);
+        await sizer.set(STANDARD_PANEL);
+      }
     });
   });
 }
