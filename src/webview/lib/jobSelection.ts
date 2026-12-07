@@ -35,6 +35,21 @@ export function resourceForBundle<T extends { bundleRoot: string | undefined }>(
   return resource && resource.bundleRoot === bundleRoot ? resource : undefined;
 }
 
+/**
+ * The resource to remember after bundle data arrives. A new one replaces it, tagged with its
+ * bundle. Otherwise it is kept while the same bundle is shown, so a refresh or a target switch
+ * stays on it, and dropped when another bundle opens, so coming back to its bundle opens the
+ * overview, not a job asked for before (issue 894).
+ */
+export function nextInitialResource<T extends object>(
+  previous: (T & { bundleRoot: string | undefined }) | null | undefined,
+  asked: T | undefined,
+  bundleRoot: string | undefined,
+): (T & { bundleRoot: string | undefined }) | undefined {
+  if (asked) return { ...asked, bundleRoot };
+  return previous && previous.bundleRoot === bundleRoot ? previous : undefined;
+}
+
 /** The picker's value for the bundle overview. */
 export const OVERVIEW_VALUE = "overview";
 
