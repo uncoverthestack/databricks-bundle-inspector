@@ -1,0 +1,73 @@
+name: Databricks pipeline SQL docs
+
+# The inspector reads pipeline SQL with its own parser (src/bundle/pipelineSql.ts), so a change
+# to Databricks' pipeline SQL reference must fail here, not draw a wrong data flow (issue 398).
+# A failure means the docs changed, not the CLI: check the parser against the change, then save
+# the pages with npm run update:pipeline-sql-reference. It fetches docs.databricks.com, so weekly
+# and by hand only: a slow docs site must never block a pull request or the merge queue.
+
+on:
+  schedule:
+    - cron: "15 6 * * 1" # Mondays 06:15 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Pipeline SQL docs match the saved copy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      # Only htmlparser2 is needed, so no package install scripts run.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Compare with the docs pages
+        run: npm run check:pipeline-sql-reference
+
+  # Opens one issue when the weekly run fails. Checks out and runs no repository code, so
+  # the write permission never reaches it; skipped while the same issue is still open.
+  report:
+    name: Open an issue
+    needs: check
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue unless one is open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Databricks pipeline SQL docs changed"
+          open=$(gh issue list --repo "$REPO" --state open --search "in:title \"$title\"" --json title --jq "[.[] | select(.title == \"$title\")] | length")
+          if [ "$open" != "0" ]; then
+            echo "An issue is already open."
+            exit 0
+          fi
+          body="The weekly check found that Databricks changed one or more pipeline SQL reference pages since the saved copy. The run log lists each changed page and the lines that changed.
+
+          Run: $RUN_URL
+
+          To fix: check src/bundle/pipelineSql.ts against the change, then save the new pages with npm run update:pipeline-sql-reference and run npx jest pipelineSql, whose tests read Databricks' examples."
+          gh issue create --repo "$REPO" --title "$title" --body "$body"
