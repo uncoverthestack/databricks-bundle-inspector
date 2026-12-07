@@ -1,5 +1,6 @@
 import { describe, test, expect } from "@jest/globals";
 import {
+  panelResetKey,
   parseSelectionValue,
   resolveSelection,
   selectionValue,
@@ -59,5 +60,21 @@ describe("selectionValue", () => {
     expect(parseSelectionValue("ingest")).toBeUndefined();
     expect(parseSelectionValue("models:x")).toBeUndefined();
     expect(parseSelectionValue("")).toBeUndefined();
+  });
+});
+
+describe("panelResetKey", () => {
+  test("another bundle starts the panel fresh, even with the same job key (issue 891)", () => {
+    expect(panelResetKey("/repo/a", null, undefined)).not.toBe(panelResetKey("/repo/b", null, undefined));
+  });
+  test("a refresh of the same bundle keeps the open page", () => {
+    expect(panelResetKey("/repo/a", null, undefined)).toBe(panelResetKey("/repo/a", null, undefined));
+  });
+  test("show issues and an opened resource still start it fresh", () => {
+    expect(panelResetKey("/repo/a", 1, undefined)).not.toBe(panelResetKey("/repo/a", 2, undefined));
+    expect(panelResetKey("/repo/a", null, 1)).not.toBe(panelResetKey("/repo/a", null, 2));
+  });
+  test("a folder name with the separator cannot match another bundle", () => {
+    expect(panelResetKey("/a:1", null, undefined)).not.toBe(panelResetKey("/a", 1, undefined));
   });
 });

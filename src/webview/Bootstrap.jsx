@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import App from "./App";
 import { contextMenuContext } from "./lib/textSelection";
 import { PROFILE_SOURCES } from "./lib/signsInAs";
+import { panelResetKey } from "./lib/jobSelection";
 
 // acquireVsCodeApi is injected by VS Code into webview scripts at runtime.
 // It is declared as a global in eslint.config.js so the linter doesn't flag it.
@@ -237,7 +238,7 @@ export default function Bootstrap() {
 
   return (
     <App
-      key={`${focusIssuesNonce ?? "inspector"}:${initialResource?.nonce ?? ""}`}
+      key={panelResetKey(bundleRoot, focusIssuesNonce, initialResource?.nonce)}
       parsedBundle={parsedBundle}
       bundleRoot={bundleRoot}
       resolutionBundle={resolutionBundle ?? parsedBundle}

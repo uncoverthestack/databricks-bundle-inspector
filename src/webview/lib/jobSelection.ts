@@ -9,6 +9,20 @@ const GROUPS: ReadonlyArray<GraphSelection["group"]> = ["jobs", "pipelines", "po
 /** Where the panel is: the bundle overview, or inside one job or pipeline. */
 export type PanelPlace = GraphSelection | { group: "overview" };
 
+/**
+ * The panel starts fresh, on the overview, whenever this changes: another bundle, "show
+ * issues", or a resource opened from the editor. A refresh of the same bundle keeps it, so
+ * the open page stays. The bundle is part of it because two bundles can share a job key
+ * (issue 891).
+ */
+export function panelResetKey(
+  bundleRoot: string | undefined,
+  focusIssuesNonce: number | null | undefined,
+  resourceNonce: number | undefined,
+): string {
+  return JSON.stringify([bundleRoot ?? "", focusIssuesNonce ?? "inspector", resourceNonce ?? ""]);
+}
+
 /** The picker's value for the bundle overview. */
 export const OVERVIEW_VALUE = "overview";
 
