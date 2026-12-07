@@ -699,7 +699,7 @@ function passesWidgetsOffset(root: SyntaxNode, resolve: (node: SyntaxNode) => Va
  * The last views read, by text. Each file's checks start together (see enrichGraph), so the
  * read is kept while it runs: the other checks wait for it instead of each parsing the whole
  * file again (#716). Never fewer than CACHE_MIN, which is larger than the number of files
- * checked at once (FILE_SCAN_LIMIT), so a read still running is never dropped. Up to
+ * checked at once (FILE_FACT_SCAN_LIMIT), so a read still running is never dropped. Up to
  * CACHE_CHARACTERS of text, so the check after a save reads a bundle's unchanged files from
  * here instead of parsing them all again (#858).
  */
