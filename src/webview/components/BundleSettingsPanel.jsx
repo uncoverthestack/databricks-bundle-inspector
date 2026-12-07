@@ -1,8 +1,7 @@
 // @ts-check
 import { useState } from "react";
-import ProblemBadge from "./ProblemBadge";
 import SettingsList, { SettingRows } from "./SettingsList";
-import { problemTone, problemWords as wordsForProblems } from "../lib/taskProblems";
+import SeverityIcon from "./SeverityIcon";
 
 /** @typedef {import("../../bundle/computeSettings").SettingSection} SettingSection */
 
@@ -17,9 +16,26 @@ function sectionSummary(section) {
 }
 
 /**
+ * The bundle's worst problem as an icon, no number: the bundle's own count is not the Issues
+ * count (that adds every resource's problems too), so a number here would look like a mismatch.
+ * Nothing when the bundle itself has no problem.
+ * @param {{ problems: import("../../bundle/bundleOverview").ProblemCounts }} props
+ */
+export function BundleProblemIcon({ problems }) {
+  if (problems.errors + problems.warnings === 0) return null;
+  const severity = problems.errors > 0 ? "error" : "warning";
+  const words = severity === "error" ? "The bundle has errors. See Issues." : "The bundle has warnings. See Issues.";
+  return (
+    <span role="img" title={words} aria-label={words} data-bundle-problem={severity} className="flex shrink-0">
+      <SeverityIcon severity={severity} size={13} strokeWidth={2.2} aria-hidden="true" className={severity === "error" ? "text-error" : "text-warning"} />
+    </span>
+  );
+}
+
+/**
  * The bundle's own settings (issue 903), shown on the overview whenever no box is selected.
  * Each section is one line and opens on click, so a big bundle does not fill the panel.
- * Problems are counted here only; their text stays in Issues. In a narrow panel the card is
+ * A bundle-wide problem shows as an icon only; the problems themselves are in Issues. In a narrow panel the card is
  * one line until opened.
  * @param {{
  *   bundle: import("../../bundle/bundleOverview").OverviewBundle,
@@ -33,13 +49,10 @@ export default function BundleSettingsPanel({ bundle, hasTarget = false, onOpenF
   const [narrowOpen, setNarrowOpen] = useState(false);
   const file = bundle.settings.file;
   const fileName = file ? file.split(/[\\/]/).pop() : "";
-  const problemTotal = bundle.problems.errors + bundle.problems.warnings;
   const hasSettings = bundle.settings.sections.length > 0 || bundle.settings.alsoSet.length > 0;
   const openFile = (/** @type {string | undefined} */ targetFile, /** @type {number | undefined} */ line) =>
     targetFile && onOpenFile?.(targetFile, line, undefined, "bundle");
-  const badge = problemTotal > 0 && (
-    <ProblemBadge count={problemTotal} tone={problemTone(bundle.problems)} title={wordsForProblems(bundle.problems)} />
-  );
+  const badge = <BundleProblemIcon problems={bundle.problems} />;
   const heading = "text-[10px] font-semibold uppercase tracking-[0.16em] text-muted";
 
   return (

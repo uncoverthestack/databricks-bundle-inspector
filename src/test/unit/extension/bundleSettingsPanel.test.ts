@@ -97,12 +97,19 @@ describe("BundleSettingsPanel", () => {
     expect(tagsWithAttr(html, "button", 'aria-expanded="true"')).toHaveLength(1);
   });
 
-  test("counts the bundle's problems but leaves their text to Issues", () => {
+  test("marks a bundle-wide problem with its icon only, no count, and leaves the text to Issues", () => {
     const html = render({ bundle: { ...fullBundle(), problems: { errors: 1, warnings: 2 } } });
 
-    expect(html).toContain('data-problem-badge="error"');
-    expect(html).toContain('data-problem-count="3"');
+    expect(html).toContain('data-bundle-problem="error"');
+    expect(html).toContain('title="The bundle has errors. See Issues."');
+    expect(html).not.toContain("data-problem-count");
     expect(html).not.toContain("Problems panel");
+
+    const warnings = render({ bundle: { ...fullBundle(), problems: { errors: 0, warnings: 2 } } });
+    expect(warnings).toContain('data-bundle-problem="warning"');
+    expect(warnings).toContain('title="The bundle has warnings. See Issues."');
+
+    expect(render({})).not.toContain("data-bundle-problem");
   });
 
   test("starts as one line in a narrow panel", () => {
@@ -191,10 +198,12 @@ describe("BundleOverview with the bundle settings card", () => {
     expect(html).toMatch(/data-overview-back-to-bundle[^>]*>.*overview_check/);
   });
 
-  test("the back link carries the bundle's problem count", () => {
+  test("the back link carries the bundle's problem icon, without a count", () => {
     const html = renderOverview({ overview: makeOverview([{ severity: "error" }]), selectedId: "resources.jobs.daily" });
+    const back = html.match(/<button[^>]*data-overview-back-to-bundle[\s\S]*?<\/button>/)?.[0] ?? "";
 
-    expect(html).toMatch(/data-overview-back-to-bundle[^>]*>.*data-problem-badge="error"/);
+    expect(back).toContain('data-bundle-problem="error"');
+    expect(back).not.toContain("data-problem-count");
   });
 
   test("Issues keeps the card", () => {

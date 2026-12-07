@@ -1,6 +1,6 @@
 // @ts-check
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import BundleSettingsPanel from "./BundleSettingsPanel";
+import BundleSettingsPanel, { BundleProblemIcon } from "./BundleSettingsPanel";
 import PipelineDetails from "./PipelineDetails";
 import ProblemBadge from "./ProblemBadge";
 import SettingsList from "./SettingsList";
@@ -199,7 +199,6 @@ function OverviewRow({ item, note, state, onHover, onToggle, onOpen, register, p
 function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFile, onClose, pipelines, resolveName }) {
   // The bundle's settings card shows while no box is selected (issue 903); this goes back to it.
   const bundle = overview.bundle;
-  const bundleProblems = bundle ? bundle.problems.errors + bundle.problems.warnings : 0;
   const pipeline = item.kind === "pipeline" ? pipelines?.get(item.id) : undefined;
   const links = linksOf(overview, item.id);
   const uses = links.filter((link) => link.from === item.id);
@@ -246,9 +245,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
         >
           <span aria-hidden="true">‹</span>
           <span className="min-w-0 truncate">{bundle.label}</span>
-          {bundleProblems > 0 && (
-            <ProblemBadge count={bundleProblems} tone={problemTone(bundle.problems)} title={wordsForProblems(bundle.problems)} />
-          )}
+          <BundleProblemIcon problems={bundle.problems} />
         </button>
       )}
       <div className="flex items-start gap-2">
