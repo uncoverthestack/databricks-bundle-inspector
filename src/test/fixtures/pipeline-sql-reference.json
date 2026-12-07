@@ -1,5 +1,5 @@
 {
-  "checkedOn": "2026-12-01",
+  "checkedOn": "2026-12-07",
   "source": "https://docs.databricks.com/gcp/en/ldp/developer/sql-ref",
   "pages": {
     "/gcp/en/ldp/developer/ldp-sql-ref-apply-changes-into": {
@@ -7,7 +7,7 @@
       "blocks": [
         {
           "heading": "Syntax",
-          "code": "CREATE OR REFRESH STREAMING TABLE table_name;\n\nCREATE FLOW flow_name AS AUTO CDC [ONCE] INTO table_name\nFROM source\nKEYS (keys)\n[IGNORE NULL UPDATES [ON {columnList | * EXCEPT (exceptColumnList)}]]\n[APPLY AS DELETE WHEN condition]\n[APPLY AS TRUNCATE WHEN condition]\nSEQUENCE BY orderByColumn\n[SYSTEM SEQUENCE BY systemOrderByColumn]\n[COLUMNS {columnList | * EXCEPT (exceptColumnList)}]\n[STORED AS {SCD TYPE 1 | SCD TYPE 2 | BITEMPORAL}]\n[TRACK HISTORY ON {columnList | * EXCEPT (exceptColumnList)}]\n[COLUMNS TO UPDATE columnName]"
+          "code": "CREATE OR REFRESH STREAMING TABLE table_name;\n\nCREATE FLOW flow_name AS AUTO CDC [ONCE] INTO table_name\nFROM source\nKEYS (keys)\n[IGNORE NULL UPDATES [ON {(columnList) | * EXCEPT (exceptColumnList)}]]\n[APPLY AS DELETE WHEN condition]\n[APPLY AS TRUNCATE WHEN condition]\nSEQUENCE BY orderByColumn\n[SYSTEM SEQUENCE BY systemOrderByColumn]\n[COLUMNS {(columnList) | * EXCEPT (exceptColumnList)}]\n[STORED AS {SCD TYPE 1 | SCD TYPE 2 | BITEMPORAL}]\n[TRACK HISTORY ON {(columnList) | * EXCEPT (exceptColumnList)}]\n[COLUMNS TO UPDATE columnName]"
         },
         {
           "heading": "Examples",
@@ -20,7 +20,7 @@
       "blocks": [
         {
           "heading": "Syntax",
-          "code": "CREATE FLOW flow_name [COMMENT comment] AS\n{\n  AUTO CDC [ONCE] INTO target_table create_auto_cdc_flow_spec |\n  AUTO CDC [ONCE] INTO target_table create_auto_cdc_from_snapshot_spec |\n  INSERT [ONCE] INTO target_table BY NAME [ replace_using_spec | REPLACE WHERE condition ] query\n}\n\ncreate_auto_cdc_from_snapshot_spec\n  FROM SNAPSHOT ( snapshot_query )\n  [ WITH VERSION ( version_query ) ]\n  KEYS ( key [, ...] )\n  [ STORED AS { SCD TYPE 1 | SCD TYPE 2 } ]\n  [ TRACK HISTORY ON { col_list | * EXCEPT ( col_list ) } ]\n\nreplace_using_spec\n  REPLACE USING ( column_name [, ...] ) SEQUENCE BY sequence_column"
+          "code": "CREATE FLOW flow_name [COMMENT comment] AS\n{\n  AUTO CDC [ONCE] INTO target_table create_auto_cdc_flow_spec |\n  AUTO CDC [ONCE] INTO target_table create_auto_cdc_from_snapshot_spec |\n  INSERT [ONCE] INTO target_table BY NAME [ replace_using_spec | REPLACE WHERE condition ] query\n}\n\ncreate_auto_cdc_from_snapshot_spec\n  FROM SNAPSHOT ( snapshot_query )\n  [ WITH VERSION ( version_query ) ]\n  KEYS ( key [, ...] )\n  [ STORED AS { SCD TYPE 1 | SCD TYPE 2 } ]\n  [ TRACK HISTORY ON { ( col_list ) | * EXCEPT ( col_list ) } ]\n\nreplace_using_spec\n  REPLACE USING ( column_name [, ...] ) SEQUENCE BY sequence_column"
         },
         {
           "heading": "Examples",
@@ -46,7 +46,7 @@
       "blocks": [
         {
           "heading": "Syntax",
-          "code": "CREATE [OR REFRESH] [PRIVATE] STREAMING TABLE\n  table_name\n  [ table_specification ]\n  [ table_clauses ]\n  [ {flow_clause | AS query} ]\n\ntable_specification\n  ( { column_identifier column_type [column_properties] } [, ...]\n    [ column_constraint ] [, ...]\n    [ , table_constraint ] [...] )\n\n   column_properties\n      { NOT NULL | GENERATED ALWAYS AS ( expr ) | GENERATED { ALWAYS | BY DEFAULT } AS IDENTITY [ ( [ START WITH start | INCREMENT BY step ] [ ...] ) ] | DEFAULT default_expression | COMMENT column_comment | column_constraint | MASK clause } [ ... ]\n\ntable_clauses\n  { USING DELTA\n    PARTITIONED BY (col [, ...]) |\n    CLUSTER BY clause |\n    LOCATION path |\n    COMMENT view_comment |\n    TBLPROPERTIES clause |\n    WITH { ROW FILTER clause } } [ ... ]\n   } [ ... ]\n\nflow_clause\n  FLOW { { INSERT [ONCE] BY NAME query } |\n  { AUTO CDC auto_cdc_flow_spec } |\n  { AUTO CDC [ONCE] auto_cdc_from_snapshot_spec } |\n  { REPLACE WHERE predicate BY NAME query } |\n  { REPLACE USING ( column_name [, ...] ) SEQUENCE BY sequence_column BY NAME query } }\n\nauto_cdc_from_snapshot_spec\n  FROM SNAPSHOT ( snapshot_query )\n  [ WITH VERSION ( version_query ) ]\n  KEYS ( key [, ...] )\n  [ STORED AS { SCD TYPE 1 | SCD TYPE 2 } ]\n  [ TRACK HISTORY ON { col_list | * EXCEPT ( col_list ) } ]"
+          "code": "CREATE [OR REFRESH] [PRIVATE] STREAMING TABLE\n  table_name\n  [ table_specification ]\n  [ table_clauses ]\n  [ {flow_clause | AS query} ]\n\ntable_specification\n  ( { column_identifier column_type [column_properties] } [, ...]\n    [ column_constraint ] [, ...]\n    [ , table_constraint ] [...] )\n\n   column_properties\n      { NOT NULL | GENERATED ALWAYS AS ( expr ) | GENERATED { ALWAYS | BY DEFAULT } AS IDENTITY [ ( [ START WITH start | INCREMENT BY step ] [ ...] ) ] | DEFAULT default_expression | COMMENT column_comment | column_constraint | MASK clause } [ ... ]\n\ntable_clauses\n  { USING DELTA\n    PARTITIONED BY (col [, ...]) |\n    CLUSTER BY clause |\n    LOCATION path |\n    COMMENT view_comment |\n    TBLPROPERTIES clause |\n    WITH { ROW FILTER clause } } [ ... ]\n   } [ ... ]\n\nflow_clause\n  FLOW { { INSERT [ONCE] BY NAME query } |\n  { AUTO CDC auto_cdc_flow_spec } |\n  { AUTO CDC [ONCE] auto_cdc_from_snapshot_spec } |\n  { REPLACE WHERE predicate BY NAME query } |\n  { REPLACE USING ( column_name [, ...] ) SEQUENCE BY sequence_column BY NAME query } }\n\nauto_cdc_from_snapshot_spec\n  FROM SNAPSHOT ( snapshot_query )\n  [ WITH VERSION ( version_query ) ]\n  KEYS ( key [, ...] )\n  [ STORED AS { SCD TYPE 1 | SCD TYPE 2 } ]\n  [ TRACK HISTORY ON { ( col_list ) | * EXCEPT ( col_list ) } ]"
         },
         {
           "heading": "Parameters",
@@ -71,7 +71,7 @@
       "blocks": [
         {
           "heading": "Syntax",
-          "code": "CREATE TABLE\n  table_name\n  [ table_specification ]\n  [ table_clauses ]\n  [ flow_clause ]\n\ntable_specification\n  ( { column_identifier column_type [column_properties] } [, ...]\n    [ CONSTRAINT expectation_name EXPECT (expectation_expr)\n        [ ON VIOLATION { FAIL UPDATE | DROP ROW } ] ] [, ...] )\n\ntable_clauses\n  { PARTITIONED BY (col [, ...]) |\n    CLUSTER BY clause |\n    LOCATION path |\n    COMMENT table_comment |\n    TBLPROPERTIES clause |\n    WITH { ROW FILTER clause } } [ ... ]\n\nflow_clause\n  FLOW [ IMPORT CHECKPOINT checkpoint_path ] INSERT BY NAME query"
+          "code": "CREATE TABLE\n  table_name\n  [ table_specification ]\n  [ table_clauses ]\n  [ flow_clause ]\n\ntable_specification\n  ( { column_identifier column_type [column_properties] } [, ...]\n    [ CONSTRAINT expectation_name EXPECT (expectation_expr)\n        [ ON VIOLATION { FAIL UPDATE | DROP ROW } ] ] [, ...] )\n\ntable_clauses\n  { PARTITIONED BY (col [, ...]) |\n    CLUSTER BY clause |\n    LOCATION path |\n    COMMENT table_comment |\n    TBLPROPERTIES clause |\n    WITH { ROW FILTER clause } |\n    copy_clause } [ ... ]\n\ncopy_clause\n  { COPY | NOCOPY } { * | copy_option | ( copy_option [, ...] ) }\n\ncopy_option\n  { TBLPROPERTIES | TBLPROPERTY property_key |\n    COMMENT | COLUMN COMMENTS |\n    CONSTRAINTS | CHECK CONSTRAINTS | CONSTRAINT constraint_name |\n    DELETE AFTER |\n    CLUSTER BY }\n\nflow_clause\n  FLOW [ IMPORT CHECKPOINT checkpoint_path ] INSERT BY NAME query"
         },
         {
           "heading": "Syntax",
@@ -80,6 +80,14 @@
         {
           "heading": "Migrate a Structured Streaming checkpoint",
           "code": "-- Use the existing table your Structured Streaming query writes to; CREATE TABLE adopts it.\nCREATE TABLE streaming_table\n-- Continue from the imported checkpoint instead of reprocessing the source.\nFLOW IMPORT CHECKPOINT '/Volumes/my_catalog/my_schema/checkpoints/my_stream'\nINSERT BY NAME\n  -- The same source your original query read from.\n  SELECT * FROM STREAM(source_table);"
+        },
+        {
+          "heading": "Enable COPY and NOCOPY",
+          "code": "\"configuration\": {\n  \"spark.databricks.sql.copyNoCopy.enabled\": \"true\"\n}"
+        },
+        {
+          "heading": "Example",
+          "code": "-- Keep properties and comments added with ALTER TABLE, but drop the auto time-to-live setting.\nCREATE TABLE orders\nCOPY (TBLPROPERTIES, COMMENT, COLUMN COMMENTS)\nNOCOPY DELETE AFTER\nFLOW INSERT BY NAME\n  SELECT * FROM STREAM(samples.tpch.orders);\n\n-- Keep everything that the definition doesn't set, except one property.\nCREATE TABLE events\nCOPY *\nNOCOPY TBLPROPERTY 'team'\nFLOW INSERT BY NAME\n  SELECT * FROM STREAM(source_events);"
         },
         {
           "heading": "Examples",
