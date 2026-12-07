@@ -266,6 +266,7 @@ export interface OverviewSearchItem {
   source: import("../../bundle/bundleOverview.js").OverviewSource;
   issueCount: number;
   problemTone: TaskProblemTone;
+  keywords?: string | undefined;
 }
 
 /** The search box's items: the job's tasks, each with the problem count its box shows. */

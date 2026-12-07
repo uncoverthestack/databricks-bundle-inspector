@@ -1,12 +1,16 @@
 // @ts-check
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import BundleSettingsPanel from "./BundleSettingsPanel";
 import PipelineDetails from "./PipelineDetails";
 import ProblemBadge from "./ProblemBadge";
+import SettingsList from "./SettingsList";
 import TypeDot from "./TypeDot";
 import { problemTone, problemWords as wordsForProblems } from "../lib/taskProblems";
 import {
+  BUNDLE_BOX_ID,
   findMatches,
   foldedGroupIds,
+  isBundleSelected,
   isUnchecked,
   itemNote,
   linkedIds,
@@ -180,71 +184,6 @@ function OverviewRow({ item, note, state, onHover, onToggle, onOpen, register, p
   );
 }
 
-/**
- * A compute box's settings (issue 417): sections of label and value in Databricks' words,
- * then "Also set", the other fields the bundle sets, each opening the line it is on.
- * @param {{ settings: import("../../bundle/computeSettings").ComputeSettings, onOpenFile: (file: string | undefined, line?: number) => void }} props
- */
-function ComputeSettingsList({ settings, onOpenFile }) {
-  const heading = (/** @type {string} */ text) => <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">{text}</div>;
-  return (
-    <div data-overview-settings className="flex flex-col gap-3">
-      {settings.sections.map((section) => (
-        <div key={section.title} className="flex flex-col gap-1.5">
-          {heading(section.title)}
-          <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
-            {section.rows.map((row, index) => (
-              <div key={`${row.label}-${index}`} className="contents">
-                <dt className="text-muted">{row.label}</dt>
-                <dd className={`min-w-0 break-words ${row.expression ? "text-muted" : "text-fg"}`}>
-                  {row.lines ? (
-                    row.lines.map((line) => (
-                      <div key={line} className="break-all font-mono text-[11px]">
-                        {line}
-                      </div>
-                    ))
-                  ) : (
-                    <>
-                      {row.value}
-                      {row.raw && <span className="ml-1.5 font-mono text-[10px] text-muted">{row.raw}</span>}
-                    </>
-                  )}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      ))}
-      {settings.alsoSet.length > 0 && (
-        <div className="flex flex-col gap-1.5">
-          {heading("Also set")}
-          <div className="flex flex-wrap gap-x-2.5 gap-y-1">
-            {settings.alsoSet.map((field) => {
-              const text = `${field.field}${field.count !== undefined ? ` (${field.count})` : ""}`;
-              return field.line && (field.file ?? settings.file) ? (
-                <button
-                  key={field.field}
-                  type="button"
-                  data-overview-also-set={field.field}
-                  title={`Open line ${field.line}`}
-                  onClick={() => onOpenFile?.(field.file ?? settings.file, field.line)}
-                  className="font-mono text-[11px] text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                >
-                  {text}
-                </button>
-              ) : (
-                <span key={field.field} data-overview-also-set={field.field} className="font-mono text-[11px] text-fg-soft">
-                  {text}
-                </span>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** What the selected box is, where it is defined, and what it is linked to. */
 /**
  * @param {{
@@ -360,7 +299,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
           ))}
         </div>
       )}
-      {item.settings && <ComputeSettingsList settings={item.settings} onOpenFile={(file, line) => file && onOpenFile?.(file, line, undefined, item.kind)} />}
+      {item.settings && <SettingsList settings={item.settings} onOpenFile={(file, line) => file && onOpenFile?.(file, line, undefined, item.kind)} />}
       {pipeline && (
         <PipelineDetails
           view={pipeline.view}
@@ -413,6 +352,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
  *   onSelect: (id: string | null) => void,
  *   onOpen: (item: OverviewItem) => void,
  *   onOpenFile?: OpenFile | undefined,
+ *   hasTarget?: boolean | undefined,
  *   find?: string,
  *   problemsOnly?: boolean,
  *   onShowAll?: () => void,
@@ -430,6 +370,7 @@ export default function BundleOverview({
   onSelect,
   onOpen,
   onOpenFile,
+  hasTarget = false,
   // Typed in the header's search box: matching boxes stay lit, the rest fade.
   find = "",
   // The header's Issues switch: only boxes with a problem, and what they link to.
@@ -465,7 +406,11 @@ export default function BundleOverview({
     () => new Map(overview.groups.flatMap((group) => group.items).map((item) => [item.id, item])),
     [overview],
   );
-  const selected = selectedId ? itemById.get(selectedId) : undefined;
+  const bundle = overview.bundle;
+  const bundleSelected = Boolean(bundle) && isBundleSelected(selectedId);
+  const selected = selectedId && !bundleSelected ? itemById.get(selectedId) : undefined;
+  const bundleProblems = bundle ? bundle.problems.errors + bundle.problems.warnings : 0;
+  const showBundleBox = Boolean(bundle) && (!problemsOnly || bundleProblems > 0 || bundleSelected);
   const matches = useMemo(() => findMatches(overview, find), [overview, find]);
   const foundLit = useMemo(() => (matches ? litByFind(overview, matches) : null), [overview, matches]);
   // Issues keeps the selected box too, so picking a search result never selects a hidden box.
@@ -489,17 +434,21 @@ export default function BundleOverview({
   const shownIds = useMemo(() => {
     /** @type {Set<string>} */
     const ids = new Set();
+    if (showBundleBox) ids.add(BUNDLE_BOX_ID);
     for (const group of overview.groups) {
       if (folded.has(group.id) && !opened.has(group.id)) continue;
       for (const item of group.items) if (!kept || kept.has(item.id)) ids.add(item.id);
     }
     return ids;
-  }, [overview, folded, opened, kept]);
+  }, [showBundleBox, overview, folded, opened, kept]);
   // A box can leave the screen while pointed at or focused (a save removed it, Issues
-  // filtered it out); it then gets no blur. Ignore it, or every other box would fade.
+  // filtered it out); it then gets no blur. Clear it, or returning later would re-light it.
+  if (hoverId && !shownIds.has(hoverId)) setHoverId(null);
   const hovered = hoverId && shownIds.has(hoverId) ? hoverId : null;
-  const activeId = hovered ?? (selected ? selected.id : null);
-  const lit = useMemo(() => (activeId ? linkedIds(overview, activeId) : /** @type {Set<string>} */ (new Set())), [overview, activeId]);
+  const resourceHovered = hovered && hovered !== BUNDLE_BOX_ID ? hovered : null;
+  const activeId = hovered ?? (bundleSelected ? BUNDLE_BOX_ID : selected ? selected.id : null);
+  const resourceActiveId = activeId && activeId !== BUNDLE_BOX_ID ? activeId : null;
+  const lit = useMemo(() => (resourceActiveId ? linkedIds(overview, resourceActiveId) : /** @type {Set<string>} */ (new Set())), [overview, resourceActiveId]);
   const allLines = showsAllLines(overview);
 
   const register = useCallback((/** @type {string} */ id, /** @type {HTMLElement | null} */ element) => {
@@ -564,11 +513,15 @@ export default function BundleOverview({
   const stateOf = (item) => {
     if (selected?.id === item.id) return "selected";
     // While a search is typed it decides what is lit; pointing at a box still lights its links.
-    if (foundLit && !hovered) return foundLit.has(item.id) ? "plain" : "dimmed";
-    if (!activeId) return "plain";
-    if (item.id === activeId || lit.has(item.id)) return "related";
+    if (foundLit && !resourceHovered) return foundLit.has(item.id) ? "plain" : "dimmed";
+    if (!resourceActiveId) return "plain";
+    if (item.id === resourceActiveId || lit.has(item.id)) return "related";
     return "dimmed";
   };
+  const bundleDimmed =
+    !bundleSelected &&
+    hovered !== BUNDLE_BOX_ID &&
+    (foundLit && !hovered ? !foundLit.has(BUNDLE_BOX_ID) : resourceActiveId !== null);
 
   const toggle = (/** @type {string} */ id) => setSelectedId(selectedId === id ? null : id);
 
@@ -622,8 +575,8 @@ export default function BundleOverview({
             </defs>
             {paths.map((path) => {
               const active =
-                activeId !== null
-                  ? path.from === activeId || path.to === activeId
+                resourceActiveId !== null
+                  ? path.from === resourceActiveId || path.to === resourceActiveId
                   : matches !== null && (matches.has(path.from) || matches.has(path.to));
               if (!allLines && !active) return null;
               return (
@@ -634,12 +587,54 @@ export default function BundleOverview({
                   data-overview-link={path.key}
                   stroke={active ? UI_COLOR.accent : UI_COLOR.boxLine}
                   strokeWidth={active ? 1.75 : 1.25}
-                  opacity={(activeId !== null || matches) && !active ? 0.3 : 1}
+                  opacity={(resourceActiveId !== null || matches) && !active ? 0.3 : 1}
                   markerEnd={path.kind === "runs" ? "url(#overview-runs)" : undefined}
                 />
               );
             })}
           </svg>
+          {showBundleBox && bundle && (
+            <div className="col-span-full min-w-0">
+              <button
+                ref={(el) => register(BUNDLE_BOX_ID, el)}
+                type="button"
+                data-overview-bundle={BUNDLE_BOX_ID}
+                data-dimmed={bundleDimmed || undefined}
+                aria-pressed={bundleSelected}
+                title={[`Bundle ${bundle.label}`, bundleProblems > 0 ? wordsForProblems(bundle.problems) : ""].filter(Boolean).join("\n")}
+                onMouseEnter={() => setHoverId(BUNDLE_BOX_ID)}
+                onMouseLeave={() => setHoverId(null)}
+                onFocus={() => setHoverId(BUNDLE_BOX_ID)}
+                onBlur={() => setHoverId(null)}
+                onClick={() => toggle(BUNDLE_BOX_ID)}
+                style={{
+                  borderColor:
+                    bundle.problems.errors > 0
+                      ? UI_COLOR.error
+                      : bundleSelected
+                        ? UI_COLOR.accent
+                        : bundleDimmed
+                          ? `color-mix(in srgb, ${UI_COLOR.boxLine} 45%, transparent)`
+                          : UI_COLOR.boxLine,
+                  backgroundColor: bundleSelected
+                    ? `color-mix(in srgb, ${UI_COLOR.accent} 10%, ${UI_COLOR.widget})`
+                    : UI_COLOR.widget,
+                }}
+                className="relative z-10 flex h-10 w-full items-center gap-2.5 rounded-xl border border-solid px-3 text-left transition-colors hover:border-fg-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <span className={`flex shrink-0 ${bundleDimmed ? "opacity-45" : ""}`}>
+                  <TypeDot kind="bundle" />
+                </span>
+                <span className={`min-w-0 max-w-[65%] shrink-0 truncate text-[13px] font-medium ${bundleDimmed ? "text-muted" : "text-fg"}`}>
+                  {bundle.label}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-right text-[11px] text-muted">bundle</span>
+                {bundleProblems > 0 && (
+                  <ProblemBadge count={bundleProblems} tone={problemTone(bundle.problems)} title={wordsForProblems(bundle.problems)} />
+                )}
+              </button>
+            </div>
+          )}
           {COLUMNS.map((column) => {
             const groups = overview.groups
               .filter((group) => group.column === column.id)
@@ -720,18 +715,22 @@ export default function BundleOverview({
           })}
         </div>
       </div>
-      {selected && (
-        <OverviewDetails
-          overview={overview}
-          item={selected}
-          itemById={itemById}
-          onSelect={setSelectedId}
-          onOpen={onOpen}
-          onOpenFile={onOpenFile}
-          onClose={() => setSelectedId(null)}
-          pipelines={pipelines}
-          resolveName={resolveName}
-        />
+      {bundleSelected && bundle ? (
+        <BundleSettingsPanel bundle={bundle} hasTarget={hasTarget} onOpenFile={onOpenFile} onClose={() => setSelectedId(null)} />
+      ) : (
+        selected && (
+          <OverviewDetails
+            overview={overview}
+            item={selected}
+            itemById={itemById}
+            onSelect={setSelectedId}
+            onOpen={onOpen}
+            onOpenFile={onOpenFile}
+            onClose={() => setSelectedId(null)}
+            pipelines={pipelines}
+            resolveName={resolveName}
+          />
+        )
       )}
     </div>
     </div>

@@ -582,5 +582,58 @@ export function overviewSuite() {
       assert.equal(shown.usesRow, true, "the cluster's details list what it uses, or the long name went nowhere");
       assert.ok(shown.details <= shown.room + 1 && shown.page <= shown.width + 1, `no sideways scroll: ${JSON.stringify(shown)}`);
     });
+
+    it("selecting the bundle box opens BundleSettingsPanel with root settings and fits a narrow panel (#903)", async () => {
+      await showPanel();
+      const bundleSelector = '[data-overview-bundle="bundle"]';
+      const panelSelector = "[data-bundle-settings-panel]";
+      const bundleLabel = await evaluate(`document.querySelector('${bundleSelector}')?.textContent ?? ""`);
+      assert.match(bundleLabel, /overview_check/, "the bundle box shows the bundle name");
+
+      try {
+        await evaluate(`document.querySelector('${bundleSelector}').click()`);
+        await waitFor(
+          async () => (await read()).details === "bundle" && Boolean(await evaluate(`document.querySelector('${panelSelector}')`)),
+          "BundleSettingsPanel to open",
+        );
+        const shown = await read();
+        assert.equal(shown.boxes.some((box) => box.faded), false, "selecting the bundle box does not dim resource boxes");
+        assert.equal(await evaluate(`document.querySelector('${bundleSelector}').getAttribute("aria-pressed")`), "true");
+
+        const panelText = String(await evaluate(`document.querySelector('${panelSelector}')?.innerText ?? ""`));
+        assert.match(panelText, /Name prefix\s+overview_/, "panel shows root presets");
+        assert.match(panelText, /Pick a target to see its values\./, "panel explains target values when no target is picked");
+
+        await sizer.set({ width: 420, height: STANDARD_PANEL.height });
+        await sleep(300);
+        const narrow = await evaluate(`(() => {
+          const box = document.querySelector('${bundleSelector}').getBoundingClientRect();
+          const panel = document.querySelector('${panelSelector}');
+          const panelRect = panel.getBoundingClientRect();
+          const scroller = document.querySelector("[data-overview-scroller]").getBoundingClientRect();
+          return {
+            width: innerWidth,
+            page: document.scrollingElement.scrollWidth,
+            boxLeft: Math.round(box.left),
+            boxRight: Math.round(box.right),
+            panelScroll: panel.scrollWidth,
+            panelRoom: panel.clientWidth,
+            stacked: panelRect.top >= scroller.bottom - 1,
+          };
+        })()`);
+        assert.ok(narrow.page <= narrow.width + 1, `no horizontal page overflow at 420px: ${JSON.stringify(narrow)}`);
+        assert.ok(narrow.boxLeft >= 0 && narrow.boxRight <= narrow.width + 1, `bundle box fits within 420px: ${JSON.stringify(narrow)}`);
+        assert.ok(narrow.panelScroll <= narrow.panelRoom + 1, `panel does not scroll sideways at 420px: ${JSON.stringify(narrow)}`);
+        assert.equal(narrow.stacked, true, `panel stacks below overview at 420px: ${JSON.stringify(narrow)}`);
+
+        await evaluate(`document.querySelector('${bundleSelector}').click()`);
+        await waitFor(async () => (await read()).details === null, "the bundle settings panel to close");
+      } finally {
+        if (await evaluate(`Boolean(document.querySelector('${panelSelector}'))`)) {
+          await evaluate(`document.querySelector('${bundleSelector}')?.click()`);
+        }
+        await sizer.set(STANDARD_PANEL);
+      }
+    });
   });
 }

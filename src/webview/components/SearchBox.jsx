@@ -6,7 +6,7 @@ import TypeDot from "./TypeDot";
 
 /**
  * A job's task, or a box on the bundle overview.
- * @typedef {(import("../lib/headerItems").SearchItem & { overviewId?: undefined, source?: undefined })
+ * @typedef {(import("../lib/headerItems").SearchItem & { overviewId?: undefined, source?: undefined, keywords?: undefined })
  *   | import("../lib/headerItems").OverviewSearchItem} SearchResult
  */
 
@@ -24,7 +24,7 @@ export default function SearchBox({ value, items, onChange, onSelect, placeholde
   const matches = normalized
     ? items
         .filter((item) =>
-          `${item.label} ${item.subtitle}`.toLowerCase().includes(normalized),
+          `${item.label} ${item.subtitle} ${item.keywords ?? ""}`.toLowerCase().includes(normalized),
         )
         .slice(0, 8)
     : [];

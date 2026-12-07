@@ -4,6 +4,9 @@
 bundle:
   name: overview_check
 
+presets:
+  name_prefix: overview_
+
 resources:
   sql_warehouses:
     analytics:
