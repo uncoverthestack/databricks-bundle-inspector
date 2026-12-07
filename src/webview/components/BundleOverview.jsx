@@ -7,10 +7,8 @@ import SettingsList from "./SettingsList";
 import TypeDot from "./TypeDot";
 import { problemTone, problemWords as wordsForProblems } from "../lib/taskProblems";
 import {
-  BUNDLE_BOX_ID,
   findMatches,
   foldedGroupIds,
-  isBundleSelected,
   isUnchecked,
   itemNote,
   linkedIds,
@@ -199,6 +197,9 @@ function OverviewRow({ item, note, state, onHover, onToggle, onOpen, register, p
  * }} props
  */
 function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFile, onClose, pipelines, resolveName }) {
+  // The bundle's settings card shows while no box is selected (issue 903); this goes back to it.
+  const bundle = overview.bundle;
+  const bundleProblems = bundle ? bundle.problems.errors + bundle.problems.warnings : 0;
   const pipeline = item.kind === "pipeline" ? pipelines?.get(item.id) : undefined;
   const links = linksOf(overview, item.id);
   const uses = links.filter((link) => link.from === item.id);
@@ -235,6 +236,21 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
       data-overview-details={item.id}
       className="flex max-h-[45%] min-h-0 shrink-0 flex-col gap-3 overflow-y-auto border-t border-line bg-panel p-4 @5xl:max-h-none @5xl:w-80 @5xl:border-l @5xl:border-t-0"
     >
+      {bundle && (
+        <button
+          type="button"
+          data-overview-back-to-bundle
+          onClick={onClose}
+          title={`Back to ${bundle.label} bundle settings`}
+          className="flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-md px-1.5 py-0.5 text-xs text-link hover:bg-hover hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <span aria-hidden="true">‹</span>
+          <span className="min-w-0 truncate">{bundle.label}</span>
+          {bundleProblems > 0 && (
+            <ProblemBadge count={bundleProblems} tone={problemTone(bundle.problems)} title={wordsForProblems(bundle.problems)} />
+          )}
+        </button>
+      )}
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <div className="text-[11px] text-muted">{typeWords(item)}</div>
@@ -370,6 +386,7 @@ export default function BundleOverview({
   onSelect,
   onOpen,
   onOpenFile,
+  // A target is picked, so the bundle settings card shows that target's values.
   hasTarget = false,
   // Typed in the header's search box: matching boxes stay lit, the rest fade.
   find = "",
@@ -388,6 +405,15 @@ export default function BundleOverview({
 }) {
   const [hoverId, setHoverId] = useState(/** @type {string | null} */ (null));
   const setSelectedId = onSelect;
+  // The bundle card's opened sections, kept here so they stay open after visiting a box.
+  const [openSections, setOpenSections] = useState(() => /** @type {Set<string>} */ (new Set()));
+  const toggleSection = (/** @type {string} */ title) =>
+    setOpenSections((current) => {
+      const next = new Set(current);
+      if (next.has(title)) next.delete(title);
+      else next.add(title);
+      return next;
+    });
   const [localOpened, setLocalOpened] = useState(() => /** @type {Set<string>} */ (new Set()));
   const opened = useMemo(() => {
     const ids = new Set(openedGroups ?? localOpened);
@@ -406,11 +432,7 @@ export default function BundleOverview({
     () => new Map(overview.groups.flatMap((group) => group.items).map((item) => [item.id, item])),
     [overview],
   );
-  const bundle = overview.bundle;
-  const bundleSelected = Boolean(bundle) && isBundleSelected(selectedId);
-  const selected = selectedId && !bundleSelected ? itemById.get(selectedId) : undefined;
-  const bundleProblems = bundle ? bundle.problems.errors + bundle.problems.warnings : 0;
-  const showBundleBox = Boolean(bundle) && (!problemsOnly || bundleProblems > 0 || bundleSelected);
+  const selected = selectedId ? itemById.get(selectedId) : undefined;
   const matches = useMemo(() => findMatches(overview, find), [overview, find]);
   const foundLit = useMemo(() => (matches ? litByFind(overview, matches) : null), [overview, matches]);
   // Issues keeps the selected box too, so picking a search result never selects a hidden box.
@@ -434,21 +456,17 @@ export default function BundleOverview({
   const shownIds = useMemo(() => {
     /** @type {Set<string>} */
     const ids = new Set();
-    if (showBundleBox) ids.add(BUNDLE_BOX_ID);
     for (const group of overview.groups) {
       if (folded.has(group.id) && !opened.has(group.id)) continue;
       for (const item of group.items) if (!kept || kept.has(item.id)) ids.add(item.id);
     }
     return ids;
-  }, [showBundleBox, overview, folded, opened, kept]);
+  }, [overview, folded, opened, kept]);
   // A box can leave the screen while pointed at or focused (a save removed it, Issues
-  // filtered it out); it then gets no blur. Clear it, or returning later would re-light it.
-  if (hoverId && !shownIds.has(hoverId)) setHoverId(null);
+  // filtered it out); it then gets no blur. Ignore it, or every other box would fade.
   const hovered = hoverId && shownIds.has(hoverId) ? hoverId : null;
-  const resourceHovered = hovered && hovered !== BUNDLE_BOX_ID ? hovered : null;
-  const activeId = hovered ?? (bundleSelected ? BUNDLE_BOX_ID : selected ? selected.id : null);
-  const resourceActiveId = activeId && activeId !== BUNDLE_BOX_ID ? activeId : null;
-  const lit = useMemo(() => (resourceActiveId ? linkedIds(overview, resourceActiveId) : /** @type {Set<string>} */ (new Set())), [overview, resourceActiveId]);
+  const activeId = hovered ?? (selected ? selected.id : null);
+  const lit = useMemo(() => (activeId ? linkedIds(overview, activeId) : /** @type {Set<string>} */ (new Set())), [overview, activeId]);
   const allLines = showsAllLines(overview);
 
   const register = useCallback((/** @type {string} */ id, /** @type {HTMLElement | null} */ element) => {
@@ -513,15 +531,11 @@ export default function BundleOverview({
   const stateOf = (item) => {
     if (selected?.id === item.id) return "selected";
     // While a search is typed it decides what is lit; pointing at a box still lights its links.
-    if (foundLit && !resourceHovered) return foundLit.has(item.id) ? "plain" : "dimmed";
-    if (!resourceActiveId) return "plain";
-    if (item.id === resourceActiveId || lit.has(item.id)) return "related";
+    if (foundLit && !hovered) return foundLit.has(item.id) ? "plain" : "dimmed";
+    if (!activeId) return "plain";
+    if (item.id === activeId || lit.has(item.id)) return "related";
     return "dimmed";
   };
-  const bundleDimmed =
-    !bundleSelected &&
-    hovered !== BUNDLE_BOX_ID &&
-    (foundLit && !hovered ? !foundLit.has(BUNDLE_BOX_ID) : resourceActiveId !== null);
 
   const toggle = (/** @type {string} */ id) => setSelectedId(selectedId === id ? null : id);
 
@@ -575,8 +589,8 @@ export default function BundleOverview({
             </defs>
             {paths.map((path) => {
               const active =
-                resourceActiveId !== null
-                  ? path.from === resourceActiveId || path.to === resourceActiveId
+                activeId !== null
+                  ? path.from === activeId || path.to === activeId
                   : matches !== null && (matches.has(path.from) || matches.has(path.to));
               if (!allLines && !active) return null;
               return (
@@ -587,54 +601,12 @@ export default function BundleOverview({
                   data-overview-link={path.key}
                   stroke={active ? UI_COLOR.accent : UI_COLOR.boxLine}
                   strokeWidth={active ? 1.75 : 1.25}
-                  opacity={(resourceActiveId !== null || matches) && !active ? 0.3 : 1}
+                  opacity={(activeId !== null || matches) && !active ? 0.3 : 1}
                   markerEnd={path.kind === "runs" ? "url(#overview-runs)" : undefined}
                 />
               );
             })}
           </svg>
-          {showBundleBox && bundle && (
-            <div className="col-span-full min-w-0">
-              <button
-                ref={(el) => register(BUNDLE_BOX_ID, el)}
-                type="button"
-                data-overview-bundle={BUNDLE_BOX_ID}
-                data-dimmed={bundleDimmed || undefined}
-                aria-pressed={bundleSelected}
-                title={[`Bundle ${bundle.label}`, bundleProblems > 0 ? wordsForProblems(bundle.problems) : ""].filter(Boolean).join("\n")}
-                onMouseEnter={() => setHoverId(BUNDLE_BOX_ID)}
-                onMouseLeave={() => setHoverId(null)}
-                onFocus={() => setHoverId(BUNDLE_BOX_ID)}
-                onBlur={() => setHoverId(null)}
-                onClick={() => toggle(BUNDLE_BOX_ID)}
-                style={{
-                  borderColor:
-                    bundle.problems.errors > 0
-                      ? UI_COLOR.error
-                      : bundleSelected
-                        ? UI_COLOR.accent
-                        : bundleDimmed
-                          ? `color-mix(in srgb, ${UI_COLOR.boxLine} 45%, transparent)`
-                          : UI_COLOR.boxLine,
-                  backgroundColor: bundleSelected
-                    ? `color-mix(in srgb, ${UI_COLOR.accent} 10%, ${UI_COLOR.widget})`
-                    : UI_COLOR.widget,
-                }}
-                className="relative z-10 flex h-10 w-full items-center gap-2.5 rounded-xl border border-solid px-3 text-left transition-colors hover:border-fg-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              >
-                <span className={`flex shrink-0 ${bundleDimmed ? "opacity-45" : ""}`}>
-                  <TypeDot kind="bundle" />
-                </span>
-                <span className={`min-w-0 max-w-[65%] shrink-0 truncate text-[13px] font-medium ${bundleDimmed ? "text-muted" : "text-fg"}`}>
-                  {bundle.label}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-right text-[11px] text-muted">bundle</span>
-                {bundleProblems > 0 && (
-                  <ProblemBadge count={bundleProblems} tone={problemTone(bundle.problems)} title={wordsForProblems(bundle.problems)} />
-                )}
-              </button>
-            </div>
-          )}
           {COLUMNS.map((column) => {
             const groups = overview.groups
               .filter((group) => group.column === column.id)
@@ -715,22 +687,27 @@ export default function BundleOverview({
           })}
         </div>
       </div>
-      {bundleSelected && bundle ? (
-        <BundleSettingsPanel bundle={bundle} hasTarget={hasTarget} onOpenFile={onOpenFile} onClose={() => setSelectedId(null)} />
-      ) : (
-        selected && (
-          <OverviewDetails
-            overview={overview}
-            item={selected}
-            itemById={itemById}
-            onSelect={setSelectedId}
-            onOpen={onOpen}
-            onOpenFile={onOpenFile}
-            onClose={() => setSelectedId(null)}
-            pipelines={pipelines}
-            resolveName={resolveName}
-          />
-        )
+      {!selected && overview.bundle && (
+        <BundleSettingsPanel
+          bundle={overview.bundle}
+          hasTarget={hasTarget}
+          onOpenFile={onOpenFile}
+          openSections={openSections}
+          onToggleSection={toggleSection}
+        />
+      )}
+      {selected && (
+        <OverviewDetails
+          overview={overview}
+          item={selected}
+          itemById={itemById}
+          onSelect={setSelectedId}
+          onOpen={onOpen}
+          onOpenFile={onOpenFile}
+          onClose={() => setSelectedId(null)}
+          pipelines={pipelines}
+          resolveName={resolveName}
+        />
       )}
     </div>
     </div>

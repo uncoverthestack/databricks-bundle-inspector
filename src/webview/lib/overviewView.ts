@@ -3,12 +3,7 @@
  * note beside its name, which boxes light up together, and which groups start folded.
  * Kept apart from the component so each rule has a unit test.
  */
-import type { BundleOverview, OverviewBundle, OverviewGroup, OverviewItem, OverviewLink } from "../../bundle/bundleOverview.js";
-import type { OverviewSearchItem } from "./headerItems.js";
-import { problemTone } from "./taskProblems.js";
-
-/** Id used to represent the bundle itself on the overview canvas and in selection state. */
-export const BUNDLE_BOX_ID = "bundle";
+import type { BundleOverview, OverviewGroup, OverviewItem, OverviewLink } from "../../bundle/bundleOverview.js";
 
 /** Up to this many boxes, every line shows and no group is folded. Above it, lines show on demand. */
 export const SMALL_BUNDLE_MAX_ITEMS = 15;
@@ -202,37 +197,6 @@ export function problemsFirst(items: OverviewItem[]): OverviewItem[] {
     .map(({ item }) => item);
 }
 
-export function isBundleSelected(selectedId: string | null | undefined): boolean {
-  return selectedId === BUNDLE_BOX_ID;
-}
-
-export function toggleOverviewSelection(currentId: string | null | undefined, targetId: string): string | null {
-  return currentId === targetId ? null : targetId;
-}
-
-export function hasOverviewSelection(overview: BundleOverview, selectedId: string | null | undefined): boolean {
-  if (!selectedId) return false;
-  if (isBundleSelected(selectedId) && overview.bundle) return true;
-  return overview.groups.some((group) => group.items.some((item) => item.id === selectedId));
-}
-
-/** Collects section titles, row labels/values/lines/yamlPaths, and `alsoSet` field names into a search string. */
-export function bundleSearchKeywords(bundle: OverviewBundle): string {
-  const parts: string[] = [];
-  for (const section of bundle.settings?.sections ?? []) {
-    parts.push(section.title);
-    for (const row of section.rows) {
-      parts.push(row.label, row.value);
-      if (row.lines) parts.push(...row.lines);
-      if (row.yamlPath) parts.push(row.yamlPath);
-    }
-  }
-  for (const field of bundle.settings?.alsoSet ?? []) {
-    parts.push(field.field);
-  }
-  return parts.filter(Boolean).join(" ");
-}
-
 /**
  * The boxes a search finds, by name, bundle key or type, ignoring case. `null` while nothing is
  * typed, so the overview shows as usual.
@@ -240,52 +204,12 @@ export function bundleSearchKeywords(bundle: OverviewBundle): string {
 export function findMatches(overview: BundleOverview, query: string): Set<string> | null {
   const needle = query.trim().toLowerCase();
   if (!needle) return null;
-  const matches = new Set(
+  return new Set(
     allItems(overview)
       // The type words too ("cluster", "SQL warehouse"), as the search list matches them.
       .filter((item) => `${item.label} ${item.resourceKey ?? ""} ${typeWords(item)}`.toLowerCase().includes(needle))
       .map((item) => item.id),
   );
-  if (
-    overview.bundle &&
-    `${overview.bundle.label} bundle ${bundleSearchKeywords(overview.bundle)}`.toLowerCase().includes(needle)
-  ) {
-    matches.add(BUNDLE_BOX_ID);
-  }
-  return matches;
-}
-
-/** Search list entries for the overview header, aligned with `findMatches`. */
-export function buildOverviewSearchItems(overview: BundleOverview): OverviewSearchItem[] {
-  const items: OverviewSearchItem[] = [];
-  if (overview.bundle) {
-    items.push({
-      id: "overview:bundle",
-      overviewId: BUNDLE_BOX_ID,
-      label: overview.bundle.label,
-      subtitle: "bundle",
-      kind: "bundle",
-      source: "bundle",
-      issueCount: overview.bundle.problems.errors + overview.bundle.problems.warnings,
-      problemTone: problemTone(overview.bundle.problems),
-      keywords: bundleSearchKeywords(overview.bundle),
-    });
-  }
-  for (const group of overview.groups) {
-    for (const item of group.items) {
-      items.push({
-        id: `overview:${item.id}`,
-        overviewId: item.id,
-        label: item.label,
-        subtitle: typeWords(item),
-        kind: item.kind,
-        source: item.source,
-        issueCount: item.problems.errors + item.problems.warnings,
-        problemTone: problemTone(item.problems),
-      });
-    }
-  }
-  return items;
 }
 
 /** The boxes with an error or warning, and the boxes linked to those, which give them context. */

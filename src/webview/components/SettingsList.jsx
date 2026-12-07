@@ -15,27 +15,7 @@ export default function SettingsList({ settings, onOpenFile }) {
       {settings.sections.map((section) => (
         <div key={section.title} className="flex flex-col gap-1.5">
           {heading(section.title)}
-          <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
-            {section.rows.map((row, index) => (
-              <div key={`${row.label}-${index}`} className="contents" data-yaml-path={row.yamlPath}>
-                <dt className="text-muted">{row.label}</dt>
-                <dd className={`min-w-0 break-words ${row.expression ? "text-muted" : "text-fg"}`}>
-                  {row.lines ? (
-                    row.lines.map((line, lineIndex) => (
-                      <div key={`${line}-${lineIndex}`} className="break-all font-mono text-[11px]">
-                        {line}
-                      </div>
-                    ))
-                  ) : (
-                    <>
-                      {row.value}
-                      {row.raw && <span className="ml-1.5 font-mono text-[10px] text-muted">{row.raw}</span>}
-                    </>
-                  )}
-                </dd>
-              </div>
-            ))}
-          </dl>
+          <SettingRows rows={section.rows} />
         </div>
       ))}
       {settings.alsoSet.length > 0 && (
@@ -65,5 +45,35 @@ export default function SettingsList({ settings, onOpenFile }) {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * One section's rows: label and value, a `${...}` value in grey, a list one entry per line.
+ * @param {{ rows: import("../../bundle/computeSettings").SettingRow[] }} props
+ */
+export function SettingRows({ rows }) {
+  return (
+    <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+      {rows.map((row, index) => (
+        <div key={`${row.label}-${index}`} className="contents" data-yaml-path={row.yamlPath}>
+          <dt className="text-muted">{row.label}</dt>
+          <dd className={`min-w-0 break-words ${row.expression ? "text-muted" : "text-fg"}`}>
+            {row.lines ? (
+              row.lines.map((line, lineIndex) => (
+                <div key={`${line}-${lineIndex}`} className="break-all font-mono text-[11px]">
+                  {line}
+                </div>
+              ))
+            ) : (
+              <>
+                {row.value}
+                {row.raw && <span className="ml-1.5 font-mono text-[10px] text-muted">{row.raw}</span>}
+              </>
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }

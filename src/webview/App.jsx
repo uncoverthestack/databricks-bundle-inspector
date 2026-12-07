@@ -41,7 +41,7 @@ import { hasTextSelection } from "./lib/textSelection";
 import { signsInAsLine } from "./lib/signsInAs";
 import { targetOnlyJobNotes } from "./lib/targetOnlyJobNotes";
 import { buildBundleOverview } from "../bundle/bundleOverview";
-import { BUNDLE_BOX_ID, buildOverviewSearchItems } from "./lib/overviewView";
+import { typeWords } from "./lib/overviewView";
 import { resourceSelectionProperties } from "./lib/resourceTelemetry";
 import { buildJobUses } from "../bundle/jobUses";
 import { buildBundleReviewSummary } from "../bundle/bundleReviewSummary";
@@ -53,6 +53,7 @@ import { buildIssueItems } from "./lib/issueItems";
 import { buildSearchItems, buildStatPanelItems, displayResolvedValue, variableResolutionLabel } from "./lib/headerItems";
 import { NODE_H, NODE_W, buildDagFlow, compactTaskName, dependencyOutcomeLabel, dependencyOutcomeTone } from "./lib/dagFlow";
 import { missingJobsReason } from "./lib/missingJobsReason";
+import { problemTone } from "./lib/taskProblems";
 import { UI_COLOR, colorModeForThemeKind, currentThemeKind } from "./lib/vscodeTheme";
 import "@xyflow/react/dist/style.css";
 
@@ -2096,7 +2097,21 @@ export default function App({
   const atOverview = !selection && bundleOverview !== null;
   // On the overview, the header's search finds boxes instead of tasks.
   const overviewSearchItems = useMemo(
-    () => (atOverview ? buildOverviewSearchItems(bundleOverview) : []),
+    () =>
+      atOverview
+        ? bundleOverview.groups.flatMap((group) =>
+            group.items.map((item) => ({
+              id: `overview:${item.id}`,
+              overviewId: item.id,
+              label: item.label,
+              subtitle: typeWords(item),
+              kind: item.kind,
+              source: item.source,
+              issueCount: item.problems.errors + item.problems.warnings,
+              problemTone: problemTone(item.problems),
+            })),
+          )
+        : [],
     [atOverview, bundleOverview],
   );
 
@@ -2150,10 +2165,7 @@ export default function App({
   }
 
   function handleOverviewSelect(id) {
-    const item =
-      id === BUNDLE_BOX_ID
-        ? { id: BUNDLE_BOX_ID, kind: "bundle" }
-        : bundleOverview?.groups.flatMap((group) => group.items).find((entry) => entry.id === id);
+    const item = bundleOverview?.groups.flatMap((group) => group.items).find((entry) => entry.id === id);
     const properties = resourceSelectionProperties(item, overviewSelectedId);
     if (properties) onTelemetry?.("resource_selected", properties);
     setOverviewSelectedId(id);

@@ -1,14 +1,9 @@
 import { describe, expect, test } from "@jest/globals";
 import { buildBundleOverview, type BundleOverview, type OverviewGraph, type OverviewItem, type OverviewLink } from "../../../bundle/bundleOverview.js";
 import {
-  buildOverviewSearchItems,
-  BUNDLE_BOX_ID,
-  bundleSearchKeywords,
   findMatches,
   foldedGroupIds,
   groupOfSelected,
-  hasOverviewSelection,
-  isBundleSelected,
   isUnchecked,
   litByFind,
   itemNote,
@@ -21,7 +16,6 @@ import {
   showsAllLines,
   SMALL_BUNDLE_MAX_ITEMS,
   sourceSentence,
-  toggleOverviewSelection,
   typeWords,
   usedByWords,
 } from "../../../webview/lib/overviewView.js";
@@ -276,113 +270,5 @@ describe("search matches type words (issue 395)", () => {
 
   test("names still match", () => {
     expect([...findMatches(shown, "etl")!]).toEqual(["c"]);
-  });
-});
-
-describe("bundle box selection and search", () => {
-  const withBundle = buildBundleOverview(
-    {
-      ...GRAPH,
-      bundle: {
-        label: "brickfill",
-        source: {
-          bundle: { name: "brickfill", cluster_id: "0123-4567" },
-          run_as: { service_principal_name: "sp-deploy" },
-          presets: { name_prefix: "dev_", tags: { team: "data" }, custom_flag: true },
-          artifacts: { wheel: { type: "whl", path: "." } },
-        },
-      },
-    },
-    [{ severity: "error" }, { severity: "warning" }],
-  );
-
-  const partialWithoutBundle = {
-    groups: withBundle.groups,
-    links: withBundle.links,
-    bundleWide: { errors: 0, warnings: 0 },
-  } as unknown as BundleOverview;
-
-  test("BUNDLE_BOX_ID and selection helpers handle bundle and resource ids", () => {
-    expect(BUNDLE_BOX_ID).toBe("bundle");
-    expect(isBundleSelected(BUNDLE_BOX_ID)).toBe(true);
-    expect(isBundleSelected("resources.jobs.daily")).toBe(false);
-    expect(isBundleSelected(null)).toBe(false);
-    expect(isBundleSelected(undefined)).toBe(false);
-
-    expect(toggleOverviewSelection(null, BUNDLE_BOX_ID)).toBe(BUNDLE_BOX_ID);
-    expect(toggleOverviewSelection("resources.jobs.daily", BUNDLE_BOX_ID)).toBe(BUNDLE_BOX_ID);
-    expect(toggleOverviewSelection(BUNDLE_BOX_ID, BUNDLE_BOX_ID)).toBeNull();
-
-    expect(hasOverviewSelection(withBundle, BUNDLE_BOX_ID)).toBe(true);
-    expect(hasOverviewSelection(withBundle, "resources.jobs.daily")).toBe(true);
-    expect(hasOverviewSelection(withBundle, "missing-id")).toBe(false);
-    expect(hasOverviewSelection(withBundle, null)).toBe(false);
-    expect(hasOverviewSelection(partialWithoutBundle, BUNDLE_BOX_ID)).toBe(false);
-    expect(hasOverviewSelection(partialWithoutBundle, "resources.jobs.daily")).toBe(true);
-  });
-
-  test("bundleSearchKeywords collects section titles, row fields, lines, yamlPaths, and alsoSet", () => {
-    const keywords = bundleSearchKeywords({
-      label: "demo",
-      problems: { errors: 0, warnings: 0 },
-      settings: {
-        sections: [
-          {
-            title: "Presets",
-            rows: [
-              { label: "Name prefix", value: "dev_", yamlPath: "presets.name_prefix" },
-              { label: "Tags", value: "1", lines: ["team: data"], yamlPath: "presets.tags" },
-            ],
-          },
-        ],
-        alsoSet: [{ field: "presets.custom_flag" }],
-      },
-    });
-    expect(keywords).toContain("Presets");
-    expect(keywords).toContain("Name prefix");
-    expect(keywords).toContain("dev_");
-    expect(keywords).toContain("presets.name_prefix");
-    expect(keywords).toContain("team: data");
-    expect(keywords).toContain("presets.custom_flag");
-  });
-
-  test("findMatches finds the bundle box by label, 'bundle', and settings keywords, and ignores missing bundle", () => {
-    expect(findMatches(withBundle, "   ")).toBeNull();
-    expect(findMatches(withBundle, "brickfill")?.has(BUNDLE_BOX_ID)).toBe(true);
-    expect(findMatches(withBundle, "BUNDLE")?.has(BUNDLE_BOX_ID)).toBe(true);
-    expect(findMatches(withBundle, "presets")?.has(BUNDLE_BOX_ID)).toBe(true);
-    expect(findMatches(withBundle, "run_as")?.has(BUNDLE_BOX_ID)).toBe(true);
-    expect(findMatches(withBundle, "Name prefix")?.has(BUNDLE_BOX_ID)).toBe(true);
-    expect(findMatches(withBundle, "artifacts")?.has(BUNDLE_BOX_ID)).toBe(true);
-    expect(findMatches(withBundle, "sp-deploy")?.has(BUNDLE_BOX_ID)).toBe(true);
-    expect(findMatches(withBundle, "team: data")?.has(BUNDLE_BOX_ID)).toBe(true);
-    expect(findMatches(withBundle, "nonexistent_term")?.has(BUNDLE_BOX_ID)).toBe(false);
-
-    expect(findMatches(partialWithoutBundle, "bundle")).toEqual(new Set());
-    expect(findMatches(partialWithoutBundle, "daily")?.has("resources.jobs.daily")).toBe(true);
-  });
-
-  test("buildOverviewSearchItems includes the bundle entry with keywords and problem counts", () => {
-    const items = buildOverviewSearchItems(withBundle);
-    const bundleEntry = items[0];
-    expect(bundleEntry).toBeDefined();
-    expect(bundleEntry).toMatchObject({
-      id: "overview:bundle",
-      overviewId: BUNDLE_BOX_ID,
-      label: "brickfill",
-      subtitle: "bundle",
-      kind: "bundle",
-      source: "bundle",
-      issueCount: 2,
-      problemTone: "error",
-    });
-    expect(bundleEntry?.keywords).toContain("presets.name_prefix");
-    expect(bundleEntry?.keywords).toContain("run_as.service_principal_name");
-    expect(bundleEntry?.keywords).toContain("artifacts.wheel.type");
-    expect(items.slice(1).some((entry) => entry.overviewId === "resources.jobs.daily")).toBe(true);
-
-    const partialItems = buildOverviewSearchItems(partialWithoutBundle);
-    expect(partialItems.some((entry) => entry.overviewId === BUNDLE_BOX_ID)).toBe(false);
-    expect(partialItems.some((entry) => entry.overviewId === "resources.jobs.daily")).toBe(true);
   });
 });

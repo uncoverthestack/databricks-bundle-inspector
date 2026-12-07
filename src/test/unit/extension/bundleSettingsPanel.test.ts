@@ -6,7 +6,6 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { buildBundleOverview, type BundleOverview, type OverviewBundle } from "../../../bundle/bundleOverview.js";
 import { bundleSettings } from "../../../bundle/bundleSettings.js";
-import { BUNDLE_BOX_ID } from "../../../webview/lib/overviewView.js";
 
 function loadWebviewComponent(relativePath: string): React.ComponentType<Record<string, unknown>> {
   const result = esbuildSync({
@@ -62,88 +61,70 @@ describe("BundleSettingsPanel", () => {
     ),
   });
 
-  test("renders all root settings sections, file link, and target note when no target is picked", () => {
-    const html = renderToStaticMarkup(
-      React.createElement(BundleSettingsPanel, {
-        bundle: fullBundle(),
-        hasTarget: false,
-        onOpenFile: () => {},
-        onClose: () => {},
-      }),
-    );
+  const render = (props: Record<string, unknown>) =>
+    renderToStaticMarkup(React.createElement(BundleSettingsPanel, { bundle: fullBundle(), onOpenFile: () => {}, ...props }));
 
-    expect(html).toContain('data-overview-details="bundle"');
+  test("shows every section as one folded line, the file link, and the target note when no target is picked", () => {
+    const html = render({ hasTarget: false });
+
     expect(html).toContain("data-bundle-settings-panel");
-    expect(html).toContain('aria-label="Bundle brickfill"');
-    expect(html).toContain('aria-label="Close details"');
-    expect(html).toContain("data-bundle-target-note");
+    expect(html).toContain('aria-label="Bundle brickfill settings"');
+    expect(html).not.toContain("data-overview-details");
     expect(html).toContain("Pick a target to see its values.");
     expect(html).toContain("data-overview-open-file");
-    expect(html).toContain("databricks.yml");
-    expect(html).toContain("data-overview-settings");
-
-    for (const title of ["Cluster", "Runs as", "Permissions", "Presets", "Artifact wheel", "Python", "Also set"]) {
-      expect(html).toContain(title);
+    for (const title of ["Cluster", "Runs as", "Permissions", "Presets", "Artifact wheel", "Python"]) {
+      expect(html).toContain(`data-bundle-section="${title}"`);
     }
+    // One row: its value is on the line itself, nothing to open.
     expect(html).toContain("0123-4567");
     expect(html).toContain("${var.job_service_principal}");
-    expect(html).toContain("admins");
-    expect(html).toContain("dev_");
-    expect(html).toContain("environment: ${bundle.target}");
-    expect(html).toContain("uv build");
-    expect(html).toContain(".venv");
-    expect(html).toContain('data-yaml-path="presets.name_prefix"');
+    // Several rows: folded to a count until opened.
+    expect(tagsWithAttr(html, "button", 'aria-expanded="true"')).toHaveLength(0);
+    expect(html).not.toContain('data-yaml-path="presets.name_prefix"');
+    expect(html).toMatch(/Presets<\/span><span[^>]*>\d+ set</);
+    // Also set stays one line of links.
     expect(html).toContain('data-overview-also-set="presets.custom_preset_flag"');
-    expect(html).toContain('data-overview-also-set="python.extra_py_setting"');
-    expect(html).not.toContain("data-bundle-problems-summary");
     expect(html).not.toContain("data-bundle-settings-empty");
   });
 
-  test("omits target note when hasTarget is true and shows problem summary when problems > 0", () => {
-    const bundle: OverviewBundle = {
-      ...fullBundle(),
-      problems: { errors: 1, warnings: 2 },
-    };
+  test("an opened section lists its rows", () => {
+    const html = render({ hasTarget: true, openSections: new Set(["Presets"]) });
 
-    const html = renderToStaticMarkup(
-      React.createElement(BundleSettingsPanel, {
-        bundle,
-        hasTarget: true,
-        onOpenFile: () => {},
-        onClose: () => {},
-      }),
-    );
-
-    expect(html).not.toContain("data-bundle-target-note");
     expect(html).not.toContain("Pick a target to see its values.");
-    expect(html).toContain("data-bundle-problems-summary");
-    expect(html).toContain("1 error, 2 warnings. The Problems panel lists them.");
+    expect(html).toContain('data-yaml-path="presets.name_prefix"');
+    expect(html).toContain("dev_");
+    expect(html).toContain("environment: ${bundle.target}");
+    expect(tagsWithAttr(html, "button", 'aria-expanded="true"')).toHaveLength(1);
   });
 
-  test("renders empty state when bundle has no top-level settings", () => {
-    const emptyBundle: OverviewBundle = {
-      label: "minimal",
-      problems: { errors: 0, warnings: 0 },
-      settings: bundleSettings({ bundle: { name: "minimal" } }),
-    };
+  test("counts the bundle's problems but leaves their text to Issues", () => {
+    const html = render({ bundle: { ...fullBundle(), problems: { errors: 1, warnings: 2 } } });
 
-    const html = renderToStaticMarkup(
-      React.createElement(BundleSettingsPanel, {
-        bundle: emptyBundle,
-        onClose: () => {},
-      }),
-    );
+    expect(html).toContain('data-problem-badge="error"');
+    expect(html).toContain('data-problem-count="3"');
+    expect(html).not.toContain("Problems panel");
+  });
 
-    expect(html).toContain("data-bundle-target-note");
-    expect(html).toContain("Pick a target to see its values.");
-    expect(html).toContain("data-bundle-settings-empty");
+  test("starts as one line in a narrow panel", () => {
+    const html = render({});
+
+    expect(tagWithAttr(html, "button", 'data-bundle-settings-toggle="true"')).toContain('aria-expanded="false"');
+    // Hidden below the wide layout until the line is clicked; always shown when wide.
+    expect(tagWithAttr(html, "div", 'data-bundle-settings-body="true"')).toMatch(/class="hidden [^"]*@5xl:flex/);
+  });
+
+  test("says so when the bundle sets nothing at the top level", () => {
+    const html = render({
+      bundle: { label: "minimal", problems: { errors: 0, warnings: 0 }, settings: bundleSettings({ bundle: { name: "minimal" } }) },
+    });
+
     expect(html).toContain("No top-level bundle settings are set.");
-    expect(html).not.toContain("data-overview-settings");
+    expect(html).not.toContain("data-bundle-section");
     expect(html).not.toContain("data-overview-open-file");
   });
 });
 
-describe("BundleOverview bundle box and BundleSettingsPanel integration", () => {
+describe("BundleOverview with the bundle settings card", () => {
   const BundleOverviewComponent = loadWebviewComponent("src/webview/components/BundleOverview.jsx");
 
   const makeOverview = (issues: { severity: string; resourceId?: string }[] = []): BundleOverview =>
@@ -185,176 +166,49 @@ describe("BundleOverview bundle box and BundleSettingsPanel integration", () => 
       issues,
     );
 
-  test("renders bundle box with label, problem badge only when > 0, and keeps two section columns", () => {
-    const clean = makeOverview();
-    const cleanHtml = renderToStaticMarkup(
-      React.createElement(BundleOverviewComponent, {
-        overview: clean,
-        selectedId: null,
-        onSelect: () => {},
-        onOpen: () => {},
-      }),
+  const renderOverview = (props: Record<string, unknown>) =>
+    renderToStaticMarkup(
+      React.createElement(BundleOverviewComponent, { overview: makeOverview(), selectedId: null, onSelect: () => {}, onOpen: () => {}, ...props }),
     );
 
-    const bundleButton = tagWithAttr(cleanHtml, "button", 'data-overview-bundle="bundle"');
-    expect(bundleButton).not.toBe("");
-    expect(bundleButton).not.toContain("data-overview-item");
-    expect(bundleButton).not.toContain('data-dimmed="true"');
-    expect(bundleButton).toContain('aria-pressed="false"');
-    expect(cleanHtml).toContain("overview_check");
-    expect(cleanHtml).not.toContain("data-problem-badge");
-    expect(cleanHtml).not.toContain("data-bundle-settings-panel");
+  test("shows the card when no box is selected, with no box for the bundle itself", () => {
+    const html = renderOverview({});
 
-    // Canvas still has exactly two <section> columns (Workloads and What they use).
-    const sections = [...cleanHtml.matchAll(/<section\b/gi)];
-    expect(sections).toHaveLength(2);
-
-    const withIssues = makeOverview([{ severity: "error" }, { severity: "warning" }]);
-    const issuesHtml = renderToStaticMarkup(
-      React.createElement(BundleOverviewComponent, {
-        overview: withIssues,
-        selectedId: null,
-        onSelect: () => {},
-        onOpen: () => {},
-      }),
-    );
-    expect(issuesHtml).toContain('data-problem-badge="error"');
-    expect(issuesHtml).toContain('data-problem-count="2"');
-  });
-
-  test("selecting the bundle box opens BundleSettingsPanel, respects hasTarget, and does not dim resource boxes", () => {
-    const overview = makeOverview();
-    const htmlNoTarget = renderToStaticMarkup(
-      React.createElement(BundleOverviewComponent, {
-        overview,
-        selectedId: BUNDLE_BOX_ID,
-        hasTarget: false,
-        onSelect: () => {},
-        onOpen: () => {},
-      }),
-    );
-
-    const bundleButton = tagWithAttr(htmlNoTarget, "button", 'data-overview-bundle="bundle"');
-    expect(bundleButton).toContain('aria-pressed="true"');
-    expect(bundleButton).not.toContain('data-dimmed="true"');
-    expect(htmlNoTarget).toContain("data-bundle-settings-panel");
-    expect(htmlNoTarget).toContain('data-overview-details="bundle"');
-    expect(htmlNoTarget).toContain("Name prefix");
-    expect(htmlNoTarget).toContain("overview_");
-    expect(htmlNoTarget).toContain("Pick a target to see its values.");
-
-    for (const itemButton of tagsWithAttr(htmlNoTarget, "button", "data-overview-item")) {
-      expect(itemButton).not.toContain('data-dimmed="true"');
-    }
-
-    const htmlWithTarget = renderToStaticMarkup(
-      React.createElement(BundleOverviewComponent, {
-        overview,
-        selectedId: BUNDLE_BOX_ID,
-        hasTarget: true,
-        onSelect: () => {},
-        onOpen: () => {},
-      }),
-    );
-    expect(htmlWithTarget).toContain("data-bundle-settings-panel");
-    expect(htmlWithTarget).not.toContain("Pick a target to see its values.");
-  });
-
-  test("selecting a resource box dims the bundle box, and unmatched search dims the bundle box", () => {
-    const overview = makeOverview();
-
-    const resourceSelectedHtml = renderToStaticMarkup(
-      React.createElement(BundleOverviewComponent, {
-        overview,
-        selectedId: "resources.jobs.daily",
-        onSelect: () => {},
-        onOpen: () => {},
-      }),
-    );
-    expect(tagWithAttr(resourceSelectedHtml, "button", 'data-overview-bundle="bundle"')).toContain('data-dimmed="true"');
-    expect(resourceSelectedHtml).toContain('data-overview-details="resources.jobs.daily"');
-    expect(resourceSelectedHtml).not.toContain("data-bundle-settings-panel");
-
-    const unmatchedSearchHtml = renderToStaticMarkup(
-      React.createElement(BundleOverviewComponent, {
-        overview,
-        selectedId: null,
-        find: "shared_etl",
-        onSelect: () => {},
-        onOpen: () => {},
-      }),
-    );
-    expect(tagWithAttr(unmatchedSearchHtml, "button", 'data-overview-bundle="bundle"')).toContain('data-dimmed="true"');
-
-    const matchedSearchHtml = renderToStaticMarkup(
-      React.createElement(BundleOverviewComponent, {
-        overview,
-        selectedId: null,
-        find: "presets",
-        onSelect: () => {},
-        onOpen: () => {},
-      }),
-    );
-    expect(tagWithAttr(matchedSearchHtml, "button", 'data-overview-bundle="bundle"')).not.toContain('data-dimmed="true"');
-  });
-
-  test("problemsOnly hides clean bundle box without inflating hiddenCount, and keeps bundle box when it has problems or is selected", () => {
-    const clean = makeOverview();
-    const hiddenHtml = renderToStaticMarkup(
-      React.createElement(BundleOverviewComponent, {
-        overview: clean,
-        selectedId: null,
-        problemsOnly: true,
-        onSelect: () => {},
-        onOpen: () => {},
-      }),
-    );
-    expect(hiddenHtml).not.toContain('data-overview-bundle="bundle"');
-    expect(hiddenHtml).toContain("2 resources with no problems");
-
-    const selectedCleanHtml = renderToStaticMarkup(
-      React.createElement(BundleOverviewComponent, {
-        overview: clean,
-        selectedId: BUNDLE_BOX_ID,
-        problemsOnly: true,
-        onSelect: () => {},
-        onOpen: () => {},
-      }),
-    );
-    expect(selectedCleanHtml).toContain('data-overview-bundle="bundle"');
-    expect(selectedCleanHtml).toContain("data-bundle-settings-panel");
-
-    const withBundleError = makeOverview([{ severity: "error" }]);
-    const shownHtml = renderToStaticMarkup(
-      React.createElement(BundleOverviewComponent, {
-        overview: withBundleError,
-        selectedId: null,
-        problemsOnly: true,
-        onSelect: () => {},
-        onOpen: () => {},
-      }),
-    );
-    expect(shownHtml).toContain('data-overview-bundle="bundle"');
-    expect(shownHtml).toContain('data-problem-badge="error"');
-  });
-
-  test("handles partial overview mocks without overview.bundle safely", () => {
-    const full = makeOverview();
-    const partial = {
-      groups: full.groups,
-      links: full.links,
-      bundleWide: full.bundleWide,
-    } as unknown as BundleOverview;
-
-    const html = renderToStaticMarkup(
-      React.createElement(BundleOverviewComponent, {
-        overview: partial,
-        selectedId: BUNDLE_BOX_ID,
-        onSelect: () => {},
-        onOpen: () => {},
-      }),
-    );
+    expect(html).toContain("data-bundle-settings-panel");
     expect(html).not.toContain("data-overview-bundle");
+    expect(html).not.toContain("data-overview-details");
+    expect([...html.matchAll(/<section\b/gi)]).toHaveLength(2);
+    expect([...html.matchAll(/data-overview-item="/g)]).toHaveLength(2);
+  });
+
+  test("a selected box replaces the card, with a link back to it", () => {
+    const html = renderOverview({ selectedId: "resources.jobs.daily" });
+
+    expect(html).toContain('data-overview-details="resources.jobs.daily"');
     expect(html).not.toContain("data-bundle-settings-panel");
+    const back = tagWithAttr(html, "button", 'data-overview-back-to-bundle="true"');
+    expect(back).toContain('title="Back to overview_check bundle settings"');
+    expect(html).toMatch(/data-overview-back-to-bundle[^>]*>.*overview_check/);
+  });
+
+  test("the back link carries the bundle's problem count", () => {
+    const html = renderOverview({ overview: makeOverview([{ severity: "error" }]), selectedId: "resources.jobs.daily" });
+
+    expect(html).toMatch(/data-overview-back-to-bundle[^>]*>.*data-problem-badge="error"/);
+  });
+
+  test("Issues keeps the card", () => {
+    const html = renderOverview({ problemsOnly: true });
+
+    expect(html).toContain("data-bundle-settings-panel");
+    expect(html).toContain("2 resources with no problems");
+  });
+
+  test("an overview without a bundle shows neither card nor back link", () => {
+    const full = makeOverview();
+    const partial = { groups: full.groups, links: full.links, bundleWide: full.bundleWide } as unknown as BundleOverview;
+
+    expect(renderOverview({ overview: partial })).not.toContain("data-bundle-settings-panel");
+    expect(renderOverview({ overview: partial, selectedId: "resources.jobs.daily" })).not.toContain("data-overview-back-to-bundle");
   });
 });

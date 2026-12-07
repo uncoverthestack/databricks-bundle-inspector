@@ -570,7 +570,7 @@ export function overviewSuite() {
           const link = document.querySelector("[data-overview-open-file]");
           link.textContent = "${"a".repeat(150)}.yml:12";
           // And a very long resource name in the Uses list, found by a random-action stress run.
-          const used = document.querySelector("[data-overview-details] button:not([data-overview-open-file]):not([aria-label]):not([data-overview-details-open]) span");
+          const used = document.querySelector("[data-overview-details] button:not([data-overview-open-file]):not([aria-label]):not([data-overview-details-open]):not([data-overview-back-to-bundle]) span");
           if (used) used.textContent = "${"n".repeat(150)}";
           const details = document.querySelector("[data-overview-details]");
           return { width: innerWidth, details: details.scrollWidth, room: details.clientWidth, page: document.scrollingElement.scrollWidth, usesRow: Boolean(used) };
@@ -583,55 +583,58 @@ export function overviewSuite() {
       assert.ok(shown.details <= shown.room + 1 && shown.page <= shown.width + 1, `no sideways scroll: ${JSON.stringify(shown)}`);
     });
 
-    it("selecting the bundle box opens BundleSettingsPanel with root settings and fits a narrow panel (#903)", async () => {
+    it("the bundle settings card shows when no box is selected, and a box's details link back to it (#903)", async () => {
       await showPanel();
-      const bundleSelector = '[data-overview-bundle="bundle"]';
-      const panelSelector = "[data-bundle-settings-panel]";
-      const bundleLabel = await evaluate(`document.querySelector('${bundleSelector}')?.textContent ?? ""`);
-      assert.match(bundleLabel, /overview_check/, "the bundle box shows the bundle name");
-
+      const card = "[data-bundle-settings-panel]";
+      const back = "[data-overview-back-to-bundle]";
+      const has = (selector: string) => evaluate(`Boolean(document.querySelector('${selector}'))`);
       try {
-        await evaluate(`document.querySelector('${bundleSelector}').click()`);
-        await waitFor(
-          async () => (await read()).details === "bundle" && Boolean(await evaluate(`document.querySelector('${panelSelector}')`)),
-          "BundleSettingsPanel to open",
-        );
-        const shown = await read();
-        assert.equal(shown.boxes.some((box) => box.faded), false, "selecting the bundle box does not dim resource boxes");
-        assert.equal(await evaluate(`document.querySelector('${bundleSelector}').getAttribute("aria-pressed")`), "true");
+        // Wide enough for the card to sit beside the boxes, open; below 1024px it folds to a line.
+        await sizer.set({ width: 1280, height: STANDARD_PANEL.height });
+        await sleep(300);
+        await waitFor(async () => (await read()).details === null && (await has(card)), "the bundle settings card");
+        await screenshot("overview-bundle-card-wide");
+        const cardText = String(await evaluate(`document.querySelector('${card}')?.innerText ?? ""`));
+        assert.match(cardText, /overview_check/, "the card names the bundle");
+        assert.match(cardText, /Presets\s+overview_/i, "a one-row section shows its value on its line");
+        assert.match(cardText, /Pick a target to see its values\./, "the card says no target is picked");
+        assert.equal(await has("[data-overview-bundle]"), false, "no box stands for the bundle");
 
-        const panelText = String(await evaluate(`document.querySelector('${panelSelector}')?.innerText ?? ""`));
-        assert.match(panelText, /Name prefix\s+overview_/, "panel shows root presets");
-        assert.match(panelText, /Pick a target to see its values\./, "panel explains target values when no target is picked");
+        await click(CLUSTER);
+        await waitFor(async () => (await read()).details === CLUSTER && !(await has(card)), "the cluster's details in place of the card");
+        assert.match(String(await evaluate(`document.querySelector('${back}')?.textContent ?? ""`)), /overview_check/, "the back link names the bundle");
+        await evaluate(`document.querySelector('${back}').click()`);
+        await waitFor(async () => (await read()).details === null && (await has(card)), "the card again after going back");
 
         await sizer.set({ width: 420, height: STANDARD_PANEL.height });
         await sleep(300);
-        const narrow = await evaluate(`(() => {
-          const box = document.querySelector('${bundleSelector}').getBoundingClientRect();
-          const panel = document.querySelector('${panelSelector}');
-          const panelRect = panel.getBoundingClientRect();
-          const scroller = document.querySelector("[data-overview-scroller]").getBoundingClientRect();
-          return {
-            width: innerWidth,
-            page: document.scrollingElement.scrollWidth,
-            boxLeft: Math.round(box.left),
-            boxRight: Math.round(box.right),
-            panelScroll: panel.scrollWidth,
-            panelRoom: panel.clientWidth,
-            stacked: panelRect.top >= scroller.bottom - 1,
-          };
-        })()`);
-        assert.ok(narrow.page <= narrow.width + 1, `no horizontal page overflow at 420px: ${JSON.stringify(narrow)}`);
-        assert.ok(narrow.boxLeft >= 0 && narrow.boxRight <= narrow.width + 1, `bundle box fits within 420px: ${JSON.stringify(narrow)}`);
-        assert.ok(narrow.panelScroll <= narrow.panelRoom + 1, `panel does not scroll sideways at 420px: ${JSON.stringify(narrow)}`);
-        assert.equal(narrow.stacked, true, `panel stacks below overview at 420px: ${JSON.stringify(narrow)}`);
-
-        await evaluate(`document.querySelector('${bundleSelector}').click()`);
-        await waitFor(async () => (await read()).details === null, "the bundle settings panel to close");
+        const narrow = () =>
+          evaluate(`(() => {
+            const panel = document.querySelector('${card}');
+            const body = panel.querySelector("[data-bundle-settings-body]");
+            const scroller = document.querySelector("[data-overview-scroller]").getBoundingClientRect();
+            return {
+              width: innerWidth,
+              page: document.scrollingElement.scrollWidth,
+              bodyShown: body.getBoundingClientRect().height > 0,
+              panelHeight: Math.round(panel.getBoundingClientRect().height),
+              panelScroll: panel.scrollWidth,
+              panelRoom: panel.clientWidth,
+              stacked: panel.getBoundingClientRect().top >= scroller.bottom - 1,
+            };
+          })()`);
+        const folded = await narrow();
+        assert.equal(folded.bodyShown, false, `the card is one line in a narrow panel: ${JSON.stringify(folded)}`);
+        assert.ok(folded.panelHeight <= 60, `one line high: ${JSON.stringify(folded)}`);
+        assert.equal(folded.stacked, true, `the card sits below the boxes: ${JSON.stringify(folded)}`);
+        await evaluate(`document.querySelector("[data-bundle-settings-toggle]").click()`);
+        await waitFor(async () => (await narrow()).bodyShown, "the card opened in a narrow panel");
+        await screenshot("overview-bundle-card-narrow");
+        const opened = await narrow();
+        assert.ok(opened.page <= opened.width + 1, `no sideways page scroll at 420px: ${JSON.stringify(opened)}`);
+        assert.ok(opened.panelScroll <= opened.panelRoom + 1, `the card does not scroll sideways at 420px: ${JSON.stringify(opened)}`);
       } finally {
-        if (await evaluate(`Boolean(document.querySelector('${panelSelector}'))`)) {
-          await evaluate(`document.querySelector('${bundleSelector}')?.click()`);
-        }
+        if (await has(back)) await evaluate(`document.querySelector('${back}').click()`);
         await sizer.set(STANDARD_PANEL);
       }
     });

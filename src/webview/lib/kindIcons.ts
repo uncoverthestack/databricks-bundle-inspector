@@ -22,8 +22,6 @@ const LAKEBASE_GROUPS = [
 ] as const;
 
 export const ICON_OF_KIND: Readonly<Record<string, string>> = {
-  // Bundle
-  bundle: "package",
   // Workflows
   job: "workflow",
   pipeline: "waypoints",
