@@ -614,6 +614,15 @@ export function overviewSuite() {
         await evaluate(`document.querySelector('${back}').click()`);
         await waitFor(async () => (await read()).details === null && (await has(card)), "the card again after going back");
 
+        // A click on the background goes back too; a click on a heading does not.
+        await click(CLUSTER);
+        await waitFor(async () => (await read()).details === CLUSTER, "the cluster selected again");
+        await evaluate(`document.querySelector("[data-overview-group] h3").click()`);
+        await sleep(200);
+        assert.equal((await read()).details, CLUSTER, "a click on a group heading keeps the selection");
+        await evaluate(`document.querySelector("[data-overview-canvas]").click()`);
+        await waitFor(async () => (await read()).details === null && (await has(card)), "the card after a click on the background");
+
         await sizer.set({ width: 420, height: STANDARD_PANEL.height });
         await sleep(300);
         const narrow = () =>

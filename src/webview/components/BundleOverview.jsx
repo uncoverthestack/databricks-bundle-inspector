@@ -23,7 +23,14 @@ import {
   sourceSentence,
   typeWords,
 } from "../lib/overviewView";
+import { hasTextSelection } from "../lib/textSelection";
 import { UI_COLOR } from "../lib/vscodeTheme";
+
+/**
+ * The overview's bare background: the scroll area, the grid, a column, or the space inside a
+ * group between its boxes. Not a box, a heading, a button, a note or any other text.
+ */
+const BACKGROUND = "[data-overview-scroller], [data-overview-canvas], section, [data-overview-group]";
 
 /** @typedef {import("../../bundle/bundleOverview").OverviewItem} OverviewItem */
 /** @typedef {import("../../bundle/bundleOverview").OverviewLink} OverviewLink */
@@ -574,6 +581,12 @@ export default function BundleOverview({
         data-overview-scroller
         onScroll={(event) => {
           if (scrollMemoryRef) scrollMemoryRef.current = event.currentTarget.scrollTop;
+        }}
+        // A click on the bare background goes back to the bundle settings card, as a click on
+        // the job graph's background clears its task (issue 903). Esc does the same by keyboard.
+        onClick={(event) => {
+          const target = /** @type {Element} */ (event.target);
+          if (selectedId && target.matches?.(BACKGROUND) && !hasTextSelection()) setSelectedId(null);
         }}
         className="min-h-0 flex-1 overflow-auto"
       >
