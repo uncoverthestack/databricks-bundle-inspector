@@ -696,7 +696,7 @@ function passesWidgetsOffset(root: SyntaxNode, resolve: (node: SyntaxNode) => Va
 }
 
 /**
- * The last views read, by text. Each file's checks start together (see enrichGraph), so the
+ * The last views read, by text. Each file's checks start together (see collectFileFacts), so the
  * read is kept while it runs: the other checks wait for it instead of each parsing the whole
  * file again (#716). Never fewer than CACHE_MIN, which is larger than the number of files
  * checked at once (FILE_FACT_SCAN_LIMIT), so a read still running is never dropped. Up to
