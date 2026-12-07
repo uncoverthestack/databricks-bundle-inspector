@@ -10,7 +10,9 @@ Added
 - **The sign-in banner says which profile it signs in as, and why** ([#269](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/269)). Before you click ...
 ```
 
-Sections: Added, Changed, Deprecated, Removed, Fixed, Security. A file can hold several `- ` entries, all in its one section.
+Sections: Added, Changed, Deprecated, Removed, Fixed, Security. A file can hold several `- ` entries, all in its one section. For a change that both adds and fixes, write two files. `changelog:check` refuses a second section line in one file, and the same entry in two files.
+
+Write what a user of the extension sees, not which code moved: a change with nothing to see needs no file.
 
 - `npm run changelog:check` checks every file here. CI runs it, so a malformed file fails the pull request.
 - `npm run changelog:preview` prints what the next release adds.
