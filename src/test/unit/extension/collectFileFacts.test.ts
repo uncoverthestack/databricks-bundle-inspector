@@ -75,7 +75,7 @@ describe("collectFileFacts (#815)", () => {
         edges: [],
       };
 
-      const enriched = await enrichGraphWithFileContent(graph, { precollectedScans });
+      const enriched = await enrichGraphWithFileContent(graph, { scans: precollectedScans });
       const fileNode = enriched.nodes.find((n) => n.id === fileId);
       expect(fileNode?.codeFacts?.runtimeSecrets).toEqual([{ line: 5, parameter: "scope_param" }]);
       expect(enriched.nodes.some((n) => n.nodeType === "secret_scope" && n.displayName === "precollected-scope")).toBe(true);
