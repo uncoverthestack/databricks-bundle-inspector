@@ -1,0 +1,36 @@
+{
+  "check": "run_job_parameter_singular",
+  "issue": 790,
+  "note": "docs/checks.md#run_job_parameter_singular: Free Edition, Databricks CLI v1.30.0, 2026-12-07, 2 runs each. The broken variants are the whole value with an undeclared name, a declared name, inside other text, and in a for-each inner task.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "resolving references"
+    },
+    "broken_declared_name": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "resolving references"
+    },
+    "broken_embedded": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "resolving references"
+    },
+    "broken_loop": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Some iterations failed"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}
