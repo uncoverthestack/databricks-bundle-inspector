@@ -15,6 +15,8 @@ export interface SettingRow {
   expression?: boolean;
   /** One value per line, such as an environment's dependencies. */
   lines?: string[];
+  /** YAML path from the bundle root (e.g. `presets.name_prefix`, `bundle.cluster_id`). */
+  yamlPath?: string;
 }
 
 export interface SettingSection {
@@ -38,7 +40,7 @@ export interface ComputeSettings {
   file?: string;
 }
 
-type Resolve = (value: string) => string;
+export type ResolveSettingValue = (value: string) => string;
 
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -54,7 +56,10 @@ export function words(value: string): string {
  * An object setting, also one written as a variable (`autoscale: ${var.scale}`) whose value
  * for the target is an object (#610). Undefined when it isn't one, or can't be resolved.
  */
-export function objectValue(value: unknown, resolve: Resolve = (text) => text): Record<string, unknown> | undefined {
+export function objectValue(
+  value: unknown,
+  resolve: ResolveSettingValue = (text) => text,
+): Record<string, unknown> | undefined {
   if (typeof value === "object" && value !== null && !Array.isArray(value)) return value as Record<string, unknown>;
   if (typeof value !== "string" || !value.includes("${")) return undefined;
   try {
@@ -65,14 +70,39 @@ export function objectValue(value: unknown, resolve: Resolve = (text) => text): 
   }
 }
 
+/**
+ * An array setting, also one written as a variable (`permissions: ${var.perms}`) whose value
+ * for the target is a JSON array. Undefined when it isn't one, or can't be resolved.
+ */
+export function arrayValue(
+  value: unknown,
+  resolve: ResolveSettingValue = (text) => text,
+): unknown[] | undefined {
+  if (Array.isArray(value)) return value;
+  if (typeof value !== "string" || !value.includes("${")) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(resolve(value));
+    return Array.isArray(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** A row for a value that may be written with `${...}`: shown resolved for the target, else as written. */
-function row(label: string, value: unknown, resolve: Resolve, show: (text: string) => string = (text) => text): SettingRow | undefined {
+export function settingRow(
+  label: string,
+  value: unknown,
+  resolve: ResolveSettingValue = (text) => text,
+  show: (text: string) => string = (text) => text,
+): SettingRow | undefined {
   if (!isSet(value)) return undefined;
   const text = String(value);
   if (!text.includes("${")) return { label, value: show(text) };
   const resolved = resolve(text);
   return resolved.includes("${") ? { label, value: text, expression: true } : { label, value: show(resolved) };
 }
+
+const row = settingRow;
 
 const minutes = (text: string) => (text === "0" ? "Off" : `After ${text} minute${text === "1" ? "" : "s"}`);
 
@@ -86,14 +116,33 @@ const ACCESS_MODES: Record<string, string> = {
   SINGLE_USER: "Dedicated",
 };
 
-function permissionsSection(permissions: unknown, resolve: Resolve): SettingSection | undefined {
-  if (!Array.isArray(permissions)) return undefined;
-  const rows = permissions.flatMap((entry) => {
-    const permission = record(entry);
+export interface PermissionsSectionOptions {
+  /** Prefix for `yamlPath` on each emitted permission row (e.g. `"permissions"` -> `"permissions[0]"`). */
+  yamlPathPrefix?: string;
+  /** When true, array elements that are unresolvable `${...}` strings emit `Entry N` rows with `expression: true`. */
+  includeUnresolvedEntries?: boolean;
+}
+
+export function permissionsSection(
+  permissions: unknown,
+  resolve: ResolveSettingValue = (text) => text,
+  options?: PermissionsSectionOptions,
+): SettingSection | undefined {
+  const list = arrayValue(permissions, resolve);
+  if (!list) return undefined;
+  const rows = list.flatMap((entry, index) => {
+    const yamlPath = options?.yamlPathPrefix ? `${options.yamlPathPrefix}[${index}]` : undefined;
+    const permission = objectValue(entry, resolve);
+    if (!permission) {
+      if (options?.includeUnresolvedEntries && typeof entry === "string" && entry.includes("${")) {
+        return [{ label: `Entry ${index + 1}`, value: entry, expression: true, ...(yamlPath ? { yamlPath } : {}) }];
+      }
+      return [];
+    }
     const who = permission.user_name ?? permission.group_name ?? permission.service_principal_name;
     if (!isSet(who) || !isSet(permission.level)) return [];
-    const level = row(String(resolve(String(who))), permission.level, resolve, words);
-    return level ? [level] : [];
+    const level = settingRow(String(resolve(String(who))), permission.level, resolve, words);
+    return level ? [{ ...level, ...(yamlPath ? { yamlPath } : {}) }] : [];
   });
   return rows.length > 0 ? { title: "Permissions", rows } : undefined;
 }
@@ -138,7 +187,7 @@ const WAREHOUSE_FIELDS = new Set([
 /** A SQL warehouse resource's settings, in the rows of its Overview page in Databricks. */
 export function warehouseSettings(
   config: Record<string, unknown>,
-  resolve: Resolve = (value) => value,
+  resolve: ResolveSettingValue = (value) => value,
   fieldLines?: Record<string, number>,
   file?: string,
 ): ComputeSettings {
@@ -181,7 +230,7 @@ const CLUSTER_FIELDS = new Set([
  */
 export function clusterSettings(
   config: Record<string, unknown>,
-  resolve: Resolve = (value) => value,
+  resolve: ResolveSettingValue = (value) => value,
   fieldLines?: Record<string, number>,
   file?: string,
   fieldPrefix = "",
@@ -240,7 +289,7 @@ export interface ServerlessJob {
  * performance target. A notebook task with no environment in the job gets one row that
  * says only what the bundle says: the job doesn't set it.
  */
-export function serverlessSettings(jobs: ServerlessJob[], resolve: Resolve = (value) => value): ComputeSettings {
+export function serverlessSettings(jobs: ServerlessJob[], resolve: ResolveSettingValue = (value) => value): ComputeSettings {
   const sections: SettingSection[] = [];
   const severalJobs = jobs.length > 1;
   const notebookRows = new Map<string, string[]>();
@@ -324,7 +373,7 @@ function duration(text: string): string {
  */
 export function jobOwnSettings(
   config: Record<string, unknown>,
-  resolve: Resolve = (value) => value,
+  resolve: ResolveSettingValue = (value) => value,
   fieldLines?: Record<string, number>,
 ): ComputeSettings {
   const sections: SettingSection[] = [];

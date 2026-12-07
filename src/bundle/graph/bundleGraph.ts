@@ -3,7 +3,8 @@ export type { FileCodeFacts } from "../analysis/fileFacts.js";
 import { jobTriggerWords, type JobTriggerWords } from "../jobTrigger.js";
 import { readFileSync, statSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { bundleSettings, type BundleSettings, type BundleSettingsSource } from "../bundleSettings.js";
 import { hasGlobCharacters } from "../goGlob.js";
 import { buildOutputs, isLocalDependency, localLibrary, mayBeBuilt, wheelBuildHint, withoutWheelExtras, type BuildOutputs } from "../localLibraries.js";
 import { parseBundleYaml } from "../bundleYaml.js";
@@ -237,6 +238,8 @@ export interface Bundle {
   uuid?: string;
   mode?: string;
   target?: string;
+  cluster_id?: string;
+  [key: string]: unknown;
 }
 
 export interface Sync {
@@ -304,7 +307,16 @@ export interface ParsedBundleConfig {
   variables?: Variables;
   targets?: Record<string, TargetConfig>;
   resources?: Resources;
-  artifacts?: Record<string, unknown>;
+  artifacts?: Record<string, unknown> | string | null;
+  presets?: Record<string, unknown> | string | null;
+  run_as?: Record<string, unknown> | string | null;
+  permissions?: Array<Record<string, unknown>> | string | null;
+  python?: {
+    venv_path?: string;
+    resources?: unknown;
+    mutators?: unknown;
+    [key: string]: unknown;
+  } | string | null;
   include?: string[];
   workspace?: Record<string, unknown>;
 }
@@ -407,9 +419,17 @@ export interface BundleGraphNode {
 /** @deprecated use BundleEdge from edges.ts — kept for callers that destructure relationship */
 export interface BundleGraphEdge extends BundleEdge {}
 
+export interface BundleGraphBundle {
+  label: string;
+  source: BundleSettingsSource;
+  settings: BundleSettings;
+}
+
 export interface BundleGraph {
   nodes: BundleGraphNode[];
   edges: BundleEdge[];
+  /** Top-level bundle metadata, settings source, and precomputed settings. */
+  bundle?: BundleGraphBundle;
   /** Per variable name, the lines that set its value, for the task panel to open. */
   variableSources?: Record<string, VariableSources>;
   /** Task graph and duplicate key mistakes in jobs (#135), for the issue list. */
@@ -1765,9 +1785,30 @@ async function buildBundleGraph(
     ? createSyncExclusion(bundleRoot, uploadRules.sync, undefined, { ...(syncPathFolders ? { syncPathFolders } : {}) }) : () => undefined;
   // Filled in while the environment checks below read their files.
   const environmentPaths: string[] = [];
+  const bundleLabel =
+    typeof cliOutput.bundle?.name === "string" && cliOutput.bundle.name.trim()
+      ? cliOutput.bundle.name
+      : bundleRoot
+        ? basename(resolve(bundleRoot))
+        : "Bundle";
+  const bundleFile = bundleRoot
+    ? ["databricks.yml", "databricks.yaml"]
+        .map((name) => join(bundleRoot, name))
+        .find((candidate) => sourceIndex.sourceTexts.has(candidate))
+    : undefined;
+  const bundleSource: BundleSettingsSource = {
+    ...(cliOutput.bundle ? { bundle: cliOutput.bundle } : {}),
+    ...(cliOutput.presets !== undefined ? { presets: cliOutput.presets } : {}),
+    ...(cliOutput.run_as !== undefined ? { run_as: cliOutput.run_as } : {}),
+    ...(cliOutput.permissions !== undefined ? { permissions: cliOutput.permissions } : {}),
+    ...(cliOutput.artifacts !== undefined ? { artifacts: cliOutput.artifacts } : {}),
+    ...(cliOutput.python !== undefined ? { python: cliOutput.python } : {}),
+  };
+  const settings = bundleSettings(bundleSource, { ...(bundleFile ? { file: bundleFile } : {}) });
   return {
     nodes: [...nodeMap.values()],
     edges,
+    bundle: { label: bundleLabel, source: bundleSource, settings },
     notebookRule,
     environmentPaths,
     effectiveSync: uploadRules.sync,

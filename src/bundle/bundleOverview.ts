@@ -6,6 +6,7 @@
 import { featureScheduleWords, scheduleWords, syncModeWords, type JobTriggerWords } from "./jobTrigger.js";
 import { buildJobUses, computeName, jobUsesIndex, type UsesSource } from "./jobUses.js";
 import { clusterSettings, jobOwnSettings, objectValue, serverlessSettings, warehouseSettings, type ComputeSettings } from "./computeSettings.js";
+import { bundleSettings, type BundleSettings, type BundleSettingsSource } from "./bundleSettings.js";
 import { buildLakebaseProjects } from "./lakebaseBranches.js";
 
 export type OverviewColumn = "workloads" | "uses";
@@ -182,12 +183,20 @@ export interface OverviewGroup {
   items: OverviewItem[];
 }
 
+export interface OverviewBundle {
+  label: string;
+  problems: ProblemCounts;
+  settings: BundleSettings;
+}
+
 export interface BundleOverview {
   /** Only the groups this bundle has, workloads first, each column in the order of OVERVIEW_GROUPS. */
   groups: OverviewGroup[];
   links: OverviewLink[];
   /** Problems that belong to no box: bundle-wide ones, and any on a resource the graph does not have. */
   bundleWide: ProblemCounts;
+  /** The bundle itself: its label, bundle-wide problem counts, and top-level bundle settings. */
+  bundle: OverviewBundle;
 }
 
 interface GraphNode {
@@ -217,6 +226,11 @@ interface GraphEdge {
 export interface OverviewGraph {
   nodes: GraphNode[];
   edges: GraphEdge[];
+  bundle?: {
+    label: string;
+    source?: BundleSettingsSource;
+    settings?: BundleSettings;
+  };
 }
 
 export interface OverviewIssue {
@@ -613,10 +627,24 @@ export function buildBundleOverview(
     }
   }
 
+  const bundleLabel = graph.bundle?.label ?? "Bundle";
+  const bundleProblems: ProblemCounts = { errors: bundleWide.errors, warnings: bundleWide.warnings };
+  const resolvedBundleSettings = graph.bundle?.source
+    ? bundleSettings(graph.bundle.source, {
+        resolve,
+        ...(graph.bundle.settings?.file ? { file: graph.bundle.settings.file } : {}),
+      })
+    : graph.bundle?.settings ?? bundleSettings(undefined);
+
   return {
     groups,
     links: [...links.values()].sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to)),
     bundleWide,
+    bundle: {
+      label: bundleLabel,
+      problems: bundleProblems,
+      settings: resolvedBundleSettings,
+    },
   };
 }
 

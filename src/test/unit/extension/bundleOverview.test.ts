@@ -276,7 +276,16 @@ describe("buildBundleOverview", () => {
 
   test("is empty for a bundle with no resources", async () => {
     const graph = await extractBundleGraph({ bundle: { name: "empty" } } as ParsedBundleConfig);
-    expect(buildBundleOverview(graph)).toEqual({ groups: [], links: [], bundleWide: { errors: 0, warnings: 0 } });
+    expect(buildBundleOverview(graph)).toEqual({
+      groups: [],
+      links: [],
+      bundleWide: { errors: 0, warnings: 0 },
+      bundle: {
+        label: "empty",
+        problems: { errors: 0, warnings: 0 },
+        settings: { sections: [], alsoSet: [] },
+      },
+    });
   });
 
   test("a pipeline that reads a secret scope links to it", () => {
@@ -954,5 +963,89 @@ resources:
     expect(lakebase.items[0]!.branchWords).toBe("2 branches");
     const serving = overviewWithLakebaseResolve.groups.find((group) => group.id === "serving_search")!;
     expect(serving.items[0]!.label).toBe("${var.ep}");
+  });
+});
+
+describe("BundleOverview.bundle (#901)", () => {
+  test("exposes label, distinct bundle-wide problem counts copy, and fallback label when bundle.name is missing", async () => {
+    const unnamedGraph = await extractBundleGraph({
+      bundle: {},
+      presets: { name_prefix: "ci_" },
+    });
+    const result = buildBundleOverview(unnamedGraph, [
+      { severity: "error" },
+      { severity: "warning", resourceId: "resources.jobs.missing" },
+    ]);
+
+    expect(result.bundle.label).toBe("Bundle");
+    expect(result.bundle.problems).toEqual({ errors: 1, warnings: 1 });
+    expect(result.bundle.problems).toEqual(result.bundleWide);
+    expect(result.bundle.problems).not.toBe(result.bundleWide);
+    expect(result.bundle.settings).toEqual({
+      sections: [
+        {
+          title: "Presets",
+          rows: [{ label: "Name prefix", value: "ci_", yamlPath: "presets.name_prefix" }],
+        },
+      ],
+      alsoSet: [],
+    });
+
+    const dir = mkdtempSync(path.join(os.tmpdir(), "dbi-overview-folder-label-"));
+    try {
+      writeFileSync(path.join(dir, "databricks.yml"), "bundle: {}\n");
+      const folderGraph = await extractBundleGraph({ bundle: {} }, dir);
+      const folderOverview = buildBundleOverview(folderGraph);
+      expect(folderOverview.bundle.label).toBe(path.basename(dir));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("resolves ${var.*} expressions inside overview.bundle.settings for the selected target", async () => {
+    const yaml = `bundle:
+  name: bundle-vars
+  cluster_id: \${var.cluster}
+variables:
+  cluster:
+    default: 0000-dev
+  prefix:
+    default: dev_
+targets:
+  dev:
+    default: true
+  prod:
+    variables:
+      cluster: 9999-prod
+      prefix: prod_
+presets:
+  name_prefix: \${var.prefix}
+`;
+    const config: ParsedBundleConfig = parse(yaml);
+    const graph = await extractBundleGraph(config);
+
+    const preview = buildBundleOverview(graph);
+    expect(preview.bundle.settings.sections).toEqual([
+      {
+        title: "Cluster",
+        rows: [{ label: "Cluster ID", value: "${var.cluster}", expression: true, yamlPath: "bundle.cluster_id" }],
+      },
+      {
+        title: "Presets",
+        rows: [{ label: "Name prefix", value: "${var.prefix}", expression: true, yamlPath: "presets.name_prefix" }],
+      },
+    ]);
+
+    const prod = buildBundleOverview(graph, [], (value) => resolveExpressionForTarget(value, config, "prod").value);
+    expect(prod.bundle.settings.sections).toEqual([
+      {
+        title: "Cluster",
+        rows: [{ label: "Cluster ID", value: "9999-prod", yamlPath: "bundle.cluster_id" }],
+      },
+      {
+        title: "Presets",
+        rows: [{ label: "Name prefix", value: "prod_", yamlPath: "presets.name_prefix" }],
+      },
+    ]);
   });
 });
