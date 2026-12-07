@@ -199,6 +199,15 @@ export function forEachInputsProblem(inputs: string): string | undefined {
  */
 const JOB_PARAMETER_REFERENCE = /\{\{\s*job\.parameters\.(?:\[([^\]]*)\]|([A-Za-z0-9_.-]+))\s*\}\}/g;
 
+/**
+ * `{{job.parameter.x}}` in a Run Job value, "parameter" without the s, alone or inside other
+ * text, also in a loop's inner task. Deploy passes and the run fails "while resolving
+ * references", whether or not the job declares x (live, CLI v1.30.0, two runs each, #790).
+ * Spaced and bracketed forms weren't tested and aren't matched. Other unfamiliar brace text,
+ * such as `{{not_a_reference}}`, is passed on literally and is not reported.
+ */
+const SINGULAR_JOB_PARAMETER = /\{\{job\.parameter\.([A-Za-z0-9_-]+)\}\}/;
+
 /** The job parameter names a text refers to, in order. */
 export function jobParameterReferences(text: string): string[] {
   return [...text.matchAll(JOB_PARAMETER_REFERENCE)].map((match) => match[1] ?? match[2]!);
@@ -629,6 +638,20 @@ export function findJobSettingProblems(
       ];
       const reported = new Set<string>();
       for (const { prefix, fields, runJob, name: inTask } of checked) {
+        // `{{job.parameter.x}}` (singular) deploys, then the run fails resolving it (#790).
+        for (const [key, value] of Object.entries(record(runJob.job_parameters))) {
+          const name = typeof value === "string" ? SINGULAR_JOB_PARAMETER.exec(value)?.[1] : undefined;
+          if (name === undefined) continue;
+          findings.push({
+            kind: "run_job_parameter_singular",
+            jobKey,
+            taskKey: graphKey,
+            subject: `${key}${prefix.length ? "#inner" : ""}`,
+            title: `Change {{job.parameter.${name}}} to {{job.parameters.${name}}}: without the "s", the run of task "${inTask}" may fail.`,
+            fixHint: `Deploy passes, then the task fails with "Unexpected error while resolving references". A job parameter reference is written {{job.parameters.<name>}}.`,
+            ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "run_job_task", "job_parameters", key], options)),
+          });
+        }
         // These references resolve against the caller, whose run can add undeclared names.
         // Destination keys are unrestricted and are deliberately not checked.
         if (namesKnown) {

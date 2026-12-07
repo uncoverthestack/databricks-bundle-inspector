@@ -37,6 +37,7 @@ export interface JobStructureFinding {
     | "for_each_inputs_too_long"
     | "unknown_job_parameter"
     | "run_job_parameter_not_declared"
+    | "run_job_parameter_singular"
     | "job_parameter_reference_with_dot"
     | "job_parameter_in_default"
     | "dollar_job_parameter_reference"
