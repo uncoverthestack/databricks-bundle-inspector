@@ -1,7 +1,7 @@
 // @ts-check
 
 /**
- * A compute or bundle box's settings (issue 417): sections of label and value in Databricks' words,
+ * A compute box's or the bundle's settings (issues 417, 903): sections of label and value in Databricks' words,
  * then "Also set", the other fields the bundle sets, each opening the line it is on.
  * @param {{
  *   settings: import("../../bundle/computeSettings").ComputeSettings,
