@@ -224,18 +224,39 @@ export function bundleReviewReport(
   // Put errors first both in the display and in the omission order.
   detailLines.sort((a, b) => Number(b.severity === "error") - Number(a.severity === "error"));
   const diagram = resources.length <= REVIEW_REPORT_TASK_LIMIT ? bundleDiagram(resources, overview.links, issuesFor, publicText) : `### Bundle diagram\n\nThis bundle has ${resources.length} resources, more than ${REVIEW_REPORT_TASK_LIMIT}, so no diagram is drawn.`;
+  const bundleSettingsSection =
+    overview.bundle.settings.sections.length > 0 || overview.bundle.settings.alsoSet.length > 0
+      ? [
+          "### Bundle settings",
+          "",
+          "| Section | Setting | Value |",
+          "| --- | --- | --- |",
+          ...overview.bundle.settings.sections.flatMap((section) =>
+            section.rows.map(
+              (row) =>
+                `| ${inline(section.title)} | ${inline(row.label)} | ${row.lines ? row.lines.map(inline).join("<br>") : inline(row.value)} |`,
+            ),
+          ),
+          ...overview.bundle.settings.alsoSet.map(
+            (field) =>
+              `| ${inline("Also set")} | ${inline(field.field)} | ${inline(field.count !== undefined ? `${field.count} entries` : "set")} |`,
+          ),
+        ].join("\n")
+      : "";
   let showDiagram = true;
   let showClean = true;
+  let showBundleSettings = true;
   let detailCount = detailLines.length;
   let problemRowLimit = Infinity;
   const omitted = new Set<string>();
-  const render = () => [header, "### Inventory", ...tables.map(table => tableText(table, showClean, problemRowLimit)),
+  const render = () => [header, showBundleSettings ? bundleSettingsSection : "", "### Inventory", ...tables.map(table => tableText(table, showClean, problemRowLimit)),
     `${files.size - fileProblems.size} files with no reported problems.`, details(detailCount),
     notChecked, showDiagram ? diagram : "", omitted.size ? `_Left out to stay under GitHub's comment size limit: ${[...omitted].join(", ")}. VS Code's Problems panel has every problem._` : "",
   ].filter(Boolean).join("\n\n");
   let report = render();
   if (report.length > REVIEW_REPORT_MAX_CHARACTERS) { showDiagram = false; omitted.add("the bundle diagram"); report = render(); }
   if (report.length > REVIEW_REPORT_MAX_CHARACTERS) { showClean = false; omitted.add("the folded rows with no problems"); report = render(); }
+  if (showBundleSettings && bundleSettingsSection && report.length > REVIEW_REPORT_MAX_CHARACTERS) { showBundleSettings = false; omitted.add("the bundle settings"); report = render(); }
   while (report.length > REVIEW_REPORT_MAX_CHARACTERS && detailCount > 0) {
     detailCount = Math.max(0, detailCount - Math.max(1, Math.ceil(detailCount / 4)));
     omitted.add("some problem details"); report = render();
