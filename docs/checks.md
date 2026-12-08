@@ -14,7 +14,7 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 
 - [Files and paths](#files-and-paths): `missing_file`, `notebook_missing_extension`, `missing_pipeline_source`, `unsupported_pipeline_file`, `missing_library`, `not_a_notebook`, `file_is_a_notebook`, `notebook_byte_order_mark`, `path_is_a_folder`, `excluded_from_sync`, `path_not_checked`, `same_workspace_path`, `file_scan_failed`, `check_incomplete`
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`
-- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `unknown_task_reference`, `task_reference_needs_quotes`, `environment_on_legacy_compute`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `depends_on_both_outcomes`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `run_job_parameter_singular`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
+- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `unknown_task_reference`, `task_reference_needs_quotes`, `environment_on_legacy_compute`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `outcome_missing`, `depends_on_both_outcomes`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `run_job_parameter_singular`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
 - [Compute](#compute): `runtime_end_of_support`
 - [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameters_not_checked`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`
 - [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `inspector_check_failed`
@@ -422,6 +422,14 @@ A dependency on an if/else condition task sets an `outcome` other than `"true"` 
 - **Example:** `outcome: "True"`. Deploy fails with `The dependency on task "check" specifies invalid outcome "True". Valid values are "true" and "false"`. Unquoted `outcome: true` deploys: the CLI reads it as `"true"`.
 - **Fix:** use `"true"` or `"false"`, in lower case.
 - **Limits:** a task that depends on the same task twice has each entry checked, at its own line.
+
+### `outcome_missing`
+
+A dependency on an if/else condition task has no `outcome`.
+
+- **Severity:** error.
+- **Example:** `depends_on: [{task_key: gate}]` where `gate` is a condition task. Deploy fails with `The dependency on an if/else condition "gate" does not specify an outcome. Please add "outcome": "true" or "outcome": "false" to the dependency.` Confirmed by the probe, Free Edition, Databricks CLI v1.30.0, 2026-12-08, 2 runs.
+- **Fix:** add `outcome: "true"` or `outcome: "false"`. To run the task either way, see `depends_on_both_outcomes`.
 
 ### `depends_on_both_outcomes`
 

@@ -78,6 +78,7 @@ export const CHECKS = {
   invalid_task_key: { family: "jobs", stops: "deploy" },
   outcome_without_condition: { family: "jobs", stops: "deploy" },
   invalid_outcome: { family: "jobs", stops: "deploy" },
+  outcome_missing: { family: "jobs", stops: "deploy" },
   depends_on_both_outcomes: { family: "jobs", stops: "silent" },
   for_each_inputs_not_array: { family: "jobs", stops: "deploy" },
   for_each_inputs_too_long: { family: "jobs", stops: "deploy" },

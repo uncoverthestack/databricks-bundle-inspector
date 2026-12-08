@@ -567,6 +567,22 @@ export function findJobSettingProblems(
         const occurrence = upstream === undefined ? 0 : (seen.get(upstream) ?? 0);
         if (upstream !== undefined) seen.set(upstream, occurrence + 1);
         const outcome = scalar(dependency.outcome);
+        // No outcome at all on a dependency on a condition: deploy rejects it (#945).
+        if (upstream !== undefined && dependency.outcome === undefined) {
+          const conditionTask = keyed.get(upstream);
+          if (conditionTask && conditionTask.condition_task !== undefined && conditionTask.condition_task !== null) {
+            findings.push({
+              kind: "outcome_missing",
+              jobKey,
+              taskKey: graphKey,
+              subject: occurrence > 0 ? `${upstream}#${occurrence}` : upstream,
+              title: `Add outcome "true" or "false" to the dependency on "${upstream}": it is an if/else task, so deploy may fail without one.`,
+              fixHint: `Deploy fails with "The dependency on an if/else condition "${upstream}" does not specify an outcome. Please add "outcome": "true" or "outcome": "false" to the dependency." To run the task either way, make it depend on a task from each branch, with run_if: AT_LEAST_ONE_SUCCESS.`,
+              ...located(dependencyLocation(files, locate, jobKey, taskKey, upstream, options, "task_key", occurrence)),
+            });
+          }
+          continue;
+        }
         if (upstream === undefined || outcome === undefined || outcome === "" || unresolved(outcome)) continue;
         const upstreamTask = keyed.get(upstream);
         // A dependency on a task the job doesn't have is unknown_task_dependency's finding.
