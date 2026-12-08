@@ -248,6 +248,36 @@ ${dependsOn}
   });
 });
 
+describe("outcome_missing (#945)", () => {
+  const job = (dependency: string, upstream = "condition_task: { op: EQUAL_TO, left: x, right: x }") => `
+resources:
+  jobs:
+    j:
+      tasks:
+        - task_key: up
+          ${upstream}
+        - task_key: down
+          depends_on:
+            - ${dependency}
+          ${NB}
+`;
+
+  test("a dependency on a condition with no outcome fails deploy, at its task_key", () => {
+    const findings = check(job("task_key: up"));
+    expect(summary(findings)).toEqual([
+      'outcome_missing @10: Add outcome "true" or "false" to the dependency on "up": it is an if/else task, so deploy may fail without one.',
+    ]);
+    expect(findings[0]!.fixHint).toContain("does not specify an outcome");
+  });
+
+  test.each([
+    ["a dependency on a task that is not a condition", "task_key: up", NB],
+    ["a dependency on a condition with an outcome", 'task_key: up\n              outcome: "false"', undefined],
+  ])("near miss (outcome_missing): %s", (_case, dependency, upstream) => {
+    expect(kinds(check(upstream ? job(dependency, upstream) : job(dependency)))).toEqual([]);
+  });
+});
+
 describe("outcome_without_condition and invalid_outcome", () => {
   const job = (outcome: string, upstream = "condition_task: { op: EQUAL_TO, left: x, right: x }") => `
 resources:
