@@ -221,6 +221,18 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
           });
           continue;
         }
+        // A disabled task is skipped and sets no values. Only reads written in the YAML were
+        // confirmed live (CLI v1.30.0, #920): with the default run_if the reader is disabled
+        // too; with ALL_DONE it fails with "Task value ... was not found".
+        if (read.yamlPath && !read.file && tasks.get(read.taskKey)?.data?.disabled === true) {
+          issues.push({
+            ...base,
+            kind: "task_value_from_disabled_task",
+            title: `Task value ${valueName} is read from task "${read.taskKey}", which is disabled, so it may never be set.`,
+            fixHint: `A disabled task is skipped and sets no values. With the default run_if, Databricks disables this task too; with ALL_DONE, it fails with "Task value referenced by tasks.${read.taskKey}.values.${read.key ?? "<key>"} was not found". Enable "${read.taskKey}", or stop reading its value.`,
+          });
+          continue;
+        }
         if (!upstreamOf(readerKey).has(read.taskKey)) {
           issues.push({
             ...base,
