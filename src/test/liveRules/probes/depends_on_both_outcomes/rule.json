@@ -1,0 +1,19 @@
+{
+  "check": "depends_on_both_outcomes",
+  "issue": 918,
+  "note": "docs/checks.md#depends_on_both_outcomes: Free Edition, Databricks CLI v1.30.0, 2026-12-08. The run succeeds and task down is skipped; the working variant joins a task from each branch with run_if AT_LEAST_ONE_SUCCESS.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "tasksSkipped": ["down"]
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "tasksRan": ["down"]
+    }
+  }
+}

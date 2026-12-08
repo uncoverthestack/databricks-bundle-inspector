@@ -1302,6 +1302,8 @@ function jobStructureIssues(graph: BundleGraph): InspectorIssue[] {
               finding.kind === "excluded_from_sync" ||
               // The job runs, on other compute than written (#752).
               finding.kind === "cluster_setting_dropped" ||
+              // It deploys and the run succeeds, but the task never runs (#918).
+              finding.kind === "depends_on_both_outcomes" ||
               finding.kind === "multiple_trigger_types"
             ? "warning"
             : "error",

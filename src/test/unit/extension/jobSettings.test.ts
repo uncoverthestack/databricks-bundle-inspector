@@ -198,6 +198,56 @@ resources:
   });
 });
 
+describe("depends_on_both_outcomes (#918)", () => {
+  const job = (dependsOn: string, extra = "") => `
+resources:
+  jobs:
+    j:
+      tasks:
+        - task_key: gate
+          condition_task: { op: EQUAL_TO, left: x, right: x }
+        - task_key: other_gate
+          condition_task: { op: EQUAL_TO, left: x, right: y }
+        - task_key: on_true
+          depends_on: [{ task_key: gate, outcome: "true" }]
+          ${NB}
+        - task_key: on_false
+          depends_on: [{ task_key: gate, outcome: "false" }]
+          ${NB}
+        - task_key: down
+          depends_on:
+${dependsOn}
+          ${extra}
+          ${NB}
+`;
+
+  test("a task waiting on both outcomes of one condition is flagged, at the second outcome", () => {
+    const findings = check(job('            - { task_key: gate, outcome: "true" }\n            - { task_key: gate, outcome: "false" }'));
+    expect(summary(findings)).toEqual([
+      'depends_on_both_outcomes @19: Depend on one outcome of "gate" in task "down": waiting on both, it may never run.',
+    ]);
+    expect(findings[0]!.fixHint).toContain("Excluded because its conditional dependency on gate was not met");
+    expect(findings[0]!.fixHint).toContain("AT_LEAST_ONE_SUCCESS");
+  });
+
+  test("run_if does not help: it is still flagged with ALL_DONE", () => {
+    const findings = check(job('            - { task_key: gate, outcome: "false" }\n            - { task_key: gate, outcome: "true" }', "run_if: ALL_DONE"));
+    expect(kinds(findings)).toEqual(["depends_on_both_outcomes"]);
+  });
+
+  test.each([
+    ["one outcome twice", '            - { task_key: gate, outcome: "true" }\n            - { task_key: gate, outcome: "true" }'],
+    ["one outcome each of two conditions", '            - { task_key: gate, outcome: "true" }\n            - { task_key: other_gate, outcome: "false" }'],
+    ["a task from each branch (the fix)", "            - { task_key: on_true }\n            - { task_key: on_false }"],
+  ])("near miss (depends_on_both_outcomes): %s", (_case, dependsOn) => {
+    expect(kinds(check(job(dependsOn, "run_if: AT_LEAST_ONE_SUCCESS"))).filter((kind) => kind === "depends_on_both_outcomes")).toEqual([]);
+  });
+
+  test("a misspelled second outcome is invalid_outcome only", () => {
+    expect(kinds(check(job('            - { task_key: gate, outcome: "true" }\n            - { task_key: gate, outcome: "False" }')))).toEqual(["invalid_outcome"]);
+  });
+});
+
 describe("outcome_without_condition and invalid_outcome", () => {
   const job = (outcome: string, upstream = "condition_task: { op: EQUAL_TO, left: x, right: x }") => `
 resources:

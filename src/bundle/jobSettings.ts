@@ -560,6 +560,8 @@ export function findJobSettingProblems(
 
       // A task can depend on the same task twice; each entry is its own finding, at its own line.
       const seen = new Map<string, number>();
+      // Valid outcomes per condition task, to spot a task waiting on both (#918).
+      const outcomesByCondition = new Map<string, { outcomes: Set<string>; location: ReturnType<typeof dependencyLocation> }>();
       for (const dependency of list(task.depends_on).map(record)) {
         const upstream = keyOf(dependency.task_key, target, options);
         const occurrence = upstream === undefined ? 0 : (seen.get(upstream) ?? 0);
@@ -583,7 +585,13 @@ export function findJobSettingProblems(
             fixHint: `Deploy fails with "The dependency on a non-if/else condition "${upstream}" specifies an outcome "${outcome}". Outcomes can only be specified for if/else condition dependencies."`,
             ...located(location),
           });
-        } else if (!OUTCOMES.includes(outcome)) {
+        } else if (OUTCOMES.includes(outcome)) {
+          const entry = outcomesByCondition.get(upstream) ?? { outcomes: new Set<string>(), location };
+          entry.outcomes.add(outcome);
+          // The second outcome written is where the mistake shows.
+          if (entry.outcomes.size === 2) entry.location = location;
+          outcomesByCondition.set(upstream, entry);
+        } else {
           findings.push({
             kind: "invalid_outcome",
             jobKey,
@@ -594,6 +602,19 @@ export function findJobSettingProblems(
             ...located(location),
           });
         }
+      }
+
+      for (const [upstream, { outcomes, location }] of outcomesByCondition) {
+        if (outcomes.size < 2) continue;
+        findings.push({
+          kind: "depends_on_both_outcomes",
+          jobKey,
+          taskKey: graphKey,
+          subject: upstream,
+          title: `Depend on one outcome of "${upstream}" in task "${taskKey}": waiting on both, it may never run.`,
+          fixHint: `Each run takes one outcome, so Databricks skips the task with "Excluded because its conditional dependency on ${upstream} was not met", and the run still succeeds. To run a task either way, make it depend on a task from each branch, with run_if: AT_LEAST_ONE_SUCCESS.`,
+          ...located(location),
+        });
       }
 
       const inputs = record(task.for_each_task).inputs;
