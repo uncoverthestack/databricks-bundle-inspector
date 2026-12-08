@@ -302,6 +302,8 @@ describe("job graph layout (#392)", () => {
     expect(dependencyOutcomeLabel({ data: { outcome: "False" } })).toBe('"False"');
     expect(dependencyOutcomeTone('"False"').dash).toBeUndefined();
     expect(dependencyOutcomeLabel({ data: { outcome: "" } })).toBeNull();
+    // Spaces alone: deploy rejects it, so it keeps a label that shows it (#915).
+    expect(dependencyOutcomeLabel({ data: { outcome: "   " } })).toBe('"   "');
     expect(dependencyOutcomeLabel({ data: { outcome: "maybe" } })).toBe('"maybe"');
     // Issue 554: every line is grey; False is also dashed. No ok green, no link blue.
     for (const label of ["True", "False", null]) {

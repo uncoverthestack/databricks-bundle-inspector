@@ -75,7 +75,7 @@ function edgeKindLabel(kind) {
 
 function TaskPill({ task, outcome, onSelectTask }) {
   const outcomeLabel =
-    typeof outcome === "string" && outcome.trim()
+    typeof outcome === "string" && outcome.length > 0
       ? dependencyOutcomeLabel({ data: { outcome } })
       : null;
   const outcomeTone = dependencyOutcomeTone(outcomeLabel);

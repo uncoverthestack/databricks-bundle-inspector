@@ -538,7 +538,8 @@ function resourceReference(value: string): {
 function normalizeDependencyOutcome(outcome: unknown): string | undefined {
   if (typeof outcome !== "string") return undefined;
   // Kept as written, so a wrongly spelled outcome still looks wrong in the graph (#915).
-  return outcome.trim().length > 0 ? outcome : undefined;
+  // Spaces alone are kept too: deploy rejects them, and a missing label would hide that.
+  return outcome.length > 0 ? outcome : undefined;
 }
 
 const CONDITION_OPERATOR_LABELS: Record<

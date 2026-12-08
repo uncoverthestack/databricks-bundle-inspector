@@ -46,7 +46,7 @@ export function compactTaskName(name: string): string {
  */
 export function dependencyOutcomeLabel(edge: { data?: Record<string, unknown> } | null | undefined): string | null {
   const outcome = edge?.data?.outcome;
-  if (typeof outcome !== "string" || outcome.trim().length === 0) return null;
+  if (typeof outcome !== "string" || outcome.length === 0) return null;
   if (outcome === "true") return "True";
   if (outcome === "false") return "False";
   return JSON.stringify(outcome);

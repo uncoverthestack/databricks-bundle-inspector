@@ -303,6 +303,24 @@ describe("extractBundleGraph", () => {
     expect(outcomes).toEqual(["true", "false"]);
   });
 
+  test("keeps an outcome of spaces alone (#915)", async () => {
+    const graph = await extractBundleGraph({
+      bundle: { name: "demo-bundle" },
+      resources: {
+        jobs: {
+          j: {
+            tasks: [
+              { task_key: "gate", condition_task: { op: "EQUAL_TO", left: "a", right: "a" } },
+              { task_key: "down", depends_on: [{ task_key: "gate", outcome: "   " }], notebook_task: { notebook_path: "/Workspace/down" } },
+            ],
+          },
+        },
+      },
+    });
+    const edge = graph.edges.find((e) => e.kind === "depends_on" && e.target === "resources.jobs.j.tasks.down");
+    expect(edge?.data?.outcome).toBe("   ");
+  });
+
   test("keeps a wrongly spelled outcome as written (#915)", async () => {
     const graph = await extractBundleGraph({
       bundle: { name: "demo-bundle" },
