@@ -86,6 +86,7 @@ describe("problem names and Issues groups (#392)", () => {
       "depends_on_both_outcomes",
       "for_each_inputs_not_array",
       "for_each_inputs_too_long",
+      "for_each_run_job_concurrency",
       "unknown_job_parameter",
       "job_parameter_reference_with_dot",
       "job_parameter_in_default",

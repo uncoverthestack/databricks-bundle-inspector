@@ -1,0 +1,28 @@
+bundle:
+  name: __NAME__
+
+resources:
+  jobs:
+    child:
+      name: __NAME___child
+      max_concurrent_runs: 1
+      queue:
+        enabled: true
+      tasks:
+        - task_key: work
+          notebook_task:
+            notebook_path: ./nb.py
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: loop
+          for_each_task:
+            inputs: '["a", "b"]'
+            concurrency: 2
+            task:
+              task_key: call_child
+              run_job_task:
+                job_id: ${resources.jobs.child.id}
+
+targets:
+  dev: {}

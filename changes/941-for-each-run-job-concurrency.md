@@ -1,0 +1,1 @@
+- Flag a `for_each_task` whose `concurrency` exceeds a called bundle job's `max_concurrent_runs` when the child job has `queue.enabled: false` (`for_each_run_job_concurrency`, #941).

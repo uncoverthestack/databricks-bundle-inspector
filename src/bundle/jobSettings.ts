@@ -279,6 +279,14 @@ function jobValueLocation(
   return undefined;
 }
 
+const BUNDLE_JOB_ID_REF = /^\$\{resources\.jobs\.([^.}]+)\.id\}$/;
+
+function positiveInt(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 1) return value;
+  if (typeof value === "string" && /^[1-9]\d*$/.test(value.trim())) return Number(value.trim());
+  return undefined;
+}
+
 const quotedList = (names: string[]) => names.map((name) => `"${name}"`).join(", ");
 
 /** The fields that put a task on a cluster; with none, a task runs on serverless compute. */
@@ -647,6 +655,29 @@ export function findJobSettingProblems(
               : `Deploy fails with "The JSON string in the inputs field should be an array of primitives or objects." Use all plain values (text, numbers, true or false) or all objects, with no null and no list inside.`,
             ...where(),
           });
+        }
+      }
+
+      const forEach = record(task.for_each_task);
+      const concurrency = positiveInt(forEach.concurrency);
+      const childJobRef = typeof record(inner.run_job_task).job_id === "string"
+        ? BUNDLE_JOB_ID_REF.exec(String(record(inner.run_job_task).job_id).trim())?.[1]
+        : undefined;
+      if (concurrency !== undefined && concurrency > 1 && childJobRef !== undefined && childJobRef in jobs) {
+        const child = record(jobs[childJobRef]);
+        if (record(child.queue).enabled === false) {
+          const maxRuns = child.max_concurrent_runs === undefined ? 1 : positiveInt(child.max_concurrent_runs);
+          if (maxRuns !== undefined && concurrency > maxRuns) {
+            findings.push({
+              kind: "for_each_run_job_concurrency",
+              jobKey,
+              taskKey: graphKey,
+              subject: childJobRef,
+              title: `Lower concurrency on task "${taskKey}" (${concurrency}) or turn queueing on for job "${childJobRef}": iterations past ${maxRuns} may be skipped and fail the loop.`,
+              fixHint: `Job "${childJobRef}" allows ${maxRuns} concurrent ${maxRuns === 1 ? "run" : "runs"} with queue.enabled: false, so parallel calls from "${taskKey}" are skipped with MAXIMUM_CONCURRENT_RUNS_REACHED and the loop fails with "Some iterations failed". Set concurrency to ${maxRuns} or less, raise max_concurrent_runs on "${childJobRef}", or enable queueing.`,
+              ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["for_each_task", "concurrency"], options)),
+            });
+          }
         }
       }
 

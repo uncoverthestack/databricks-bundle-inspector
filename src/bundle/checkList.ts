@@ -81,6 +81,7 @@ export const CHECKS = {
   depends_on_both_outcomes: { family: "jobs", stops: "silent" },
   for_each_inputs_not_array: { family: "jobs", stops: "deploy" },
   for_each_inputs_too_long: { family: "jobs", stops: "deploy" },
+  for_each_run_job_concurrency: { family: "jobs", stops: "run" },
   unknown_job_parameter: { family: "jobs", stops: "deploy" },
   run_job_parameter_not_declared: { family: "jobs", stops: "advice" },
   run_job_parameter_singular: { family: "jobs", stops: "run" },

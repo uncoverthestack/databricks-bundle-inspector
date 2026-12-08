@@ -50,6 +50,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "depends_on_both_outcomes",
   "for_each_inputs_not_array",
   "for_each_inputs_too_long",
+  "for_each_run_job_concurrency",
   "unknown_job_parameter",
   "run_job_parameter_not_declared",
   "run_job_parameter_singular",
