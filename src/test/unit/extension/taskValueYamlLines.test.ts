@@ -112,4 +112,33 @@ describe("task value reads written in YAML: where they are reported", () => {
     expect(yaml.split("\n")[8]).toContain("task_key: b");
     expect(await taskValueFindings(yaml, true)).toEqual(["task_value_unknown_task job.yml:9:-"]);
   });
+
+  const CONDITION = "condition_task: { op: EQUAL_TO, left: a, right: a }";
+  const conditionJob = (upstream: string, left: string) => `resources:
+  jobs:
+    j:
+      name: j
+      tasks:
+        - task_key: up
+          ${upstream}
+        - task_key: gate
+          depends_on: [{task_key: up${upstream === CONDITION ? ', outcome: "true"' : ""}}]
+          condition_task:
+            op: EQUAL_TO
+            left: "${left}"
+            right: "yes"
+`;
+
+  test("a value read from an if/else task is flagged where it is written (#923)", async () => {
+    const yaml = conditionJob(CONDITION, "{{tasks.up.values.ready}}");
+    expect(yaml.split("\n")[11]).toContain("{{tasks.up.values.ready}}");
+    expect(await taskValueFindings(yaml)).toEqual(["task_value_from_condition_task job.yml:12:19"]);
+  });
+
+  test.each([
+    ["a value of a notebook task", "notebook_task: { notebook_path: ../src/nb.py }", "{{tasks.up.values.ready}}"],
+    ["the condition's result_state", CONDITION, "{{tasks.up.result_state}}"],
+  ])("near miss (task_value_from_condition_task): %s", async (_case, upstream, left) => {
+    expect((await taskValueFindings(conditionJob(upstream, left))).filter((f) => f.startsWith("task_value_from_condition_task"))).toEqual([]);
+  });
 });

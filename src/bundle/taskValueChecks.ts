@@ -32,6 +32,8 @@ const TASK_VALUE_REFERENCE = /\{\{\s*tasks\.(`[\w-]+`|[\w-]+)\.values\.([\w-]+)\
  * `depends_on`), and set the key. Databricks reports a missing key or a wrongly named
  * task as an error when the job runs.
  */
+const isMapValue = (value: unknown): boolean => typeof value === "object" && value !== null && !Array.isArray(value);
+
 export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
   const issues: InspectorIssue[] = [];
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
@@ -218,6 +220,17 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             kind: "task_value_unknown_task",
             title: `Task value ${valueName} is read from task "${read.taskKey}", which may not exist.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
             fixHint: "taskKey must be the task_key of a task in the same job. Databricks reports an incorrectly named task as an error when the job runs.",
+          });
+          continue;
+        }
+        // An if/else condition task runs no code, so it sets no values. Reads written in the
+        // YAML were confirmed live (CLI v1.30.0, #923): the reader fails with "was not found".
+        if (read.yamlPath && !read.file && isMapValue(tasks.get(read.taskKey)?.data?.condition_task)) {
+          issues.push({
+            ...base,
+            kind: "task_value_from_condition_task",
+            title: `Task value ${valueName} is read from if/else task "${read.taskKey}", which sets no values.`,
+            fixHint: `An if/else condition task runs no code, so it never sets task values. The job fails when it runs with "Task value referenced by tasks.${read.taskKey}.values.${read.key ?? "<key>"} was not found". Read the value from the task that sets it.`,
           });
           continue;
         }

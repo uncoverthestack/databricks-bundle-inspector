@@ -70,6 +70,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "schema_renamed_in_target",
   "task_value_unknown_task",
   "task_value_not_upstream",
+  "task_value_from_condition_task",
   "task_value_key_not_set",
   "secret_scope_name_mismatch",
   "run_target_not_found",
