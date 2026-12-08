@@ -15,9 +15,20 @@ function oneMistakeApart(a: string, b: string): boolean {
 }
 
 /** A separator-delimited word added to a name is intentional, even a single letter. */
-function hasAddedWord(name: string, other: string): boolean {
-  const words = name.toLowerCase().split(/[_-]+/).filter(Boolean);
-  return words.length > 1 && words.some((_, i) => words.filter((_, j) => i !== j).join("") === other);
+function hasAddedWord(name: string, longer: string, shorter: string): boolean {
+  // After the edit check only a single-character word could have been added.
+  if (longer.length !== shorter.length + 1) return false;
+  let prefix = 0;
+  while (prefix < shorter.length && longer[prefix] === shorter[prefix]) prefix++;
+  let suffix = shorter.length;
+  while (suffix > 0 && longer[suffix] === shorter[suffix - 1]) suffix--;
+  // Repeated letters can give several equivalent deletion positions.
+  let offset = 0;
+  for (const word of name.toLowerCase().split(/[_-]+/)) {
+    if (word.length === 1 && offset >= suffix && offset <= prefix) return true;
+    offset += word.length;
+  }
+  return false;
 }
 
 /** Suggest a unique likely typo of a parameter, widget, task or task-value key (#948). */
@@ -30,7 +41,7 @@ export function suggestName(name: string, candidates: readonly string[]): string
     if (c.length < 3 || !oneMistakeApart(n, c)) continue;
     if (n !== c) {
       if (n.replace(/\d/g, "") === c.replace(/\d/g, "")) continue;
-      if (hasAddedWord(name, c) || hasAddedWord(candidate, n)) continue;
+      if (hasAddedWord(name, n, c) || hasAddedWord(candidate, c, n)) continue;
     }
     // Even an exact match after normalisation is ambiguous if another name qualifies.
     if (suggestion !== undefined) return undefined;

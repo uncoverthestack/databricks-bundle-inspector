@@ -33,6 +33,7 @@ describe("name suggestions (#948)", () => {
     ["leading_zero", "leading_zero_q"],
     ["leadingzero", "q-leading-zero"],
     ["load", "x_load"],
+    ["aaaend", "aa_a_aend"],
     ["load", "load_x"],
     ["load", "lxoadx"],
     ["load", "laox"],
