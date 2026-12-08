@@ -270,6 +270,16 @@ describe("job graph layout (#392)", () => {
     expect(check.branchOutcomes.sort()).toEqual(["False", "True"]);
   });
 
+  test("a task waiting on both outcomes of one condition gets one line with both labels (#914)", () => {
+    const skipEdge = graph.edges.find((edge) => edge.kind === "depends_on" && edge.target === task("skip").id)!;
+    const both = { ...graph, edges: [...graph.edges, { ...skipEdge, id: `${skipEdge.id}-true`, data: { outcome: "true" } }] };
+    const { flowEdges } = buildDagFlow(both, "nightly", bundle, null, issues);
+    const toSkip = flowEdges.filter((edge) => edge.target === task("skip").id);
+    expect(toSkip).toHaveLength(1);
+    expect(toSkip[0]!.label).toBe("True / False");
+    expect(toSkip[0]!.style).not.toHaveProperty("strokeDasharray");
+  });
+
   test("a box's problems: the inspector's list when there is one, else its own recount", () => {
     const withIssues = buildDagFlow(graph, "nightly", bundle, null, issues).flowNodes.find((node) => node.id === task("load").id)?.data;
     const recount = buildDagFlow(graph, "nightly", bundle, null, []).flowNodes.find((node) => node.id === task("load").id)?.data;
@@ -285,9 +295,16 @@ describe("job graph layout (#392)", () => {
   test("names, outcome labels and colours", () => {
     expect(compactTaskName("x".repeat(26))).toBe("x".repeat(26));
     expect(compactTaskName("x".repeat(27))).toBe(`${"x".repeat(24)}...`);
-    expect(dependencyOutcomeLabel({ data: { outcome: " TRUE " } })).toBe("True");
+    expect(dependencyOutcomeLabel({ data: { outcome: "true" } })).toBe("True");
+    expect(dependencyOutcomeLabel({ data: { outcome: "false" } })).toBe("False");
+    // Issue 915: a wrongly spelled outcome is shown as written, not as a valid branch.
+    expect(dependencyOutcomeLabel({ data: { outcome: " TRUE " } })).toBe('" TRUE "');
+    expect(dependencyOutcomeLabel({ data: { outcome: "False" } })).toBe('"False"');
+    expect(dependencyOutcomeTone('"False"').dash).toBeUndefined();
     expect(dependencyOutcomeLabel({ data: { outcome: "" } })).toBeNull();
-    expect(dependencyOutcomeLabel({ data: { outcome: "maybe" } })).toBe("maybe");
+    // Spaces alone: deploy rejects it, so it keeps a label that shows it (#915).
+    expect(dependencyOutcomeLabel({ data: { outcome: "   " } })).toBe('"   "');
+    expect(dependencyOutcomeLabel({ data: { outcome: "maybe" } })).toBe('"maybe"');
     // Issue 554: every line is grey; False is also dashed. No ok green, no link blue.
     for (const label of ["True", "False", null]) {
       expect(dependencyOutcomeTone(label).stroke).toBe(UI_COLOR.muted);

@@ -537,8 +537,9 @@ function resourceReference(value: string): {
 
 function normalizeDependencyOutcome(outcome: unknown): string | undefined {
   if (typeof outcome !== "string") return undefined;
-  const normalized = outcome.trim();
-  return normalized.length > 0 ? normalized : undefined;
+  // Kept as written, so a wrongly spelled outcome still looks wrong in the graph (#915).
+  // Spaces alone are kept too: deploy rejects them, and a missing label would hide that.
+  return outcome.length > 0 ? outcome : undefined;
 }
 
 const CONDITION_OPERATOR_LABELS: Record<
@@ -1702,7 +1703,10 @@ async function buildBundleGraph(
           ? normalizeDependencyOutcome(dependency.outcome)
           : undefined;
         addEdge({
-          id: `${jobId}.tasks.${dependency.task_key}->${taskId}`,
+          // The outcome is part of the ID so a task waiting on both branches keeps both lines (#914).
+          id: outcome
+            ? `${jobId}.tasks.${dependency.task_key}->${taskId}[${outcome}]`
+            : `${jobId}.tasks.${dependency.task_key}->${taskId}`,
           source: `${jobId}.tasks.${dependency.task_key}`,
           target: taskId,
           kind: "depends_on",

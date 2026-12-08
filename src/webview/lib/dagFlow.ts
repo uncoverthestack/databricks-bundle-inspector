@@ -39,14 +39,17 @@ export function compactTaskName(name: string): string {
   return `${name.slice(0, 24)}...`;
 }
 
-/** The `outcome` of a condition task's branch, as its line's label: `True`, `False` or as written. */
+/**
+ * The `outcome` of a condition task's branch, as its line's label: `True` or `False` when
+ * written exactly `true` or `false`, otherwise the value as written in quotes so it does
+ * not pass for a valid branch (#915).
+ */
 export function dependencyOutcomeLabel(edge: { data?: Record<string, unknown> } | null | undefined): string | null {
   const outcome = edge?.data?.outcome;
-  if (typeof outcome !== "string" || outcome.trim().length === 0) return null;
-  const normalized = outcome.trim();
-  if (normalized.toLowerCase() === "true") return "True";
-  if (normalized.toLowerCase() === "false") return "False";
-  return normalized;
+  if (typeof outcome !== "string" || outcome.length === 0) return null;
+  if (outcome === "true") return "True";
+  if (outcome === "false") return "False";
+  return JSON.stringify(outcome);
 }
 
 /**
@@ -55,7 +58,7 @@ export function dependencyOutcomeLabel(edge: { data?: Record<string, unknown> } 
  * told apart by their labels, and False is also dashed, so no colour is needed.
  */
 export function dependencyOutcomeTone(label: string | null | undefined) {
-  const dashed = label?.toLowerCase() === "false";
+  const dashed = label === "False";
   return {
     stroke: UI_COLOR.muted,
     labelColor: UI_COLOR.fg,
@@ -190,9 +193,24 @@ export function buildDagFlow(
     });
   });
 
+  // A task that waits on more than one outcome of the same condition has two lines on one
+  // path, so one label hid the other. They are drawn as one line, its labels joined (#914).
+  const labelsByPair = new Map<string, string[]>();
+  for (const e of depEdges) {
+    const label = dependencyOutcomeLabel(e);
+    if (!label) continue;
+    const pair = `${e.source}\u0000${e.target}`;
+    labelsByPair.set(pair, [...(labelsByPair.get(pair) ?? []), label]);
+  }
+  const drawnPairs = new Set<string>();
   depEdges.forEach((e: GraphEdge) => {
     if (!taskById.has(e.source) || !isDrawnDependency(e, levelCache)) return;
-    const outcomeLabel = dependencyOutcomeLabel(e);
+    const pair = `${e.source}\u0000${e.target}`;
+    if (drawnPairs.has(pair)) return;
+    drawnPairs.add(pair);
+    const rank = (label: string) => (label === "True" ? 0 : label === "False" ? 1 : 2);
+    const labels = [...new Set(labelsByPair.get(pair) ?? [])].sort((a, b) => rank(a) - rank(b));
+    const outcomeLabel = labels.length > 0 ? labels.join(" / ") : dependencyOutcomeLabel(e);
     const outcomeTone = dependencyOutcomeTone(outcomeLabel);
     flowEdges.push({
       id: e.id,
