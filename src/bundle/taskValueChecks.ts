@@ -32,6 +32,20 @@ const TASK_VALUE_REFERENCE = /\{\{\s*tasks\.(`[\w-]+`|[\w-]+)\.values\.([\w-]+)\
  * `depends_on`), and set the key. Databricks reports a missing key or a wrongly named
  * task as an error when the job runs.
  */
+/** The if/else outcomes a task waits on directly: condition task key to "true" or "false". */
+function directOutcomes(task: BundleGraphNode | undefined): Map<string, string> {
+  const result = new Map<string, string>();
+  const dependsOn = (task?.data as { depends_on?: unknown } | undefined)?.depends_on;
+  for (const entry of Array.isArray(dependsOn) ? dependsOn : []) {
+    const { task_key: key, outcome } = (entry ?? {}) as { task_key?: unknown; outcome?: unknown };
+    if (typeof key === "string" && (outcome === "true" || outcome === "false")) {
+      // Waiting on both outcomes of one condition is depends_on_both_outcomes' finding (#918).
+      result.set(key, result.has(key) && result.get(key) !== outcome ? "both" : outcome);
+    }
+  }
+  return result;
+}
+
 export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
   const issues: InspectorIssue[] = [];
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
@@ -220,6 +234,24 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             fixHint: "taskKey must be the task_key of a task in the same job. Databricks reports an incorrectly named task as an error when the job runs.",
           });
           continue;
+        }
+        // The producer runs only on one outcome of a condition, and this task only on the other
+        // (#924, live CLI v1.30.0): when this task runs, the value was never set.
+        if (read.yamlPath && !read.file) {
+          const readerOutcomes = directOutcomes(reader);
+          const opposite = [...directOutcomes(tasks.get(read.taskKey))].find(
+            ([condition, outcome]) => outcome !== "both" && readerOutcomes.has(condition) && readerOutcomes.get(condition) !== "both" && readerOutcomes.get(condition) !== outcome,
+          );
+          if (opposite) {
+            const [condition, outcome] = opposite;
+            issues.push({
+              ...base,
+              kind: "task_value_from_other_branch",
+              title: `Task value ${valueName} is read from task "${read.taskKey}", on the other branch of "${condition}", so it may never be set.`,
+              fixHint: `"${read.taskKey}" runs only when "${condition}" is ${outcome}, and this task only when it is ${readerOutcomes.get(condition)}: when this task runs, "${read.taskKey}" was skipped and set no values. With run_if ALL_DONE the task fails with "Task value referenced by tasks.${read.taskKey}.values.${read.key ?? "<key>"} was not found". Read the value from a task that runs on this branch, or before "${condition}".`,
+            });
+            continue;
+          }
         }
         if (!upstreamOf(readerKey).has(read.taskKey)) {
           issues.push({
