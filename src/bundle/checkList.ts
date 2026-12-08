@@ -103,6 +103,7 @@ export const CHECKS = {
   schema_renamed_in_target: { family: "code", stops: "run" },
   task_value_unknown_task: { family: "code", stops: "run" },
   task_value_not_upstream: { family: "code", stops: "run" },
+  task_value_from_disabled_task: { family: "code", stops: "run" },
   task_value_key_not_set: { family: "code", stops: "run" },
   secret_scope_name_mismatch: { family: "code", stops: "run" },
   run_target_not_found: { family: "code", stops: "run" },

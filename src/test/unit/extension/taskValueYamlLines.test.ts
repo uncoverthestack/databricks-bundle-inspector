@@ -112,4 +112,36 @@ describe("task value reads written in YAML: where they are reported", () => {
     expect(yaml.split("\n")[8]).toContain("task_key: b");
     expect(await taskValueFindings(yaml, true)).toEqual(["task_value_unknown_task job.yml:9:-"]);
   });
+
+  const disabledJob = (disabled: string, runIf = "") => `resources:
+  jobs:
+    j:
+      name: j
+      tasks:
+        - task_key: producer
+          ${disabled}
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: gate
+          depends_on: [{task_key: producer}]
+          ${runIf}
+          condition_task:
+            op: EQUAL_TO
+            left: "{{tasks.producer.values.ready}}"
+            right: "yes"
+`;
+
+  test("a value read from a disabled task is flagged where it is written (#920)", async () => {
+    const yaml = disabledJob("disabled: true", "run_if: ALL_DONE");
+    expect(yaml.split("\n")[14]).toContain("{{tasks.producer.values.ready}}");
+    expect(await taskValueFindings(yaml)).toEqual(["task_value_from_disabled_task job.yml:15:19"]);
+  });
+
+  test.each([
+    ["an enabled task", "disabled: false"],
+    ["no disabled setting", ""],
+  ])("near miss (task_value_from_disabled_task): a read from %s", async (_case, disabled) => {
+    // The test notebook sets no values, so task_value_key_not_set is expected; not this check.
+    expect((await taskValueFindings(disabledJob(disabled))).filter((f) => f.startsWith("task_value_from_disabled_task"))).toEqual([]);
+  });
 });
