@@ -39,14 +39,17 @@ export function compactTaskName(name: string): string {
   return `${name.slice(0, 24)}...`;
 }
 
-/** The `outcome` of a condition task's branch, as its line's label: `True`, `False` or as written. */
+/**
+ * The `outcome` of a condition task's branch, as its line's label: `True` or `False` when
+ * written exactly `true` or `false`, otherwise the value as written in quotes so it does
+ * not pass for a valid branch (#915).
+ */
 export function dependencyOutcomeLabel(edge: { data?: Record<string, unknown> } | null | undefined): string | null {
   const outcome = edge?.data?.outcome;
   if (typeof outcome !== "string" || outcome.trim().length === 0) return null;
-  const normalized = outcome.trim();
-  if (normalized.toLowerCase() === "true") return "True";
-  if (normalized.toLowerCase() === "false") return "False";
-  return normalized;
+  if (outcome === "true") return "True";
+  if (outcome === "false") return "False";
+  return JSON.stringify(outcome);
 }
 
 /**
@@ -55,7 +58,7 @@ export function dependencyOutcomeLabel(edge: { data?: Record<string, unknown> } 
  * told apart by their labels, and False is also dashed, so no colour is needed.
  */
 export function dependencyOutcomeTone(label: string | null | undefined) {
-  const dashed = label?.toLowerCase() === "false";
+  const dashed = label === "False";
   return {
     stroke: UI_COLOR.muted,
     labelColor: UI_COLOR.fg,

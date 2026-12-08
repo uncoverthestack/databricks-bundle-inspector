@@ -250,12 +250,12 @@ describe("extractBundleGraph", () => {
     const trueEdge = graph.edges.find(
       (edge) =>
         edge.id ===
-        "resources.jobs.conditional_job.tasks.check_score->resources.jobs.conditional_job.tasks.batch_predict",
+        "resources.jobs.conditional_job.tasks.check_score->resources.jobs.conditional_job.tasks.batch_predict[true]",
     );
     const falseEdge = graph.edges.find(
       (edge) =>
         edge.id ===
-        "resources.jobs.conditional_job.tasks.check_score->resources.jobs.conditional_job.tasks.retrain_model",
+        "resources.jobs.conditional_job.tasks.check_score->resources.jobs.conditional_job.tasks.retrain_model[false]",
     );
     const conditionNode = graph.nodes.find(
       (node) =>
@@ -274,6 +274,55 @@ describe("extractBundleGraph", () => {
       kind: "depends_on",
       data: { outcome: "false" },
     });
+  });
+
+  test("keeps both lines when a task waits on both outcomes of one condition (#914)", async () => {
+    const graph = await extractBundleGraph({
+      bundle: { name: "demo-bundle" },
+      resources: {
+        jobs: {
+          j: {
+            tasks: [
+              { task_key: "gate", condition_task: { op: "EQUAL_TO", left: "a", right: "a" } },
+              {
+                task_key: "down",
+                depends_on: [
+                  { task_key: "gate", outcome: "true" },
+                  { task_key: "gate", outcome: "false" },
+                ],
+                notebook_task: { notebook_path: "/Workspace/down" },
+              },
+            ],
+          },
+        },
+      },
+    });
+    const outcomes = graph.edges
+      .filter((edge) => edge.kind === "depends_on" && edge.target === "resources.jobs.j.tasks.down")
+      .map((edge) => edge.data?.outcome);
+    expect(outcomes).toEqual(["true", "false"]);
+  });
+
+  test("keeps a wrongly spelled outcome as written (#915)", async () => {
+    const graph = await extractBundleGraph({
+      bundle: { name: "demo-bundle" },
+      resources: {
+        jobs: {
+          j: {
+            tasks: [
+              { task_key: "gate", condition_task: { op: "EQUAL_TO", left: "a", right: "a" } },
+              {
+                task_key: "down",
+                depends_on: [{ task_key: "gate", outcome: " False " }],
+                notebook_task: { notebook_path: "/Workspace/down" },
+              },
+            ],
+          },
+        },
+      },
+    });
+    const edge = graph.edges.find((e) => e.kind === "depends_on" && e.target === "resources.jobs.j.tasks.down");
+    expect(edge?.data?.outcome).toBe(" False ");
   });
 
   test("formats Databricks condition task expression in the task subtitle", async () => {

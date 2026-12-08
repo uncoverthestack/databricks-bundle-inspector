@@ -285,9 +285,14 @@ describe("job graph layout (#392)", () => {
   test("names, outcome labels and colours", () => {
     expect(compactTaskName("x".repeat(26))).toBe("x".repeat(26));
     expect(compactTaskName("x".repeat(27))).toBe(`${"x".repeat(24)}...`);
-    expect(dependencyOutcomeLabel({ data: { outcome: " TRUE " } })).toBe("True");
+    expect(dependencyOutcomeLabel({ data: { outcome: "true" } })).toBe("True");
+    expect(dependencyOutcomeLabel({ data: { outcome: "false" } })).toBe("False");
+    // Issue 915: a wrongly spelled outcome is shown as written, not as a valid branch.
+    expect(dependencyOutcomeLabel({ data: { outcome: " TRUE " } })).toBe('" TRUE "');
+    expect(dependencyOutcomeLabel({ data: { outcome: "False" } })).toBe('"False"');
+    expect(dependencyOutcomeTone('"False"').dash).toBeUndefined();
     expect(dependencyOutcomeLabel({ data: { outcome: "" } })).toBeNull();
-    expect(dependencyOutcomeLabel({ data: { outcome: "maybe" } })).toBe("maybe");
+    expect(dependencyOutcomeLabel({ data: { outcome: "maybe" } })).toBe('"maybe"');
     // Issue 554: every line is grey; False is also dashed. No ok green, no link blue.
     for (const label of ["True", "False", null]) {
       expect(dependencyOutcomeTone(label).stroke).toBe(UI_COLOR.muted);
