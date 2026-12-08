@@ -3,7 +3,7 @@
  * ordering, severity, and locations.
  */
 import type { InspectorIssue } from "./analysis/findings.js";
-import { closestName } from "./closestName.js";
+import { suggestName } from "./nameSuggestion.js";
 import type { BundleGraph, BundleGraphNode } from "./graph/bundleGraph.js";
 import { issueLocation, sourceFileForTask } from "./issueParts.js";
 
@@ -168,7 +168,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         if (read.taskKey === readerKey) {
           const own = read.key ? keysSetBy(reader) : undefined;
           if (own && read.key && !read.hasDefault && !own.has(read.key)) {
-            const suggestion = closestName(read.key, [...own]);
+            const suggestion = suggestName(read.key, [...own]);
             issues.push({
               ...base,
               kind: "task_value_key_not_set",
@@ -192,7 +192,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
           }
           const keys = read.key ? keysSetBy(loopForInner, true) : undefined;
           if (keys && read.key && !read.hasDefault && !keys.has(read.key)) {
-            const suggestion = closestName(read.key, [...keys]);
+            const suggestion = suggestName(read.key, [...keys]);
             issues.push({
               ...base,
               kind: "task_value_key_not_set",
@@ -214,7 +214,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
           continue;
         }
         if (!tasks.has(read.taskKey)) {
-          const suggestion = closestName(read.taskKey, [...tasks.keys()]);
+          const suggestion = suggestName(read.taskKey, [...tasks.keys()]);
           issues.push({
             ...base,
             kind: "task_value_unknown_task",
@@ -261,7 +261,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         const keys = read.key ? keysSetBy(tasks.get(read.taskKey)!) : undefined;
         // A read with a default gets that default when the key isn't set, and the run goes on (#586).
         if (keys && read.key && !read.hasDefault && !keys.has(read.key)) {
-          const suggestion = closestName(read.key, [...keys]);
+          const suggestion = suggestName(read.key, [...keys]);
           issues.push({
             ...base,
             kind: "task_value_key_not_set",

@@ -1,5 +1,5 @@
 import type { YamlLocation } from "./sourceLocations.js";
-import { closestName } from "./closestName.js";
+import { suggestName } from "./nameSuggestion.js";
 import { TASK_PAYLOAD_KEYS } from "./resources/task.js";
 import {
   dependencyLocation,
@@ -683,7 +683,7 @@ export function findJobSettingProblems(
               const identity = `run-job\u0000${name}\u0000${prefix.length}`;
               if (reported.has(identity)) continue;
               reported.add(identity);
-              const suggestion = closestName(name, known);
+              const suggestion = suggestName(name, known);
               findings.push({
                 kind: "run_job_parameter_not_declared",
                 jobKey,
@@ -737,7 +737,7 @@ export function findJobSettingProblems(
               });
               continue;
             }
-            const suggestion = closestName(name, known);
+            const suggestion = suggestName(name, known);
             findings.push({
               kind,
               jobKey,

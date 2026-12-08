@@ -55,11 +55,12 @@ describe("widget and parameter mismatches", () => {
   test("reports widgets no one passes, task parameters the notebook never reads, and what it couldn't check", () => {
     expect(issues.map(summary).sort()).toEqual([
       'info dynamic_reads: Not checked whether the notebook uses "a", "c": it reads widgets by names only known at runtime. @ src/dynamic_reads.py:3',
+      'info python_notebook: Parameter "schema_name" may not be used: the notebook doesn\'t read a widget with that name. @ resources/widget_parameters.job.yml:13',
       'info python_notebook: Parameter "unused_flag" may not be used: the notebook doesn\'t read a widget with that name. @ resources/widget_parameters.job.yml:14',
       'info widgets_object: Not checked whether the notebook uses "warehouse_id": it reads widgets by names only known at runtime. @ src/widgets_object.py:6',
       'warning for_each_item: Notebook reads widget "missing_inner", which this task may not pass. @ src/item_notebook.py:3',
       'warning python_notebook: Notebook reads widget "run_date", which this task may not pass. @ src/py_notebook.py:9',
-      'warning python_notebook: Notebook reads widget "schema", which this task may not pass. Did you mean "schema_name"? @ src/py_notebook.py:7',
+      'warning python_notebook: Notebook reads widget "schema", which this task may not pass. @ src/py_notebook.py:7',
       'warning runs_child: Notebook "./child_setup", run with %run, reads widget "batch_id", which may not be set. @ src/child_setup.py:5',
       'warning sql_notebook: Notebook reads widget "region", which this task may not pass. @ src/sql_notebook.sql:10',
     ]);
@@ -70,8 +71,8 @@ describe("widget and parameter mismatches", () => {
     expect(issues.filter((issue) => issue.taskName === "mixed_languages")).toEqual([]);
   });
 
-  test("does not report the parameter already offered as a suggestion", () => {
-    expect(issues.some((issue) => issue.title.startsWith('Parameter "schema_name"'))).toBe(false);
+  test("reports the unused parameter when an added word rules out a suggestion (#948)", () => {
+    expect(issues.some((issue) => issue.title.startsWith('Parameter "schema_name"'))).toBe(true);
   });
 });
 
