@@ -458,7 +458,8 @@ A `for_each_task` runs a `run_job_task` pointing to a job in the bundle with `co
 
 - **Severity:** error.
 - **Example:** a `for_each_task` with `concurrency: 2` calling `${resources.jobs.child.id}`, where `child` has `max_concurrent_runs: 1` (or omitted, since 1 is the default) and `queue.enabled: false`. Deploy passes, then the second concurrent call is skipped with `MAXIMUM_CONCURRENT_RUNS_REACHED` and the loop fails with `Some iterations failed`. With queueing enabled (the default), iterations wait their turn and succeed.
-- **Fix:** lower `concurrency` to at most the child job's `max_concurrent_runs`, raise `max_concurrent_runs` on the child job, or enable queueing (`queue.enabled: true` or remove `queue.enabled: false`).
+- **Fix:** lower `concurrency` to at most the child job's `max_concurrent_runs`, raise `max_concurrent_runs` on the child job, or enable queueing (`queue.enabled: true` or remove `queue.enabled: false`). If the child limit is `0`, raise it to at least `1`: zero skips all new runs, even with serial loop execution (including omitted `concurrency`, which defaults to `1`).
+- **Input count:** a literal JSON array caps parallel calls at its number of items. An empty list makes no calls; a list with at most the child limit does not trigger this check, even with a higher configured `concurrency`.
 - **Limits:** only checks a `run_job_task` inside a `for_each_task` whose `job_id` references a job in the bundle. Separate `run_job_task` tasks calling the same child job are not checked. Unresolved bundle variables in `concurrency` or `max_concurrent_runs` are not judged.
 
 ### `unknown_job_parameter`
