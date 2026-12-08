@@ -11,7 +11,7 @@ A SQL file task (`sql_task.file`) fills the file's `:name` parameter markers fro
 | `not_markers` | `::int`, `'12:30'`, `':catalog'`, `raw:owner`, `:region` and `:limit_rows` in comments, `'${legacy_name}'` | nothing | No issue: casts, strings, a JSON path and comments are not markers; legacy `${}` is not checked |
 | `passes_unused` | `:catalog` | `catalog`, `unused` | No issue: passing an extra parameter runs fine |
 | `other_case` | `:Catalog` | `catalog` | Warning: may not pass `Catalog`. Did you mean `catalog`? Names are case sensitive: the run fails with `UNBOUND_SQL_PARAMETER` (tested, CLI v1.25.0) |
-| `near_name` | `:schema` | `schema_name` | Warning: may not pass `schema`. Did you mean `schema_name`? |
+| `near_name` | `:schema` | `schema_name` | Warning: may not pass `schema`, without a spelling suggestion: `schema_name` adds a whole word (#948) |
 | `each_day` inner task | `:day`, `:catalog` twice | `day` | Warning once: may not pass `catalog` |
 | `from_git` job | `:catalog` | nothing | No issue: the file comes from Git |
 

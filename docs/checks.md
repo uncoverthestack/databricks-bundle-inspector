@@ -8,6 +8,8 @@ Severities: an **error** is likely to fail `bundle deploy` or the job run, a **w
 
 Most findings are worded as "may": the inspector reads your local files, while the Databricks CLI and the workspace decide at deploy and run time.
 
+Suggestions for parameter, widget, task and environment names ignore letter case, `_` and `-`, and allow one missing, extra, wrong or adjacent swapped letter. Names shorter than three characters after removing separators, digit-only differences (`step_1` / `step_2`), and whole words added or removed (`catalog` / `target_catalog`) get no suggestion. If more than one name qualifies, none is suggested. File, folder, table and column suggestions use their existing matching rules.
+
 **Codes never change.** Once a code has shipped, it is not renamed or removed, so you can rely on it in notes, searches or scripts.
 
 How a new check is confirmed before it ships: [Adding a check](adding-a-check.md).
@@ -579,6 +581,7 @@ A task passes a parameter that its notebook never reads as a widget. Often harml
 - **Severity:** note.
 - **Example:** `base_parameters: { layer: raw }`, and the notebook reads no `layer` widget.
 - **Fix:** read it in the notebook, or remove it from `base_parameters`.
+- **Suggestions:** a parameter already offered by a missing-widget warning is not reported again here. When no unique spelling is close enough, the unused-parameter note stays visible.
 - **Limits:** when the notebook reads widgets by names only known at runtime (a name from a variable, `dbutils.widgets.getAll()`, or `dbutils.widgets` passed to other code), the inspector reports [`parameters_not_checked`](#parameters_not_checked) instead.
 
 ### `parameters_not_checked`
@@ -598,7 +601,7 @@ A task's `base_parameters` or the job's `parameters` has a name that matches a P
 - **When it goes wrong:** silently, at run time. Checked with job runs (2 each, Databricks CLI v1.30.0, 2026-12-03): `base_parameters: { catalog: prod }` and a job parameter `catalog` with default `prod` both left `dbutils.widgets.text("CATALOG", "dev")` at `dev`. Spelled `CATALOG`, both set it to `prod`.
 - **Example:** `base_parameters: { catalog: prod }`, and the notebook has `dbutils.widgets.text("CATALOG", "dev")` and `dbutils.widgets.get("CATALOG")`.
 - **Fix:** rename the parameter to the widget's name, or the widget to the parameter's.
-- **Not reported:** when both spellings are passed, so the widget is set. A widget with no default gets [`widget_not_set`](#widget_not_set) instead, which already names the parameter.
+- **Not reported:** when both spellings are passed, so the widget is set. When [`widget_not_set`](#widget_not_set) already suggests the parameter, the case warning is suppressed. Short or ambiguous names can receive both warnings because no suggestion is offered.
 - **Limits:** only Python widgets are compared, as only those were checked live; SQL widgets (`CREATE WIDGET`, `:name`) aren't. Not reported when the notebook reads widgets by names only known at run time. A task parameter is shown at its line in the YAML, a job parameter at the widget's read in the notebook, once for each task that runs it.
 
 ### `sql_parameter_not_set`
