@@ -193,9 +193,24 @@ export function buildDagFlow(
     });
   });
 
+  // A task that waits on more than one outcome of the same condition has two lines on one
+  // path, so one label hid the other. They are drawn as one line, its labels joined (#914).
+  const labelsByPair = new Map<string, string[]>();
+  for (const e of depEdges) {
+    const label = dependencyOutcomeLabel(e);
+    if (!label) continue;
+    const pair = `${e.source}\u0000${e.target}`;
+    labelsByPair.set(pair, [...(labelsByPair.get(pair) ?? []), label]);
+  }
+  const drawnPairs = new Set<string>();
   depEdges.forEach((e: GraphEdge) => {
     if (!taskById.has(e.source) || !isDrawnDependency(e, levelCache)) return;
-    const outcomeLabel = dependencyOutcomeLabel(e);
+    const pair = `${e.source}\u0000${e.target}`;
+    if (drawnPairs.has(pair)) return;
+    drawnPairs.add(pair);
+    const rank = (label: string) => (label === "True" ? 0 : label === "False" ? 1 : 2);
+    const labels = [...new Set(labelsByPair.get(pair) ?? [])].sort((a, b) => rank(a) - rank(b));
+    const outcomeLabel = labels.length > 0 ? labels.join(" / ") : dependencyOutcomeLabel(e);
     const outcomeTone = dependencyOutcomeTone(outcomeLabel);
     flowEdges.push({
       id: e.id,

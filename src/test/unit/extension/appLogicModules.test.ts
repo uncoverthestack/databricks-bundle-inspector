@@ -270,6 +270,16 @@ describe("job graph layout (#392)", () => {
     expect(check.branchOutcomes.sort()).toEqual(["False", "True"]);
   });
 
+  test("a task waiting on both outcomes of one condition gets one line with both labels (#914)", () => {
+    const skipEdge = graph.edges.find((edge) => edge.kind === "depends_on" && edge.target === task("skip").id)!;
+    const both = { ...graph, edges: [...graph.edges, { ...skipEdge, id: `${skipEdge.id}-true`, data: { outcome: "true" } }] };
+    const { flowEdges } = buildDagFlow(both, "nightly", bundle, null, issues);
+    const toSkip = flowEdges.filter((edge) => edge.target === task("skip").id);
+    expect(toSkip).toHaveLength(1);
+    expect(toSkip[0]!.label).toBe("True / False");
+    expect(toSkip[0]!.style).not.toHaveProperty("strokeDasharray");
+  });
+
   test("a box's problems: the inspector's list when there is one, else its own recount", () => {
     const withIssues = buildDagFlow(graph, "nightly", bundle, null, issues).flowNodes.find((node) => node.id === task("load").id)?.data;
     const recount = buildDagFlow(graph, "nightly", bundle, null, []).flowNodes.find((node) => node.id === task("load").id)?.data;
