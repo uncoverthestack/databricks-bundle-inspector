@@ -18,6 +18,7 @@ module.exports = {
     ],
   },
   testMatch: [
+    "<rootDir>/src/test/integration/nameSuggestions.integration.test.ts",
     "<rootDir>/src/test/integration/bundleReviewReport.integration.test.ts",
     "<rootDir>/src/test/integration/releaseChanges.integration.test.ts",
     "<rootDir>/src/test/integration/semanticCli.integration.test.ts",

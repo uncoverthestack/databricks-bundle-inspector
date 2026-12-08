@@ -3,7 +3,7 @@
  * ordering, severity, and locations.
  */
 import type { InspectorIssue } from "./analysis/findings.js";
-import { closestName } from "./closestName.js";
+import { suggestName } from "./nameSuggestion.js";
 import type { BundleGraph, BundleGraphNode } from "./graph/bundleGraph.js";
 import { issueLocation, sourceFileForTask } from "./issueParts.js";
 
@@ -45,6 +45,7 @@ function directOutcomes(task: BundleGraphNode | undefined): Map<string, string> 
   }
   return result;
 }
+const isMapValue = (value: unknown): boolean => typeof value === "object" && value !== null && !Array.isArray(value);
 
 export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
   const issues: InspectorIssue[] = [];
@@ -180,7 +181,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         if (read.taskKey === readerKey) {
           const own = read.key ? keysSetBy(reader) : undefined;
           if (own && read.key && !read.hasDefault && !own.has(read.key)) {
-            const suggestion = closestName(read.key, [...own]);
+            const suggestion = suggestName(read.key, [...own]);
             issues.push({
               ...base,
               kind: "task_value_key_not_set",
@@ -204,7 +205,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
           }
           const keys = read.key ? keysSetBy(loopForInner, true) : undefined;
           if (keys && read.key && !read.hasDefault && !keys.has(read.key)) {
-            const suggestion = closestName(read.key, [...keys]);
+            const suggestion = suggestName(read.key, [...keys]);
             issues.push({
               ...base,
               kind: "task_value_key_not_set",
@@ -226,12 +227,35 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
           continue;
         }
         if (!tasks.has(read.taskKey)) {
-          const suggestion = closestName(read.taskKey, [...tasks.keys()]);
+          const suggestion = suggestName(read.taskKey, [...tasks.keys()]);
           issues.push({
             ...base,
             kind: "task_value_unknown_task",
             title: `Task value ${valueName} is read from task "${read.taskKey}", which may not exist.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
             fixHint: "taskKey must be the task_key of a task in the same job. Databricks reports an incorrectly named task as an error when the job runs.",
+          });
+          continue;
+        }
+        // A disabled task is skipped and sets no values. Only reads written in the YAML were
+        // confirmed live (CLI v1.30.0, #920): with the default run_if the reader is disabled
+        // too; with ALL_DONE it fails with "Task value ... was not found".
+        if (read.yamlPath && !read.file && tasks.get(read.taskKey)?.data?.disabled === true) {
+          issues.push({
+            ...base,
+            kind: "task_value_from_disabled_task",
+            title: `Task value ${valueName} is read from task "${read.taskKey}", which is disabled, so it may never be set.`,
+            fixHint: `A disabled task is skipped and sets no values. With the default run_if, Databricks disables this task too; with ALL_DONE, it fails with "Task value referenced by tasks.${read.taskKey}.values.${read.key ?? "<key>"} was not found". Enable "${read.taskKey}", or stop reading its value.`,
+          });
+          continue;
+        }
+        // An if/else condition task runs no code, so it sets no values. Reads written in the
+        // YAML were confirmed live (CLI v1.30.0, #923): the reader fails with "was not found".
+        if (read.yamlPath && !read.file && isMapValue(tasks.get(read.taskKey)?.data?.condition_task)) {
+          issues.push({
+            ...base,
+            kind: "task_value_from_condition_task",
+            title: `Task value ${valueName} is read from if/else task "${read.taskKey}", which sets no values.`,
+            fixHint: `An if/else condition task runs no code, so it never sets task values. The job fails when it runs with "Task value referenced by tasks.${read.taskKey}.values.${read.key ?? "<key>"} was not found". Read the value from the task that sets it.`,
           });
           continue;
         }
@@ -268,7 +292,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         const keys = read.key ? keysSetBy(tasks.get(read.taskKey)!) : undefined;
         // A read with a default gets that default when the key isn't set, and the run goes on (#586).
         if (keys && read.key && !read.hasDefault && !keys.has(read.key)) {
-          const suggestion = closestName(read.key, [...keys]);
+          const suggestion = suggestName(read.key, [...keys]);
           issues.push({
             ...base,
             kind: "task_value_key_not_set",
