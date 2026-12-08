@@ -135,10 +135,48 @@ describe("task value reads written in YAML: where they are reported", () => {
     expect(await taskValueFindings(yaml)).toEqual(["task_value_from_condition_task job.yml:12:19"]);
   });
 
+  test("a disabled condition task keeps the disabled-task finding (#920, #923)", async () => {
+    const yaml = conditionJob(CONDITION, "{{tasks.up.values.ready}}")
+      .replace(CONDITION, `${CONDITION}\n          disabled: true`);
+    expect(await taskValueFindings(yaml)).toEqual(["task_value_from_disabled_task job.yml:13:19"]);
+  });
+
   test.each([
     ["a value of a notebook task", "notebook_task: { notebook_path: ../src/nb.py }", "{{tasks.up.values.ready}}"],
     ["the condition's result_state", CONDITION, "{{tasks.up.result_state}}"],
   ])("near miss (task_value_from_condition_task): %s", async (_case, upstream, left) => {
     expect((await taskValueFindings(conditionJob(upstream, left))).filter((f) => f.startsWith("task_value_from_condition_task"))).toEqual([]);
+  });
+
+  const disabledJob = (disabled: string, runIf = "") => `resources:
+  jobs:
+    j:
+      name: j
+      tasks:
+        - task_key: producer
+          ${disabled}
+          notebook_task:
+            notebook_path: ../src/nb.py
+        - task_key: gate
+          depends_on: [{task_key: producer}]
+          ${runIf}
+          condition_task:
+            op: EQUAL_TO
+            left: "{{tasks.producer.values.ready}}"
+            right: "yes"
+`;
+
+  test("a value read from a disabled task is flagged where it is written (#920)", async () => {
+    const yaml = disabledJob("disabled: true", "run_if: ALL_DONE");
+    expect(yaml.split("\n")[14]).toContain("{{tasks.producer.values.ready}}");
+    expect(await taskValueFindings(yaml)).toEqual(["task_value_from_disabled_task job.yml:15:19"]);
+  });
+
+  test.each([
+    ["an enabled task", "disabled: false"],
+    ["no disabled setting", ""],
+  ])("near miss (task_value_from_disabled_task): a read from %s", async (_case, disabled) => {
+    // The test notebook sets no values, so task_value_key_not_set is expected; not this check.
+    expect((await taskValueFindings(disabledJob(disabled))).filter((f) => f.startsWith("task_value_from_disabled_task"))).toEqual([]);
   });
 });
