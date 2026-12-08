@@ -83,6 +83,7 @@ describe("problem names and Issues groups (#392)", () => {
       "invalid_task_key",
       "outcome_without_condition",
       "invalid_outcome",
+      "depends_on_both_outcomes",
       "for_each_inputs_not_array",
       "for_each_inputs_too_long",
       "unknown_job_parameter",

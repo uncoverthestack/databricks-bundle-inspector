@@ -13,7 +13,7 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, stat
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { jobSettingsProblems, judge, loadProbes, probeProblems, STEPS, type StepResult } from "./probes.js";
+import { jobSettingsProblems, taskResultProblems, judge, loadProbes, probeProblems, STEPS, type StepResult } from "./probes.js";
 
 const { values } = parseArgs({
   options: {
@@ -93,6 +93,17 @@ for (const probe of probes) {
               try { job = JSON.parse(String(evidence.job)); } catch { /* Report unavailable evidence below. */ }
               readbackProblems.push(...jobSettingsProblems(expected, job));
             }
+          }
+          if ((expected.tasksSkipped || expected.tasksRan) && step === "run") {
+            const id = /\/runs\/(\d+)/.exec(output)?.[1];
+            const codes = new Map<string, string>();
+            try {
+              const tasks = (JSON.parse(cli(["jobs", "get-run", id ?? "", "-o", "json"]).stdout) as {
+                tasks?: Array<{ task_key: string; status?: { termination_details?: { code?: string } } }>;
+              }).tasks ?? [];
+              for (const task of tasks) codes.set(task.task_key, task.status?.termination_details?.code ?? "");
+            } catch { /* Every named task is then reported missing. */ }
+            readbackProblems.push(...taskResultProblems(expected, codes));
           }
           if (values.record && step === "run") {
             const id = /\/runs\/(\d+)/.exec(output)?.[1];

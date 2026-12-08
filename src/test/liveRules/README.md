@@ -14,6 +14,7 @@ npm run live-rules -- --profile <profile> --variant broken --show-output   # why
 - Each run uses its own bundle name. After each run it calls `bundle destroy`, deletes the run's `.bundle/<name>` folder and checks it is gone. Tables listed in `rule.json`'s `tables` (a pipeline's, which deleting the pipeline leaves behind) are dropped too. Anything it couldn't remove is listed and fails the run.
 - `--record <directory>` saves full step output, deployed job settings and task run errors locally. These records can contain workspace identities and paths; keep them out of git.
 - Silent-change probes may set `jobSettingsPresent` and `jobSettingsAbsent` to paths such as `trigger.periodic`. The runner reads the deployed job back and checks these even without `--record`; a successful manual run alone cannot confirm a scheduling change.
+- Probes where the run succeeds but a task is skipped may set `tasksSkipped` and `tasksRan` to task keys. The runner reads each task's result from the run and checks them (#918).
 - The `environment_on_legacy_compute` probe has deployment-only classic variants. Run those with a classic-capable profile; its `working` serverless variant can run separately on a serverless profile. No classic cluster is started.
 - Steps marked `unknown` are rules not confirmed yet: the run says what happened without failing. Once two runs agree, write the step in `rule.json`, `docs/checks.md` and `src/bundle/checkList.ts` (#648).
 - Run it on release day with the newest Databricks CLI, and after a CLI release that mentions bundles.

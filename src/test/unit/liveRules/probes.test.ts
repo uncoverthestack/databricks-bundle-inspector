@@ -1,7 +1,7 @@
 import { describe, expect, test } from "@jest/globals";
 import path from "node:path";
 import { INSPECTOR_ISSUE_KINDS } from "../../../bundle/issues.js";
-import { jobSettingsProblems, judge, loadProbes, probeProblems, type StepResult } from "../../liveRules/probes.js";
+import { jobSettingsProblems, judge, taskResultProblems, loadProbes, probeProblems, type StepResult } from "../../liveRules/probes.js";
 
 const probes = loadProbes(path.resolve(__dirname, "../../liveRules/probes"));
 const result = (step: StepResult["step"], outcome: StepResult["outcome"], output = ""): StepResult => ({ step, outcome, output });
@@ -68,5 +68,19 @@ describe("silent changes read back from jobs", () => {
   test("a changed service response or unavailable readback differs", () => {
     expect(jobSettingsProblems(rule, { settings: { trigger: { file_arrival: {} } } })).toHaveLength(2);
     expect(jobSettingsProblems(rule, undefined)).toEqual(["Could not read back the deployed job settings."]);
+  });
+});
+
+describe("task results a silent probe names (#918)", () => {
+  const rule = { validate: "pass" as const, tasksSkipped: ["down"], tasksRan: ["up"] };
+  test("matches when the tasks were skipped and ran as named", () => {
+    expect(taskResultProblems(rule, new Map([["down", "SKIPPED"], ["up", "SUCCESS"]]))).toEqual([]);
+  });
+  test("a task that ran, failed or is missing differs", () => {
+    expect(taskResultProblems(rule, new Map([["down", "SUCCESS"], ["up", "RUN_EXECUTION_ERROR"]]))).toEqual([
+      "Task down should be skipped, but was SUCCESS.",
+      "Task up should run, but was RUN_EXECUTION_ERROR.",
+    ]);
+    expect(taskResultProblems(rule, new Map())).toHaveLength(2);
   });
 });
