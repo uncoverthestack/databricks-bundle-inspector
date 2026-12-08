@@ -56,6 +56,30 @@ describe("task value reads written in YAML: where they are reported", () => {
     expect(await taskValueFindings(yaml)).toEqual(["task_value_unknown_task job.yml:15:18"]);
   });
 
+  test("a {{tasks...}} in a description is text for people, not a read (#925)", async () => {
+    // Live, CLI v1.30.0: a task whose description names a task that doesn't exist deploys and runs.
+    const yaml = job(`        - task_key: b
+          description: "Example {{tasks.zzz.values.x}}"
+          depends_on: [{task_key: a}]
+          notebook_task:
+            notebook_path: ../src/nb.py
+`);
+    expect(await taskValueFindings(yaml)).toEqual([]);
+  });
+
+  test("near miss (task_value_unknown_task): beside a description, a real read is still reported (#925)", async () => {
+    const yaml = job(`        - task_key: b
+          description: "Example {{tasks.zzz.values.x}}"
+          depends_on: [{task_key: a}]
+          notebook_task:
+            notebook_path: ../src/nb.py
+            base_parameters:
+              n: "{{tasks.zzz.values.x}}"
+`);
+    expect(yaml.split("\n")[14]).toContain("n: ");
+    expect(await taskValueFindings(yaml)).toEqual(["task_value_unknown_task job.yml:15:18"]);
+  });
+
   test("a read in a list and one in a for-each loop's inner task", async () => {
     const yaml = job(`        - task_key: b
           spark_python_task:

@@ -514,7 +514,9 @@ function scanForRefs(
     const path = prefix ? `${prefix}.${key}` : key;
     const segments = prefixSegments ? [...prefixSegments, key] : undefined;
     if (typeof value === "string") {
-      taskValueRefs.push(...extractTaskValueRefs(value, path, resolveSourceLocation));
+      // Databricks fills in no {{tasks...}} in a description: it is text for people, and a
+      // task named there may not exist (live, CLI v1.30.0, #925). ${var.x} still resolves.
+      if (key !== "description") taskValueRefs.push(...extractTaskValueRefs(value, path, resolveSourceLocation));
       varRefs.push(
         ...extractVarRefs(value, path, sourceFile, resolveSourceLocation, segments),
       );

@@ -650,6 +650,7 @@ Task code or a task's parameters write the name of a schema this bundle defines,
 - **Severity:** warning.
 - **Example:** `taskValues.get(taskKey="ingets", key="rows")` in a job whose task is `ingest`.
 - **Fix:** use the `task_key` of a task in the same job. When the name is close to one, the warning suggests it.
+- **Limits:** a `{{tasks...}}` in a task's `description` is not read: Databricks doesn't fill it in, and a task named there that doesn't exist deploys and runs (live, Databricks CLI v1.30.0, 2026-12-08).
 
 ### `task_value_not_upstream`
 
