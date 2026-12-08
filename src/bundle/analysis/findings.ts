@@ -71,6 +71,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "schema_renamed_in_target",
   "task_value_unknown_task",
   "task_value_not_upstream",
+  "task_value_from_other_branch",
   "task_value_from_condition_task",
   "task_value_from_disabled_task",
   "task_value_key_not_set",
