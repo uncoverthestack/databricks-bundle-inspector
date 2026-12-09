@@ -385,8 +385,10 @@ resources:
     expect(edges.some((e) => e.source === "resources.pipelines.orders" && e.target === "resources.pipelines.orders")).toBe(false);
   });
 
-  test("plain names are not linked", () => {
-    expect(linksFrom("resources.pipelines.plain")).toEqual([]);
+  // The CLI rewrites a plain catalog and schema that match a bundle schema into its reference
+  // (capture_uc_dependencies.go; live, CLI v1.30.0, 2026-12-09), so they link too (#961).
+  test("plain names that match a bundle schema link to it, as the CLI rewrites them", () => {
+    expect(linksFrom("resources.pipelines.plain")).toEqual([["resources.schemas.sales", "uses"]]);
   });
 
   test("job links are unchanged", () => {
@@ -640,6 +642,38 @@ resources:
   test("the edge points at the field that names it", () => {
     const edge = edges.find((e) => e.id === "resources.dashboards.sales->uses->warehouse:4f2a9c1e8b7d6a05");
     expect(edge?.data).toMatchObject({ yamlPath: "resources.dashboards.sales.warehouse_id", line: 13 });
+  });
+});
+
+describe("bundle overview: a plain catalog and schema matched after variables, pipelines included (#961)", () => {
+  // Recorded structural preview output (CLI v1.30.0). With a real target the CLI rewrote p,
+  // legacy and raw into ${resources.schemas...} and left the others as written (live, 2026-12-09).
+  const ROOT = path.resolve("src/test/fixtures/plain-schema-links");
+  let result: BundleOverview;
+
+  beforeAll(async () => {
+    const config = JSON.parse(readFileSync(path.join(ROOT, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
+    const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, ROOT));
+    result = buildBundleOverview(graph, [], (value) => resolveExpressionForTarget(value, config).value);
+  });
+
+  const linksFrom = (from: string) => result.links.filter((link) => link.from === from).map((link) => link.to).sort();
+  const itemById = (id: string) => result.groups.flatMap((group) => group.items).find((entry) => entry.id === id);
+
+  test("a volume links to a bundle schema whose catalog is written with a variable", () => {
+    expect(linksFrom("resources.volumes.raw")).toEqual(["resources.schemas.sales"]);
+    expect(itemById("schema:main.sales")).toBeUndefined();
+  });
+
+  test("a pipeline's catalog with schema, or with target, links to the bundle's schema", () => {
+    expect(linksFrom("resources.pipelines.p")).toEqual(["resources.schemas.bronze"]);
+    expect(linksFrom("resources.pipelines.legacy")).toEqual(["resources.schemas.sales"]);
+  });
+
+  test("near miss: another catalog keeps its dashed box; a pipeline schema outside the bundle or in other letter case gets no line", () => {
+    expect(linksFrom("resources.volumes.other_catalog")).toEqual(["schema:hive.sales"]);
+    expect(linksFrom("resources.pipelines.outside")).toEqual([]);
+    expect(linksFrom("resources.pipelines.other_case")).toEqual([]);
   });
 });
 
