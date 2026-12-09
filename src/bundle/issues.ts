@@ -37,6 +37,7 @@ import { analysisFactsFromGraph } from "./graph/analysisSnapshot.js";
 import { pipelineGlobIssue, pipelineUploadCheck, syncExclusionIssue, taskUploadIssue } from "./uploadChecks.js";
 import { taskValueIssues } from "./taskValueChecks.js";
 import { alertColumnIssues, pipelineSelectionIssues } from "./pipelineAndAlertChecks.js";
+import { resourcePathIssues } from "./resourcePathChecks.js";
 import { schemaRenameIssues, schemasRenamedBySomeTarget, schemasRenamedByTarget } from "./schemaRenameChecks.js";
 
 import { type InspectorIssue } from "./analysis/findings.js";
@@ -1084,6 +1085,7 @@ function buildInspectorIssuesIndexed(
   issues.push(...secretScopeNameIssues(graph));
   issues.push(...pipelineSelectionIssues(graph));
   issues.push(...alertColumnIssues(graph));
+  issues.push(...resourcePathIssues(graph));
   issues.push(...taskValueIssues(graph));
   issues.push(...includeIssues(parsedBundle, bundleRoot));
   issues.push(...jobStructureIssues(graph));

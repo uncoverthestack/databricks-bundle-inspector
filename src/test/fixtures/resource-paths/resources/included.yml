@@ -1,0 +1,10 @@
+resources:
+  dashboards:
+    included_present:
+      display_name: Included present
+      file_path: ./dash/inner.lvdash.json
+      warehouse_id: abc
+    included_missing:
+      display_name: Included missing
+      file_path: ../src/inner.lvdash.json
+      warehouse_id: abc
