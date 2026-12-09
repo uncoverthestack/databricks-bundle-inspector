@@ -4,6 +4,7 @@ import { ArrowLeft, ChevronDown, ClipboardCopy } from "lucide-react";
 import GraphModeToggle from "./GraphModeToggle";
 import SearchBox from "./SearchBox";
 import { UI_COLOR } from "../lib/vscodeTheme";
+import { WAITING_VALUE } from "../lib/waitingTarget";
 
 /**
  * @param {{
@@ -13,6 +14,7 @@ import { UI_COLOR } from "../lib/vscodeTheme";
  *   targetMode: string | null,
  *   targetOptions?: string[],
  *   selectedTarget: string | null | undefined,
+ *   waitingTarget?: string | null,
  *   onTargetChange: (target: string | null | undefined) => void,
  *   pickerGroups?: Array<{ label: string, options: Array<{ value: string, key: string, label: string }> }>,
  *   selectedValue: string,
@@ -42,6 +44,8 @@ export default function AppHeader({
   targetMode,
   targetOptions = [],
   selectedTarget,
+  // Set while a target waits for a sign-in: an inert first entry names it, so the preview is a real choice (issue 969).
+  waitingTarget,
   onTargetChange,
   pickerGroups = [],
   selectedValue,
@@ -97,7 +101,7 @@ export default function AppHeader({
           <select
             aria-label="Target"
             title={targetTitle}
-            value={selectedTarget ?? ""}
+            value={waitingTarget ? WAITING_VALUE : (selectedTarget ?? "")}
             onChange={(e) => onTargetChange?.(e.target.value || undefined)}
             className={[
               // The target is never cut: it says how far to trust what the panel shows (issue 553).
@@ -107,6 +111,11 @@ export default function AppHeader({
                 : "border-accent/40 bg-accent/10 text-link-active",
             ].join(" ")}
           >
+            {waitingTarget && (
+              <option value={WAITING_VALUE} disabled>
+                {waitingTarget}
+              </option>
+            )}
             <option value="">structural preview</option>
             {targetOptions.map((target) => (
               <option key={target} value={target}>

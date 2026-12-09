@@ -54,6 +54,7 @@ import { buildSearchItems, buildStatPanelItems, displayResolvedValue, variableRe
 import { NODE_H, NODE_W, buildDagFlow, compactTaskName, dependencyOutcomeLabel, dependencyOutcomeTone } from "./lib/dagFlow";
 import { missingJobsReason } from "./lib/missingJobsReason";
 import { problemTone } from "./lib/taskProblems";
+import { waitingTargetLabel } from "./lib/waitingTarget";
 import { UI_COLOR, colorModeForThemeKind, currentThemeKind } from "./lib/vscodeTheme";
 import "@xyflow/react/dist/style.css";
 
@@ -2281,6 +2282,7 @@ export default function App({
         targetOptions={targetOptions}
         // What is shown, not what was asked for: a target that fell back shows the preview.
         selectedTarget={inspectedTargetMode === "target" ? requestedTarget : undefined}
+        waitingTarget={waitingTargetLabel({ inspectedTargetMode, requestedTarget, signIn, fallbackMessage: targetFallbackMessage, profileChoice })}
         onTargetChange={onSelectTarget}
         pickerGroups={pickerGroups}
         selectedValue={selection ? selectionValue(selection) : atOverview ? OVERVIEW_VALUE : ""}
