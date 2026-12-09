@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, test, expect } from "@jest/globals";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -253,44 +253,29 @@ describe("a wrong secret scope on several lines of one notebook (#463)", () => {
 });
 
 describe("a secret scope named by a variable, in the structural preview (#959)", () => {
-  async function run(variable: Record<string, unknown>, reads: string[]) {
-    const root = mkdtempSync(path.join(os.tmpdir(), "bdi-secret-var-"));
-    try {
-      writeFileSync(
-        path.join(root, "nb.py"),
-        ["# Databricks notebook source", ...reads.map((scope, index) => `v${index} = dbutils.secrets.get("${scope}", "token")`)].join("\n"),
-      );
-      const config: ParsedBundleConfig = {
-        bundle: { name: "var-scope", target: "__bundle_inspector_probe__" },
-        variables: { scope_name: variable },
-        resources: {
-          secret_scopes: { app: { name: "${var.scope_name}" } },
-          jobs: { j: { name: "j", tasks: [{ task_key: "t", notebook_task: { notebook_path: "./nb.py" } }] } },
-        },
-      };
-      const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
-      const titles = buildInspectorIssues(graph, config, [], root)
-        .filter((issue) => issue.kind === "secret_scope_name_mismatch")
-        .map((issue) => issue.title);
-      const targets = graph.edges.filter((edge) => edge.source.startsWith("file:")).map((edge) => edge.target).sort();
-      return { titles, targets };
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+  // Recorded structural preview output (CLI v1.30.0): each folder names its scope
+  // `${var.scope_name}` and reads a scope in src/nb.py. See the fixture's README.
+  async function run(folder: string) {
+    const root = path.resolve("src/test/fixtures/secret-scope-variable-name", folder);
+    const config = JSON.parse(readFileSync(path.join(root, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
+    const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
+    const titles = buildInspectorIssues(graph, config, [], root)
+      .filter((issue) => issue.kind === "secret_scope_name_mismatch")
+      .map((issue) => issue.title);
+    const targets = graph.edges.filter((edge) => edge.source.startsWith("file:")).map((edge) => edge.target).sort();
+    return { titles, targets };
   }
 
   test("a read of the filled-in name links to the bundle's scope, with no warning", async () => {
-    expect(await run({ default: "app" }, ["app"])).toEqual({ titles: [], targets: ["resources.secret_scopes.app"] });
-    expect(await run({ default: "real-scope" }, ["real-scope"])).toEqual({ titles: [], targets: ["resources.secret_scopes.app"] });
+    expect(await run("app")).toEqual({ titles: [], targets: ["resources.secret_scopes.app"] });
+    expect(await run("real")).toEqual({ titles: [], targets: ["resources.secret_scopes.app"] });
   });
 
   test("a read of the key suggests the filled-in name, not the expression", async () => {
-    expect((await run({ default: "real-scope" }, ["app"])).titles).toEqual([
-      'Secret scope "app" may not exist. Did you mean "real-scope"?',
-    ]);
+    expect((await run("realkey")).titles).toEqual(['Secret scope "app" may not exist. Did you mean "real-scope"?']);
   });
 
   test("near miss (secret_scope_name_mismatch): a name that can't be filled in gives no warning", async () => {
-    expect((await run({ description: "set at deploy" }, ["app"])).titles).toEqual([]);
+    expect((await run("unset")).titles).toEqual([]);
   });
 });
