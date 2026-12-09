@@ -73,6 +73,9 @@ async function main() {
     folder = copy;
   }
   await runTests({
+    // Pinned while 1.150.0 fails the overview focus test on Linux and Windows (#966).
+    // E2E_VSCODE_VERSION runs another one, such as "stable".
+    version: process.env.E2E_VSCODE_VERSION || "1.149.1",
     extensionDevelopmentPath: root,
     extensionTestsPath: path.join(root, "out/e2e/suite/index.cjs"),
     // `npm run test:e2e:watch` sets this so each popup stays on screen long enough to read.
