@@ -17,7 +17,7 @@ async function findings() {
     .filter((issue) => issue.kind === "missing_file")
     .map((issue) => {
       const at = readFileSync(issue.file!, "utf8").split(/\r?\n/)[issue.line! - 1]!.trim();
-      return `${issue.resourceId} | ${path.relative(ROOT, issue.file!)} | ${at} | ${issue.title}`;
+      return `${issue.resourceId} | ${path.relative(ROOT, issue.file!).replaceAll("\\", "/")} | ${at} | ${issue.title}`;
     })
     .sort();
 }
