@@ -406,7 +406,8 @@ function widgetParameterIssues(
     if (usage.hasUnresolvedRuns) continue;
 
     const defaults = new Set(usage.defaults);
-    const readNames = new Set([...usage.reads.map((read) => read.name), ...usage.runReadNames]);
+    // A parameter a local helper module reads by its literal name is used too (#956).
+    const readNames = new Set([...usage.reads.map((read) => read.name), ...usage.runReadNames, ...usage.importedReadNames]);
     const unreadParameters = [...passed].filter((name) => !readNames.has(name));
     // Suppress a duplicate parameter finding only when the widget warning offers that name.
     // Rejected or ambiguous suggestions leave unused/case findings visible (#948).

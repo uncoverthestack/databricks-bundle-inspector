@@ -796,6 +796,7 @@ describe("detectWidgetUsageInFile — SQL", () => {
       hasDynamicCreates: false,
       hasUnresolvedRuns: true,
       runReadNames: [],
+      importedReadNames: [],
       unsetRunReads: [],
       // ./shared_widgets doesn't exist, so it is watched for being created.
       runFiles: [path.join(path.dirname(file), "shared_widgets")],
@@ -840,6 +841,7 @@ describe("detectWidgetUsageInFile — Python", () => {
       hasDynamicCreates: false,
       hasUnresolvedRuns: false,
       runReadNames: [],
+      importedReadNames: [],
       unsetRunReads: [],
       runFiles: [],
     });

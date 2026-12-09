@@ -1737,6 +1737,11 @@ export interface WidgetUsage {
    * one nested too deep. That notebook can define widgets the inspector does not see.
    */
   hasUnresolvedRuns: boolean;
+  /**
+   * Widget names read by local Python modules this file imports (`from settings import x`),
+   * found in the same folder, by their literal names. Imports of other code are not followed.
+   */
+  importedReadNames: string[];
   /** Widget names read by notebooks this one runs with `%run`. */
   runReadNames: string[];
   /**
@@ -1880,9 +1885,31 @@ export async function detectWidgetUsageInFile(
     hasDynamicCreates: facts ? factCreatesDynamicWidget(facts) : scanCreatesDynamicWidget(views.python),
     hasUnresolvedRuns: false,
     runReadNames: [],
+    importedReadNames: [],
     unsetRunReads: [],
     runFiles: [],
   };
+
+  // Local modules next to this file (#956): their literal widget reads count as reads here.
+  // Only modules in the same folder, one level of import each, without cycles.
+  {
+    const modules = new Set<string>();
+    for (const match of views.python.matchAll(/^[ \t]*(?:from[ \t]+([A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)*[ \t]+import\b|import[ \t]+([A-Za-z_]\w*)\b)/gm)) {
+      const name = match[1] ?? match[2];
+      if (name) modules.add(name);
+    }
+    for (const name of modules) {
+      const moduleFile = path.join(path.dirname(filePath), `${name}.py`);
+      if (visited.has(moduleFile) || !(await fs.stat(moduleFile).then((stat) => stat.isFile(), () => false))) continue;
+      let child: WidgetUsage;
+      try {
+        child = await detectWidgetUsageInFile(moduleFile, "python", new Set([...visited, moduleFile]), rule);
+      } catch {
+        continue;
+      }
+      usage.importedReadNames.push(...child.reads.filter((read) => read.language === "python").map((read) => read.name));
+    }
+  }
 
   const runCreates: Array<{ line: number; creates: ReadonlySet<string> }> = [];
   for (const run of views.runs) {

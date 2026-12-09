@@ -1,0 +1,15 @@
+resources:
+  jobs:
+    daily:
+      name: daily
+      tasks:
+        - task_key: load_orders
+          notebook_task:
+            notebook_path: ../notebooks/load_orders.py
+            base_parameters:
+              env: dev
+        - task_key: load_silent
+          notebook_task:
+            notebook_path: ../notebooks/load_silent.py
+            base_parameters:
+              env: dev
