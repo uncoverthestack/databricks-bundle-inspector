@@ -1622,8 +1622,8 @@ function secretScopeNameIssues(graph: BundleGraph): InspectorIssue[] {
     if (task.nodeType !== "task") continue;
     for (const read of taskRuntimeSecrets(graph, task.id, undefined, nodeById, activeIndex?.graph === graph ? activeIndex.referencesBySource : undefined)) {
       const targetScope = read.scope?.toLowerCase();
-      if (!targetScope || scopes.some((scope) => scope.name.toLowerCase() === targetScope)) continue;
-      const byKey = scopes.find((scope) => scope.resourceKey.toLowerCase() === targetScope);
+      if (!targetScope || scopes.some((scope) => scope.name?.toLowerCase() === targetScope)) continue;
+      const byKey = scopes.find((scope) => scope.name !== undefined && scope.resourceKey.toLowerCase() === targetScope);
       if (!byKey) continue;
       const id = `secret-scope-name:parameter:${task.id}:${read.file ?? ""}:${read.line}`;
       issues.set(id, {

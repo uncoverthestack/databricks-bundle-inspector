@@ -251,3 +251,46 @@ describe("a wrong secret scope on several lines of one notebook (#463)", () => {
     expect(toScope.map((edge) => edge.data?.lines)).toEqual([[2, 3, 5], [4]]);
   });
 });
+
+describe("a secret scope named by a variable, in the structural preview (#959)", () => {
+  async function run(variable: Record<string, unknown>, reads: string[]) {
+    const root = mkdtempSync(path.join(os.tmpdir(), "bdi-secret-var-"));
+    try {
+      writeFileSync(
+        path.join(root, "nb.py"),
+        ["# Databricks notebook source", ...reads.map((scope, index) => `v${index} = dbutils.secrets.get("${scope}", "token")`)].join("\n"),
+      );
+      const config: ParsedBundleConfig = {
+        bundle: { name: "var-scope", target: "__bundle_inspector_probe__" },
+        variables: { scope_name: variable },
+        resources: {
+          secret_scopes: { app: { name: "${var.scope_name}" } },
+          jobs: { j: { name: "j", tasks: [{ task_key: "t", notebook_task: { notebook_path: "./nb.py" } }] } },
+        },
+      };
+      const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
+      const titles = buildInspectorIssues(graph, config, [], root)
+        .filter((issue) => issue.kind === "secret_scope_name_mismatch")
+        .map((issue) => issue.title);
+      const targets = graph.edges.filter((edge) => edge.source.startsWith("file:")).map((edge) => edge.target).sort();
+      return { titles, targets };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  test("a read of the filled-in name links to the bundle's scope, with no warning", async () => {
+    expect(await run({ default: "app" }, ["app"])).toEqual({ titles: [], targets: ["resources.secret_scopes.app"] });
+    expect(await run({ default: "real-scope" }, ["real-scope"])).toEqual({ titles: [], targets: ["resources.secret_scopes.app"] });
+  });
+
+  test("a read of the key suggests the filled-in name, not the expression", async () => {
+    expect((await run({ default: "real-scope" }, ["app"])).titles).toEqual([
+      'Secret scope "app" may not exist. Did you mean "real-scope"?',
+    ]);
+  });
+
+  test("near miss (secret_scope_name_mismatch): a name that can't be filled in gives no warning", async () => {
+    expect((await run({ description: "set at deploy" }, ["app"])).titles).toEqual([]);
+  });
+});

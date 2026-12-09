@@ -38,7 +38,7 @@ import {
   type JobStructureFinding,
 } from "../jobStructure.js";
 import { findJobSettingProblems } from "../jobSettings.js";
-import { resolveExpressionForTarget, resolveParameterContainers, defaultUnusedByTargets } from "../targetResolution.js";
+import { resolveExpressionForPreview, resolveExpressionForTarget, resolveParameterContainers, defaultUnusedByTargets } from "../targetResolution.js";
 import { findRuntimeSupportProblems, type RuntimeSupportFinding } from "../runtimeSupport.js";
 import { BUNDLE_PROBE_TARGET } from "../validateBundle.js";
 import type { NotebookHeaderRule } from "../notebookFiles.js";
@@ -1728,6 +1728,10 @@ async function buildBundleGraph(
     });
   });
 
+  for (const node of nodeMap.values()) {
+    if (node.resourceGroup !== "secret_scopes" || !node.resourceKey) continue;
+    node.data = { ...node.data, scopeName: secretScopeName(node.data.name, node.resourceKey, parsedBundle) };
+  }
   addConfigSecretReferences(parsedBundle, sourceIndex, nodeMap, addNode, addEdge);
   addResourceReferences(parsedBundle, sourceIndex, addEdge);
   addNamedOutside(parsedBundle, sourceIndex, addNode, addEdge);
@@ -1896,10 +1900,24 @@ export function bundleSecretScopes(nodes: Iterable<BundleGraphNode>): BundleSecr
   const scopes: BundleSecretScope[] = [];
   for (const node of nodes) {
     if (node.resourceGroup !== "secret_scopes" || !node.resourceKey) continue;
-    const name = typeof node.data.name === "string" ? node.data.name : node.resourceKey;
+    const name = "scopeName" in node.data
+      ? node.data.scopeName as string | undefined
+      : typeof node.data.name === "string" ? node.data.name : node.resourceKey;
     scopes.push({ id: node.id, resourceKey: node.resourceKey, name });
   }
   return scopes;
+}
+
+/**
+ * A secret scope's name for the target shown (#959): the structural preview keeps `${var.x}` as
+ * written, while Databricks knows the scope by its value. Undefined when it can't be filled in.
+ */
+function secretScopeName(written: unknown, key: string, bundle: ParsedBundleConfig): string | undefined {
+  if (typeof written !== "string") return key;
+  if (!written.includes("${")) return written;
+  const target = typeof bundle.bundle?.target === "string" && bundle.bundle.target !== BUNDLE_PROBE_TARGET ? bundle.bundle.target : null;
+  const value = resolveExpressionForPreview(written, bundle, target);
+  return value.includes("${") ? undefined : value;
 }
 
 /**
@@ -2152,7 +2170,7 @@ function addNamedOutside(
     }
   }
 
-  addAppResources(resources, named, edgeData, addNode, addEdge);
+  addAppResources(parsedBundle, named, edgeData, addNode, addEdge);
 }
 
 /** `securable_type` of an app's `uc_securable` entry → the group its dashed box is shown in (CLI v1.27.0 schema). */
@@ -2172,12 +2190,13 @@ const UC_SECURABLE_GROUPS: Record<string, string> = {
  * written, as #444 does for schemas.
  */
 function addAppResources(
-  resources: Record<string, unknown>,
+  bundle: ParsedBundleConfig,
   named: (value: unknown) => value is string,
   edgeData: (group: string, key: string, field: string, expression: string) => Record<string, unknown>,
   addNode: (node: BundleGraphNode) => void,
   addEdge: (edge: BundleEdge) => void,
 ): void {
+  const resources = (bundle.resources ?? {}) as Record<string, unknown>;
   const apps = Object.entries(toRecord(resources.apps) ?? {});
   if (apps.length === 0) return;
 
@@ -2205,8 +2224,7 @@ function addAppResources(
     postgres_databases: byName("postgres_databases", (r) => joined(r.parent, "/databases/", r.database_id)),
   };
   const scopes: BundleSecretScope[] = Object.entries(toRecord(resources.secret_scopes) ?? {}).map(([key, resource]) => {
-    const name = toRecord(resource)?.name;
-    return { id: `resources.secret_scopes.${key}`, resourceKey: key, name: typeof name === "string" ? name : key };
+    return { id: `resources.secret_scopes.${key}`, resourceKey: key, name: secretScopeName(toRecord(resource)?.name, key, bundle) };
   });
 
   for (const [appKey, app] of apps) {
