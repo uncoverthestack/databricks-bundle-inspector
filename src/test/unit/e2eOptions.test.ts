@@ -27,3 +27,9 @@ test("legacy environment options still work", () => {
 test.each([["--suite"], ["--unknown", "targets"], ["--pause-ms", "NaN"], ["--pause-ms", "-1"], ["--folder-case", "typo"]])("rejects invalid arguments %j", (...args) => {
   expect(() => readOptions(args, {})).toThrow();
 });
+
+test("the VS Code version to test on: an argument, the legacy variable, or the latest", () => {
+  expect(readOptions(["--vscode-version", "1.119.0"], { E2E_VSCODE_VERSION: "1.130.0" }).vscodeVersion).toBe("1.119.0");
+  expect(readOptions([], { E2E_VSCODE_VERSION: "1.130.0" }).vscodeVersion).toBe("1.130.0");
+  expect(readOptions([], {}).vscodeVersion).toBeUndefined();
+});

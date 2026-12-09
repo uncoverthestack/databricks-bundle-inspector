@@ -17,6 +17,7 @@ export function readOptions(args: string[], env: NodeJS.ProcessEnv) {
       "folder-case": { type: "string" },
       "pause-ms": { type: "string" },
       profile: { type: "string" },
+      "vscode-version": { type: "string" },
     },
   });
   const suite = requireSuite(values.suite ?? env.E2E_SUITE ?? "cliNotFound");
@@ -34,5 +35,7 @@ export function readOptions(args: string[], env: NodeJS.ProcessEnv) {
     folderCase,
     pauseMs,
     profile: values.profile ?? env.INSPECTOR_TEST_PROFILE,
+    // A VS Code release such as "1.119.0"; empty means the latest stable.
+    vscodeVersion: values["vscode-version"] ?? env.E2E_VSCODE_VERSION,
   };
 }

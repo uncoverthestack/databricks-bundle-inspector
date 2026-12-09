@@ -74,6 +74,7 @@ async function main() {
     folder = copy;
   }
   await runTests({
+    ...(options.vscodeVersion ? { version: options.vscodeVersion } : {}),
     // The version in .github/vscode-version, so a new VS Code release can't fail the merge
     // queue (#966, #968). E2E_VSCODE_VERSION picks another, such as "stable" or "1.149.1".
     version: process.env.E2E_VSCODE_VERSION || readFileSync(path.join(root, ".github/vscode-version"), "utf8").trim(),
