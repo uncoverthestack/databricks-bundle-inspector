@@ -25,7 +25,7 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 
 ### `missing_file`
 
-A task points at a local notebook or file that doesn't exist, including the inner task of a `for_each` task.
+A task points at a local notebook or file that doesn't exist, including the inner task of a `for_each` task. Also a dashboard's or alert's `file_path`, or an app's `source_code_path`, that doesn't exist, or an app's `source_code_path` that is a file, not a folder (#960): `bundle validate` with a target stops on these too, with "failed to read serialized dashboard from file_path", "failed to read .dbalert.json file" or "stat src/no_app: no such file or directory" (checked live, Databricks CLI v1.30.0). Workspace paths and paths from a variable aren't checked for these.
 
 - **Severity:** error.
 - **When it fails:** `bundle validate` with a target stops: "notebook missing.py not found" (checked by deploying, Databricks CLI v1.28.0). A path wrong only in letter case gets further on macOS and Windows: see **Letter case**.

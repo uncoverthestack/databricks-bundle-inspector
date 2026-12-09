@@ -1,0 +1,69 @@
+{
+  "bundle": {
+    "name": "resource_paths"
+  },
+  "include": [
+    "resources/included.yml"
+  ],
+  "resources": {
+    "alerts": {
+      "missing_alert": {
+        "display_name": "Missing",
+        "file_path": "./src/nope.dbalert.json"
+      }
+    },
+    "apps": {
+      "file_app": {
+        "name": "file-app",
+        "source_code_path": "./src/app/app.py"
+      },
+      "missing_app": {
+        "name": "missing-app",
+        "source_code_path": "./src/no_app"
+      },
+      "present_app": {
+        "name": "present-app",
+        "source_code_path": "./src/app"
+      },
+      "workspace_app": {
+        "name": "workspace-app",
+        "source_code_path": "/Workspace/Shared/app"
+      }
+    },
+    "dashboards": {
+      "included_missing": {
+        "display_name": "Included missing",
+        "file_path": "../src/inner.lvdash.json",
+        "warehouse_id": "abc"
+      },
+      "included_present": {
+        "display_name": "Included present",
+        "file_path": "./dash/inner.lvdash.json",
+        "warehouse_id": "abc"
+      },
+      "missing_dashboard": {
+        "display_name": "Missing",
+        "file_path": "./src/nope.lvdash.json",
+        "warehouse_id": "abc"
+      },
+      "present_dashboard": {
+        "display_name": "Present",
+        "file_path": "./src/sales.lvdash.json",
+        "warehouse_id": "abc"
+      },
+      "variable_dashboard": {
+        "display_name": "Variable",
+        "file_path": "${var.dash_file}",
+        "warehouse_id": "abc"
+      }
+    }
+  },
+  "targets": {
+    "default": {}
+  },
+  "variables": {
+    "dash_file": {
+      "default": "./src/sales.lvdash.json"
+    }
+  }
+}
