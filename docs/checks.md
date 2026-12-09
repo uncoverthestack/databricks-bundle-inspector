@@ -739,6 +739,7 @@ Code reads a secret using a secret scope's resource key from the bundle instead 
 - **Checked calls:** `dbutils.secrets.get`, `getBytes` and `list` in Python, the SDK's `secrets.get_secret`, `secret()` and `try_secret()` in SQL, and `{{secrets/<scope>/<key>}}` in cluster settings. Also a scope the code reads from a notebook parameter, by that parameter's value in the bundle: a job parameter's over the task's own.
 - **Fix:** use the scope's `name`.
 - **Limits:** a scope with that name that exists outside the bundle is fine.
+- **Name from a variable:** a scope's `name: ${var.scope_name}` is compared by its value for the target shown, as Databricks knows the scope (#959). When the value can't be filled in (no default, a lookup, or a value set only at deploy), the warning isn't given for that scope. A read that is right for one target and wrong for another isn't flagged.
 
 ### `run_target_not_found`
 

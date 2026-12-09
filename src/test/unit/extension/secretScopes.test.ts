@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, test, expect } from "@jest/globals";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -249,5 +249,33 @@ describe("a wrong secret scope on several lines of one notebook (#463)", () => {
       (edge) => edge.source.startsWith("file:") && graph.nodes.find((node) => node.id === edge.target)?.nodeType === "secret_scope",
     );
     expect(toScope.map((edge) => edge.data?.lines)).toEqual([[2, 3, 5], [4]]);
+  });
+});
+
+describe("a secret scope named by a variable, in the structural preview (#959)", () => {
+  // Recorded structural preview output (CLI v1.30.0): each folder names its scope
+  // `${var.scope_name}` and reads a scope in src/nb.py. See the fixture's README.
+  async function run(folder: string) {
+    const root = path.resolve("src/test/fixtures/secret-scope-variable-name", folder);
+    const config = JSON.parse(readFileSync(path.join(root, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
+    const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
+    const titles = buildInspectorIssues(graph, config, [], root)
+      .filter((issue) => issue.kind === "secret_scope_name_mismatch")
+      .map((issue) => issue.title);
+    const targets = graph.edges.filter((edge) => edge.source.startsWith("file:")).map((edge) => edge.target).sort();
+    return { titles, targets };
+  }
+
+  test("a read of the filled-in name links to the bundle's scope, with no warning", async () => {
+    expect(await run("app")).toEqual({ titles: [], targets: ["resources.secret_scopes.app"] });
+    expect(await run("real")).toEqual({ titles: [], targets: ["resources.secret_scopes.app"] });
+  });
+
+  test("a read of the key suggests the filled-in name, not the expression", async () => {
+    expect((await run("realkey")).titles).toEqual(['Secret scope "app" may not exist. Did you mean "real-scope"?']);
+  });
+
+  test("near miss (secret_scope_name_mismatch): a name that can't be filled in gives no warning", async () => {
+    expect((await run("unset")).titles).toEqual([]);
   });
 });
