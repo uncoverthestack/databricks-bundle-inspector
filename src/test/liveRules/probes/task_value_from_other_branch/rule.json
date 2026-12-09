@@ -1,0 +1,19 @@
+{
+  "check": "task_value_from_other_branch",
+  "issue": 924,
+  "note": "docs/checks.md#task_value_from_other_branch: Free Edition, Databricks CLI v1.30.0, 2026-12-08. gate is false; the broken producer runs only when it is true. The working producer is on the false branch.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "was not found"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "tasksRan": ["reader"]
+    }
+  }
+}

@@ -21,6 +21,7 @@ import { writtenValueAt } from "./quickFix.js";
 import { filesUnder, movedFileSuggestion, type ExpectedFile, type FileList } from "./pathSuggestions.js";
 import { isRemotePath } from "./resources/task.js";
 import { closestName } from "./closestName.js";
+import { suggestName } from "./nameSuggestion.js";
 import { queryOutputColumns } from "./sqlColumns.js";
 import { splitName } from "./pipelineDataFlow.js";
 import { checkRunTarget, unquote } from "./runTargets.js";
@@ -407,6 +408,8 @@ function widgetParameterIssues(
     const defaults = new Set(usage.defaults);
     const readNames = new Set([...usage.reads.map((read) => read.name), ...usage.runReadNames]);
     const unreadParameters = [...passed].filter((name) => !readNames.has(name));
+    // Suppress a duplicate parameter finding only when the widget warning offers that name.
+    // Rejected or ambiguous suggestions leave unused/case findings visible (#948).
     const suggested = new Set<string>();
     const reported = new Set<string>();
 
@@ -418,7 +421,7 @@ function widgetParameterIssues(
       if (read.withDefault || read.guarded || passed.has(read.name) || reported.has(read.name)) continue;
       if (defaults.has(read.name) && !read.beforeCreate) continue;
       reported.add(read.name);
-      const suggestion = closestName(read.name, unreadParameters);
+      const suggestion = suggestName(read.name, unreadParameters);
       if (suggestion) suggested.add(suggestion);
       issues.push({
         id: `widget-not-passed:${task.id}:${ref.resolvedPath}:${read.name}`,

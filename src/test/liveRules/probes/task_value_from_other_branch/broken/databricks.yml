@@ -1,0 +1,23 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: gate
+          condition_task: { op: EQUAL_TO, left: "a", right: "b" }
+        - task_key: producer
+          depends_on: [{ task_key: gate, outcome: "true" }]
+          notebook_task: { notebook_path: ./producer.py }
+        - task_key: reader
+          depends_on: [{ task_key: gate, outcome: "false" }, { task_key: producer }]
+          run_if: ALL_DONE
+          notebook_task:
+            notebook_path: ./nb.py
+            base_parameters:
+              v: "{{tasks.producer.values.ready}}"

@@ -40,7 +40,7 @@ describe("SQL file task parameters (issue 234)", () => {
   test("reports each :name the task and the job don't pass, once per file and task", () => {
     expect(issues.filter((issue) => issue.kind === "sql_parameter_not_set").map(summary).sort()).toEqual([
       'warning each_day: Pass "catalog" to this task: the SQL file reads ":catalog", so without it the run may fail. @ src/day_and_catalog.sql:2',
-      'warning near_name: Pass "schema" to this task: the SQL file reads ":schema", so without it the run may fail. Did you mean "schema_name"? @ src/uses_schema.sql:2',
+      'warning near_name: Pass "schema" to this task: the SQL file reads ":schema", so without it the run may fail. @ src/uses_schema.sql:2',
       'warning not_passed: Pass "catalog" to this task: the SQL file reads ":catalog", so without it the run may fail. @ src/uses_catalog.sql:2',
       'warning other_case: Pass "Catalog" to this task: the SQL file reads ":Catalog", so without it the run may fail. Did you mean "catalog"? @ src/upper_case.sql:1',
     ]);

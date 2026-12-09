@@ -1,7 +1,7 @@
 import { isAlias, isMap, isNode, isScalar, isSeq, LineCounter, parseDocument, visit } from "yaml";
 import { parse as parseToml } from "smol-toml";
 import type { Document, Node } from "yaml";
-import { closestName } from "./closestName.js";
+import { suggestName } from "./nameSuggestion.js";
 import type { YamlLocation, YamlLocationMap } from "./sourceLocations.js";
 import { requirementsFile } from "./localLibraries.js";
 
@@ -33,6 +33,7 @@ export interface JobStructureFinding {
     | "invalid_task_key"
     | "outcome_without_condition"
     | "invalid_outcome"
+    | "outcome_missing"
     | "depends_on_both_outcomes"
     | "for_each_inputs_not_array"
     | "for_each_inputs_too_long"
@@ -360,7 +361,7 @@ export function findDependencyProblems(
         if (reported.has(`${taskKey}\u0000${missing}`)) continue;
         reported.add(`${taskKey}\u0000${missing}`);
         const owner = [...taskKeysByJob].find(([other, otherKeys]) => other !== jobKey && otherKeys.includes(missing))?.[0];
-        const suggestion = owner ? undefined : closestName(missing, keys.filter((key) => key !== taskKey));
+        const suggestion = owner ? undefined : suggestName(missing, keys.filter((key) => key !== taskKey));
         findings.push({
           kind: "unknown_task_dependency",
           jobKey,
@@ -827,7 +828,7 @@ export function findEnvironmentProblems(
       const used = keyOf(task.environment_key, target, options);
       if (used === undefined || known.includes(used) || reported.has(`${taskKey}\u0000${inner}`)) return;
       reported.add(`${taskKey}\u0000${inner}`);
-      const suggestion = closestName(used, known);
+      const suggestion = suggestName(used, known);
       findings.push({
         kind: "unknown_environment_key",
         jobKey,

@@ -1,0 +1,19 @@
+{
+  "check": "task_value_from_condition_task",
+  "issue": 923,
+  "note": "docs/checks.md#task_value_from_condition_task: Free Edition, Databricks CLI v1.30.0, 2026-12-08. The broken variant waits on the condition's true outcome (a dependency on a condition needs one). The working variant reads the same key from a notebook task that sets it.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "was not found"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "tasksRan": ["on_true"]
+    }
+  }
+}
