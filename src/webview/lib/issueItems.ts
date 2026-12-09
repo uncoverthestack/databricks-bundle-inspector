@@ -49,7 +49,11 @@ export function buildIssueItems(
           group: issueGroupName(issue.kind),
           title: issue.detail ?? issue.title,
           // The note names its job in the title, so a second line would only repeat it.
-          subtitle: issue.kind === "job_only_in_target" ? undefined : (issue.taskName ?? issue.title),
+          // A bundle-wide finding has no task name; repeating its title as the subtitle printed the message twice (#953).
+          subtitle:
+            issue.kind === "job_only_in_target"
+              ? undefined
+              : (issue.taskName ?? (issue.title !== (issue.detail ?? issue.title) ? issue.title : undefined)),
           taskId: issue.taskId,
           severity: issue.severity,
           kind: "file",

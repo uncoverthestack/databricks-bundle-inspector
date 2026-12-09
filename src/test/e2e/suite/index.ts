@@ -6,6 +6,7 @@ import { alwaysOnSuite } from "./alwaysOn.test.js";
 import { savedFileSuite } from "./savedFile.test.js";
 import { targetsSuite } from "./targets.test.js";
 import { issueCodesSuite } from "./issueCodes.test.js";
+import { jobIssuesSuite } from "./jobIssues.test.js";
 import { resourceFilesSuite } from "./resourceFiles.test.js";
 import { graphRefreshSuite } from "./graphRefresh.test.js";
 import { inspectionRacesSuite } from "./inspectionRaces.test.js";
@@ -24,6 +25,7 @@ export function run(): Promise<void> {
   mocha.suite.emit("pre-require", globalThis, suite, mocha);
   if (suite === "includeMistakes") includeMistakesSuite();
   else if (suite === "issueCodes") issueCodesSuite();
+  else if (suite === "jobIssues") jobIssuesSuite();
   else if (suite === "resourceFiles") resourceFilesSuite();
   else if (suite === "graphRefresh") graphRefreshSuite();
   else if (suite === "inspectionRaces") inspectionRacesSuite();

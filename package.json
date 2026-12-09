@@ -393,6 +393,7 @@
     "test:e2e": "npm run build:ext && npm run build:webview && npm run build:e2e && node out/e2e/runTest.cjs",
     "test:e2e:watch": "npm run test:e2e -- --pause-ms 15000",
     "test:e2e:include": "npm run test:e2e -- --suite includeMistakes --fixture src/test/fixtures/include-mistakes",
+    "test:e2e:job-issues": "npm run test:e2e -- --suite jobIssues --fixture src/test/e2e/fixtures/job-issues",
     "test:e2e:issue-codes": "npm run test:e2e -- --suite issueCodes --fixture src/test/e2e/fixtures/issue-codes",
     "test:e2e:resource-files": "npm run test:e2e -- --suite resourceFiles --fixture src/test/e2e/fixtures/resource-files",
     "test:e2e:graph-refresh": "npm run test:e2e -- --suite graphRefresh --fixture src/test/e2e/fixtures/resource-files",

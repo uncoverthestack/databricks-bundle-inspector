@@ -1,0 +1,9 @@
+resources:
+  jobs:
+    nightly:
+      name: nightly
+      tasks:
+        - task_key: load
+          notebook_task:
+            # Missing on purpose, so the job itself has a problem and Issues is available.
+            notebook_path: ./src/missing_notebook

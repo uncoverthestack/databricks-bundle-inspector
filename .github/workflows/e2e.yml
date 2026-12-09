@@ -154,6 +154,9 @@ jobs:
       - name: E2E, issue codes
         if: matrix.group == 1
         run: ${{ matrix.display }} node out/e2e/runTest.cjs --suite issueCodes --fixture src/test/e2e/fixtures/issue-codes
+      - name: E2E, job issues
+        if: matrix.group == 1
+        run: ${{ matrix.display }} node out/e2e/runTest.cjs --suite jobIssues --fixture src/test/e2e/fixtures/job-issues
       - name: E2E, always-on
         if: matrix.group == 2
         run: ${{ matrix.display }} node out/e2e/runTest.cjs --suite alwaysOn --fixture src/test/e2e/fixtures/always-on
