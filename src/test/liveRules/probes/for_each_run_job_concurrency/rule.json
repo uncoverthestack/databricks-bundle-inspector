@@ -1,0 +1,18 @@
+{
+  "check": "for_each_run_job_concurrency",
+  "issue": 941,
+  "note": "docs/checks.md#for_each_run_job_concurrency: Free Edition, Databricks CLI v1.30.0, 2026-12-08, 2 runs. Child job with max_concurrent_runs: 1 and queue.enabled: false skips the second concurrent call and fails the loop with Some iterations failed; with queueing enabled (default), both iterations wait and succeed (1 run).",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Some iterations failed"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

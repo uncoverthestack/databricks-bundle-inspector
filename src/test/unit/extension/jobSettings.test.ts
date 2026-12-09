@@ -446,6 +446,85 @@ describe("for_each_inputs_too_long", () => {
   });
 });
 
+describe("for_each_run_job_concurrency", () => {
+  const bundle = (concurrency: string | undefined, childExtra: string, inputs = '["a", "b"]') =>
+    [
+      "resources:",
+      "  jobs:",
+      "    child:",
+      childExtra,
+      "      tasks:",
+      `        - task_key: work`,
+      `          ${NB}`,
+      "    parent:",
+      "      tasks:",
+      "        - task_key: loop",
+      "          for_each_task:",
+      `            inputs: '${inputs}'`,
+      concurrency === undefined ? "" : `            concurrency: ${concurrency}`,
+      "            task:",
+      "              task_key: call_child",
+      "              run_job_task:",
+      "                job_id: ${resources.jobs.child.id}",
+      "",
+    ]
+      .filter((line) => line !== "")
+      .join("\n") + "\n";
+
+  test("flags concurrency above child max_concurrent_runs when queueing is off", () => {
+    const findings = check(bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: false"));
+    expect(summary(findings)).toEqual([
+      'for_each_run_job_concurrency @15: Lower concurrency on task "loop" (2) or turn queueing on for job "child": iterations past 1 may be skipped and fail the loop.',
+    ]);
+    expect(findings[0]!.fixHint).toContain("MAXIMUM_CONCURRENT_RUNS_REACHED");
+  });
+
+  test("defaults child max_concurrent_runs to 1 when omitted", () => {
+    expect(kinds(check(bundle("2", "      queue:\n        enabled: false")))).toEqual(["for_each_run_job_concurrency"]);
+  });
+
+  test("near miss (for_each_run_job_concurrency): queueing on (default) waits and succeeds", () => {
+    expect(check(bundle("2", "      max_concurrent_runs: 1"))).toEqual([]);
+    expect(check(bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: true"))).toEqual([]);
+  });
+
+  test("near miss (for_each_run_job_concurrency): concurrency equal to max_concurrent_runs succeeds", () => {
+    expect(check(bundle("2", "      max_concurrent_runs: 2\n      queue:\n        enabled: false"))).toEqual([]);
+  });
+
+  test.each(["[]", '["a"]', '["a", "b"]'])("near miss (for_each_run_job_concurrency): input count fits the child limit: %s", (inputs) => {
+    expect(check(bundle("10", "      max_concurrent_runs: 2\n      queue:\n        enabled: false", inputs))).toEqual([]);
+  });
+
+  test("still flags enough inputs to exceed the child limit", () => {
+    expect(kinds(check(bundle("10", "      max_concurrent_runs: 2\n      queue:\n        enabled: false", '["a", "b", "c"]')))).toEqual(["for_each_run_job_concurrency"]);
+  });
+
+  test.each(["0", '"0"'])("zero child limit %s reports parallel, serial and default concurrency", (maxRuns) => {
+    for (const concurrency of ["2", "1", undefined]) {
+      const findings = check(bundle(concurrency, `      max_concurrent_runs: ${maxRuns}\n      queue:\n        enabled: false`));
+      expect(kinds(findings)).toEqual(["for_each_run_job_concurrency"]);
+      expect(findings[0]!.title).toContain("its limit is 0");
+      expect(findings[0]!.fixHint).toContain("Raise max_concurrent_runs");
+      expect(findings[0]!.fixHint).not.toContain("Set concurrency to 0");
+      expect(findings[0]!.location?.line).toBe(concurrency === undefined ? 14 : 15);
+    }
+  });
+
+  test("near miss (for_each_run_job_concurrency): an empty loop makes no calls even with a zero child limit", () => {
+    expect(check(bundle("2", "      max_concurrent_runs: 0\n      queue:\n        enabled: false", "[]"))).toEqual([]);
+  });
+
+  test.each(["{{tasks.up.values.items}}", "${var.items}"])("unknown input count retains the concurrency check: %s", (inputs) => {
+    expect(kinds(check(bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: false", inputs)))).toEqual(["for_each_run_job_concurrency"]);
+  });
+
+  test("skips unresolved variable in concurrency or max_concurrent_runs", () => {
+    expect(check(bundle("${var.c}", "      max_concurrent_runs: 1\n      queue:\n        enabled: false"))).toEqual([]);
+    expect(check(bundle("2", "      max_concurrent_runs: ${var.m}\n      queue:\n        enabled: false"))).toEqual([]);
+  });
+});
+
 describe("for_each_inputs_not_array", () => {
   test.each([
     ["not json", "is not valid JSON"],

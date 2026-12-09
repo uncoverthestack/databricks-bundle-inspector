@@ -279,6 +279,14 @@ function jobValueLocation(
   return undefined;
 }
 
+const BUNDLE_JOB_ID_REF = /^\$\{resources\.jobs\.([^.}]+)\.id\}$/;
+
+function nonnegativeInt(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0) return value;
+  if (typeof value === "string" && /^(0|[1-9]\d*)$/.test(value.trim())) return Number(value.trim());
+  return undefined;
+}
+
 const quotedList = (names: string[]) => names.map((name) => `"${name}"`).join(", ");
 
 /** The fields that put a task on a cluster; with none, a task runs on serverless compute. */
@@ -663,6 +671,43 @@ export function findJobSettingProblems(
               : `Deploy fails with "The JSON string in the inputs field should be an array of primitives or objects." Use all plain values (text, numbers, true or false) or all objects, with no null and no list inside.`,
             ...where(),
           });
+        }
+      }
+
+      const forEach = record(task.for_each_task);
+      const concurrency = forEach.concurrency === undefined ? 1 : nonnegativeInt(forEach.concurrency);
+      let parallelCalls = concurrency;
+      // Concurrency is a ceiling: a literal list cannot start more calls than it has items.
+      if (typeof inputs === "string") {
+        try {
+          const items: unknown = JSON.parse(inputs);
+          if (Array.isArray(items) && concurrency !== undefined) parallelCalls = Math.min(concurrency, items.length);
+        } catch {
+          // Dynamic references have no known item count until the job runs.
+        }
+      }
+      const childJobRef = typeof record(inner.run_job_task).job_id === "string"
+        ? BUNDLE_JOB_ID_REF.exec(String(record(inner.run_job_task).job_id).trim())?.[1]
+        : undefined;
+      if (concurrency !== undefined && concurrency >= 1 && parallelCalls !== undefined && parallelCalls > 0 && childJobRef !== undefined && childJobRef in jobs) {
+        const child = record(jobs[childJobRef]);
+        if (record(child.queue).enabled === false) {
+          const maxRuns = child.max_concurrent_runs === undefined ? 1 : nonnegativeInt(child.max_concurrent_runs);
+          if (maxRuns !== undefined && parallelCalls > maxRuns) {
+            findings.push({
+              kind: "for_each_run_job_concurrency",
+              jobKey,
+              taskKey: graphKey,
+              subject: childJobRef,
+              title: maxRuns === 0
+                ? `Raise max_concurrent_runs on job "${childJobRef}": its limit is 0, so calls from task "${taskKey}" are skipped and fail the loop.`
+                : `Lower concurrency on task "${taskKey}" (${concurrency}) or turn queueing on for job "${childJobRef}": iterations past ${maxRuns} may be skipped and fail the loop.`,
+              fixHint: maxRuns === 0
+                ? `Job "${childJobRef}" has max_concurrent_runs: 0 and queue.enabled: false, so all new runs are skipped. Raise max_concurrent_runs on "${childJobRef}" to at least 1 and allow enough runs for the loop's parallel calls.`
+                : `Job "${childJobRef}" allows ${maxRuns} concurrent ${maxRuns === 1 ? "run" : "runs"} with queue.enabled: false, so parallel calls from "${taskKey}" are skipped with MAXIMUM_CONCURRENT_RUNS_REACHED and the loop fails with "Some iterations failed". Set concurrency to ${maxRuns} or less, raise max_concurrent_runs on "${childJobRef}", or enable queueing.`,
+              ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["for_each_task", forEach.concurrency === undefined ? "inputs" : "concurrency"], options)),
+            });
+          }
         }
       }
 
