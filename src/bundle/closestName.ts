@@ -12,7 +12,7 @@ export function editDistance(a: string, b: string): number {
   return row[b.length]!;
 }
 
-/** The candidate a name was most likely meant to be, if one is close: a widget, a task key. */
+/** A close spelling for paths and workspace objects; parameter and task names use suggestName. */
 export function closestName(name: string, candidates: string[]): string | undefined {
   const normalise = (value: string) => value.toLowerCase().replace(/[-_\s]/g, "");
   const n = normalise(name);

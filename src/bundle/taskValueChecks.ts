@@ -3,7 +3,7 @@
  * ordering, severity, and locations.
  */
 import type { InspectorIssue } from "./analysis/findings.js";
-import { closestName } from "./closestName.js";
+import { suggestName } from "./nameSuggestion.js";
 import type { BundleGraph, BundleGraphNode } from "./graph/bundleGraph.js";
 import { issueLocation, sourceFileForTask } from "./issueParts.js";
 
@@ -32,6 +32,21 @@ const TASK_VALUE_REFERENCE = /\{\{\s*tasks\.(`[\w-]+`|[\w-]+)\.values\.([\w-]+)\
  * `depends_on`), and set the key. Databricks reports a missing key or a wrongly named
  * task as an error when the job runs.
  */
+/** The if/else outcomes a task waits on directly: condition task key to "true" or "false". */
+function directOutcomes(task: BundleGraphNode | undefined): Map<string, string> {
+  const result = new Map<string, string>();
+  const dependsOn = (task?.data as { depends_on?: unknown } | undefined)?.depends_on;
+  for (const entry of Array.isArray(dependsOn) ? dependsOn : []) {
+    const { task_key: key, outcome } = (entry ?? {}) as { task_key?: unknown; outcome?: unknown };
+    if (typeof key === "string" && (outcome === "true" || outcome === "false")) {
+      // Waiting on both outcomes of one condition is depends_on_both_outcomes' finding (#918).
+      result.set(key, result.has(key) && result.get(key) !== outcome ? "both" : outcome);
+    }
+  }
+  return result;
+}
+const isMapValue = (value: unknown): boolean => typeof value === "object" && value !== null && !Array.isArray(value);
+
 export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
   const issues: InspectorIssue[] = [];
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
@@ -166,7 +181,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         if (read.taskKey === readerKey) {
           const own = read.key ? keysSetBy(reader) : undefined;
           if (own && read.key && !read.hasDefault && !own.has(read.key)) {
-            const suggestion = closestName(read.key, [...own]);
+            const suggestion = suggestName(read.key, [...own]);
             issues.push({
               ...base,
               kind: "task_value_key_not_set",
@@ -190,7 +205,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
           }
           const keys = read.key ? keysSetBy(loopForInner, true) : undefined;
           if (keys && read.key && !read.hasDefault && !keys.has(read.key)) {
-            const suggestion = closestName(read.key, [...keys]);
+            const suggestion = suggestName(read.key, [...keys]);
             issues.push({
               ...base,
               kind: "task_value_key_not_set",
@@ -212,7 +227,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
           continue;
         }
         if (!tasks.has(read.taskKey)) {
-          const suggestion = closestName(read.taskKey, [...tasks.keys()]);
+          const suggestion = suggestName(read.taskKey, [...tasks.keys()]);
           issues.push({
             ...base,
             kind: "task_value_unknown_task",
@@ -233,6 +248,35 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
           });
           continue;
         }
+        // An if/else condition task runs no code, so it sets no values. Reads written in the
+        // YAML were confirmed live (CLI v1.30.0, #923): the reader fails with "was not found".
+        if (read.yamlPath && !read.file && isMapValue(tasks.get(read.taskKey)?.data?.condition_task)) {
+          issues.push({
+            ...base,
+            kind: "task_value_from_condition_task",
+            title: `Task value ${valueName} is read from if/else task "${read.taskKey}", which sets no values.`,
+            fixHint: `An if/else condition task runs no code, so it never sets task values. The job fails when it runs with "Task value referenced by tasks.${read.taskKey}.values.${read.key ?? "<key>"} was not found". Read the value from the task that sets it.`,
+          });
+          continue;
+        }
+        // The producer runs only on one outcome of a condition, and this task only on the other
+        // (#924, live CLI v1.30.0): when this task runs, the value was never set.
+        if (read.yamlPath && !read.file) {
+          const readerOutcomes = directOutcomes(reader);
+          const opposite = [...directOutcomes(tasks.get(read.taskKey))].find(
+            ([condition, outcome]) => outcome !== "both" && readerOutcomes.has(condition) && readerOutcomes.get(condition) !== "both" && readerOutcomes.get(condition) !== outcome,
+          );
+          if (opposite) {
+            const [condition, outcome] = opposite;
+            issues.push({
+              ...base,
+              kind: "task_value_from_other_branch",
+              title: `Task value ${valueName} is read from task "${read.taskKey}", on the other branch of "${condition}", so it may never be set.`,
+              fixHint: `"${read.taskKey}" runs only when "${condition}" is ${outcome}, and this task only when it is ${readerOutcomes.get(condition)}: when this task runs, "${read.taskKey}" was skipped and set no values. With run_if ALL_DONE the task fails with "Task value referenced by tasks.${read.taskKey}.values.${read.key ?? "<key>"} was not found". Read the value from a task that runs on this branch, or before "${condition}".`,
+            });
+            continue;
+          }
+        }
         if (!upstreamOf(readerKey).has(read.taskKey)) {
           issues.push({
             ...base,
@@ -248,7 +292,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         const keys = read.key ? keysSetBy(tasks.get(read.taskKey)!) : undefined;
         // A read with a default gets that default when the key isn't set, and the run goes on (#586).
         if (keys && read.key && !read.hasDefault && !keys.has(read.key)) {
-          const suggestion = closestName(read.key, [...keys]);
+          const suggestion = suggestName(read.key, [...keys]);
           issues.push({
             ...base,
             kind: "task_value_key_not_set",

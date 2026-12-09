@@ -2,7 +2,7 @@
 import type { FileReference } from "./resources/task.js";
 import type { SqlTextParameter } from "./taskFileDetections.js";
 import type { InspectorIssue } from "./analysis/findings.js";
-import { closestName } from "./closestName.js";
+import { suggestName } from "./nameSuggestion.js";
 import type { EffectiveParameter } from "./parameterValues.js";
 import { isReferenceName } from "./sqlPreview.js";
 import { issueLocation } from "./issueParts.js";
@@ -38,7 +38,7 @@ export function sqlParameterIssues(context: SqlParameterContext): InspectorIssue
     for (const marker of markers) {
       if (passed.has(marker.name) || reported.has(marker.name)) continue;
       reported.add(marker.name);
-      const suggestion = closestName(marker.name, unread);
+      const suggestion = suggestName(marker.name, unread);
       issues.push({
         id: `sql-parameter-not-passed:${context.taskId}:${ref.resolvedPath}:${marker.name}`,
         severity: "warning",
@@ -115,7 +115,7 @@ export function sqlParameterIssues(context: SqlParameterContext): InspectorIssue
       const key = `${use.name}:${use.inString}`;
       if (reportedText.has(key)) continue;
       reportedText.add(key);
-      const suggestion = closestName(use.name, unread);
+      const suggestion = suggestName(use.name, unread);
       const outcome = use.inString ? "the query may succeed with wrong results" : "the run may fail";
       // A reference such as {{job.id}} is filled only when it comes through a parameter.
       const title = unfilledReference

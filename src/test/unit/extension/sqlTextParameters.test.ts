@@ -44,7 +44,7 @@ describe("SQL file {{name}} text parameters (issue 484)", () => {
 
   test("warns on exactly the cases that failed or gave a wrong result live", () => {
     expect(issues.map(summary).sort()).toEqual([
-      'sql_parameter_not_set near_name: Pass "run_date" to this task: without it, the query may succeed with wrong results. Did you mean "run_dt"? @ src/u_string.sql:2:21-33',
+      'sql_parameter_not_set near_name: Pass "run_date" to this task: without it, the query may succeed with wrong results. @ src/u_string.sql:2:21-33',
       'sql_parameter_not_set not_checked: Pass "run_date" to this task: without it, the query may succeed with wrong results. @ src/not_checked.sql:2:9-23',
       'sql_parameter_not_set not_checked: Pass "{{job.start_time}}" through a task parameter: written in a SQL file it isn\'t filled, so the query may succeed with wrong results. @ src/not_checked.sql:2:32-50',
       'sql_parameter_not_set u_string: Pass "run_date" to this task: without it, the query may succeed with wrong results. @ src/u_string.sql:2:21-33',
