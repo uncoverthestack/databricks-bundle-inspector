@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 /**
  * Runs the e2e suite inside a real VS Code with this extension loaded.
@@ -73,9 +74,9 @@ async function main() {
     folder = copy;
   }
   await runTests({
-    // The latest VS Code unless E2E_VSCODE_VERSION names one, such as "1.149.1", to compare
-    // two releases when a new one fails (#966).
-    version: process.env.E2E_VSCODE_VERSION || "stable",
+    // The version in .github/vscode-version, so a new VS Code release can't fail the merge
+    // queue (#966, #968). E2E_VSCODE_VERSION picks another, such as "stable" or "1.149.1".
+    version: process.env.E2E_VSCODE_VERSION || readFileSync(path.join(root, ".github/vscode-version"), "utf8").trim(),
     extensionDevelopmentPath: root,
     extensionTestsPath: path.join(root, "out/e2e/suite/index.cjs"),
     // `npm run test:e2e:watch` sets this so each popup stays on screen long enough to read.

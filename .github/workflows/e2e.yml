@@ -21,6 +21,10 @@ on:
         description: "Commit, branch or tag to test (the release's)."
         required: false
         type: string
+      vscode_version:
+        description: "VS Code version to run instead of .github/vscode-version (the daily check's)."
+        required: false
+        type: string
 
 # A newer push to a pull request cancels its older run, whose result no one reads.
 # Every other event (main, schedules, releases) gets a group of its own: never cancelled.
@@ -63,6 +67,9 @@ jobs:
             cli: darwin_arm64
             display: ""
 
+    env:
+      # Empty runs the version in .github/vscode-version (#968).
+      E2E_VSCODE_VERSION: ${{ inputs.vscode_version }}
     defaults:
       run:
         shell: bash
