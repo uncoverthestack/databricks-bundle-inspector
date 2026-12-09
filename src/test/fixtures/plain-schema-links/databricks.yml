@@ -1,0 +1,39 @@
+bundle:
+  name: plain-schemas
+variables:
+  catalog:
+    default: main
+resources:
+  schemas:
+    sales:
+      catalog_name: ${var.catalog}
+      name: sales
+    bronze:
+      catalog_name: main
+      name: bronze
+  volumes:
+    raw:
+      catalog_name: main
+      schema_name: sales
+      name: raw
+    other_catalog:
+      catalog_name: hive
+      schema_name: sales
+      name: x
+  pipelines:
+    p:
+      name: p
+      catalog: main
+      schema: bronze
+    legacy:
+      name: legacy
+      catalog: ${var.catalog}
+      target: sales
+    outside:
+      name: outside
+      catalog: main
+      schema: gold
+    other_case:
+      name: other_case
+      catalog: main
+      schema: Bronze

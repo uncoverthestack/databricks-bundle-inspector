@@ -38,7 +38,7 @@ import {
   type JobStructureFinding,
 } from "../jobStructure.js";
 import { findJobSettingProblems } from "../jobSettings.js";
-import { resolveExpressionForTarget, resolveParameterContainers, defaultUnusedByTargets } from "../targetResolution.js";
+import { resolveExpressionForPreview, resolveExpressionForTarget, resolveParameterContainers, defaultUnusedByTargets } from "../targetResolution.js";
 import { findRuntimeSupportProblems, type RuntimeSupportFinding } from "../runtimeSupport.js";
 import { BUNDLE_PROBE_TARGET } from "../validateBundle.js";
 import type { NotebookHeaderRule } from "../notebookFiles.js";
@@ -2117,13 +2117,18 @@ function addNamedOutside(
     }
   }
 
-  // The bundle's own schemas by `catalog_name.name` as written, so a plain name that matches
-  // one is a line to that box, not a dashed box beside it.
+  // The bundle's own schemas by `catalog_name.name`, so a plain name that matches one is a line
+  // to that box, not a dashed box beside it. Both sides are compared with variables filled in
+  // for the target shown, as the CLI does (capture_uc_dependencies.go runs after variables, #961).
+  const previewTarget = typeof parsedBundle.bundle?.target === "string" && parsedBundle.bundle.target !== BUNDLE_PROBE_TARGET
+    ? parsedBundle.bundle.target : null;
+  const filled = (value: string) => resolveExpressionForPreview(value, parsedBundle, previewTarget);
   const bundleSchemas = new Map<string, string>();
   for (const [key, resource] of Object.entries(toRecord(resources.schemas) ?? {})) {
     const record = toRecord(resource);
     if (typeof record?.catalog_name === "string" && typeof record?.name === "string") {
-      bundleSchemas.set(`${record.catalog_name}.${record.name}`, `resources.schemas.${key}`);
+      const name = `${filled(record.catalog_name)}.${filled(record.name)}`;
+      if (!name.includes("${") && !bundleSchemas.has(name)) bundleSchemas.set(name, `resources.schemas.${key}`);
     }
   }
 
@@ -2135,7 +2140,7 @@ function addNamedOutside(
       if (!named(catalog) || !named(schema)) continue;
       const source = `resources.${group}.${key}`;
       const name = `${catalog}.${schema}`;
-      const own = bundleSchemas.get(name);
+      const own = bundleSchemas.get(`${filled(catalog)}.${filled(schema)}`);
       if (own) {
         addEdge({ id: `${source}->references->${own}`, source, target: own, kind: "references", data: edgeData(group, key, "schema_name", name) });
         continue;
@@ -2150,6 +2155,21 @@ function addNamedOutside(
       });
       addEdge({ id: `${source}->uses->${nodeId}`, source, target: nodeId, kind: "uses", data: edgeData(group, key, "schema_name", name) });
     }
+  }
+
+  // A pipeline's `catalog` with `schema` (or the older `target`) that names a bundle schema in
+  // plain text is deployed into that schema (#961). Only a match draws a line: a pipeline's
+  // schema outside the bundle had no box before, and gets none.
+  for (const [key, resource] of Object.entries(toRecord(resources.pipelines) ?? {})) {
+    const record = toRecord(resource);
+    const catalog = record?.catalog;
+    const field = named(record?.schema) ? "schema" : named(record?.target) ? "target" : undefined;
+    if (!named(catalog) || !field) continue;
+    const schema = record![field] as string;
+    const own = bundleSchemas.get(`${filled(catalog)}.${filled(schema)}`);
+    if (!own) continue;
+    const source = `resources.pipelines.${key}`;
+    addEdge({ id: `${source}->references->${own}`, source, target: own, kind: "references", data: edgeData("pipelines", key, field, `${catalog}.${schema}`) });
   }
 
   addAppResources(resources, named, edgeData, addNode, addEdge);
