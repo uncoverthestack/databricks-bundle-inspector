@@ -1,0 +1,74 @@
+name: VS Code release check
+
+# E2E runs the VS Code version in .github/vscode-version, so a new release can't fail the
+# merge queue (#968). Each day this asks which stable VS Code is newest. When it's newer than
+# the pin, it runs E2E on it and keeps one issue open naming the version and the result:
+# passed means bump the pin; failed means fix that first (as for #966).
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      pinned: ${{ steps.versions.outputs.pinned }}
+      latest: ${{ steps.versions.outputs.latest }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Pinned and latest versions
+        id: versions
+        run: |
+          pinned=$(tr -d '[:space:]' < .github/vscode-version)
+          latest=$(curl -fsS https://update.code.visualstudio.com/api/releases/stable | jq -r '.[0]')
+          echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "Pinned $pinned, latest stable $latest" >> "$GITHUB_STEP_SUMMARY"
+
+  e2e:
+    needs: check
+    if: needs.check.outputs.latest != needs.check.outputs.pinned
+    uses: ./.github/workflows/e2e.yml
+    with:
+      vscode_version: ${{ needs.check.outputs.latest }}
+
+  report:
+    needs: [check, e2e]
+    if: always() && needs.check.outputs.latest != needs.check.outputs.pinned
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the issue for this version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PINNED: ${{ needs.check.outputs.pinned }}
+          LATEST: ${{ needs.check.outputs.latest }}
+          RESULT: ${{ needs.e2e.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Update E2E to VS Code $LATEST"
+          if [ "$RESULT" = "success" ]; then
+            next="E2E passed on $LATEST. Set \`.github/vscode-version\` to \`$LATEST\`."
+          else
+            next="E2E did not pass on $LATEST ($RESULT). Find what changed, as for #966, before setting \`.github/vscode-version\` to \`$LATEST\`."
+          fi
+          body="VS Code $LATEST is out; E2E is pinned to $PINNED.
+
+          $next
+
+          Checked $(date -u +%Y-%m-%d): $RUN"
+          number=$(gh issue list --state open --search "in:title \"$title\"" --json number,title -q ".[] | select(.title == \"$title\") | .number" | head -1)
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
