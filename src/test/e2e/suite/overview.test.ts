@@ -508,8 +508,13 @@ export function overviewSuite() {
         // Force a focus event even when a previous, unfocused frame kept this as its
         // active element. Calling focus() twice on the same element emits no event.
         await evaluate(`document.activeElement?.blur()`);
-        await evaluate(`document.querySelector('[data-overview-item="${VOLUME}"]').focus()`);
-        await waitFor(async () => (await fadedIds()).length > 0, "the focused volume lighting its links");
+        // VS Code 1.150 moves focus back to the webview's page a moment after the blur above,
+        // which can land after this focus() (#966). Focus the box again until it keeps it.
+        const focusVolume = `(() => { const box = document.querySelector('[data-overview-item="${VOLUME}"]'); if (document.activeElement !== box) box.focus(); })()`;
+        await waitFor(async () => {
+          await evaluate(focusVolume);
+          return (await fadedIds()).length > 0;
+        }, "the focused volume lighting its links");
         // Line by line, keeping the file's own line endings: Windows checks it out with \r\n.
         const eol = original.includes("\r\n") ? "\r\n" : "\n";
         const lines = original.split(/\r?\n/);
