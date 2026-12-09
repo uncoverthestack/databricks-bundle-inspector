@@ -1738,10 +1738,12 @@ export interface WidgetUsage {
    */
   hasUnresolvedRuns: boolean;
   /**
-   * Widget names read by local Python modules this file imports (`from settings import x`),
-   * found in the same folder, by their literal names. Imports of other code are not followed.
+   * Widget names read by literal name in the `.py` modules this file imports, at any depth
+   * (#956). See {@link importedModuleReads} for which imports are followed.
    */
   importedReadNames: string[];
+  /** The module files read for {@link importedReadNames}; watched like {@link runFiles}. */
+  importFiles?: string[];
   /** Widget names read by notebooks this one runs with `%run`. */
   runReadNames: string[];
   /**
@@ -1757,6 +1759,75 @@ export interface WidgetUsage {
    */
   runFiles: string[];
 }
+
+/**
+ * The widget names the local modules a notebook imports read by literal name (#956), and the
+ * files read. Checked live on serverless (Databricks CLI v1.30.0, 2026-12-09, two runs): only
+ * the notebook's own folder is searched, so `import a.b` is `<folder>/a/b.py` or
+ * `<folder>/a/b/__init__.py`, also from inside a module. A relative import in the notebook
+ * fails the run ("no known parent package"), so it is followed only inside a package (a module
+ * that is not in the notebook's folder itself). A package at the bundle root fails from a
+ * notebook in a subfolder ("No module named"), and a file with the notebook header can't be
+ * imported, so neither is read. A module's read counts only when it imports `dbutils` from
+ * `databricks.sdk.runtime`, and never a bare `getArgument`. Imports are followed MAX_IMPORT_DEPTH deep.
+ */
+async function importedModuleReads(notebook: string, imports: readonly string[]): Promise<{ names: string[]; files: string[] }> {
+  const root = path.dirname(path.resolve(notebook));
+  const names = new Set<string>();
+  const files: string[] = [];
+  const seen = new Set<string>([path.resolve(notebook)]);
+  const resolveFrom = (from: string, module: string): string[] => {
+    const dots = /^\.*/.exec(module)![0].length;
+    const parts = module.slice(dots).split(".").filter(Boolean);
+    if (parts.length === 0) return [];
+    let base = root;
+    if (dots > 0) {
+      // Relative: only inside a package, never from the notebook's own folder.
+      if (from === path.resolve(notebook) || path.dirname(from) === root) return [];
+      base = path.dirname(from);
+      for (let up = 1; up < dots; up++) base = path.dirname(base);
+      if (base !== root && !base.startsWith(root + path.sep)) return [];
+    }
+    return [path.join(base, ...parts) + ".py", path.join(base, ...parts, "__init__.py")];
+  };
+  let level: Array<{ from: string; modules: readonly string[] }> = [{ from: path.resolve(notebook), modules: imports }];
+  for (let depth = 0; depth < MAX_IMPORT_DEPTH && level.length > 0; depth++) {
+    const next: typeof level = [];
+    for (const { from, modules } of level) {
+      for (const module of modules) {
+        for (const file of resolveFrom(from, module)) {
+          if (seen.has(file) || !(await fs.stat(file).then((stat) => stat.isFile(), () => false))) continue;
+          seen.add(file);
+          try {
+            const text = await fs.readFile(file, "utf8");
+            if (/^\s*# Databricks notebook source/.test(text)) continue;
+            files.push(file);
+            const views = viewsFor(file, text, "python");
+            const moduleFacts = await factsFor(file, views, "python");
+            if (!moduleFacts) continue;
+            // A module has no `dbutils` or `getArgument` of its own: without
+            // `from databricks.sdk.runtime import dbutils` the read fails the run with a NameError,
+            // and so does a bare `getArgument(...)` (live, same runs).
+            if (moduleFacts.imports?.includes("databricks.sdk.runtime.dbutils")) {
+              const offsets = new Map<WidgetDetection, number>();
+              for (const read of factWidgets(moduleFacts, views.document, (offset) => sourceLineAt(views, offset), offsets)) {
+                const bare = views.document.startsWith("getArgument", offsets.get(read) ?? -1);
+                if (read.name && read.method !== "getAll" && !bare) names.add(read.name);
+              }
+            }
+            if (moduleFacts.imports?.length) next.push({ from: file, modules: moduleFacts.imports });
+          } catch {
+            // An unreadable module is left out: its reads stay unknown, as before.
+          }
+        }
+      }
+    }
+    level = next;
+  }
+  return { names: [...names], files };
+}
+
+const MAX_IMPORT_DEPTH = 5;
 
 /** Notebooks the widget scan can read; R and Scala notebooks are not scanned. */
 const SCANNED_NOTEBOOK_EXTENSIONS = [".py", ".sql", ".ipynb"];
@@ -1890,25 +1961,12 @@ export async function detectWidgetUsageInFile(
     runFiles: [],
   };
 
-  // Local modules next to this file (#956): their literal widget reads count as reads here.
-  // Only modules in the same folder, one level of import each, without cycles.
-  {
-    const modules = new Set<string>();
-    for (const match of views.python.matchAll(/^[ \t]*(?:from[ \t]+([A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)*[ \t]+import\b|import[ \t]+([A-Za-z_]\w*)\b)/gm)) {
-      const name = match[1] ?? match[2];
-      if (name) modules.add(name);
-    }
-    for (const name of modules) {
-      const moduleFile = path.join(path.dirname(filePath), `${name}.py`);
-      if (visited.has(moduleFile) || !(await fs.stat(moduleFile).then((stat) => stat.isFile(), () => false))) continue;
-      let child: WidgetUsage;
-      try {
-        child = await detectWidgetUsageInFile(moduleFile, "python", new Set([...visited, moduleFile]), rule);
-      } catch {
-        continue;
-      }
-      usage.importedReadNames.push(...child.reads.filter((read) => read.language === "python").map((read) => read.name));
-    }
+  // Local modules this file imports (#956): their literal widget reads count as reads here.
+  // Only for the file the task runs, not for notebooks it runs with %run.
+  if (visited.size === 1 && facts?.imports?.length) {
+    const imported = await importedModuleReads(filePath, facts.imports);
+    usage.importedReadNames.push(...imported.names);
+    if (imported.files.length > 0) usage.importFiles = imported.files;
   }
 
   const runCreates: Array<{ line: number; creates: ReadonlySet<string> }> = [];

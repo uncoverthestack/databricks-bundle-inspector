@@ -1,0 +1,253 @@
+{
+  "bundle": {
+    "name": "s963"
+  },
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "j",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_next_to.py"
+            },
+            "task_key": "next_to"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_alias.py"
+            },
+            "task_key": "alias"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_multi.py"
+            },
+            "task_key": "multi"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_star.py"
+            },
+            "task_key": "star"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_paren.py"
+            },
+            "task_key": "paren"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_in_func.py"
+            },
+            "task_key": "in_func"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_pkg_dotted.py"
+            },
+            "task_key": "pkg_dotted"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_pkg_from.py"
+            },
+            "task_key": "pkg_from"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_pkg_sub.py"
+            },
+            "task_key": "pkg_sub"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_pkg_internal.py"
+            },
+            "task_key": "pkg_internal"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_chain.py"
+            },
+            "task_key": "chain"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_cycle.py"
+            },
+            "task_key": "cycle"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_getarg.py"
+            },
+            "task_key": "getarg"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_relative.py"
+            },
+            "task_key": "relative"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_from_dot.py"
+            },
+            "task_key": "from_dot"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_bundle_pkg.py"
+            },
+            "task_key": "bundle_pkg"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_notebook_module.py"
+            },
+            "task_key": "notebook_module"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_docstring.py"
+            },
+            "task_key": "docstring"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_installed.py"
+            },
+            "task_key": "installed"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_helper_arg.py"
+            },
+            "task_key": "helper_arg"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_other_name.py"
+            },
+            "task_key": "other_name"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_dead_read.py"
+            },
+            "task_key": "dead_read"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_ipynb.ipynb"
+            },
+            "task_key": "ipynb"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_dbutils_getarg.py"
+            },
+            "task_key": "dbutils_getarg"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_bare_dbutils.py"
+            },
+            "task_key": "bare_dbutils"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_dbutils_alias.py"
+            },
+            "task_key": "dbutils_alias"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true
+    }
+  }
+}

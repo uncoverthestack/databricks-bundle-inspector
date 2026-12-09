@@ -601,6 +601,7 @@ A task passes a parameter that its notebook never reads as a widget. Often harml
 - **Fix:** read it in the notebook, or remove it from `base_parameters`.
 - **Suggestions:** a parameter already offered by a missing-widget warning is not reported again here. When no unique spelling is close enough, the unused-parameter note stays visible.
 - **Limits:** when the notebook reads widgets by names only known at runtime (a name from a variable, `dbutils.widgets.getAll()`, or `dbutils.widgets` passed to other code), the inspector reports [`parameters_not_checked`](#parameters_not_checked) instead.
+- **Helper modules (#956):** a parameter read by literal name in a `.py` module the notebook imports counts as read. Imports are followed as a job run finds them (checked live on serverless, Databricks CLI v1.30.0): modules and packages in the notebook's own folder (`import settings`, `from pkg.settings import x`, `from pkg import settings`), relative imports inside a package, and what those modules import, five levels deep. The module's read counts only when it imports `dbutils` from `databricks.sdk.runtime`; a bare `dbutils` or `getArgument` fails the run with a NameError. Not followed, because the run fails: a relative import in the notebook itself, a package at the bundle root from a notebook in a subfolder, and a file with the Databricks notebook header. Installed packages and wheels aren't read.
 
 ### `parameters_not_checked`
 
