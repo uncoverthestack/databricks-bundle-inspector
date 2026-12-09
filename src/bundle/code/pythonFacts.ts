@@ -69,6 +69,12 @@ export interface PythonFacts {
   passesTaskValues?: true;
   /** Offset in the Python view of the first expression counted by `passesWidgets`. */
   passesWidgetsOffset?: number;
+  /**
+   * Modules the file imports, as dotted names, each a module it may load (#956): `import a.b`
+   * gives `a.b`; `from a import b` gives `a` and `a.b`, as `b` may be a submodule. A relative
+   * import keeps its leading dots: `from .x import y` gives `.x` and `.x.y`.
+   */
+  imports?: string[];
 }
 
 /** The argument called `keyword`, or else the positional one at `position`. After a `*args`, positions aren't known. */
@@ -672,7 +678,35 @@ function readFacts(root: SyntaxNode): PythonFacts {
     passesWidgets: widgetPassOffset !== undefined,
     ...(taskValuePassOffset !== undefined ? { passesTaskValues: true as const } : {}),
     ...(widgetPassOffset !== undefined ? { passesWidgetsOffset: widgetPassOffset } : {}),
+    ...importsOf(root),
   };
+}
+
+/** See {@link PythonFacts.imports}. */
+function importsOf(root: SyntaxNode): Pick<PythonFacts, "imports"> {
+  const modules = new Set<string>();
+  const visit = (node: SyntaxNode): void => {
+    if (node.type === "import_statement") {
+      for (const name of node.childrenForFieldName("name")) {
+        const dotted = name?.type === "aliased_import" ? child(name, "name") : name;
+        if (dotted) modules.add(dotted.text);
+      }
+      return;
+    }
+    if (node.type === "import_from_statement") {
+      const from = child(node, "module_name")?.text.replace(/\s+/g, "");
+      if (!from) return;
+      modules.add(from);
+      for (const name of node.childrenForFieldName("name")) {
+        const imported = name?.type === "aliased_import" ? child(name, "name") : name;
+        if (imported) modules.add(from.endsWith(".") ? `${from}${imported.text}` : `${from}.${imported.text}`);
+      }
+      return;
+    }
+    for (const c of namedChildren(node)) visit(c);
+  };
+  visit(root);
+  return modules.size > 0 ? { imports: [...modules] } : {};
 }
 
 /** Where a value goes when its parent is one of these: into other code. */

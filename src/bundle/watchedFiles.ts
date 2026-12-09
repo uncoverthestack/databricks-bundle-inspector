@@ -110,6 +110,7 @@ export function collectWatchSpec(
     // Notebooks a task's notebook runs with %run or dbutils.notebook.run: their widgets and
     // whether they exist change what the checks find.
     for (const file of node.codeFacts?.widgetUsage?.runFiles ?? []) files.add(file);
+    for (const file of node.codeFacts?.widgetUsage?.importFiles ?? []) files.add(file);
     for (const run of node.codeFacts?.runTargets ?? []) {
       if (run.target === null) continue;
       const written = unquote(run.target);

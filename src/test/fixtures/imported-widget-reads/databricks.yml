@@ -1,0 +1,12 @@
+# Notebooks import a helper from their own folder (#956). load_orders' helper reads the
+# "env" widget by name, so its "env" parameter is used. load_silent's helper doesn't, so
+# its "env" parameter is reported as unused.
+bundle:
+  name: imported_widget_reads
+
+include:
+  - resources/*.yml
+
+targets:
+  dev:
+    default: true

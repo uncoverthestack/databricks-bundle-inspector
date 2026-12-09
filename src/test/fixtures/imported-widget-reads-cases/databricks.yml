@@ -1,0 +1,140 @@
+bundle:
+  name: s963
+targets:
+  dev:
+    default: true
+resources:
+  jobs:
+    j:
+      name: j
+      tasks:
+        - task_key: next_to
+          notebook_task:
+            notebook_path: ./nb/t_next_to.py
+            base_parameters:
+              env: x
+        - task_key: alias
+          notebook_task:
+            notebook_path: ./nb/t_alias.py
+            base_parameters:
+              env: x
+        - task_key: multi
+          notebook_task:
+            notebook_path: ./nb/t_multi.py
+            base_parameters:
+              env: x
+        - task_key: star
+          notebook_task:
+            notebook_path: ./nb/t_star.py
+            base_parameters:
+              env: x
+        - task_key: paren
+          notebook_task:
+            notebook_path: ./nb/t_paren.py
+            base_parameters:
+              env: x
+        - task_key: in_func
+          notebook_task:
+            notebook_path: ./nb/t_in_func.py
+            base_parameters:
+              env: x
+        - task_key: pkg_dotted
+          notebook_task:
+            notebook_path: ./nb/t_pkg_dotted.py
+            base_parameters:
+              env: x
+        - task_key: pkg_from
+          notebook_task:
+            notebook_path: ./nb/t_pkg_from.py
+            base_parameters:
+              env: x
+        - task_key: pkg_sub
+          notebook_task:
+            notebook_path: ./nb/t_pkg_sub.py
+            base_parameters:
+              env: x
+        - task_key: pkg_internal
+          notebook_task:
+            notebook_path: ./nb/t_pkg_internal.py
+            base_parameters:
+              env: x
+        - task_key: chain
+          notebook_task:
+            notebook_path: ./nb/t_chain.py
+            base_parameters:
+              env: x
+        - task_key: cycle
+          notebook_task:
+            notebook_path: ./nb/t_cycle.py
+            base_parameters:
+              env: x
+        - task_key: getarg
+          notebook_task:
+            notebook_path: ./nb/t_getarg.py
+            base_parameters:
+              env: x
+        - task_key: relative
+          notebook_task:
+            notebook_path: ./nb/t_relative.py
+            base_parameters:
+              env: x
+        - task_key: from_dot
+          notebook_task:
+            notebook_path: ./nb/t_from_dot.py
+            base_parameters:
+              env: x
+        - task_key: bundle_pkg
+          notebook_task:
+            notebook_path: ./nb/t_bundle_pkg.py
+            base_parameters:
+              env: x
+        - task_key: notebook_module
+          notebook_task:
+            notebook_path: ./nb/t_notebook_module.py
+            base_parameters:
+              env: x
+        - task_key: docstring
+          notebook_task:
+            notebook_path: ./nb/t_docstring.py
+            base_parameters:
+              env: x
+        - task_key: installed
+          notebook_task:
+            notebook_path: ./nb/t_installed.py
+            base_parameters:
+              env: x
+        - task_key: helper_arg
+          notebook_task:
+            notebook_path: ./nb/t_helper_arg.py
+            base_parameters:
+              env: x
+        - task_key: other_name
+          notebook_task:
+            notebook_path: ./nb/t_other_name.py
+            base_parameters:
+              env: x
+        - task_key: dead_read
+          notebook_task:
+            notebook_path: ./nb/t_dead_read.py
+            base_parameters:
+              env: x
+        - task_key: ipynb
+          notebook_task:
+            notebook_path: ./nb/t_ipynb.ipynb
+            base_parameters:
+              env: x
+        - task_key: dbutils_getarg
+          notebook_task:
+            notebook_path: ./nb/t_dbutils_getarg.py
+            base_parameters:
+              env: x
+        - task_key: bare_dbutils
+          notebook_task:
+            notebook_path: ./nb/t_bare_dbutils.py
+            base_parameters:
+              env: x
+        - task_key: dbutils_alias
+          notebook_task:
+            notebook_path: ./nb/t_dbutils_alias.py
+            base_parameters:
+              env: x
