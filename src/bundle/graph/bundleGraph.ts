@@ -2132,6 +2132,21 @@ function addNamedOutside(
     }
   }
 
+  // A pipeline's `catalog` with `schema` (or the older `target`) that names a bundle schema in
+  // plain text is deployed into that schema (#961). Only a match draws a line: a pipeline's
+  // schema outside the bundle had no box before, and gets none.
+  for (const [key, resource] of Object.entries(toRecord(resources.pipelines) ?? {})) {
+    const record = toRecord(resource);
+    const catalog = record?.catalog;
+    const field = named(record?.schema) ? "schema" : named(record?.target) ? "target" : undefined;
+    if (!named(catalog) || !field) continue;
+    const schema = record![field] as string;
+    const own = bundleSchemas.get(`${filled(catalog)}.${filled(schema)}`);
+    if (!own) continue;
+    const source = `resources.pipelines.${key}`;
+    addEdge({ id: `${source}->references->${own}`, source, target: own, kind: "references", data: edgeData("pipelines", key, field, `${catalog}.${schema}`) });
+  }
+
   for (const group of SCHEMA_GROUPS) {
     for (const [key, resource] of Object.entries(toRecord(resources[group]) ?? {})) {
       const record = toRecord(resource);
@@ -2155,21 +2170,6 @@ function addNamedOutside(
       });
       addEdge({ id: `${source}->uses->${nodeId}`, source, target: nodeId, kind: "uses", data: edgeData(group, key, "schema_name", name) });
     }
-  }
-
-  // A pipeline's `catalog` with `schema` (or the older `target`) that names a bundle schema in
-  // plain text is deployed into that schema (#961). Only a match draws a line: a pipeline's
-  // schema outside the bundle had no box before, and gets none.
-  for (const [key, resource] of Object.entries(toRecord(resources.pipelines) ?? {})) {
-    const record = toRecord(resource);
-    const catalog = record?.catalog;
-    const field = named(record?.schema) ? "schema" : named(record?.target) ? "target" : undefined;
-    if (!named(catalog) || !field) continue;
-    const schema = record![field] as string;
-    const own = bundleSchemas.get(`${filled(catalog)}.${filled(schema)}`);
-    if (!own) continue;
-    const source = `resources.pipelines.${key}`;
-    addEdge({ id: `${source}->references->${own}`, source, target: own, kind: "references", data: edgeData("pipelines", key, field, `${catalog}.${schema}`) });
   }
 
   addAppResources(resources, named, edgeData, addNode, addEdge);
