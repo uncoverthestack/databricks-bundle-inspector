@@ -26,10 +26,9 @@ const Banner = loadWebviewComponent("src/webview/components/ProfileChoiceBanner.
 /** The banner's sentence and its buttons' labels. */
 function shown(names: string[]): { text: string; buttons: string[] } {
   const html = renderToStaticMarkup(React.createElement(Banner, { names, onChooseProfile: () => {} }));
-  const plain = (part: string) => part.replace(/<!--.*?-->/g, "").replace(/<[^>]+>/g, "");
   return {
-    text: plain(/<span>(.*?)<\/span>/.exec(html)?.[1] ?? ""),
-    buttons: [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((match) => plain(match[1]!)),
+    text: /<span>([^<]*)<\/span>/.exec(html)?.[1] ?? "",
+    buttons: [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((match) => match[1]!),
   };
 }
 
