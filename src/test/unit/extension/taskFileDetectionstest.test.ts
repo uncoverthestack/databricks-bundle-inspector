@@ -1367,6 +1367,32 @@ describe("qualified name filtering for URLs, paths, Python module calls, and SQL
     ]);
   });
 
+  test("still finds schema.function() next to an unaliased table of that name (#999)", async () => {
+    const file = await sql(
+      "qn-sql-unaliased-table-function",
+      [
+        "SELECT sales.fn(id) FROM main.reporting.sales;",
+        "SELECT * FROM main.reporting.sales WHERE sales.is_ok (id);",
+      ].join("\n"),
+    );
+    const names = await detectQualifiedNamesInFile(file);
+    expect(names).toEqual([
+      { parts: ["sales", "fn"], line: 1 },
+      { parts: ["main", "reporting", "sales"], line: 1 },
+      { parts: ["main", "reporting", "sales"], line: 2 },
+      { parts: ["sales", "is_ok"], line: 2 },
+    ]);
+  });
+
+  test("a subquery's alias does not count as the previous table's alias (#999)", async () => {
+    const file = await sql(
+      "qn-sql-unaliased-table-subquery",
+      "SELECT * FROM main.reporting.sales JOIN (SELECT 1 AS id) x ON sales.id = x.id;",
+    );
+    const names = await detectQualifiedNamesInFile(file);
+    expect(names).toEqual([{ parts: ["main", "reporting", "sales"], line: 1 }]);
+  });
+
   test("sqlAliasesByStatement splits statements and extracts CTEs and aliases", () => {
     const tokens = tokenizeSql(
       [

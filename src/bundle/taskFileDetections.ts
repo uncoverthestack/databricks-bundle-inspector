@@ -1252,6 +1252,8 @@ function analyzeSqlStatement(tokens: readonly SqlToken[]): {
       if (frame.expectingTable) {
         nextFrame.openedAsTableExpr = true;
         nextFrame.openedAliasAllowed = frame.aliasAllowed;
+        // A subquery in table position: its alias is not the previous table's.
+        frame.lastTable = undefined;
       } else if (frame.afterTableExpr) {
         nextFrame.openedAsTableExpr = true;
         nextFrame.openedAliasAllowed = true;
@@ -1559,9 +1561,11 @@ function collectSqlQualifiedNames(
           parts[0]!.toLowerCase() === "www" &&
           DOMAIN_TLDS.has(parts[parts.length - 1]!.toLowerCase());
         // `sales.region` after `FROM other.schema.sales` with no alias: SQL reads `sales` as that table (#999).
+        // `sales.fn(x)` is still a function in schema `sales`: a column can't be called.
         const first = parts[0]!.toLowerCase();
+        const isCall = nextTok?.value === "(" && nextTok.kind !== "string";
         const isAliasedColumn = !tablePositions.has(i) &&
-          (aliases.has(first) || (parts.length === 2 && unaliasedTables.has(first)));
+          (aliases.has(first) || (parts.length === 2 && !isCall && unaliasedTables.has(first)));
         if (!hasAdjacentDelimiter && !isWwwDomain && !isAliasedColumn) {
           names.push({
             parts,
