@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
 import { connectBrowser, type Browser } from "./browser.js";
@@ -37,6 +38,17 @@ export function jobIssuesSuite() {
       const browser: Browser = await connectBrowser(process.env.E2E_CDP_PORT!);
       let graph: { sessionId: string; contextId: number } | undefined;
       const select = `document.querySelector('header select:not([aria-label="Target"])')`;
+      const screenshot = async (name: string) => {
+        const { targetInfos } = await browser.call("Target.getTargets");
+        const page = targetInfos.find((item: any) => item.type === "page" && item.url.includes("workbench"));
+        if (!page) return;
+        const { sessionId: pageSession } = await browser.call("Target.attachToTarget", { targetId: page.targetId, flatten: true });
+        const { data } = await browser.call("Page.captureScreenshot", { format: "png" }, pageSession);
+        const shots = path.join(__dirname, "..", "job-issues");
+        mkdirSync(shots, { recursive: true });
+        writeFileSync(path.join(shots, `${name}.png`), Buffer.from(data, "base64"));
+        await browser.call("Target.detachFromTarget", { sessionId: pageSession });
+      };
       const evaluate = async (expression: string) => {
         assert.ok(graph, "the graph webview must be attached");
         const result = await browser.call("Runtime.evaluate", { expression, contextId: graph.contextId, returnByValue: true }, graph.sessionId);
@@ -81,6 +93,65 @@ export function jobIssuesSuite() {
       assert.ok(Array.isArray(rows) && rows.length === 1, `the bundle-wide finding is one row in the job's Issues list: ${JSON.stringify(rows)}`);
       const occurrences = rows[0].text.split(BUNDLE_WIDE_MESSAGE).length - 1;
       assert.equal(occurrences, 1, `the message appears once in its row, not twice: ${JSON.stringify(rows[0].text)}`);
+
+      // What wasn't checked is not an issue (#979): the path set by a variable is in neither the
+      // Issues list nor its count, and has its own list with the next step.
+      const issuesText = String(await evaluate(`document.querySelector('[aria-label^="Close Issues"]')?.closest("div.absolute")?.textContent ?? ""`));
+      assert.ok(issuesText.includes(BUNDLE_WIDE_MESSAGE) && !issuesText.includes("uses a variable"), `Issues holds problems only: ${issuesText}`);
+      const kinds = (await vscode.commands.executeCommand<{ inspectorIssues: Array<{ kind: string }> }>("databricksBundleInspector.test.graphData"))!
+        .inspectorIssues.map((issue) => issue.kind);
+      console.log(`[jobIssues] findings: ${kinds.join(", ")}`);
+      assert.equal(kinds.filter((kind) => kind === "path_not_checked").length, 1, `one unchecked path among: ${kinds.join(", ")}`);
+      const pill = (name: string) => evaluate(`Number(document.querySelector('[data-graph-mode="issues"] [data-${name}-count]')?.firstChild?.textContent ?? 0)`);
+      assert.equal((await pill("issue")) + (await pill("note")), kinds.length - 1, "issues and notes together are every finding but the unchecked path");
+      // A note is not an issue (#1008): the unused parameter is counted beside the issues, and
+      // listed after them under its own heading.
+      const levels = (await vscode.commands.executeCommand<{ inspectorIssues: Array<{ kind: string; severity: string }> }>("databricksBundleInspector.test.graphData"))!
+        .inspectorIssues.filter((issue) => issue.kind !== "path_not_checked").map((issue) => issue.severity);
+      const noteCount = levels.filter((level) => level === "info").length;
+      assert.equal(noteCount, 1, `one note among: ${levels.join(", ")}`);
+      assert.equal(await pill("note"), 1);
+      assert.equal(await pill("issue"), levels.length - 1);
+      assert.ok(issuesText.includes(`${levels.length - 1} issues, 1 note`), `the list counts them apart: ${issuesText}`);
+      assert.equal(await evaluate(`document.querySelector('[data-notes-heading]')?.textContent`), "Notes · 1");
+      assert.equal(await evaluate(`(() => {
+        const heading = document.querySelector('[data-notes-heading]');
+        const rows = [...heading.parentElement.querySelectorAll('span[title]')];
+        const note = rows.find((row) => row.getAttribute("title").includes("never_read"));
+        return Boolean(note) && rows.filter((row) => heading.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).length === 1
+          && Boolean(heading.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING);
+      })()`), true, "only the note is under the Notes heading");
+      await screenshot("notes-in-issues-list");
+      assert.equal(await evaluate(`document.querySelector('[data-not-checked-button]')?.textContent`), "Not checked1");
+      await evaluate(`document.querySelector('[data-not-checked-button]').click()`);
+      await waitFor(async () => Boolean(await evaluate(`Boolean(document.querySelector('[aria-label="Close Not Checked"]'))`)), "the Not checked list");
+      const list = String(await evaluate(`document.querySelector('[aria-label="Close Not Checked"]').closest("div.absolute").textContent`));
+      assert.ok(list.includes("uses a variable, so the file isn't known yet."), `the unchecked path is listed: ${list}`);
+      assert.equal(await evaluate(`document.querySelector('div.absolute [data-not-checked-step]')?.textContent`), "Pick a target");
+      assert.equal(await evaluate(`document.querySelector('div.absolute svg[aria-label="Note"], div.absolute svg[aria-label="Warning"], div.absolute svg[aria-label="Error"]') === null`), true, "no severity icon in the Not checked list");
+      await screenshot("not-checked-list");
+
+      // The task's details name what wasn't checked, apart from its Issue Summary.
+      const box = `document.querySelector('.react-flow__node[data-id$=".tasks.from_variable"]')`;
+      // The box itself carries no problem mark: nothing is known to be wrong with the task.
+      assert.equal(await evaluate(`${box}.querySelector('[title*="note"], [title*="warning"], [title*="error"]') === null`), true);
+      await evaluate(`${box}.click()`);
+      await waitFor(async () => Boolean(await evaluate(`Boolean(document.querySelector('section[data-not-checked]'))`)), "the task's Not checked section");
+      const section = String(await evaluate(`document.querySelector('section[data-not-checked]').textContent`));
+      assert.ok(section.startsWith("Not Checked · 1File not checked"), `the section names what wasn't checked: ${section}`);
+      assert.ok(section.includes("Pick a target"), "with its next step");
+      await screenshot("not-checked-task");
+
+      // A task with only a note: a "1 note" chip and a Notes section, and the word "issue" nowhere (#1008).
+      const noteBox = `document.querySelector('.react-flow__node[data-id$=".tasks.note_only"]')`;
+      await evaluate(`${noteBox}.click()`);
+      const headings = () => evaluate(`[...document.querySelectorAll('section > div:first-child')].map((el) => el.textContent)`) as Promise<string[]>;
+      await waitFor(async () => (await headings()).includes("Notes · 1"), "the task's Notes section");
+      assert.ok(!(await headings()).some((heading) => heading.startsWith("Issue Summary")), "no Issue Summary for a task with only a note");
+      const chips = (await evaluate(`[...document.querySelectorAll('span.rounded-md.border')].map((el) => el.textContent)`)) as string[];
+      assert.ok(chips.includes("1 note"), `the chip says 1 note: ${chips.join(" | ")}`);
+      assert.ok(!chips.some((chip) => /issue/i.test(chip)), `no chip calls it an issue: ${chips.join(" | ")}`);
+      await screenshot("note-only-task");
     });
   });
 }

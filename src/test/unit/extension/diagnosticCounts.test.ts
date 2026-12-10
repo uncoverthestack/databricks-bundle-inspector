@@ -4,7 +4,7 @@ import path from "node:path";
 import * as inspector from "../../../bundle/inspectBundle.js";
 import * as issues from "../../../bundle/issues.js";
 import type * as validation from "../../../bundle/validateBundle.js";
-import { bundleProblems, folderProblemCount, forgetBundleDiagnostics, updateBundleDiagnostics } from "../../../extension/diagnostics.js";
+import { bundleNotChecked, bundleProblemCount, bundleProblems, folderProblemCount, forgetBundleDiagnostics, updateBundleDiagnostics } from "../../../extension/diagnostics.js";
 
 jest.mock("vscode", () => ({
   ...jest.requireActual<Record<string, unknown>>("../../__mocks__/vscode.ts"),
@@ -64,5 +64,37 @@ describe("what a bundle's check found, by level (#957)", () => {
   test("the folder count says how many of its problems are errors", async () => {
     await check([finding("error", 1), finding("warning", 2), finding("info", 3), finding("error", 4, false)]);
     expect(folderProblemCount([root], collection)).toEqual({ problems: 3, errors: 2, notes: 1, graphOnly: 1 });
+  });
+});
+
+describe("what wasn't checked is in no count and not in the Problems panel (#979)", () => {
+  const notChecked = (kind: issues.InspectorIssue["kind"], line: number): issues.InspectorIssue => ({ ...finding("info", line), id: `${kind}-${line}`, kind });
+  const codes = ["path_not_checked", "environments_not_checked", "parameters_not_checked", "check_incomplete", "unknown_task_type"] as const;
+
+  test("each of the five codes has no row, and the bundle says how many weren't checked", async () => {
+    await check([...codes.map((kind, index) => notChecked(kind, index + 1)), finding("warning", 9), finding("info", 10)]);
+    expect(shown.get(file)?.map((diagnostic) => diagnostic.message)).toEqual(["warning 9", "info 10"]);
+    expect(bundleProblemCount(root)).toMatchObject({ problems: 1, notes: 1, graphOnly: 0, notChecked: { pickTarget: 2, other: 3 } });
+    expect(bundleProblems(root, "notes").inFiles).toHaveLength(1);
+  });
+
+  test("one with no file is not counted as a graph-only note", async () => {
+    const { file: _file, ...noFile } = notChecked("check_incomplete", 1);
+    await check([noFile]);
+    expect(bundleProblemCount(root)).toMatchObject({ problems: 0, notes: 0, graphOnly: 0, notChecked: { pickTarget: 0, other: 1 } });
+  });
+
+  test("a job only a target writes counts as one a target would check", async () => {
+    jest.spyOn(inspector, "checkedGraphOf").mockResolvedValue({ nodes: [], edges: [], targetOnlyJobs: [{ jobKey: "nightly", targets: ["prod"] }] });
+    await check([]);
+    expect(bundleNotChecked(root)).toEqual({ pickTarget: 1, other: 0 });
+    expect(folderProblemCount([root], collection).notChecked).toEqual({ pickTarget: 1, other: 0 });
+  });
+
+  test("a fully read bundle has none, and a later clean check clears an earlier one", async () => {
+    await check([notChecked("path_not_checked", 1)]);
+    expect(bundleNotChecked(root)).toEqual({ pickTarget: 1, other: 0 });
+    await check([finding("warning", 2)]);
+    expect(bundleNotChecked(root)).toBeUndefined();
   });
 });

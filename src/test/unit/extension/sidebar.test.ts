@@ -10,6 +10,7 @@ import {
   compactContents,
   graphRow,
   graphRowOffersSignIn,
+  notCheckedRow,
   pathHints,
   problemsRow,
   profileRow,
@@ -467,5 +468,28 @@ describe("typedCliPath", () => {
     ] as const) {
       expect(typedCliPath(value, platform, home)).toBeUndefined();
     }
+  });
+});
+
+describe("notCheckedRow (#979)", () => {
+  const withNotChecked = (pickTarget: number, other: number, overrides: Partial<SidebarBundle> = {}) =>
+    bundle({ count: { problems: 0, notes: 0, notChecked: { pickTarget, other } }, ...overrides });
+
+  test("leads with the action when picking a target would help", () => {
+    expect(notCheckedRow(withNotChecked(2, 1))?.description).toBe("Pick a target to check 2 more");
+  });
+
+  test("says how many can't be checked here when nothing can be done", () => {
+    expect(notCheckedRow(withNotChecked(0, 1))?.description).toBe("1 can't be checked here");
+  });
+
+  test("a fully read bundle has no row", () => {
+    expect(notCheckedRow(bundle())).toBeUndefined();
+    expect(notCheckedRow(withNotChecked(0, 0))).toBeUndefined();
+  });
+
+  test("a bundle whose last check didn't finish has no row", () => {
+    expect(notCheckedRow(withNotChecked(2, 0, { state: "failed" }))).toBeUndefined();
+    expect(notCheckedRow(withNotChecked(2, 0, { state: "pending" }))).toBeUndefined();
   });
 });

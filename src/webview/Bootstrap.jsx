@@ -49,6 +49,8 @@ export default function Bootstrap() {
   const [profileChoice, setProfileChoice] = useState(/** @type {{ host: string, names: string[] } | null} */ (null));
   const [signIn, setSignIn] = useState(/** @type {ReturnType<typeof validSignIn>} */ (null));
   const [focusIssuesNonce, setFocusIssuesNonce] = useState(/** @type {number | null} */ (null));
+  // Which list a focus request opens: Issues, or what wasn't checked (issue 979).
+  const [focusList, setFocusList] = useState(/** @type {"notChecked" | null} */ (null));
   const [initialResource, setInitialResource] = useState(/** @type {(import("../bundle/resourceFiles").GraphResource & { nonce: number, bundleRoot: string | undefined }) | null} */ (null));
 
   useEffect(() => {
@@ -119,6 +121,7 @@ export default function Bootstrap() {
         // Data refreshes keep the view; explicit Inspect or Issues requests can reset it.
         if (typeof data.focusIssuesNonce === "number") {
           setFocusIssuesNonce(data.focusIssuesNonce);
+          setFocusList(data.focusList === "notChecked" ? "notChecked" : null);
         } else if (!data.preserveView) {
           setFocusIssuesNonce(null);
         }
@@ -136,6 +139,7 @@ export default function Bootstrap() {
         setSignIn(validSignIn(data.signIn));
       }
       if (data.type === "focusIssues") {
+        setFocusList(data.focusList === "notChecked" ? "notChecked" : null);
         setFocusIssuesNonce(Date.now());
       }
     }
@@ -259,6 +263,7 @@ export default function Bootstrap() {
       onCheckTargetAgain={handleCheckTargetAgain}
       onOpenSignInGuide={handleOpenSignInGuide}
       focusIssuesNonce={focusIssuesNonce}
+      focusList={focusList}
       initialResource={resourceHere ? { group: resourceHere.group, key: resourceHere.key } : undefined}
       onSelectTarget={handleSelectTarget}
       onOpenFile={handleOpenFile}

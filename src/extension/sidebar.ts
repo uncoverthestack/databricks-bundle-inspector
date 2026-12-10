@@ -1,3 +1,4 @@
+import { notCheckedLine } from "../bundle/notCheckedFindings.js";
 import path from "path";
 import { LineCounter, parseDocument } from "yaml";
 import { anchorsOf, entries } from "../bundle/variableSources.js";
@@ -250,6 +251,20 @@ export function problemsRow(bundle: SidebarBundle): ProblemsRow {
     tooltip: `No problems found in the structural preview. A target can still have its own: pick it in the graph to check it. ${scope}`,
     status: "none",
     canOpen: false,
+  };
+}
+
+/**
+ * The Not checked row (#979): shown only when the last check left something unlooked at.
+ * Not a problem, so it has no severity icon. Clicking opens the list in the graph.
+ */
+export function notCheckedRow(bundle: SidebarBundle): ChildRow | undefined {
+  if (bundle.state !== "checked") return undefined;
+  const line = notCheckedLine(bundle.count.notChecked);
+  if (!line) return undefined;
+  return {
+    description: line,
+    tooltip: "What the inspector couldn't check in the structural preview. These are not problems in the bundle. Click to see the list in the graph.",
   };
 }
 

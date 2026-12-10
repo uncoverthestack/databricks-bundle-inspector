@@ -375,13 +375,19 @@ export function issueCodesSuite() {
       }
     });
 
-    it("keeps 900 unchecked-path notes correct through repeated edits in a 1,000-task job", async function () {
+    it("keeps 900 unchecked paths out of Problems and in the sidebar, status bar and graph through repeated edits in a 1,000-task job", async function () {
       const document = await vscode.workspace.openTextDocument(resource);
       const original = document.getText();
       const notes = () => vscode.languages.getDiagnostics(resource).filter(item => codeValue(item.code) === "path_not_checked");
       const graph = () => vscode.commands.executeCommand<{
         inspectorIssues: Array<{ kind: string; file?: string; line?: number }>;
+        focusList?: string | null;
       }>("databricksBundleInspector.test.graphData");
+      const sidebarBundle = async () => (await vscode.commands.executeCommand<{
+        bundles: Array<{ root: string; notChecked?: { description: string } }>;
+      }>("databricksBundleInspector.test.sidebar"))?.bundles[0];
+      const statusBarText = async () => (await vscode.commands.executeCommand<{ view?: { text: string } }>(
+        "databricksBundleInspector.test.statusBar"))?.view?.text ?? "";
       try {
         for (const variablePaths of [true, false, true, false]) {
           const tasks = Array.from({ length: 1000 }, (_, index) =>
@@ -392,16 +398,22 @@ export function issueCodesSuite() {
           await vscode.workspace.applyEdit(edit);
           await document.save();
           const expected = variablePaths ? 900 : 0;
-          await waitFor(() => notes().length === expected, `${expected} unchecked paths after saving 1,000 tasks`);
           await waitFor(async () => {
             const data = await graph();
             return data?.inspectorIssues.filter(issue => issue.kind === "path_not_checked").length === expected;
-          }, "the graph matching the saved Problems entries");
-          for (const item of notes()) {
-            assert.equal(item.severity, vscode.DiagnosticSeverity.Information);
-            assert.equal(document.lineAt(item.range.start.line).text.trim(), "notebook_path: ${workspace.file_path}/src/etl.py");
-            assert.equal(typeof item.code, "object");
-            if (typeof item.code === "object") assert.ok(item.code.target.fragment === "path_not_checked");
+          }, `${expected} unchecked paths in the graph after saving 1,000 tasks`);
+          // What wasn't checked is not a problem: the sidebar and the status bar say it, the Problems panel doesn't (#979).
+          const line = expected ? `Pick a target to check ${expected} more` : undefined;
+          await waitFor(async () => (await sidebarBundle())?.notChecked?.description === line, `the sidebar saying "${line}"`);
+          await idle();
+          assert.equal(notes().length, 0, "no Problems row for a path that wasn't checked");
+          assert.equal((await statusBarText()).includes("Pick a target to check"), variablePaths);
+          if (line) {
+            assert.ok((await statusBarText()).endsWith(` · ${line}`));
+            // The sidebar's line opens the Not checked list in the graph.
+            const root = (await sidebarBundle())!.root;
+            await vscode.commands.executeCommand("databricksBundleInspector.sidebar.openNotChecked", { kind: "notChecked", root });
+            await waitFor(async () => (await graph())?.focusList === "notChecked", "the graph opened on the Not checked list");
           }
           assertLinkedAndUnique(3);
           assert.equal(vscode.languages.getDiagnostics(resource).filter(item => codeValue(item.code) === "missing_file").length, 0);

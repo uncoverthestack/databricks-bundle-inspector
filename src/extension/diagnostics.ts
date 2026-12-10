@@ -6,6 +6,7 @@ import { BUNDLE_FILE_NAMES } from "../bundle/includeFiles.js";
 import { validateBundle } from "../bundle/validateBundle.js";
 import type { BundleDiagnostic } from "../bundle/validateBundle.js";
 import { checkedGraphOf, cliDiagnosticsOf } from "../bundle/inspectBundle.js";
+import { countNotChecked, isNotChecked, type NotCheckedCount } from "../bundle/notCheckedFindings.js";
 import { buildInspectorIssues, issueHighlight, issueMessage, type InspectorIssue } from "../bundle/issues.js";
 import { getIncludedFiles, parseBundleIncludes } from "./bundleIncludes.js";
 import type { BundleGraph } from "../bundle/graph/bundleGraph.js";
@@ -210,6 +211,16 @@ const graphOnlyByBundle = new Map<string, { problems: number; errors: number; no
 // so it is never taken for a bundle with no problems.
 const completeFindingsByBundle = new Map<string, InspectorIssue[]>();
 
+// What each bundle's last check couldn't look at (#979). Not problems, so they are in no
+// count above and not in the Problems panel; the sidebar, the status bar and the graph say them.
+const notCheckedByBundle = new Map<string, NotCheckedCount>();
+
+/** What a bundle's last check couldn't look at, or `undefined` when it checked everything. */
+export function bundleNotChecked(bundleRoot: string): NotCheckedCount | undefined {
+  const count = notCheckedByBundle.get(bundleRoot);
+  return count && count.pickTarget + count.other > 0 ? count : undefined;
+}
+
 /** The findings of a bundle's last check, or undefined when that check was not complete. */
 export function completeCheckFindings(bundleRoot: string): readonly InspectorIssue[] | undefined {
   return completeFindingsByBundle.get(bundleRoot);
@@ -222,13 +233,14 @@ export function completeCheckFindings(bundleRoot: string): readonly InspectorIss
  */
 export function bundleProblemCount(
   bundleRoot: string,
-): { problems: number; errors: number; notes: number; graphOnly: number } {
+): { problems: number; errors: number; notes: number; graphOnly: number; notChecked: NotCheckedCount | undefined } {
   const graphOnly = graphOnlyByBundle.get(bundleRoot) ?? { problems: 0, errors: 0, notes: 0 };
   const count = {
     problems: graphOnly.problems,
     errors: graphOnly.errors,
     notes: graphOnly.notes,
     graphOnly: graphOnly.problems + graphOnly.notes,
+    notChecked: bundleNotChecked(bundleRoot),
   };
   for (const stored of diagnosticsByBundle.get(bundleRoot)?.values() ?? []) {
     for (const { diagnostic } of stored) {
@@ -286,6 +298,7 @@ export function forgetBundleDiagnostics(
   graphOnlyByBundle.delete(bundleRoot);
   loadedFilesByBundle.delete(bundleRoot);
   completeFindingsByBundle.delete(bundleRoot);
+  notCheckedByBundle.delete(bundleRoot);
   forgetBundleFixes(bundleRoot);
 }
 
@@ -297,10 +310,17 @@ export function forgetBundleDiagnostics(
 export function folderProblemCount(
   bundleRoots: Iterable<string>,
   collection: vscode.DiagnosticCollection,
-): { problems: number; errors: number; notes: number; graphOnly: number } {
-  const count = { problems: 0, errors: 0, notes: 0, graphOnly: 0 };
+): { problems: number; errors: number; notes: number; graphOnly: number; notChecked: NotCheckedCount | undefined } {
+  const count: ReturnType<typeof folderProblemCount> = { problems: 0, errors: 0, notes: 0, graphOnly: 0, notChecked: undefined };
   const files = new Set<string>();
   for (const root of bundleRoots) {
+    const notChecked = bundleNotChecked(root);
+    if (notChecked) {
+      count.notChecked = {
+        pickTarget: (count.notChecked?.pickTarget ?? 0) + notChecked.pickTarget,
+        other: (count.notChecked?.other ?? 0) + notChecked.other,
+      };
+    }
     const graphOnly = graphOnlyByBundle.get(root) ?? { problems: 0, errors: 0, notes: 0 };
     count.problems += graphOnly.problems;
     count.errors += graphOnly.errors;
@@ -351,6 +371,7 @@ export async function updateBundleDiagnostics(
   const fresh = toVsCodeDiagnostics(cliDiagnosticsOf(result), bundleRoot);
   let graph: BundleGraph | undefined;
   let inspectorIssues: InspectorIssue[] | undefined;
+  let notChecked: NotCheckedCount | undefined;
   let checkFailed = false;
   const fixes = new Map<string, StoredFix[]>();
   // When validation failed, what the CLI reported without a file is all there is.
@@ -372,8 +393,13 @@ export async function updateBundleDiagnostics(
         result.issues ?? [],
         bundleRoot,
       );
+      // What wasn't checked is not a problem in the bundle: no row in the Problems panel (#979).
+      const problems = inspectorIssues.filter((issue) => !isNotChecked(issue));
+      // The structural preview: a job only a target writes is in no finding, as in the graph.
+      const targetOnly = (graph.targetOnlyJobs ?? []).map(() => ({ kind: "job_only_in_target" }));
+      notChecked = countNotChecked([...inspectorIssues, ...targetOnly], false);
       const inspectorDiagnostics = inspectorIssuesToVsCodeDiagnostics(
-        inspectorIssues,
+        problems,
         bundleRoot,
         fixes,
         owners,
@@ -384,7 +410,7 @@ export async function updateBundleDiagnostics(
       for (const [absPath, diagnostics] of inspectorDiagnostics) {
         fresh.set(absPath, diagnostics);
       }
-      for (const issue of inspectorIssues) {
+      for (const issue of problems) {
         if (issue.file) continue;
         if (issue.severity === "error") graphOnly.errors++;
         if (issue.severity === "error" || issue.severity === "warning") graphOnly.problems++;
@@ -400,6 +426,9 @@ export async function updateBundleDiagnostics(
 
   if (!check.isCurrent()) return undefined;
   completeFindingsByBundle.delete(bundleRoot);
+  // A check that stopped part way keeps the last complete answer, as the counts do.
+  if (notChecked) notCheckedByBundle.set(bundleRoot, notChecked);
+  else if (!checkFailed) notCheckedByBundle.delete(bundleRoot);
   // Update the include map with CLI-resolved paths
   if (result.ok) {
     const loaded = new Set<string>();

@@ -31,6 +31,10 @@ import { WAITING_VALUE } from "../lib/waitingTarget";
  *   graphMode: "all" | "issues",
  *   onGraphModeChange: (mode: "all" | "issues") => void,
  *   issueCount?: number,
+ *   noteCount?: number,
+ *   notCheckedCount?: number,
+ *   notCheckedOpen?: boolean,
+ *   onToggleNotChecked?: () => void,
  *   nothingToFilterNote?: string,
  *   onCopyReviewSummary?: () => void,
  *   onCopyReviewReport?: () => void,
@@ -64,8 +68,13 @@ export default function AppHeader({
   graphMode,
   onGraphModeChange,
   issueCount,
+  noteCount,
   // Set when Issues has nothing to filter: it is dimmed, and this says why (issue 390).
   nothingToFilterNote,
+  // What the inspector couldn't check, apart from Issues; the button shows only when there is some (issue 979).
+  notCheckedCount = 0,
+  notCheckedOpen = false,
+  onToggleNotChecked,
   onCopyReviewSummary,
   onCopyReviewReport,
   copyReviewTitle,
@@ -179,10 +188,27 @@ export default function AppHeader({
               value={graphMode}
               onChange={onGraphModeChange}
               issueCount={issueCount}
+              noteCount={noteCount}
               nothingToFilterNote={nothingToFilterNote}
             />
           </>
         ) : null}
+        {notCheckedCount > 0 && onToggleNotChecked && (
+          <button
+            type="button"
+            onClick={onToggleNotChecked}
+            aria-expanded={notCheckedOpen}
+            data-not-checked-button
+            title="What the inspector couldn't check. These are not problems in the bundle."
+            className={[
+              "inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-line px-2 text-[11px] outline-none focus:ring-1 focus:ring-accent",
+              notCheckedOpen ? "bg-hover text-fg" : "bg-input text-muted hover:bg-hover hover:text-fg-soft",
+            ].join(" ")}
+          >
+            Not checked
+            <span className="font-semibold">{notCheckedCount}</span>
+          </button>
+        )}
         {onCopyReviewSummary && onCopyReviewReport ? (
           <CopyReviewMenu onCopySummary={onCopyReviewSummary} onCopyReport={onCopyReviewReport} />
         ) : (
