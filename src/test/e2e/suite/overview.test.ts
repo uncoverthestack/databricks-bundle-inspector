@@ -668,7 +668,18 @@ export function overviewSuite() {
       const graphTabOpen = () => vscode.window.tabGroups.all.some((group) => group.tabs.some((tab) =>
         tab.input instanceof vscode.TabInputWebview && tab.label === "Databricks Bundle Inspector"));
       await waitFor(async () => !graphTabOpen(), "the graph closed");
+
+      // Opening the bundle file never brings up the walkthrough: only a person opens it.
+      const welcomeTabs = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs).filter((tab) => tab.label === "Welcome");
+      const root = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
+      await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(root, "databricks.yml"))));
+      await sleep(2000);
+      assert.deepEqual(welcomeTabs().map((tab) => tab.label), [], "no Welcome tab after opening databricks.yml");
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+
       await vscode.commands.executeCommand("workbench.action.openWalkthrough", "UncoverTheStack.databricks-bundle-inspector#getStarted", false);
+      // The control for the check above: the same lookup finds the walkthrough once it is open.
+      await waitFor(async () => welcomeTabs().length === 1, "the walkthrough's Welcome tab");
       const { targetInfos } = await browser.call("Target.getTargets");
       const page = targetInfos.find((item: any) => item.type === "page" && item.url.includes("workbench"));
       assert.ok(page, "the VS Code window");
