@@ -37,7 +37,7 @@ import {
   pipelineReviewSummary,
   taskPipelineKey,
 } from "./lib/pipelineView";
-import { orderBySeverity, severityMeta } from "./lib/issueSeverity";
+import { issueAndNoteWords, orderBySeverity, severityMeta, splitNotes } from "./lib/issueSeverity";
 import { hasTextSelection } from "./lib/textSelection";
 import { signsInAsLine } from "./lib/signsInAs";
 import { targetOnlyJobNotes } from "./lib/targetOnlyJobNotes";
@@ -519,7 +519,7 @@ function RefSection({ title, items, onOpenFile }) {
 
 const ISSUE_SUMMARY_LIMIT = 4;
 
-function IssueSummarySection({ items, onOpenFile }) {
+function IssueSummarySection({ items, onOpenFile, title = "Issue Summary", noun = "issues" }) {
   const itemsKey = items?.map((item) => item.id).join("|") ?? "";
   const [expandedKey, setExpandedKey] = useState(null);
   const expanded = expandedKey === itemsKey;
@@ -531,7 +531,7 @@ function IssueSummarySection({ items, onOpenFile }) {
   return (
     <section>
       <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">
-        Issue Summary · {items.length}
+        {title} · {items.length}
       </div>
       <div className="overflow-hidden rounded-xl border border-line">
         {visibleItems.map((item) => {
@@ -605,7 +605,7 @@ function IssueSummarySection({ items, onOpenFile }) {
             onClick={() => setExpandedKey(expanded ? null : itemsKey)}
             className="w-full px-3 py-2 text-left text-[11px] font-medium text-link outline-none hover:bg-hover hover:text-link-active focus:bg-hover focus:ring-1 focus:ring-accent"
           >
-            {expanded ? "Show fewer" : `Show all ${items.length} issues`}
+            {expanded ? "Show fewer" : `Show all ${items.length} ${noun}`}
           </button>
         )}
       </div>
@@ -1040,19 +1040,18 @@ const ISSUE_CHIP_CLASS = {
 const PLAIN_CHIP_CLASS = "border-line bg-widget text-fg-soft";
 
 function TaskStatusChips({ node, issueItems, computeItems, fileItems }) {
-  // Counts the same list as the Issue Summary, so the two never disagree.
-  const issueCount = issueItems.length;
-  const worst = orderBySeverity(issueItems)[0]?.severity;
-  const issueChip = {
-    label: issueCount > 0 ? `${issueCount} issue${issueCount === 1 ? "" : "s"}` : "No issues",
-    className:
-      issueCount > 0
-        ? ISSUE_CHIP_CLASS[worst] ?? ISSUE_CHIP_CLASS.warning
-        : "border-line bg-widget text-fg-soft",
-  };
+  // Counts the same lists as the Issue Summary and Notes, so they never disagree. A note is
+  // not an issue (issue 1008): it has its own chip, in the note colour.
+  const { issues, notes } = splitNotes(issueItems);
+  const worst = orderBySeverity(issues)[0]?.severity;
   const chips = [
     node.taskTypeLabel && { label: node.taskTypeLabel, className: PLAIN_CHIP_CLASS },
-    issueChip,
+    issues.length > 0 && {
+      label: issueAndNoteWords(issues.length, 0),
+      className: ISSUE_CHIP_CLASS[worst] ?? ISSUE_CHIP_CLASS.warning,
+    },
+    notes.length > 0 && { label: issueAndNoteWords(0, notes.length), className: ISSUE_CHIP_CLASS.info },
+    issueItems.length === 0 && { label: "No issues", className: PLAIN_CHIP_CLASS },
     computeItems[0]?.name && { label: computeItems[0].name, className: PLAIN_CHIP_CLASS },
     fileItems.length > 0 && {
       label: `${fileItems.length} file${fileItems.length === 1 ? "" : "s"}`,
@@ -1411,9 +1410,13 @@ function DetailPanel({
 
       {/* Body */}
       <div className="flex-1 space-y-5 overflow-auto p-5">
+        {/* Errors and warnings, then notes under their own heading: a note is not an issue (issue 1008). */}
+        <IssueSummarySection items={splitNotes(issueSummaryItems).issues} onOpenFile={onOpenFile} />
         <IssueSummarySection
-          items={issueSummaryItems}
+          items={splitNotes(issueSummaryItems).notes}
           onOpenFile={onOpenFile}
+          title="Notes"
+          noun="notes"
         />
         <NotCheckedSection items={notChecked} onOpenFile={onOpenFile} />
 
@@ -2116,12 +2119,15 @@ export default function App({
       issues: selectedJobKey ? "Issues in This Job" : "Bundle Issues",
       notChecked: "Not Checked",
     }[activeHeaderPanel] ?? "";
-  const selectedJobIssueCount = headerPanelItems.issues?.length ?? 0;
+  // Issues are errors and warnings; notes are counted beside them, never as issues (issue 1008).
+  const selectedJobFindings = splitNotes(headerPanelItems.issues ?? []);
+  const selectedJobIssueCount = selectedJobFindings.issues.length;
+  const selectedJobNoteCount = selectedJobFindings.notes.length;
   // With no problem in view, Issues has nothing to filter: it is dimmed and says why, and a
   // panel that opened on Issues (from the status bar) shows All instead. A save that adds a
   // problem makes Issues available again without switching to it (issue 390).
   const nothingToFilterNote =
-    graph && selectedJobIssueCount === 0
+    graph && selectedJobIssueCount + selectedJobNoteCount === 0
       ? selectedJobKey
         ? "No problems found in this job."
         : "No problems found in this bundle."
@@ -2441,6 +2447,7 @@ export default function App({
         graphMode={graphMode}
         onGraphModeChange={handleGraphModeChange}
         issueCount={selectedJobIssueCount}
+        noteCount={selectedJobNoteCount}
         nothingToFilterNote={nothingToFilterNote}
         notCheckedCount={notCheckedItems.length}
         notCheckedOpen={activeHeaderPanel === "notChecked"}

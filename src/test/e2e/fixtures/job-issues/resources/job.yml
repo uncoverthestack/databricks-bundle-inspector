@@ -11,3 +11,9 @@ resources:
           notebook_task:
             # A path the structural preview can't know: listed under Not checked, not Issues (#979).
             notebook_path: ${workspace.file_path}/src/etl.py
+        - task_key: note_only
+          notebook_task:
+            # The notebook reads no widget, so this parameter is a note and nothing worse (#1008).
+            notebook_path: ../src/reads_nothing.py
+            base_parameters:
+              never_read: "1"

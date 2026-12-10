@@ -3,7 +3,7 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import { alikeRuns } from "../lib/alikeFindings";
 import { kindMeta } from "../lib/kindMeta";
-import { severityMeta } from "../lib/issueSeverity";
+import { issueAndNoteWords, severityMeta, splitNotes } from "../lib/issueSeverity";
 import { hasTextSelection } from "../lib/textSelection";
 import SeverityIcon from "./SeverityIcon";
 
@@ -32,13 +32,21 @@ export default function HeaderChipPanel({ title, items, onClose, onSelectItem })
       if (!next.delete(id)) next.add(id);
       return next;
     });
-  /** @type {Map<string, ChipItem[]>} */
-  const groups = new Map();
-  for (const item of items) {
-    const groupItems = groups.get(item.group) ?? [];
-    groupItems.push(item);
-    groups.set(item.group, groupItems);
-  }
+  // A list of findings puts errors and warnings first and notes under their own heading: a
+  // note is not an issue (issue 1008). Other lists (tasks, files, not checked) have no severity.
+  const findings = items.some((item) => item.severity);
+  const split = findings ? splitNotes(items) : { issues: items, notes: [] };
+  /** @param {ChipItem[]} list */
+  const groupsOf = (list) => {
+    /** @type {Map<string, ChipItem[]>} */
+    const groups = new Map();
+    for (const item of list) {
+      const groupItems = groups.get(item.group) ?? [];
+      groupItems.push(item);
+      groups.set(item.group, groupItems);
+    }
+    return [...groups.entries()];
+  };
 
   /** @param {ChipItem} item */
   const row = (item) => {
@@ -107,34 +115,9 @@ export default function HeaderChipPanel({ title, items, onClose, onSelectItem })
     );
   };
 
-  return (
-    // Never taller than the space below the header, so it fits a short webview.
-    <div className="absolute right-4 top-14 z-30 flex max-h-[calc(100%-4.5rem)] w-[360px] flex-col overflow-hidden rounded-lg border border-line-strong bg-widget shadow-popover">
-      <div className="flex shrink-0 items-center justify-between border-b border-line px-3 py-2">
-        <div>
-          <div className="text-xs font-semibold text-fg">{title}</div>
-          <div className="text-[11px] text-muted">
-            {items.length} {items.length === 1 ? "item" : "items"}
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-muted outline-none hover:bg-hover hover:text-fg focus:ring-1 focus:ring-accent"
-          aria-label={`Close ${title}`}
-        >
-          <X size={14} />
-        </button>
-      </div>
-      <div className="max-h-[420px] min-h-0 flex-1 overflow-auto overscroll-contain py-1">
-        {items.length === 0 ? (
-          <div className="px-3 py-6 text-center text-xs text-muted">
-            {title === "Bundle Issues"
-              ? "No issues found in this bundle."
-              : `No ${title.toLowerCase()} found for this job.`}
-          </div>
-        ) : (
-          [...groups.entries()].map(([group, groupItems]) => (
+  /** @param {ChipItem[]} list */
+  const sections = (list) =>
+    groupsOf(list).map(([group, groupItems]) => (
             <section key={group} className="py-1">
               <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">
                 {group} · {groupItems.length}
@@ -160,7 +143,51 @@ export default function HeaderChipPanel({ title, items, onClose, onSelectItem })
                 );
               })}
             </section>
-          ))
+          ));
+
+  return (
+    // Never taller than the space below the header, so it fits a short webview.
+    <div className="absolute right-4 top-14 z-30 flex max-h-[calc(100%-4.5rem)] w-[360px] flex-col overflow-hidden rounded-lg border border-line-strong bg-widget shadow-popover">
+      <div className="flex shrink-0 items-center justify-between border-b border-line px-3 py-2">
+        <div>
+          <div className="text-xs font-semibold text-fg">{title}</div>
+          <div className="text-[11px] text-muted">
+            {findings
+              ? issueAndNoteWords(split.issues.length, split.notes.length)
+              : `${items.length} ${items.length === 1 ? "item" : "items"}`}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex h-7 w-7 items-center justify-center rounded-md text-muted outline-none hover:bg-hover hover:text-fg focus:ring-1 focus:ring-accent"
+          aria-label={`Close ${title}`}
+        >
+          <X size={14} />
+        </button>
+      </div>
+      <div className="max-h-[420px] min-h-0 flex-1 overflow-auto overscroll-contain py-1">
+        {items.length === 0 ? (
+          <div className="px-3 py-6 text-center text-xs text-muted">
+            {title === "Bundle Issues"
+              ? "No issues found in this bundle."
+              : `No ${title.toLowerCase()} found for this job.`}
+          </div>
+        ) : (
+          <>
+            {sections(split.issues)}
+            {split.notes.length > 0 && (
+              <>
+                <div
+                  data-notes-heading
+                  className="mt-1 border-t border-line px-3 pb-1 pt-2 text-[11px] font-semibold text-info"
+                >
+                  Notes · {split.notes.length}
+                </div>
+                {sections(split.notes)}
+              </>
+            )}
+          </>
         )}
       </div>
     </div>

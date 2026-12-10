@@ -65,7 +65,7 @@ describe("the Issues panel, as first drawn (#986)", () => {
   });
   test("the heading and the panel still count every finding", () => {
     expect(html).toContain("Notebook Paths · 4");
-    expect(html).toContain("6 items");
+    expect(html).toContain("6 issues");
   });
   test("near miss: two alike under another heading are both shown, with no fold line", () => {
     expect(html).toContain("finding x");

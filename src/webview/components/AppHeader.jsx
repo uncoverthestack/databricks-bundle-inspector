@@ -31,6 +31,7 @@ import { WAITING_VALUE } from "../lib/waitingTarget";
  *   graphMode: "all" | "issues",
  *   onGraphModeChange: (mode: "all" | "issues") => void,
  *   issueCount?: number,
+ *   noteCount?: number,
  *   notCheckedCount?: number,
  *   notCheckedOpen?: boolean,
  *   onToggleNotChecked?: () => void,
@@ -67,6 +68,7 @@ export default function AppHeader({
   graphMode,
   onGraphModeChange,
   issueCount,
+  noteCount,
   // Set when Issues has nothing to filter: it is dimmed, and this says why (issue 390).
   nothingToFilterNote,
   // What the inspector couldn't check, apart from Issues; the button shows only when there is some (issue 979).
@@ -186,6 +188,7 @@ export default function AppHeader({
               value={graphMode}
               onChange={onGraphModeChange}
               issueCount={issueCount}
+              noteCount={noteCount}
               nothingToFilterNote={nothingToFilterNote}
             />
           </>
