@@ -224,6 +224,7 @@ export function bundleSettings(
         if (isExpression(rawArtifact)) {
           sections.push({
             title: `Artifact ${name}`,
+            named: { kind: "Artifact", name },
             rows: [{ label: "Value", value: rawArtifact, expression: true, yamlPath: artifactPath }],
           });
         }
@@ -282,6 +283,7 @@ export function bundleSettings(
 
       sections.push({
         title: `Artifact ${name}`,
+        named: { kind: "Artifact", name },
         rows: rows.length > 0 ? rows : [{ label: "Artifact", value: "Configured", yamlPath: artifactPath }],
       });
     }

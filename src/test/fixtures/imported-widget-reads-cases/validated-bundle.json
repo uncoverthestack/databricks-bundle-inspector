@@ -240,6 +240,51 @@
               "notebook_path": "./nb/t_dbutils_alias.py"
             },
             "task_key": "dbutils_alias"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_dbu_func.py"
+            },
+            "task_key": "dbu_func"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_dbu_module.py"
+            },
+            "task_key": "dbu_module"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_dbu_direct.py"
+            },
+            "task_key": "dbu_direct"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_dbu_bare.py"
+            },
+            "task_key": "dbu_bare"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "x"
+              },
+              "notebook_path": "./nb/t_dbu_other.py"
+            },
+            "task_key": "dbu_other"
           }
         ]
       }

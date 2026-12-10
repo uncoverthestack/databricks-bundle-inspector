@@ -15,5 +15,12 @@ each notebook returning the helper's read through `dbutils.notebook.exit`:
   named 'lib'"), a file with the notebook header ("Importing notebooks directly is not
   supported"), a bare `getArgument` or bare `dbutils` in a helper (NameError).
 
+`DBUtils` from `pyspark.dbutils` (#1004): the helper of `dbu_func` (`dbutils = DBUtils(spark)` in a
+function, with a `try/except` fallback) was checked live on serverless, Databricks CLI v1.31.0,
+2026-12-10, two runs, beside a `databricks.sdk.runtime` control: both returned the task's `env`, and
+without the parameter the read raised `InputWidgetNotDefined`. Not run live: `dbu_module`,
+`dbu_direct` (same call, other placement), `dbu_bare` (a bare `dbutils`, a NameError) and
+`dbu_other` (`DBUtils` from another module).
+
 Not run live: `dbutils_alias` (`import dbutils as du`), `docstring`, `dead_read` (`if False:`),
 `helper_arg`, `other_name`, `installed`: their result follows from Python itself.

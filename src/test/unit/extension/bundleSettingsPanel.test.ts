@@ -87,6 +87,17 @@ describe("BundleSettingsPanel", () => {
     expect(html).not.toContain("data-bundle-settings-empty");
   });
 
+  test("an artifact's name sits on its own line under the heading, whole and as written", () => {
+    const html = render({});
+    const section = html.slice(html.indexOf('data-bundle-section="Artifact wheel"'));
+    const row = section.slice(0, section.indexOf("</button>"));
+
+    expect(row).toMatch(/>Artifact<\/span><span data-bundle-section-name[^>]*>wheel<\/span>/);
+    expect(row).not.toContain("truncate");
+    // Opening shows the rows, so the "N set" count is left out.
+    expect(row).not.toMatch(/\d+ set/);
+  });
+
   test("an opened section lists its rows", () => {
     const html = render({ hasTarget: true, openSections: new Set(["Presets"]) });
 

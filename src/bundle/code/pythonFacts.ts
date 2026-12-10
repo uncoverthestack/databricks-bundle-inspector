@@ -51,6 +51,8 @@ export interface PythonCallFact {
   executedAt?: number;
   /** The call is in the body of an if or elif with a literal False condition. */
   inFalseBranch?: true;
+  /** The receiver was made by `DBUtils(...)` (from `pyspark.dbutils`), not the global `dbutils` (#1004). */
+  viaDBUtils?: true;
   /** A widget read guarded by a `try/except` fallback or `"<name>" in dbutils.widgets.getAll()`. */
   guarded?: true;
   /**
@@ -93,11 +95,12 @@ export function argumentFact(args: readonly PythonArgumentFact[], keyword: strin
 }
 
 type Value =
-  | { kind: "dbutils" }
-  | { kind: "module"; module: DbutilsModule | "jobs" }
-  | { kind: "method"; module: DbutilsModule; method: string }
+  /** `viaDBUtils`: made by calling `DBUtils(...)`, not the notebook's global `dbutils` (#1004). */
+  | { kind: "dbutils"; viaDBUtils?: true }
+  | { kind: "module"; module: DbutilsModule | "jobs"; viaDBUtils?: true }
+  | { kind: "method"; module: DbutilsModule; method: string; viaDBUtils?: true }
   /** `DBUtils`, `get_dbutils`: called, they return dbutils. */
-  | { kind: "factory" }
+  | { kind: "factory"; name: "DBUtils" | "get_dbutils" }
   | { kind: "clientClass" }
   | { kind: "client" }
   | { kind: "sdkSecrets" }
@@ -114,7 +117,7 @@ const DBUTILS: Value = { kind: "dbutils" };
  */
 function builtin(name: string): Value {
   if (name === "dbutils") return DBUTILS;
-  if (name === "DBUtils" || name === "get_dbutils") return { kind: "factory" };
+  if (name === "DBUtils" || name === "get_dbutils") return { kind: "factory", name };
   if (name === "WorkspaceClient") return { kind: "clientClass" };
   return UNKNOWN;
 }
@@ -447,9 +450,18 @@ function suppressesMissingWidget(statement: SyntaxNode, bindings: ReadonlyMap<st
  * Inside a `try` body with an `except` that catches a missing widget and doesn't always re-raise,
  * or inside a `with contextlib.suppress(...)` body that suppresses such an exception.
  */
-function inTryFallback(node: SyntaxNode, bindings: ReadonlyMap<string, Binding[]>, suppress: ReadonlySet<string>): boolean {
+function inTryFallback(
+  node: SyntaxNode,
+  bindings: ReadonlyMap<string, Binding[]>,
+  suppress: ReadonlySet<string>,
+  root: SyntaxNode,
+  seen: ReadonlySet<number> = new Set(),
+): boolean {
   for (let part = node, parent = node.parent; parent; part = parent, parent = parent.parent) {
-    if (parent.type === "function_definition" || parent.type === "class_definition" || parent.type === "lambda") {
+    if (parent.type === "function_definition") {
+      return everyCallGuarded(parent, bindings, suppress, root, seen);
+    }
+    if (parent.type === "class_definition" || parent.type === "lambda") {
       return false;
     }
     if (parent.type === "with_statement" && child(parent, "body")?.id === part.id && suppress.size > 0 &&
@@ -466,6 +478,70 @@ function inTryFallback(node: SyntaxNode, bindings: ReadonlyMap<string, Binding[]
     if (hasFallback) return true;
   }
   return false;
+}
+
+/** A `yield` in this function's own body, not in a nested def, class or lambda. */
+function containsOwnYield(definition: SyntaxNode): boolean {
+  const visit = (node: SyntaxNode): boolean => {
+    if (node.type === "yield") return true;
+    if (node.id !== definition.id && (node.type === "function_definition" || node.type === "class_definition" || node.type === "lambda")) return false;
+    return namedChildren(node).some(visit);
+  };
+  return visit(definition);
+}
+
+const IDENTIFIER_USES = new WeakMap<SyntaxNode, Map<string, SyntaxNode[]>>();
+
+/** Every identifier in the file by its text, read once per tree. */
+function identifierUses(root: SyntaxNode): Map<string, SyntaxNode[]> {
+  let uses = IDENTIFIER_USES.get(root);
+  if (uses) return uses;
+  const found = new Map<string, SyntaxNode[]>();
+  const visit = (node: SyntaxNode): void => {
+    if (node.type === "identifier") {
+      const list = found.get(node.text) ?? [];
+      list.push(node);
+      found.set(node.text, list);
+    }
+    for (const c of namedChildren(node)) visit(c);
+  };
+  visit(root);
+  uses = found;
+  IDENTIFIER_USES.set(root, uses);
+  return uses;
+}
+
+/**
+ * A function whose every use in this file is a call inside a guarded spot (#1002). Only a plain,
+ * undecorated `def` outside a class whose name is bound once in the file is followed, and it
+ * must be called at least once. Any other use of the name (passed, stored, a keyword or an
+ * attribute of the same spelling) keeps the read unguarded. Calls from other files can't be
+ * seen: a notebook that `%run`s this one may still call it unguarded.
+ */
+function everyCallGuarded(
+  definition: SyntaxNode,
+  bindings: ReadonlyMap<string, Binding[]>,
+  suppress: ReadonlySet<string>,
+  root: SyntaxNode,
+  seen: ReadonlySet<number>,
+): boolean {
+  if (seen.has(definition.id) || seen.size >= 8) return false;
+  if (definition.parent?.type === "decorated_definition") return false;
+  // An async def or a generator runs its body later, when awaited or iterated, maybe outside the try.
+  if (definition.children.some((c) => c?.type === "async") || containsOwnYield(definition)) return false;
+  for (let up = definition.parent; up; up = up.parent) if (up.type === "class_definition") return false;
+  const nameNode = child(definition, "name");
+  if (!nameNode) return false;
+  const name = nameNode.text;
+  if ((bindings.get(name) ?? []).length !== 1) return false;
+  const uses = identifierUses(root).get(name)?.filter((use) => use.id !== nameNode.id) ?? [];
+  if (uses.length === 0) return false;
+  const next = new Set(seen).add(definition.id);
+  return uses.every((use) => {
+    const call = use.parent;
+    if (call?.type !== "call" || child(call, "function")?.id !== use.id) return false;
+    return inTryFallback(call, bindings, suppress, root, next);
+  });
 }
 
 /** Reads the facts of one Python view. Synchronous: it runs while the tree exists. */
@@ -511,7 +587,7 @@ function readFacts(root: SyntaxNode): PythonFacts {
       case "call": {
         const callee = child(node, "function");
         const value = callee ? resolve(callee, depth + 1) : UNKNOWN;
-        if (value.kind === "factory") return DBUTILS;
+        if (value.kind === "factory") return value.name === "DBUtils" ? { kind: "dbutils", viaDBUtils: true } : DBUTILS;
         if (value.kind === "clientClass") return { kind: "client" };
         return UNKNOWN;
       }
@@ -522,11 +598,12 @@ function readFacts(root: SyntaxNode): PythonFacts {
         const object = child(node, "object");
         const owner = object ? resolve(object, depth + 1) : UNKNOWN;
         if (owner.kind === "dbutils") {
-          return DBUTILS_MODULES.has(attribute) ? { kind: "module", module: attribute as DbutilsModule | "jobs" } : UNKNOWN;
+          if (!DBUTILS_MODULES.has(attribute)) return UNKNOWN;
+          return { kind: "module", module: attribute as DbutilsModule | "jobs", ...(owner.viaDBUtils ? { viaDBUtils: true as const } : {}) };
         }
         if (owner.kind === "module") {
           if (owner.module === "jobs") return attribute === "taskValues" ? { kind: "module", module: "jobs.taskValues" } : UNKNOWN;
-          return { kind: "method", module: owner.module, method: attribute };
+          return { kind: "method", module: owner.module, method: attribute, ...(owner.viaDBUtils ? { viaDBUtils: true as const } : {}) };
         }
         if (owner.kind === "client" && attribute === "secrets") return { kind: "sdkSecrets" };
         if (owner.kind === "sdkSecrets") return { kind: "sdkMethod", method: attribute };
@@ -712,7 +789,7 @@ function readFacts(root: SyntaxNode): PythonFacts {
     }
 
     const widgetName = isWidgetRead ? (argumentFact(args, "name", 0)?.value ?? null) : null;
-    const guarded = isWidgetRead && (inTryFallback(node, bindings, suppress) || (widgetName !== null && isGuardedByGetAll(node, widgetName)));
+    const guarded = isWidgetRead && (inTryFallback(node, bindings, suppress, root) || (widgetName !== null && isGuardedByGetAll(node, widgetName)));
     const literalMembershipOnly =
       fact.known && fact.module === "widgets" && fact.method === "getAll" && isLiteralMembershipOnly(node);
     calls.push({
@@ -723,6 +800,7 @@ function readFacts(root: SyntaxNode): PythonFacts {
       ...(guarded ? { guarded: true } : {}),
       ...(literalMembershipOnly ? { literalMembershipOnly: true } : {}),
       ...(isWidgetRead && node.hasError ? { unreadable: true } : {}),
+      ...(value.kind === "method" && value.viaDBUtils ? { viaDBUtils: true } : {}),
     });
   }
 
