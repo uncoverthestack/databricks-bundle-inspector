@@ -155,6 +155,19 @@ describe("statusBarView, several bundles", () => {
     count,
   });
 
+  test("a clean folder says how many tasks were checked, added up (#981)", () => {
+    const withTasks = (name: string, tasks: number, pipelines = 0): BundleStatus =>
+      ({ ...bundle(name, "checked"), contents: { jobs: 1, tasks, pipelines, files: 3 } });
+    expect(statusBarView([withTasks("sales", 21), withTasks("ops", 13)])?.text).toBe("$(pass) 2 bundles: no problems · 34 tasks");
+    expect(statusBarView([withTasks("sales", 0, 2), withTasks("ops", 0, 1)])?.text).toBe("$(pass) 2 bundles: no problems · 3 pipelines");
+    // A bundle that was not checked adds nothing.
+    expect(statusBarView([withTasks("sales", 21), { ...withTasks("ops", 13), state: "pending" }])?.text)
+      .toBe("$(pass) 1 of 2 bundles checked: no problems · 21 tasks");
+    // Near miss: with problems the text is unchanged.
+    expect(statusBarView([{ ...withTasks("sales", 21), count: { problems: 1, notes: 0 } }, withTasks("ops", 13)])?.text)
+      .toBe("$(warning) 2 bundles: 1 problem");
+  });
+
   test("covers the whole folder when every bundle is clean", () => {
     const view = statusBarView([bundle("sales", "checked"), bundle("marketing", "checked"), bundle("ops", "checked")]);
     expect(view).toMatchObject({ text: "$(pass) 3 bundles: no problems", warning: false });
