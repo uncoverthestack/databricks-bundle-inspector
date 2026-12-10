@@ -1,7 +1,7 @@
-const { Parser } = require("htmlparser2");
+import { Parser } from "htmlparser2";
 
 /** Extract plain text for documentation checks. This is not an HTML-output sanitizer. */
-function htmlText(html, { lineBreaks = false } = {}) {
+export function htmlText(html, { lineBreaks = false } = {}) {
   const chunks = [];
   let hidden = 0;
   const parser = new Parser({
@@ -19,4 +19,3 @@ function htmlText(html, { lineBreaks = false } = {}) {
   parser.end(html);
   return chunks.join("").replaceAll("\u00a0", " ");
 }
-module.exports = { htmlText };

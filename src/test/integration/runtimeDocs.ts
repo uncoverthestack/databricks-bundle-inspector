@@ -1,4 +1,4 @@
-import { htmlText } from "../../../scripts/html-text.cjs";
+import { htmlText } from "../../../scripts/html-text.mjs";
 import type { RuntimeRelease } from "../../bundle/runtimeSupport.js";
 
 /**
