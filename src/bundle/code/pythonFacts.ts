@@ -351,6 +351,11 @@ function catchesMissingWidget(clause: SyntaxNode, block: SyntaxNode, bindings: R
   const caught = match[1]!.replace(/\s+as\s+\w+\s*$/, "").trim();
   if (caught === "") return true;
   const names = caught.replace(/^\(|\)$/g, "").split(",").map((name) => name.trim()).filter(Boolean);
+  return namesCatchMissingWidget(names, bindings);
+}
+
+/** Whether any of these written exception names catches a missing widget. */
+function namesCatchMissingWidget(names: readonly string[], bindings: ReadonlyMap<string, Binding[]>): boolean {
   return names.some((written) => {
     if (!/^[A-Za-z_][\w.]*$/.test(written)) return false;
     const name = written.split(".").at(-1)!;
@@ -375,11 +380,66 @@ function alwaysRaises(block: SyntaxNode | null | undefined): boolean {
   });
 }
 
-/** Inside a `try` body with an `except` that catches a missing widget and doesn't always re-raise. */
-function inTryFallback(node: SyntaxNode, bindings: ReadonlyMap<string, Binding[]>): boolean {
+/**
+ * The names that mean `contextlib.suppress` in this file: `contextlib.suppress` after
+ * `import contextlib` (or its alias), and `suppress` (or its alias) after `from contextlib import suppress`.
+ */
+function suppressNames(root: SyntaxNode): Set<string> {
+  const names = new Set<string>();
+  const visit = (node: SyntaxNode): void => {
+    if (node.type === "import_statement") {
+      for (const name of node.childrenForFieldName("name")) {
+        if (!name) continue;
+        if (name.type === "aliased_import" && child(name, "name")?.text === "contextlib") {
+          const alias = child(name, "alias");
+          if (alias) names.add(`${alias.text}.suppress`);
+        } else if (name.text === "contextlib") {
+          names.add("contextlib.suppress");
+        }
+      }
+    } else if (node.type === "import_from_statement" && child(node, "module_name")?.text === "contextlib") {
+      for (const name of node.childrenForFieldName("name")) {
+        if (!name) continue;
+        if (name.type === "aliased_import") {
+          const alias = child(name, "alias");
+          if (child(name, "name")?.text === "suppress" && alias) names.add(alias.text);
+        } else if (name.text === "suppress") {
+          names.add("suppress");
+        }
+      }
+    }
+    for (const c of namedChildren(node)) visit(c);
+  };
+  visit(root);
+  return names;
+}
+
+/** A `with` whose items include `contextlib.suppress(...)` naming an exception that catches a missing widget. */
+function suppressesMissingWidget(statement: SyntaxNode, bindings: ReadonlyMap<string, Binding[]>, suppress: ReadonlySet<string>): boolean {
+  const items = namedChildren(statement).filter((c) => c.type === "with_clause").flatMap((clause) => namedChildren(clause));
+  return items.some((item) => {
+    const value = item.type === "with_item" ? child(item, "value") : null;
+    if (value?.type !== "call") return false;
+    const callee = child(value, "function")?.text.replace(/\s+/g, "");
+    if (!callee || !suppress.has(callee)) return false;
+    const args = namedChildren(child(value, "arguments") ?? value).filter((c) => c.type !== "comment");
+    if (args.some((arg) => arg.type !== "identifier" && arg.type !== "attribute")) return false;
+    return namesCatchMissingWidget(args.map((arg) => arg.text.replace(/\s+/g, "")), bindings);
+  });
+}
+
+/**
+ * Inside a `try` body with an `except` that catches a missing widget and doesn't always re-raise,
+ * or inside a `with contextlib.suppress(...)` body that suppresses such an exception.
+ */
+function inTryFallback(node: SyntaxNode, bindings: ReadonlyMap<string, Binding[]>, suppress: ReadonlySet<string>): boolean {
   for (let part = node, parent = node.parent; parent; part = parent, parent = parent.parent) {
     if (parent.type === "function_definition" || parent.type === "class_definition" || parent.type === "lambda") {
       return false;
+    }
+    if (parent.type === "with_statement" && child(parent, "body")?.id === part.id && suppress.size > 0 &&
+      suppressesMissingWidget(parent, bindings, suppress)) {
+      return true;
     }
     if (parent.type !== "try_statement") continue;
     if (child(parent, "body")?.id !== part.id) continue;
@@ -396,6 +456,7 @@ function inTryFallback(node: SyntaxNode, bindings: ReadonlyMap<string, Binding[]
 /** Reads the facts of one Python view. Synchronous: it runs while the tree exists. */
 function readFacts(root: SyntaxNode): PythonFacts {
   const bindings = collectBindings(root);
+  const suppress = suppressNames(root);
   const memo = new Map<string, Value>();
   const keyOf = (node: SyntaxNode) => `${node.startIndex}:${node.endIndex}:${node.type}`;
 
@@ -636,7 +697,7 @@ function readFacts(root: SyntaxNode): PythonFacts {
     }
 
     const widgetName = isWidgetRead ? (argumentFact(args, "name", 0)?.value ?? null) : null;
-    const guarded = isWidgetRead && (inTryFallback(node, bindings) || (widgetName !== null && isGuardedByGetAll(node, widgetName)));
+    const guarded = isWidgetRead && (inTryFallback(node, bindings, suppress) || (widgetName !== null && isGuardedByGetAll(node, widgetName)));
     const literalMembershipOnly =
       fact.known && fact.module === "widgets" && fact.method === "getAll" && isLiteralMembershipOnly(node);
     calls.push({

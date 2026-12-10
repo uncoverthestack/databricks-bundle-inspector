@@ -371,6 +371,54 @@ describe("try/except fallbacks and getAll() guards (Item 3)", () => {
     }
   });
 
+  test("contextlib.suppress with a catching exception guards reads in its body (#1001)", async () => {
+    const facts = await pythonFacts([
+      "import contextlib",
+      "import contextlib as cl",
+      "from contextlib import suppress",
+      "from contextlib import suppress as quiet",
+      "with contextlib.suppress(Exception):",
+      '    a = dbutils.widgets.get("plain")',
+      "with cl.suppress(ValueError, Py4JJavaError):",
+      '    b = dbutils.widgets.get("alias_tuple")',
+      "with suppress(BaseException):",
+      '    c = dbutils.widgets.get("from_import")',
+      "with open('f') as f, quiet(Exception):",
+      '    d = dbutils.widgets.get("second_item")',
+      "with suppress(ValueError):",
+      '    e = dbutils.widgets.get("wrong_type")',
+      "with suppress():",
+      '    f = dbutils.widgets.get("nothing")',
+      "with contextlib.suppress(Exception):",
+      "    pass",
+      'g = dbutils.widgets.get("after")',
+      "with contextlib.suppress(Exception):",
+      "    def h():",
+      '        return dbutils.widgets.get("in_def")',
+      "",
+    ].join("\n"));
+    expect(facts.calls.map((c) => [c.args[0]?.value, c.guarded])).toEqual([
+      ["plain", true],
+      ["alias_tuple", true],
+      ["from_import", true],
+      ["second_item", true],
+      ["wrong_type", undefined],
+      ["nothing", undefined],
+      ["after", undefined],
+      ["in_def", undefined],
+    ]);
+  });
+
+  test("suppress not imported from contextlib does not guard (#1001)", async () => {
+    const facts = await pythonFacts([
+      "from mylib import suppress",
+      "with suppress(Exception):",
+      '    a = dbutils.widgets.get("w")',
+      "",
+    ].join("\n"));
+    expect(facts.calls[0]?.guarded).toBeUndefined();
+  });
+
   test("marks reads guarded by literal getAll() checks and tags direct getAll() with literalMembershipOnly", async () => {
     const facts = await pythonFacts([
       'if "env" in dbutils.widgets.getAll():',
