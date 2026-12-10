@@ -321,6 +321,12 @@ describe("job graph layout (#392)", () => {
     expect(toSkip(flow).map((edge) => [edge.sourceHandle, edge.label])).toEqual([["other", undefined]]);
   });
 
+  test("a shared line names only the rejected value as invalid (#977)", () => {
+    const rejected = { kind: "invalid_outcome", severity: "error" as const, taskId: task("skip").id, dependency: { taskKey: "check", outcome: "False" } };
+    const flow = buildDagFlow(withOutcomes("False", "${var.branch}"), "nightly", bundle, null, [rejected]);
+    expect(toSkip(flow).find((edge) => edge.sourceHandle === "other")?.label).toBe('Invalid: "False"');
+  });
+
   test("a box's problems: the inspector's list when there is one, else its own recount", () => {
     const withIssues = buildDagFlow(graph, "nightly", bundle, null, issues).flowNodes.find((node) => node.id === task("load").id)?.data;
     const recount = buildDagFlow(graph, "nightly", bundle, null, []).flowNodes.find((node) => node.id === task("load").id)?.data;

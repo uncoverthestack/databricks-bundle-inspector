@@ -231,7 +231,13 @@ export function buildDagFlow(
     if (!label) continue;
     labelsByLine.set(lineOf(e), [...(labelsByLine.get(lineOf(e)) ?? []), label]);
   }
-  const rejectedLines = new Set(depEdges.filter((e) => isRejectedDependency(inspectorIssues, e)).map(lineOf));
+  // Per line, the values the checks reject: another value on the same line is not called invalid.
+  const rejectedByLine = new Map<string, string[]>();
+  for (const e of depEdges) {
+    if (!isRejectedDependency(inspectorIssues, e)) continue;
+    const label = dependencyOutcomeLabel(e);
+    rejectedByLine.set(lineOf(e), [...(rejectedByLine.get(lineOf(e)) ?? []), ...(label ? [label] : [])]);
+  }
   const drawnLines = new Set<string>();
   depEdges.forEach((e: GraphEdge) => {
     if (!taskById.has(e.source) || !isDrawnDependency(e, levelCache)) return;
@@ -242,9 +248,10 @@ export function buildDagFlow(
     const outcomeLabel = [...new Set(labelsByLine.get(line) ?? [])].join(" / ") || null;
     // The True and False exits are named on the box, so only another outcome needs words.
     const lineLabel = exit === "true" || exit === "false" ? null : outcomeLabel;
+    const rejected = [...new Set(rejectedByLine.get(line) ?? [])].join(" / ");
     const greyTone = dependencyOutcomeTone();
     // Broken and red, so the mistake is seen on the line that has it.
-    const broken = exit === "other" && rejectedLines.has(line);
+    const broken = exit === "other" && rejectedByLine.has(line);
     const outcomeTone =
       broken
         ? { ...greyTone, stroke: UI_COLOR.error, labelBorder: UI_COLOR.error }
@@ -257,10 +264,10 @@ export function buildDagFlow(
       type: exit ? "default" : "straight",
       ...(exit ? { sourceHandle: exit } : {}),
       ...(exit && exit !== "other" && waitsOnBoth(e.source, e.target) ? { targetHandle: `in-${exit}` } : {}),
-      ...(lineLabel
+      ...((broken ? rejected : lineLabel)
         ? {
             // The quotes alone do not say it is wrong.
-            label: broken ? `Invalid: ${lineLabel}` : lineLabel,
+            label: broken ? `Invalid: ${rejected}` : lineLabel,
             labelStyle: { fill: outcomeTone.labelColor, fontSize: 11, fontWeight: 700 },
             labelBgStyle: { fill: outcomeTone.labelBg, stroke: outcomeTone.labelBorder, strokeWidth: 1 },
             labelBgPadding: [6, 4],
