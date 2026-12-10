@@ -419,6 +419,36 @@ describe("try/except fallbacks and getAll() guards (Item 3)", () => {
     expect(facts.calls[0]?.guarded).toBeUndefined();
   });
 
+  test.each([
+    ["a later import", "from contextlib import suppress\nfrom mylib import suppress\n"],
+    ["a def", "from contextlib import suppress\ndef suppress(*errors):\n    return open('x')\n"],
+    ["an import only inside a def", "def g():\n    from contextlib import suppress\nfrom mylib import suppress\n"],
+  ])("suppress replaced by %s does not guard (#1001)", async (_label, head) => {
+    const facts = await pythonFacts(`${head}with suppress(Exception):\n    a = dbutils.widgets.get("w")\n`);
+    expect(facts.calls.find((c) => c.args[0]?.value === "w")?.guarded).toBeUndefined();
+  });
+
+  test("suppress with `as`, in brackets, or with a tuple of exceptions guards (#1001)", async () => {
+    const facts = await pythonFacts([
+      "import contextlib",
+      "with contextlib.suppress(Exception) as s:",
+      '    a = dbutils.widgets.get("as_target")',
+      "with (contextlib.suppress(Exception)):",
+      '    b = dbutils.widgets.get("brackets")',
+      "with contextlib.suppress((ValueError, Exception)):",
+      '    c = dbutils.widgets.get("tuple")',
+      "with contextlib.suppress((ValueError, KeyError)):",
+      '    d = dbutils.widgets.get("tuple_no_catch")',
+      "",
+    ].join("\n"));
+    expect(facts.calls.map((c) => [c.args[0]?.value, c.guarded])).toEqual([
+      ["as_target", true],
+      ["brackets", true],
+      ["tuple", true],
+      ["tuple_no_catch", undefined],
+    ]);
+  });
+
   test("marks reads guarded by literal getAll() checks and tags direct getAll() with literalMembershipOnly", async () => {
     const facts = await pythonFacts([
       'if "env" in dbutils.widgets.getAll():',

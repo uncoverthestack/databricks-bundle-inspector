@@ -418,11 +418,21 @@ function suppressNames(root: SyntaxNode): Set<string> {
 function suppressesMissingWidget(statement: SyntaxNode, bindings: ReadonlyMap<string, Binding[]>, suppress: ReadonlySet<string>): boolean {
   const items = namedChildren(statement).filter((c) => c.type === "with_clause").flatMap((clause) => namedChildren(clause));
   return items.some((item) => {
-    const value = item.type === "with_item" ? child(item, "value") : null;
+    let value = item.type === "with_item" ? child(item, "value") : null;
+    // `with suppress(E) as s:` and `with (suppress(E)):` wrap the call.
+    while (value?.type === "as_pattern" || value?.type === "parenthesized_expression") {
+      value = namedChildren(value).filter((c) => c.type !== "comment")[0] ?? null;
+    }
     if (value?.type !== "call") return false;
     const callee = child(value, "function")?.text.replace(/\s+/g, "");
     if (!callee || !suppress.has(callee)) return false;
-    const args = namedChildren(child(value, "arguments") ?? value).filter((c) => c.type !== "comment");
+    // Only a name bound once in the file, by its contextlib import, is trusted: a later
+    // import or `def` of the same name may replace it.
+    if ((bindings.get(callee.split(".")[0]!) ?? []).length !== 1) return false;
+    // `suppress((A, B))` is a tuple of exceptions, which suppress also accepts.
+    const args = namedChildren(child(value, "arguments") ?? value)
+      .filter((c) => c.type !== "comment")
+      .flatMap((arg) => (arg.type === "tuple" ? namedChildren(arg).filter((c) => c.type !== "comment") : [arg]));
     if (args.some((arg) => arg.type !== "identifier" && arg.type !== "attribute")) return false;
     return namesCatchMissingWidget(args.map((arg) => arg.text.replace(/\s+/g, "")), bindings);
   });
