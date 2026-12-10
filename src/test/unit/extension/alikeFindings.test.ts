@@ -56,7 +56,7 @@ describe("the Issues panel, as first drawn (#986)", () => {
     ],
     onClose: () => {},
     onSelectItem: () => {},
-  })).replace(/<!--.*?-->/g, "");
+  }));
 
   test("four alike: one row and a line that says how many more", () => {
     expect(html).toContain("finding a");
