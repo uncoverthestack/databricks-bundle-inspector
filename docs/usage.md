@@ -35,7 +35,7 @@ A job's graph opens fitted to the panel, so every task is in view, and fits agai
 
 In a job's graph, a task with an error has a red border, and one with only warnings an amber border. The badge on a task shows the icon of its worst problem, as in the Problems panel (a circled X for an error, a triangle for warnings), and counts all its problems, including a for-each task's inner task, so the tasks add up to the **Issues** count. Point at it for the counts in words, such as *1 error, 2 warnings*. Boxes on the bundle overview and search results show the same badge.
 
-Lines between tasks are grey. An if/else task has a **True** and a **False** exit, and each branch line starts at its own. A line with a wrong or missing outcome is dashed and red, starts at a crossed ring, and a wrong one reads **Invalid**. Select a task and its own lines, in and out, turn blue.
+Lines between tasks are grey. An if/else task has a **True** and a **False** exit, and each branch line starts at its own. A line with a wrong or missing outcome is dashed and red, starts at a crossed ring, and reads **Invalid** or **No outcome**. Select a task and its own lines, in and out, turn blue.
 
 The dropdown in the graph's header lists the bundle's **Jobs**, then the **Pipelines** that have a data flow page, then each **Lakebase** project's branches page.
 

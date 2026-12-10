@@ -255,10 +255,10 @@ export function buildDagFlow(
       type: exit ? "default" : "straight",
       ...(exit ? { sourceHandle: exit } : {}),
       ...(exit && exit !== "other" && waitsOnBoth(e.source, e.target) ? { targetHandle: `in-${exit}` } : {}),
-      ...(lineLabel
+      ...(lineLabel || broken
         ? {
             // The quotes alone do not say it is wrong.
-            label: broken ? `Invalid: ${lineLabel}` : lineLabel,
+            label: !broken ? lineLabel : lineLabel ? `Invalid: ${lineLabel}` : "No outcome",
             labelStyle: { fill: outcomeTone.labelColor, fontSize: 11, fontWeight: 700 },
             labelBgStyle: { fill: outcomeTone.labelBg, stroke: outcomeTone.labelBorder, strokeWidth: 1 },
             labelBgPadding: [6, 4],
