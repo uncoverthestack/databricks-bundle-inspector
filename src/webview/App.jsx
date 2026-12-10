@@ -140,7 +140,7 @@ function ConfigRow({ label, value, title, detail, tone = "default", onClick, chi
           <span
             title={title}
             className={[
-              "min-w-0 flex-1 whitespace-pre-line [overflow-wrap:anywhere] text-xs leading-relaxed",
+              "min-w-0 flex-1 [overflow-wrap:anywhere] text-xs leading-relaxed",
               valueClass,
             ].join(" ")}
           >
@@ -359,18 +359,30 @@ function getTaskTargetRows(node, primaryFileRef, primaryFileStatus) {
   }
 
   if (subtitle && !fileBackedSubtitle) {
+    // A condition's subtitle ends with its operator in words, which gets a row of its own.
+    const operator =
+      node.taskData?.taskType === "condition"
+        ? subtitle.match(/ - (Equal to|Not equal|(Greater|Less) than( or equal)?)$/)
+        : null;
+    const value = operator ? subtitle.slice(0, operator.index) : subtitle;
     rows.push({
       key: "task-target",
       label: getTaskSubtitleLabel(node),
-      // A condition's operator in words goes under the comparison, not after it.
-      value:
-        node.taskData?.taskType === "condition"
-          ? subtitle.replace(/ - (Equal to|Not equal|(Greater|Less) than( or equal)?)$/, "\n$1")
-          : subtitle,
-      title: subtitle,
+      value,
+      title: value,
       tone: "default",
       resolvedPath: null,
     });
+    if (operator) {
+      rows.push({
+        key: "condition-operator",
+        label: "Operator",
+        value: operator[1],
+        title: operator[1],
+        tone: "default",
+        resolvedPath: null,
+      });
+    }
   }
 
   return rows;
