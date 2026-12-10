@@ -6,6 +6,7 @@
 // A type only: React Flow 13 ships as ES modules alone, which the unit tests (Jest) can't load.
 import type { MarkerType } from "@xyflow/react";
 import type { ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
+import { isRejectedDependency, splitOperator, type OutcomeIssue } from "./branchGroups.js";
 import { isDrawnDependency, taskLevels } from "./taskLevels.js";
 import { taskProblemCounts, type TaskProblemCounts, type TaskProblemIssue, type TaskProblemTone } from "./taskProblems.js";
 import { taskBoxProblems, type GraphLike, type TaskNode } from "./taskIssues.js";
@@ -13,18 +14,25 @@ import { UI_COLOR } from "./vscodeTheme.js";
 
 /** What a task box on the graph shows (components/TaskNode.jsx). A type, not an interface, so it fits FlowNode's data. */
 export type TaskBoxData = {
+  /** Waits on both branches of one condition, so each line gets its own way in (#977). */
+  splitEntry?: boolean | undefined;
   name: string;
   fullName: string;
   kind: string | undefined;
   typeLabel: string | undefined;
   subtitle: string | undefined;
-  branchOutcomes: string[];
+  /** An If/else task's exits (#977). `other` is the middle one, for an outcome that is neither. */
+  branchExits?: { other: boolean; otherIsError: boolean } | undefined;
   issueCounts: TaskProblemCounts;
   problemTone: TaskProblemTone;
 };
 
 export const NODE_W = 260;
 export const NODE_H = 48;
+/** An If/else box, tall enough for its True and False exits (#977). */
+export const CONDITION_NODE_H = 64;
+/** How far down an If/else box each exit sits. `other` is for any other or missing outcome. */
+export const EXIT_TOP = { true: 20, other: CONDITION_NODE_H / 2, false: 44 } as const;
 const LEVEL_GAP = 340;
 const V_GAP = 76;
 const START_X = 60;
@@ -52,20 +60,27 @@ export function dependencyOutcomeLabel(edge: { data?: Record<string, unknown> } 
   return JSON.stringify(outcome);
 }
 
+/** The exit of an If/else box that a line with this label starts at (#977). */
+function exitFor(label: string | null): keyof typeof EXIT_TOP {
+  return label === "True" ? "true" : label === "False" ? "false" : "other";
+}
+
 /**
- * A line's colours: grey for every line (issue 554). Blue means focus or a link and green
- * means ok (#424), so neither marks a plain dependency or a True branch. True and False are
- * told apart by their labels, and False is also dashed, so no colour is needed.
+ * A line's colours: grey and solid for every dependency (issue 554). Blue means focus or a
+ * link and green means ok (#424), so neither marks a plain dependency or a True branch. The
+ * exits on an If/else box name its branches, so dashes are left for a broken line (#977).
  */
-export function dependencyOutcomeTone(label: string | null | undefined) {
-  const dashed = label === "False";
+export function dependencyOutcomeTone() {
   return {
     stroke: UI_COLOR.muted,
     labelColor: UI_COLOR.fg,
     labelBg: UI_COLOR.widget,
     labelBorder: UI_COLOR.muted,
-    ...(dashed ? { dash: "5 4" } : {}),
   };
+}
+
+function conditionOp(task: object): unknown {
+  return (task as { data?: { condition_task?: { op?: unknown } } }).data?.condition_task?.op;
 }
 
 export function buildDagFlow(
@@ -73,7 +88,7 @@ export function buildDagFlow(
   selectedJobKey: string | null | undefined,
   parsedBundle: Bundle,
   targetName: Target,
-  inspectorIssues: readonly TaskProblemIssue[] = [],
+  inspectorIssues: ReadonlyArray<TaskProblemIssue & OutcomeIssue> = [],
 ) {
   // Each box reads the problem list Issues uses, so the boxes add up to its count (issue 393).
   const problemsByTask = taskProblemCounts(inspectorIssues);
@@ -98,13 +113,23 @@ export function buildDagFlow(
 
   const taskById = new Map(allTasks.map((task) => [task.id, task]));
   const incomingByTask = new Map<string, string[]>(allTasks.map((task) => [task.id, []]));
-  const branchOutcomesByTask = new Map<string, string[]>(allTasks.map((task) => [task.id, []]));
+  const conditionIds = new Set(allTasks.filter((task) => (task.data as { condition_task?: unknown } | undefined)?.condition_task).map((task) => task.id));
+  const needsOtherExit = new Set<string>();
+  const exitsInError = new Set<string>();
   for (const edge of depEdges) {
     if (!taskIds.has(edge.source) || !taskIds.has(edge.target)) continue;
     incomingByTask.get(edge.target)?.push(edge.source);
-    const outcomeLabel = dependencyOutcomeLabel(edge);
-    if (outcomeLabel) branchOutcomesByTask.get(edge.source)?.push(outcomeLabel);
+    if (exitFor(dependencyOutcomeLabel(edge)) === "other") needsOtherExit.add(edge.source);
+    if (exitFor(dependencyOutcomeLabel(edge)) === "other" && isRejectedDependency(inspectorIssues, edge)) exitsInError.add(edge.source);
   }
+
+  // The tasks with a True and a False line from the same condition.
+  const branchLines = new Set(depEdges.map((edge) => `${edge.source}\u0000${edge.target}\u0000${dependencyOutcomeLabel(edge)}`));
+  const waitsOnBoth = (source: string, target: string) =>
+    conditionIds.has(source) &&
+    branchLines.has(`${source}\u0000${target}\u0000True`) &&
+    branchLines.has(`${source}\u0000${target}\u0000False`);
+  const splitEntry = new Set(depEdges.filter((edge) => waitsOnBoth(edge.source, edge.target)).map((edge) => edge.target));
 
   // Group by level, sort within level alphabetically.
   const byLevel = new Map<number, TaskNode[]>();
@@ -172,61 +197,84 @@ export function buildDagFlow(
 
     tasks.forEach((task) => {
       const row = rowByTask.get(task.id) ?? 0;
+      const isCondition = conditionIds.has(task.id);
+      const height = isCondition ? CONDITION_NODE_H : NODE_H;
       flowNodes.push({
         id: task.id,
         type: "task",
-        position: { x, y: (canvasH - NODE_H) / 2 + (row - maxRow / 2) * V_GAP },
+        position: { x, y: (canvasH - height) / 2 + (row - maxRow / 2) * V_GAP },
         width: NODE_W,
-        height: NODE_H,
+        height,
         initialWidth: NODE_W,
-        initialHeight: NODE_H,
+        initialHeight: height,
         data: {
           name: compactTaskName(task.displayName),
           fullName: task.displayName,
           kind: task.kind,
           typeLabel: task.taskTypeLabel,
-          subtitle: task.subtitle,
-          branchOutcomes: [...new Set(branchOutcomesByTask.get(task.id) ?? [])],
+          subtitle: isCondition && task.subtitle ? splitOperator(task.subtitle, conditionOp(task)).comparison : task.subtitle,
+          ...(splitEntry.has(task.id) ? { splitEntry: true } : {}),
+          ...(isCondition ? { branchExits: { other: needsOtherExit.has(task.id), otherIsError: exitsInError.has(task.id) } } : {}),
           ...taskBoxProblems(task, parsedBundle, targetName, inspectorIssues, problemsByTask),
         } satisfies TaskBoxData,
       });
     });
   });
 
-  // A task that waits on more than one outcome of the same condition has two lines on one
-  // path, so one label hid the other. They are drawn as one line, its labels joined (#914).
-  const labelsByPair = new Map<string, string[]>();
+  // Lines that leave one exit for one task share a path, so one label would hide the other.
+  // They are drawn as one line, its labels joined (#914).
+  const lineOf = (e: GraphEdge) =>
+    `${e.source}\u0000${e.target}\u0000${conditionIds.has(e.source) ? exitFor(dependencyOutcomeLabel(e)) : ""}`;
+  const labelsByLine = new Map<string, string[]>();
   for (const e of depEdges) {
     const label = dependencyOutcomeLabel(e);
     if (!label) continue;
-    const pair = `${e.source}\u0000${e.target}`;
-    labelsByPair.set(pair, [...(labelsByPair.get(pair) ?? []), label]);
+    labelsByLine.set(lineOf(e), [...(labelsByLine.get(lineOf(e)) ?? []), label]);
   }
-  const drawnPairs = new Set<string>();
+  // Per line, the values the checks reject: another value on the same line is not called invalid.
+  const rejectedByLine = new Map<string, string[]>();
+  for (const e of depEdges) {
+    if (!isRejectedDependency(inspectorIssues, e)) continue;
+    const label = dependencyOutcomeLabel(e);
+    rejectedByLine.set(lineOf(e), [...(rejectedByLine.get(lineOf(e)) ?? []), ...(label ? [label] : [])]);
+  }
+  const drawnLines = new Set<string>();
   depEdges.forEach((e: GraphEdge) => {
     if (!taskById.has(e.source) || !isDrawnDependency(e, levelCache)) return;
-    const pair = `${e.source}\u0000${e.target}`;
-    if (drawnPairs.has(pair)) return;
-    drawnPairs.add(pair);
-    const rank = (label: string) => (label === "True" ? 0 : label === "False" ? 1 : 2);
-    const labels = [...new Set(labelsByPair.get(pair) ?? [])].sort((a, b) => rank(a) - rank(b));
-    const outcomeLabel = labels.length > 0 ? labels.join(" / ") : dependencyOutcomeLabel(e);
-    const outcomeTone = dependencyOutcomeTone(outcomeLabel);
+    const line = lineOf(e);
+    if (drawnLines.has(line)) return;
+    drawnLines.add(line);
+    const exit = conditionIds.has(e.source) ? exitFor(dependencyOutcomeLabel(e)) : null;
+    const outcomeLabel = [...new Set(labelsByLine.get(line) ?? [])].join(" / ") || null;
+    // The True and False exits are named on the box, so only another outcome needs words.
+    const lineLabel = exit === "true" || exit === "false" ? null : outcomeLabel;
+    const rejected = [...new Set(rejectedByLine.get(line) ?? [])].join(" / ");
+    const greyTone = dependencyOutcomeTone();
+    // Broken and red, so the mistake is seen on the line that has it.
+    const broken = exit === "other" && rejectedByLine.has(line);
+    const outcomeTone =
+      broken
+        ? { ...greyTone, stroke: UI_COLOR.error, labelBorder: UI_COLOR.error }
+        : greyTone;
     flowEdges.push({
       id: e.id,
       source: e.source,
       target: e.target,
-      type: "straight",
-      ...(outcomeLabel
+      // Curved from an exit, so the two branches part at once.
+      type: exit ? "default" : "straight",
+      ...(exit ? { sourceHandle: exit } : {}),
+      ...(exit && exit !== "other" && waitsOnBoth(e.source, e.target) ? { targetHandle: `in-${exit}` } : {}),
+      ...((broken ? rejected : lineLabel)
         ? {
-            label: outcomeLabel,
+            // The quotes alone do not say it is wrong.
+            label: broken ? `Invalid: ${rejected}` : lineLabel,
             labelStyle: { fill: outcomeTone.labelColor, fontSize: 11, fontWeight: 700 },
             labelBgStyle: { fill: outcomeTone.labelBg, stroke: outcomeTone.labelBorder, strokeWidth: 1 },
             labelBgPadding: [6, 4],
             labelBgBorderRadius: 4,
           }
         : {}),
-      style: { stroke: outcomeTone.stroke, strokeWidth: 2, ...(outcomeTone.dash ? { strokeDasharray: outcomeTone.dash } : {}) },
+      style: { stroke: outcomeTone.stroke, strokeWidth: 2, ...(broken ? { strokeDasharray: "5 4" } : {}) },
       markerEnd: { type: "arrowclosed" as MarkerType.ArrowClosed, width: 14, height: 14, color: outcomeTone.stroke },
     });
   });

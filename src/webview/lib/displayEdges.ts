@@ -46,7 +46,7 @@ function withLook<E extends FlowEdgeLike>(edge: E, look: { color?: string; opaci
 
 export function displayEdge<E extends FlowEdgeLike>(edge: E, focus: EdgeFocus): E {
   const { selectedNodeId, focusedTaskIds, usesTaskIds } = focus;
-  // The selected task's own lines, in and out. Its dashes stay, so False still reads as False.
+  // The selected task's own lines, in and out. A broken line's dashes stay.
   if (selectedNodeId && (edge.source === selectedNodeId || edge.target === selectedNodeId)) {
     return withLook(edge, { color: UI_COLOR.accent, width: 2.8 });
   }

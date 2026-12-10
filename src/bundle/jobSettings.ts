@@ -581,6 +581,7 @@ export function findJobSettingProblems(
           if (conditionTask && conditionTask.condition_task !== undefined && conditionTask.condition_task !== null) {
             findings.push({
               kind: "outcome_missing",
+              dependency: { taskKey: String(dependency.task_key) },
               jobKey,
               taskKey: graphKey,
               subject: occurrence > 0 ? `${upstream}#${occurrence}` : upstream,
@@ -618,6 +619,7 @@ export function findJobSettingProblems(
         } else {
           findings.push({
             kind: "invalid_outcome",
+            dependency: { taskKey: String(dependency.task_key), outcome },
             jobKey,
             taskKey: graphKey,
             subject,

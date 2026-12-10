@@ -51,6 +51,7 @@ import { variableSourceLocation } from "./lib/variableSource";
 import { basename, buildTaskAdjacency, collectReachable, formatSourceLocation, getFileStatus, getTaskPath, summarizeTaskIssues } from "./lib/taskIssues";
 import { buildIssueItems } from "./lib/issueItems";
 import { buildSearchItems, buildStatPanelItems, displayResolvedValue, variableResolutionLabel } from "./lib/headerItems";
+import { branchGroups, isRejectedDependency, splitOperator } from "./lib/branchGroups";
 import { NODE_H, NODE_W, buildDagFlow, compactTaskName, dependencyOutcomeLabel, dependencyOutcomeTone } from "./lib/dagFlow";
 import { missingJobsReason } from "./lib/missingJobsReason";
 import { problemTone } from "./lib/taskProblems";
@@ -79,7 +80,7 @@ function TaskPill({ task, outcome, onSelectTask }) {
     typeof outcome === "string" && outcome.length > 0
       ? dependencyOutcomeLabel({ data: { outcome } })
       : null;
-  const outcomeTone = dependencyOutcomeTone(outcomeLabel);
+  const outcomeTone = dependencyOutcomeTone();
 
   return (
     <button
@@ -359,14 +360,27 @@ function getTaskTargetRows(node, primaryFileRef, primaryFileStatus) {
   }
 
   if (subtitle && !fileBackedSubtitle) {
+    // A condition's subtitle ends with its operator in words, which gets a row of its own.
+    const { comparison: value, operator } =
+      node.taskData?.taskType === "condition" ? splitOperator(subtitle, node.data?.condition_task?.op) : { comparison: subtitle, operator: undefined };
     rows.push({
       key: "task-target",
       label: getTaskSubtitleLabel(node),
-      value: subtitle,
-      title: subtitle,
+      value,
+      title: value,
       tone: "default",
       resolvedPath: null,
     });
+    if (operator) {
+      rows.push({
+        key: "condition-operator",
+        label: "Operator",
+        value: operator,
+        title: operator,
+        tone: "default",
+        resolvedPath: null,
+      });
+    }
   }
 
   return rows;
@@ -860,6 +874,7 @@ function TaskImpactSection({
   upstreamCount,
   downstreamCount,
   dependents,
+  comparison,
   onSelectTask,
 }) {
   return (
@@ -891,16 +906,39 @@ function TaskImpactSection({
             <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">
               Direct Dependents
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {dependents.map((item) => (
-                <TaskPill
-                  key={item.task.id}
-                  task={item.task}
-                  outcome={item.outcome}
-                  onSelectTask={onSelectTask}
-                />
-              ))}
-            </div>
+            {comparison === null ? (
+              <div className="flex flex-wrap gap-1.5">
+                {dependents.map((item) => (
+                  <TaskPill key={item.edge.id} task={item.task} outcome={item.outcome} onSelectTask={onSelectTask} />
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-2 rounded-xl border border-line px-3 py-2.5">
+                {comparison && <div className="text-xs text-fg [overflow-wrap:anywhere]">{comparison}</div>}
+                {branchGroups(dependents).map((group) => (
+                  <div
+                    key={group.title}
+                    data-branch-group={group.title}
+                    className={`border-l-2 pl-2.5 ${group.broken ? "border-dashed border-error" : "border-line"}`}
+                  >
+                    <div className={`mb-1 text-[11px] font-semibold ${group.broken ? "text-error" : "text-fg"}`}>
+                      {group.title}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {group.items.map((item) => (
+                        <TaskPill
+                          key={item.edge.id}
+                          task={item.task}
+                          // The heading says True, False or none; another value is shown as written.
+                          outcome={group.title.endsWith("outcome") ? item.outcome : undefined}
+                          onSelectTask={onSelectTask}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1035,6 +1073,7 @@ function DetailPanel({
       edge,
       task: nodeById.get(edge.target),
       outcome: edge.data?.outcome,
+      broken: isRejectedDependency(inspectorIssues, edge),
     }))
     .filter((item) => item.task?.nodeType === "task");
   const currentJobTaskIds = new Set(
@@ -1391,6 +1430,12 @@ function DetailPanel({
           upstreamCount={upstreamImpactCount}
           downstreamCount={downstreamImpactCount}
           dependents={dependentItems}
+          // Set for an If/else task only, which lists its dependents by branch.
+          comparison={
+            node.taskData?.taskType === "condition"
+              ? (targetRows.find((row) => row.key === "task-target")?.value ?? "")
+              : null
+          }
           onSelectTask={onSelectTask}
         />
 

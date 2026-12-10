@@ -2,8 +2,12 @@
 import { Handle, Position } from "@xyflow/react";
 import ProblemBadge from "./ProblemBadge";
 import TypeDot from "./TypeDot";
+import { EXIT_TOP } from "../lib/dagFlow";
 import { problemWords } from "../lib/taskProblems";
 import { UI_COLOR } from "../lib/vscodeTheme";
+
+// A ring where a branch line starts. Nothing can be dragged from it: the graph is read-only.
+const EXIT_DOT = { width: 9, height: 9, background: UI_COLOR.widget, border: `1.5px solid ${UI_COLOR.fg}` };
 
 /**
  * @param {{
@@ -17,9 +21,11 @@ export default function TaskNode({ data, selected }) {
   const toneColor = tone === "error" ? UI_COLOR.error : tone === "warning" ? UI_COLOR.warning : undefined;
   const dimmed = data.focusState === "dimmed";
   const issueCount = data.issueCounts?.total ?? 0;
-  const branchOutcomes = Array.isArray(data.branchOutcomes)
-    ? data.branchOutcomes
-    : [];
+  const exits = data.branchExits;
+  // An If/else box shows its comparison alone: its exits already say what kind of task it is.
+  const secondLine = exits
+    ? data.subtitle || data.typeLabel
+    : [data.typeLabel, data.subtitle].filter(Boolean).join(" · ");
   return (
     <div
       style={{
@@ -40,42 +46,59 @@ export default function TaskNode({ data, selected }) {
         opacity: dimmed ? 0.48 : 1,
       }}
       data-problem-tone={tone}
-      className="flex items-center gap-2.5 h-12 rounded-xl border px-3 cursor-pointer transition-all hover:border-fg-soft"
+      className={`flex items-center gap-2.5 ${exits ? "h-16" : "h-12"} rounded-xl border px-3 cursor-pointer transition-all hover:border-fg-soft`}
     >
+      {/* First, so a line that names no way in uses it. */}
       <Handle type="target" position={Position.Left} style={{ opacity: 0 }} />
+      {data.splitEntry && (
+        <>
+          <Handle id="in-true" type="target" position={Position.Left} style={{ opacity: 0, top: "28%" }} />
+          <Handle id="in-false" type="target" position={Position.Left} style={{ opacity: 0, top: "72%" }} />
+        </>
+      )}
       <TypeDot kind={data.kind} dot />
       <div className="flex-1 min-w-0">
         <div className="text-[13px] font-medium text-fg truncate leading-none mb-0.5">
           <span title={data.fullName ?? data.name}>{data.name}</span>
         </div>
-        {(data.typeLabel || data.subtitle) && (
+        {secondLine && (
           <div className="text-[11px] text-muted truncate leading-none">
-            {[data.typeLabel, data.subtitle].filter(Boolean).join(" · ")}
+            {secondLine}
           </div>
         )}
       </div>
       {issueCount > 0 && <ProblemBadge count={issueCount} tone={tone} title={problemWords(data.issueCounts)} />}
-      {branchOutcomes.length > 0 && (
-        <div className="flex shrink-0 flex-col items-end gap-0.5">
-          {branchOutcomes.slice(0, 2).map((outcome) => {
-            const normalized = String(outcome).toLowerCase();
-            const className =
-              // True and False look alike but for the word: green means ok (issue 554).
-              normalized === "true" || normalized === "false"
-                ? "border-line bg-hover text-fg-soft"
-                : "border-accent/40 bg-accent/15 text-link-active";
-            return (
-              <span
-                key={outcome}
-                className={`rounded border px-1 text-[9px] font-bold leading-3 ${className}`}
-              >
-                {outcome}
-              </span>
-            );
-          })}
-        </div>
+      {exits ? (
+        <>
+          <div className="flex shrink-0 flex-col items-end gap-3.5 text-[10px] font-semibold leading-[10px] text-fg-soft">
+            <span>True</span>
+            <span>False</span>
+          </div>
+          <Handle id="true" type="source" position={Position.Right} style={{ ...EXIT_DOT, top: EXIT_TOP.true }} />
+          <Handle id="false" type="source" position={Position.Right} style={{ ...EXIT_DOT, top: EXIT_TOP.false }} />
+          {exits.other && (
+            <Handle
+              id="other"
+              type="source"
+              position={Position.Right}
+              // A crossed ring for a wrong or missing outcome: the line has no exit to attach to.
+              style={{
+                ...EXIT_DOT,
+                top: EXIT_TOP.other,
+                ...(exits.otherIsError ? { width: 12, height: 12, borderColor: UI_COLOR.error } : {}),
+              }}
+            >
+              {exits.otherIsError && (
+                <svg data-broken-exit viewBox="0 0 10 10" className="pointer-events-none block h-full w-full" aria-hidden="true">
+                  <path d="M2.5 2.5l5 5M7.5 2.5l-5 5" stroke={UI_COLOR.error} strokeWidth="1.6" strokeLinecap="round" />
+                </svg>
+              )}
+            </Handle>
+          )}
+        </>
+      ) : (
+        <Handle type="source" position={Position.Right} style={{ opacity: 0 }} />
       )}
-      <Handle type="source" position={Position.Right} style={{ opacity: 0 }} />
     </div>
   );
 }
