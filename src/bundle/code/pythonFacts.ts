@@ -445,9 +445,18 @@ function suppressesMissingWidget(statement: SyntaxNode, bindings: ReadonlyMap<st
  * Inside a `try` body with an `except` that catches a missing widget and doesn't always re-raise,
  * or inside a `with contextlib.suppress(...)` body that suppresses such an exception.
  */
-function inTryFallback(node: SyntaxNode, bindings: ReadonlyMap<string, Binding[]>, suppress: ReadonlySet<string>): boolean {
+function inTryFallback(
+  node: SyntaxNode,
+  bindings: ReadonlyMap<string, Binding[]>,
+  suppress: ReadonlySet<string>,
+  root: SyntaxNode,
+  seen: ReadonlySet<number> = new Set(),
+): boolean {
   for (let part = node, parent = node.parent; parent; part = parent, parent = parent.parent) {
-    if (parent.type === "function_definition" || parent.type === "class_definition" || parent.type === "lambda") {
+    if (parent.type === "function_definition") {
+      return everyCallGuarded(parent, bindings, suppress, root, seen);
+    }
+    if (parent.type === "class_definition" || parent.type === "lambda") {
       return false;
     }
     if (parent.type === "with_statement" && child(parent, "body")?.id === part.id && suppress.size > 0 &&
@@ -464,6 +473,70 @@ function inTryFallback(node: SyntaxNode, bindings: ReadonlyMap<string, Binding[]
     if (hasFallback) return true;
   }
   return false;
+}
+
+/** A `yield` in this function's own body, not in a nested def, class or lambda. */
+function containsOwnYield(definition: SyntaxNode): boolean {
+  const visit = (node: SyntaxNode): boolean => {
+    if (node.type === "yield") return true;
+    if (node.id !== definition.id && (node.type === "function_definition" || node.type === "class_definition" || node.type === "lambda")) return false;
+    return namedChildren(node).some(visit);
+  };
+  return visit(definition);
+}
+
+const IDENTIFIER_USES = new WeakMap<SyntaxNode, Map<string, SyntaxNode[]>>();
+
+/** Every identifier in the file by its text, read once per tree. */
+function identifierUses(root: SyntaxNode): Map<string, SyntaxNode[]> {
+  let uses = IDENTIFIER_USES.get(root);
+  if (uses) return uses;
+  const found = new Map<string, SyntaxNode[]>();
+  const visit = (node: SyntaxNode): void => {
+    if (node.type === "identifier") {
+      const list = found.get(node.text) ?? [];
+      list.push(node);
+      found.set(node.text, list);
+    }
+    for (const c of namedChildren(node)) visit(c);
+  };
+  visit(root);
+  uses = found;
+  IDENTIFIER_USES.set(root, uses);
+  return uses;
+}
+
+/**
+ * A function whose every use in this file is a call inside a guarded spot (#1002). Only a plain,
+ * undecorated `def` outside a class whose name is bound once in the file is followed, and it
+ * must be called at least once. Any other use of the name (passed, stored, a keyword or an
+ * attribute of the same spelling) keeps the read unguarded. Calls from other files can't be
+ * seen: a notebook that `%run`s this one may still call it unguarded.
+ */
+function everyCallGuarded(
+  definition: SyntaxNode,
+  bindings: ReadonlyMap<string, Binding[]>,
+  suppress: ReadonlySet<string>,
+  root: SyntaxNode,
+  seen: ReadonlySet<number>,
+): boolean {
+  if (seen.has(definition.id) || seen.size >= 8) return false;
+  if (definition.parent?.type === "decorated_definition") return false;
+  // An async def or a generator runs its body later, when awaited or iterated, maybe outside the try.
+  if (definition.children.some((c) => c?.type === "async") || containsOwnYield(definition)) return false;
+  for (let up = definition.parent; up; up = up.parent) if (up.type === "class_definition") return false;
+  const nameNode = child(definition, "name");
+  if (!nameNode) return false;
+  const name = nameNode.text;
+  if ((bindings.get(name) ?? []).length !== 1) return false;
+  const uses = identifierUses(root).get(name)?.filter((use) => use.id !== nameNode.id) ?? [];
+  if (uses.length === 0) return false;
+  const next = new Set(seen).add(definition.id);
+  return uses.every((use) => {
+    const call = use.parent;
+    if (call?.type !== "call" || child(call, "function")?.id !== use.id) return false;
+    return inTryFallback(call, bindings, suppress, root, next);
+  });
 }
 
 /** Reads the facts of one Python view. Synchronous: it runs while the tree exists. */
@@ -711,7 +784,7 @@ function readFacts(root: SyntaxNode): PythonFacts {
     }
 
     const widgetName = isWidgetRead ? (argumentFact(args, "name", 0)?.value ?? null) : null;
-    const guarded = isWidgetRead && (inTryFallback(node, bindings, suppress) || (widgetName !== null && isGuardedByGetAll(node, widgetName)));
+    const guarded = isWidgetRead && (inTryFallback(node, bindings, suppress, root) || (widgetName !== null && isGuardedByGetAll(node, widgetName)));
     const literalMembershipOnly =
       fact.known && fact.module === "widgets" && fact.method === "getAll" && isLiteralMembershipOnly(node);
     calls.push({
