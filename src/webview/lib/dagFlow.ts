@@ -6,6 +6,7 @@
 // A type only: React Flow 13 ships as ES modules alone, which the unit tests (Jest) can't load.
 import type { MarkerType } from "@xyflow/react";
 import type { ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
+import { splitOperator } from "./branchGroups.js";
 import { isDrawnDependency, taskLevels } from "./taskLevels.js";
 import { taskProblemCounts, type TaskProblemCounts, type TaskProblemIssue, type TaskProblemTone } from "./taskProblems.js";
 import { taskBoxProblems, type GraphLike, type TaskNode } from "./taskIssues.js";
@@ -211,7 +212,7 @@ export function buildDagFlow(
           fullName: task.displayName,
           kind: task.kind,
           typeLabel: task.taskTypeLabel,
-          subtitle: task.subtitle,
+          subtitle: isCondition && task.subtitle ? splitOperator(task.subtitle).comparison : task.subtitle,
           ...(splitEntry.has(task.id) ? { splitEntry: true } : {}),
           ...(isCondition ? { branchExits: { other: needsOtherExit.has(task.id), otherIsError: exitsInError.has(task.id) } } : {}),
           ...taskBoxProblems(task, parsedBundle, targetName, inspectorIssues, problemsByTask),

@@ -51,7 +51,7 @@ import { variableSourceLocation } from "./lib/variableSource";
 import { basename, buildTaskAdjacency, collectReachable, formatSourceLocation, getFileStatus, getTaskPath, summarizeTaskIssues } from "./lib/taskIssues";
 import { buildIssueItems } from "./lib/issueItems";
 import { buildSearchItems, buildStatPanelItems, displayResolvedValue, variableResolutionLabel } from "./lib/headerItems";
-import { branchGroups } from "./lib/branchGroups";
+import { branchGroups, splitOperator } from "./lib/branchGroups";
 import { NODE_H, NODE_W, buildDagFlow, compactTaskName, dependencyOutcomeLabel, dependencyOutcomeTone } from "./lib/dagFlow";
 import { missingJobsReason } from "./lib/missingJobsReason";
 import { problemTone } from "./lib/taskProblems";
@@ -361,11 +361,8 @@ function getTaskTargetRows(node, primaryFileRef, primaryFileStatus) {
 
   if (subtitle && !fileBackedSubtitle) {
     // A condition's subtitle ends with its operator in words, which gets a row of its own.
-    const operator =
-      node.taskData?.taskType === "condition"
-        ? subtitle.match(/ - (Equal to|Not equal|(Greater|Less) than( or equal)?)$/)
-        : null;
-    const value = operator ? subtitle.slice(0, operator.index) : subtitle;
+    const { comparison: value, operator } =
+      node.taskData?.taskType === "condition" ? splitOperator(subtitle) : { comparison: subtitle, operator: undefined };
     rows.push({
       key: "task-target",
       label: getTaskSubtitleLabel(node),
@@ -378,8 +375,8 @@ function getTaskTargetRows(node, primaryFileRef, primaryFileStatus) {
       rows.push({
         key: "condition-operator",
         label: "Operator",
-        value: operator[1],
-        title: operator[1],
+        value: operator,
+        title: operator,
         tone: "default",
         resolvedPath: null,
       });

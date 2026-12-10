@@ -30,3 +30,9 @@ export function branchGroups<D extends Dependent>(dependents: readonly D[]): Bra
     return [{ title, broken: title !== "If True" && title !== "If False" && items.some((item) => item.broken), items }];
   });
 }
+
+/** A condition's subtitle without the operator's name that ends it, and that name: the symbol already says it. */
+export function splitOperator(subtitle: string): { comparison: string; operator: string | undefined } {
+  const match = subtitle.match(/ - (Equal to|Not equal|(?:Greater|Less) than(?: or equal)?)$/);
+  return { comparison: match ? subtitle.slice(0, match.index) : subtitle, operator: match?.[1] };
+}
