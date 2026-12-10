@@ -719,6 +719,59 @@ export function targetsSuite() {
       }
     });
 
+    it("several matching profiles: a Use <profile> button saves that one without the picker, and only a name on offer (#983)", async function () {
+      const config = path.join(os.tmpdir(), `bdi-e2e-profile-buttons-${process.pid}.cfg`);
+      await writeFile(
+        config,
+        "[first-one]\nhost = https://ambiguous.example.invalid\ntoken = dapi-fake-1\n\n" +
+          "[second one]\nhost = https://ambiguous.example.invalid\ntoken = dapi-fake-2\n",
+      );
+      const savedEnv = {
+        DATABRICKS_CONFIG_FILE: process.env.DATABRICKS_CONFIG_FILE,
+        DATABRICKS_CONFIG_PROFILE: process.env.DATABRICKS_CONFIG_PROFILE,
+        DATABRICKS_HOST: process.env.DATABRICKS_HOST,
+      };
+      const { showQuickPick } = vscode.window;
+      let pickers = 0;
+      const saved = () => vscode.workspace.getConfiguration("databricksBundleInspector").get("profile") || undefined;
+      try {
+        process.env.DATABRICKS_CONFIG_FILE = config;
+        delete process.env.DATABRICKS_CONFIG_PROFILE;
+        delete process.env.DATABRICKS_HOST;
+        await setProfile(undefined);
+        (vscode.window as any).showQuickPick = async () => {
+          pickers++;
+          return undefined;
+        };
+
+        const data = await pickTarget("ambiguous");
+        assert.deepEqual(data?.profileChoice?.names, ["first-one", "second one"]);
+
+        // Near miss: a name the banner does not offer is not saved, and nothing is checked again.
+        const refused = await vscode.commands.executeCommand<GraphData | undefined>(
+          "databricksBundleInspector.test.chooseProfileFromGraph", "someone-else",
+        );
+        assert.equal(saved(), undefined);
+        assert.deepEqual(refused?.profileChoice?.names, ["first-one", "second one"]);
+
+        const after = await vscode.commands.executeCommand<GraphData | undefined>(
+          "databricksBundleInspector.test.chooseProfileFromGraph", "first-one",
+        );
+        assert.equal(saved(), "first-one");
+        assert.equal(pickers, 0, "no picker opens");
+        assert.equal(after?.profileChoice ?? null, null, "checked again with that profile");
+        noDatabricksFolder();
+      } finally {
+        (vscode.window as any).showQuickPick = showQuickPick;
+        for (const [key, value] of Object.entries(savedEnv)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+        await rm(config, { force: true });
+        await setProfile(undefined);
+      }
+    });
+
     it("the Choose Databricks Login Profile command: lists every profile, can clear it, and says when there are none", async function () {
       const config = path.join(os.tmpdir(), `bdi-e2e-profiles-cmd-${process.pid}.cfg`);
       const savedConfigFile = process.env.DATABRICKS_CONFIG_FILE;

@@ -75,7 +75,8 @@ export type ExtensionMessage =
 export type WebviewMessage =
   | { type: "webviewReady" }
   | { type: "selectTarget"; target: string | null }
-  | { type: "chooseProfile" }
+  /** With `profile`: one of the names the banner offered, used without opening the picker. */
+  | { type: "chooseProfile"; profile?: string | undefined }
   | { type: "openSignInTerminal"; target: string }
   | { type: "checkTargetAgain"; target: string }
   | { type: "openSignInGuide" }

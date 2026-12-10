@@ -186,8 +186,9 @@ export default function Bootstrap() {
     });
   }
 
-  function handleChooseProfile() {
-    vscodeApi?.postMessage({ type: "chooseProfile" });
+  /** @param {string} [profile] One of the names the banner offers; none opens the picker. */
+  function handleChooseProfile(profile) {
+    vscodeApi?.postMessage({ type: "chooseProfile", ...(typeof profile === "string" ? { profile } : {}) });
   }
 
   /** @param {string} target */

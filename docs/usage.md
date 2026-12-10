@@ -145,7 +145,7 @@ With a login, the CLI gives workspace paths instead of local ones (a notebook pa
 
 If the CLI stops partway through a target, for example on a variable with no value, it prints what it had resolved so far, and the graph shows that.
 
-If several profiles in `~/.databrickscfg` point at the same workspace, the CLI refuses to choose one. The graph then lists the matching profiles with a **Choose profile** button; your choice is saved in your user settings (`databricksBundleInspector.profile`) and the target is checked again. To change it later, run **Choose Databricks Login Profile** from the Command Palette. The structural preview doesn't use a profile.
+If several profiles in `~/.databrickscfg` point at the same workspace, the CLI refuses to choose one. With two or three matching profiles the graph then shows a button for each (**Use dev**, **Use dev-sp**); with more, a **Choose profile** button opens a list. Your choice is saved in your user settings (`databricksBundleInspector.profile`) and the target is checked again. To change it later, run **Choose Databricks Login Profile** from the Command Palette. The structural preview doesn't use a profile.
 
 ### Signing in for a target
 
