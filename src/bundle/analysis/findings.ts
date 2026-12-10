@@ -45,6 +45,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "cluster_setting_dropped",
   "invalid_job_parameter_name",
   "invalid_task_key",
+  "task_without_type",
   "outcome_without_condition",
   "invalid_outcome",
   "outcome_missing",

@@ -308,6 +308,29 @@ function everyTargetSetsCluster(options: JobStructureOptions, jobKey: string, ta
     }));
 }
 
+/**
+ * Whether a task has a task type: one of the known `*_task` keys with settings under it, a
+ * known one whose value the preview leaves as `${...}`, or a `*_task` key this list does not
+ * have yet (a newer type, which is `unknown_task_type`'s to report).
+ */
+function hasTaskType(task: Record<string, unknown>): boolean {
+  return Object.entries(task).some(([key, value]) =>
+    key.endsWith("_task") &&
+    (isMap(value) || typeof value === "string" || !(TASK_PAYLOAD_KEYS as readonly string[]).includes(key)));
+}
+
+/**
+ * Whether some target gives this task a type. The structural preview doesn't apply target
+ * settings, and the CLI merges a target's task into the base task by key.
+ */
+function someTargetSetsTaskType(options: JobStructureOptions, jobKey: string, taskKey: string): boolean {
+  return Object.entries(options.targets ?? {}).some(([target, settings]) =>
+    list(record(record(record(record(settings).resources).jobs)[jobKey]).tasks).some((written) => {
+      const task = record(written);
+      return keyOf(task.task_key, target, options) === taskKey && hasTaskType(task);
+    }));
+}
+
 export function findJobSettingProblems(
   jobs: Record<string, unknown>,
   files: SourceFile[],
@@ -483,6 +506,22 @@ export function findJobSettingProblems(
           subject: field.length > 1 ? `${key}#inner` : key,
           ...wording,
           ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...field], options)),
+        });
+      }
+
+      // A task with no task type (#988): validate passes and deploy stops with "No task defined
+      // for <key>". Live on CLI v1.31.0, 2026-12-10, two runs each: a task with only a key, and
+      // one whose notebook_path sits beside an empty notebook_task. In the preview a target may
+      // still give it one, so then it is left alone.
+      if (ownKey !== undefined && ownKey !== "" && !hasTaskType(task) && !(target === undefined && someTargetSetsTaskType(options, jobKey, taskKey))) {
+        findings.push({
+          kind: "task_without_type",
+          jobKey,
+          taskKey: graphKey,
+          subject: ownKey,
+          title: `Task "${ownKey}" has no task type, so deploy may fail.`,
+          fixHint: `Deploy fails with "No task defined for ${ownKey}". Give the task one task type, such as notebook_task, with its settings indented under it.`,
+          ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["task_key"], options)),
         });
       }
 
