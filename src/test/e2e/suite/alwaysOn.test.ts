@@ -140,8 +140,8 @@ export function alwaysOnSuite() {
         if (PAUSE_MS > 0) await sleep(PAUSE_MS);
 
         assert.deepEqual(inspectorProblems(root), [], "fixing the include clears the warning");
-        const shown = await statusBarText("$(pass) 2 bundles: no problems");
-        assert.equal(shown.view?.text, "$(pass) 2 bundles: no problems");
+        const shown = await statusBarText("$(pass) 2 bundles: no problems · 1 task");
+        assert.equal(shown.view?.text, "$(pass) 2 bundles: no problems · 1 task");
         assert.equal(shown.folderCount.problems, 0);
       } finally {
         await vscode.workspace.fs.writeFile(bundleUri, original);

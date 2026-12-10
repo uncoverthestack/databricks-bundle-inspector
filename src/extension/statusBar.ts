@@ -132,6 +132,22 @@ export function describeContents(contents: BundleContents): string {
   return parts.length <= 1 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 }
 
+/**
+ * What a clean check covered, short enough for a sidebar row: `21 tasks, 19 files`.
+ * Tasks, or pipelines when there are no tasks, then files. Empty when it covered none.
+ */
+export function shortContents(contents: BundleContents | undefined): string {
+  if (!contents) return "";
+  return [
+    contents.tasks > 0
+      ? plural(contents.tasks, "task")
+      : contents.pipelines > 0
+        ? plural(contents.pipelines, "pipeline")
+        : undefined,
+    contents.files > 0 ? plural(contents.files, "file") : undefined,
+  ].filter((part): part is string => part !== undefined).join(", ");
+}
+
 /** The one number the item shows next to a clean result: tasks, or pipelines when there are no tasks. */
 function contentsLabel(contents: BundleContents | undefined): string {
   if (!contents) return "";
@@ -256,8 +272,20 @@ function folderView(bundles: readonly BundleStatus[], count: BundleCount): Statu
       ? [problemIcon(count), problemsAndNotes(count)]
       : count.notes > 0
         ? ["$(info)", plural(count.notes, "note")]
-        : ["$(pass)", "no problems"];
+        : ["$(pass)", `no problems${contentsLabel(totalContents(bundles))}`];
   return { text: `${icon} ${scope}: ${result}`, ...tooltip, warning: false };
+}
+
+/** What the checked bundles' checks covered, added up (#981). */
+function totalContents(bundles: readonly BundleStatus[]): BundleContents | undefined {
+  const counted = bundles.filter(wasChecked).flatMap((bundle) => (bundle.contents ? [bundle.contents] : []));
+  if (counted.length === 0) return undefined;
+  return counted.reduce((sum, contents) => ({
+    jobs: sum.jobs + contents.jobs,
+    tasks: sum.tasks + contents.tasks,
+    pipelines: sum.pipelines + contents.pipelines,
+    files: sum.files + contents.files,
+  }));
 }
 
 /** The first few bundles, those with problems first, then the rest in the order found. */

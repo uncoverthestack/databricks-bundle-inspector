@@ -171,9 +171,22 @@ describe("problemsRow", () => {
   });
 
   test("none found says its scope rather than claiming the bundle passed", () => {
-    const row = problemsRow(bundle({ count: { problems: 0, notes: 0 } }));
+    const row = problemsRow(bundle({ count: { problems: 0, notes: 0 }, contents: undefined }));
     expect(row).toMatchObject({ description: "none found · structural preview", status: "none", canOpen: false });
     expect(row.tooltip).toContain("A target can still have its own");
+  });
+
+  test("none found says what was checked: tasks and files (#981)", () => {
+    const contents = { jobs: 2, tasks: 21, pipelines: 1, files: 19 };
+    expect(problemsRow(bundle({ count: { problems: 0, notes: 0 }, contents })).description).toBe("none found · 21 tasks, 19 files");
+    // Pipelines stand in when there are no tasks; one of each is singular.
+    expect(problemsRow(bundle({ count: { problems: 0, notes: 0 }, contents: { jobs: 0, tasks: 0, pipelines: 1, files: 1 } })).description)
+      .toBe("none found · 1 pipeline, 1 file");
+    // Near miss: a bundle with nothing to count keeps the old text, not "none found · ".
+    expect(problemsRow(bundle({ count: { problems: 0, notes: 0 }, contents: { jobs: 0, tasks: 0, pipelines: 0, files: 0 } })).description)
+      .toBe("none found · structural preview");
+    // Near miss: with problems the row is unchanged.
+    expect(problemsRow(bundle({ contents })).description).toBe("2 · structural preview");
   });
 
   test("only notes: says how many, as the status bar does, and a click opens them (#957)", () => {

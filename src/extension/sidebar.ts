@@ -9,6 +9,7 @@ import {
   type BundleContents,
   type BundleCount,
   type CliIssue,
+  shortContents,
 } from "./statusBar.js";
 
 /**
@@ -242,8 +243,10 @@ export function problemsRow(bundle: SidebarBundle): ProblemsRow {
       canOpen: true,
     };
   }
+  // A clean result says what was checked, so it can't read as "nothing was checked" (#981).
+  const covered = shortContents(bundle.contents);
   return {
-    description: "none found · structural preview",
+    description: `none found · ${covered || "structural preview"}`,
     tooltip: `No problems found in the structural preview. A target can still have its own: pick it in the graph to check it. ${scope}`,
     status: "none",
     canOpen: false,
