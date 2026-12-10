@@ -11,6 +11,8 @@ export interface FileCodeFacts {
   sqlParameterMarkers?: Array<{ name: string; line: number }>;
   sqlTextParameters?: import("../taskFileDetections.js").SqlTextParameter[];
   qualifiedNames?: import("../taskFileDetections.js").QualifiedName[];
+  /** Parameters the file's SQL uses in a schema's place, such as `IDENTIFIER(:s || '.t')` (#1000). */
+  schemaParameters?: string[];
   /** Secrets whose scope isn't written in the code (issue 535). */
   runtimeSecrets?: import("../runtimeSecrets.js").RuntimeSecretRead[];
 }

@@ -1583,6 +1583,100 @@ function collectSqlQualifiedNames(
  * Dotted names in SQL files and SQL notebook cells, for schema rename checks.
  * Python strings are outside this check's coverage, including SQL passed to spark.sql.
  */
+/**
+ * The parameters a file's SQL uses in a schema's place (#1000), from a closed list of forms:
+ * `IDENTIFIER(...)` whose `:name` or `{{name}}` lands in the schema part once its strings are
+ * joined (`IDENTIFIER(:s || '.orders')`, `IDENTIFIER('main.' || :s || '.orders')`), after
+ * `SCHEMA`/`DATABASE` or a bare `USE` (`USE SCHEMA IDENTIFIER(:s)`), and the same places for a
+ * legacy `${name}` written as part of a dotted name (`${s}.orders`). Python is not read.
+ */
+export function sqlSchemaParameters(tokens: readonly SqlToken[]): string[] {
+  const found = new Set<string>();
+  type Piece = { text: string } | { parameter: string };
+  // Which part is the schema, given how many parts the name has and what comes before it.
+  const schemaIndex = (count: number, at: number): number => {
+    // `CREATE SCHEMA IF NOT EXISTS x`, `DROP SCHEMA IF EXISTS x`: the word before the clause.
+    let back = at - 1;
+    while (tokens[back]?.kind === "word" && /^(IF|NOT|EXISTS)$/i.test(tokens[back]!.value)) back--;
+    const before = tokens[back];
+    const word = before?.kind === "word" ? before.value.toUpperCase() : "";
+    const schemaObject = word === "SCHEMA" || word === "DATABASE" || word === "USE";
+    if (schemaObject) return count === 1 ? 0 : count === 2 ? 1 : -1;
+    return count === 3 ? 1 : count === 2 ? 0 : -1;
+  };
+  const mark = (pieces: Piece[], at: number) => {
+    // Join the pieces, then split on dots: a part that is one parameter alone is that part.
+    const parts: Piece[][] = [[]];
+    for (const piece of pieces) {
+      if ("parameter" in piece) { parts[parts.length - 1]!.push(piece); continue; }
+      const chunks = piece.text.split(".");
+      chunks.forEach((chunk, k) => {
+        if (k > 0) parts.push([]);
+        if (chunk !== "") parts[parts.length - 1]!.push({ text: chunk });
+      });
+    }
+    const index = schemaIndex(parts.length, at);
+    const part = parts[index];
+    if (part?.length === 1 && "parameter" in part[0]!) found.add(part[0].parameter);
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if (token.kind === "word" && token.value.toUpperCase() === "IDENTIFIER" && tokens[i + 1]?.value === "(") {
+      const pieces: Piece[] = [];
+      let k = i + 2;
+      let ok = true;
+      // `IDENTIFIER(concat(a, b))` joins its arguments like `a || b`.
+      const concat = tokens[k]?.kind === "word" && tokens[k]!.value.toLowerCase() === "concat" && tokens[k + 1]?.value === "(";
+      if (concat) k += 2;
+      for (;;) {
+        const t = tokens[k];
+        if (t?.kind === "string") { pieces.push({ text: t.value }); k += 1; }
+        else if (t?.kind === "op" && t.value === ":" && tokens[k + 1]?.kind === "word" && tokens[k + 1]!.start === t.end) {
+          pieces.push({ parameter: tokens[k + 1]!.value }); k += 2;
+        } else if (t?.value === "{" && tokens[k + 1]?.value === "{" && tokens[k + 2]?.kind === "word" && tokens[k + 3]?.value === "}" && tokens[k + 4]?.value === "}") {
+          pieces.push({ parameter: tokens[k + 2]!.value }); k += 5;
+        } else { ok = false; break; }
+        if (tokens[k]?.value === ")") {
+          if (concat && tokens[k + 1]?.value !== ")") ok = false;
+          break;
+        }
+        if (concat && tokens[k]?.value === ",") { k += 1; continue; }
+        if (!concat && tokens[k]?.value === "|" && tokens[k + 1]?.value === "|" && tokens[k + 1]!.start === tokens[k]!.end) { k += 2; continue; }
+        ok = false;
+        break;
+      }
+      if (ok && pieces.length > 0) mark(pieces, i);
+      continue;
+    }
+    // `${s}.orders`, `main.${s}.orders`: a dotted name with a legacy reference in it.
+    if (token.kind === "legacy_reference" || token.kind === "word" || token.kind === "quoted_identifier") {
+      const previous = tokens[i - 1];
+      if (previous?.value === "." && previous.end === token.start) continue;
+      const pieces: Piece[] = [];
+      let k = i;
+      for (;;) {
+        const t = tokens[k]!;
+        pieces.push(t.kind === "legacy_reference" ? { parameter: t.value.trim() } : { text: t.value.replace(/\./g, "_") });
+        const dot = tokens[k + 1];
+        const next = tokens[k + 2];
+        if (dot?.value !== "." || dot.start !== t.end || !next || next.start !== dot.end ||
+          (next.kind !== "word" && next.kind !== "quoted_identifier" && next.kind !== "legacy_reference")) break;
+        pieces.push({ text: "." });
+        k += 2;
+      }
+      if (pieces.some((piece) => "parameter" in piece) && (pieces.length > 1 || schemaIndex(1, i) === 0)) mark(pieces, i);
+      i = k;
+    }
+  }
+  return [...found];
+}
+
+/** {@link sqlSchemaParameters} for a file's SQL. */
+export async function detectSchemaParametersInFile(filePath: string, fileTypeHint?: "sql" | "python" | "notebook"): Promise<string[]> {
+  const views = viewsFor(filePath, await fs.readFile(filePath, "utf8"), fileTypeHint);
+  return sqlSchemaParameters(tokenizeSql(views.sql));
+}
+
 export async function detectQualifiedNamesInFile(
   filePath: string,
   fileTypeHint?: "sql" | "python" | "notebook",

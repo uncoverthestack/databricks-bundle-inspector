@@ -1,0 +1,3 @@
+Fixed
+
+- **No schema rename warning on a parameter that only shares a schema's name** ([#1000](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/1000)). A bare task parameter value or job parameter default such as `layer: bronze` no longer gets `schema_renamed_in_target` just because the bundle defines a schema `bronze`. It is reported when the task's SQL uses that parameter as a schema, as in `IDENTIFIER(:schema || '.orders')` or `USE SCHEMA IDENTIFIER(:schema)`. A dotted value such as `bronze.orders` is reported as before. A bare value read only in Python is no longer reported.
