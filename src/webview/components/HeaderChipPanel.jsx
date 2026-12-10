@@ -10,7 +10,8 @@ import SeverityIcon from "./SeverityIcon";
 /**
  * A row in the panel: a task, file or other item (no source location), or an issue.
  * @typedef {(import("../lib/headerItems").PanelItem & { file?: undefined, fixHint?: undefined })
- *   | import("../lib/issueItems").IssueItem} ChipItem
+ *   | import("../lib/issueItems").IssueItem
+ *   | import("../lib/notCheckedItems").NotCheckedItem} ChipItem
  */
 
 /**
@@ -70,7 +71,7 @@ export default function HeaderChipPanel({ title, items, onClose, onSelectItem })
             : "cursor-default",
         ].join(" ")}
       >
-        {item.severity ? (
+        {item.kind === "notChecked" ? null : item.severity ? (
           <SeverityIcon
             severity={item.severity}
             aria-label={severityMeta(item.severity).label}
@@ -94,6 +95,11 @@ export default function HeaderChipPanel({ title, items, onClose, onSelectItem })
           {item.fixHint && (
             <span className="mt-1 block whitespace-pre-line text-[11px] leading-snug text-fg-soft">
               {item.fixHint}
+            </span>
+          )}
+          {"step" in item && item.step && (
+            <span className="mt-1 block text-[11px] font-medium text-fg-soft" data-not-checked-step>
+              {item.step}
             </span>
           )}
         </span>

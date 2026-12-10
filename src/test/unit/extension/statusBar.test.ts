@@ -7,6 +7,7 @@ import {
   checkStateOf,
   describeContents,
   orderForPicking,
+  statusBarList,
   statusBarView,
   TOOLTIP_BUNDLE_LIMIT,
   type BundleCheckState,
@@ -344,5 +345,47 @@ describe("bundleForFile", () => {
 
   test("is undefined when no bundle is known", () => {
     expect(bundleForFile([], "/x.py", "/")).toBeUndefined();
+  });
+});
+
+describe("what wasn't checked, in the status bar (#979)", () => {
+  const clean = { problems: 0, notes: 0 };
+
+  test("says to pick a target, in plain text, after the result", () => {
+    const view = one("checked", { ...clean, notChecked: { pickTarget: 2, other: 1 } }, { contents: sales });
+    expect(view).toMatchObject({ text: "$(pass) Bundle: no problems · 12 tasks · Pick a target to check 2 more", warning: false });
+  });
+
+  test("keeps the problem count and icon when there are problems too", () => {
+    const view = one("checked", { problems: 1, errors: 1, notes: 0, notChecked: { pickTarget: 1, other: 0 } });
+    expect(view?.text).toBe("$(error) Bundle: 1 problem · Pick a target to check 1 more");
+  });
+
+  test("says nothing when picking a target would not help", () => {
+    expect(one("checked", { ...clean, notChecked: { pickTarget: 0, other: 3 } }, { contents: sales })?.text).toBe(
+      "$(pass) Bundle: no problems · 12 tasks",
+    );
+  });
+
+  test("several bundles: adds up what a target would check", () => {
+    const view = statusBarView([
+      { name: "a", state: "checked", count: { ...clean, notChecked: { pickTarget: 2, other: 0 } } },
+      { name: "b", state: "checked", count: { ...clean, notChecked: { pickTarget: 1, other: 4 } } },
+    ]);
+    expect(view?.text).toBe("$(pass) 2 bundles: no problems · Pick a target to check 3 more");
+  });
+});
+
+describe("the list a click on the item opens (#979)", () => {
+  test("Not checked when nothing was found and a target would check more", () => {
+    expect(statusBarList({ problems: 0, notes: 0, notChecked: { pickTarget: 2, other: 0 } })).toBe("notChecked");
+  });
+
+  test("Issues when there is a problem or a note, or nothing a target would check", () => {
+    expect(statusBarList({ problems: 1, notes: 0, notChecked: { pickTarget: 2, other: 0 } })).toBe("issues");
+    expect(statusBarList({ problems: 0, notes: 1, notChecked: { pickTarget: 2, other: 0 } })).toBe("issues");
+    expect(statusBarList({ problems: 0, notes: 0, notChecked: { pickTarget: 0, other: 2 } })).toBe("issues");
+    expect(statusBarList({ problems: 0, notes: 0 })).toBe("issues");
+    expect(statusBarList(undefined)).toBe("issues");
   });
 });

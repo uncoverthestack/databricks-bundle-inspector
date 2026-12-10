@@ -106,6 +106,7 @@ import {
   bundleSummary,
   checkingView,
   orderForPicking,
+  statusBarList,
   statusBarView,
   type StatusBarView,
 } from "./extension/statusBar.js";
@@ -118,6 +119,7 @@ import {
   graphRow,
   pathHints,
   problemsRow,
+  notCheckedRow,
   profileRow,
   targetLine,
   targetsRow,
@@ -131,6 +133,7 @@ import {
   BundlesTreeProvider,
   CHOOSE_CLI_COMMAND,
   OPEN_PROBLEMS_COMMAND,
+  OPEN_NOT_CHECKED_COMMAND,
   OPEN_TARGET_COMMAND,
   SETTINGS_VIEW,
   SIGN_IN_COMMAND,
@@ -1041,7 +1044,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     root: string,
     inspection: Awaited<ReturnType<typeof inspectBundleAtTarget>>,
     requestedTarget?: string,
-    options?: { focusIssues?: boolean; initialResource?: GraphResource | undefined; preserveView?: boolean },
+    options?: { focusIssues?: boolean | "notChecked"; initialResource?: GraphResource | undefined; preserveView?: boolean },
   ): BundleData | undefined {
     const { result } = inspection;
     if (!result.ok) return undefined;
@@ -1079,6 +1082,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       signIn: signIn ?? null,
       profileChoice: requestedTarget ? ambiguousProfilesOf(inspection) ?? null : null,
       focusIssuesNonce: options?.focusIssues ? Date.now() : null,
+      focusList: options?.focusIssues === "notChecked" ? "notChecked" : null,
       preserveView: options?.preserveView === true,
       // The job or pipeline a resource file defines, so the graph opens on it. A nonce, as
       // the same one may be asked for again after the user picked another.
@@ -1342,7 +1346,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
 
   async function inspectBundle(
     requestedTarget?: string,
-    options?: { focusIssues?: boolean; trigger?: InspectTrigger },
+    options?: { focusIssues?: boolean | "notChecked"; trigger?: InspectTrigger },
     bundleDirOverride?: string,
   ) {
     const startedAt = Date.now();
@@ -1371,7 +1375,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       const openPanel = livePanel();
       if (options?.focusIssues && openPanel && displayedInspection.current) {
         openPanel.reveal(vscode.ViewColumn.One);
-        void send(openPanel.webview, { type: "focusIssues" });
+        void send(openPanel.webview, options.focusIssues === "notChecked" ? { type: "focusIssues", focusList: "notChecked" } : { type: "focusIssues" });
         return;
       }
       // No bundle file in front, as from the Get Started page (#982): the bundle the
@@ -1749,6 +1753,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
             ...bundleRow(bundle),
             graph: graphRow(bundle),
             problems: problemsRow(bundle),
+            notChecked: notCheckedRow(bundle),
             targets: targetsRow(bundle),
           })),
           settings: { cli: cliRow(sidebarCli), profile: profileRow(getConfiguredProfile(getConfiguration())) },
@@ -2113,6 +2118,10 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       logSidebarAction("open_problems");
       return openBundleProblems(element.root);
     }),
+    vscode.commands.registerCommand(OPEN_NOT_CHECKED_COMMAND, (element?: BundlesElement) => {
+      if (!element) return undefined;
+      return inspectBundle(undefined, { focusIssues: "notChecked", trigger: "sidebar" }, element.root);
+    }),
     vscode.commands.registerCommand("databricksBundleInspector.openGuide", () =>
       vscode.env.openExternal(vscode.Uri.parse(usageDocsUrl(extensionVersion))),
     ),
@@ -2206,7 +2215,9 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       bundleRoot = await pickFoundBundle(bundleRoot);
       if (!bundleRoot) return;
     }
-    await inspectBundle(undefined, { focusIssues: true, trigger: "status_bar" }, bundleRoot);
+    // With nothing found and something a target would check, the item says so: open that list (#979).
+    const list = statusBarList(bundleRoot ? bundleProblemCount(bundleRoot) : undefined);
+    await inspectBundle(undefined, { focusIssues: list === "notChecked" ? "notChecked" : true, trigger: "status_bar" }, bundleRoot);
   });
   extensionContext.subscriptions.push(
     disposable,

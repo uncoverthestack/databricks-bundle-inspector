@@ -1,3 +1,4 @@
+import { pickTargetLine, type NotCheckedCount } from "../bundle/notCheckedFindings.js";
 import { legacyCliVersion } from "../databricksCli/parsing.js";
 import type { CliProblem } from "../databricksCli/validateDatabricksCli.js";
 
@@ -70,6 +71,22 @@ export interface BundleCount {
   notes: number;
   /** How many of those have no file to point at, so they show in the graph only. */
   graphOnly?: number;
+  /** What the check couldn't look at: in neither count above (#979). */
+  notChecked?: NotCheckedCount | undefined;
+}
+
+/**
+ * The list a click on the item opens in the graph: Issues, or what wasn't checked when the
+ * check found nothing and the item says a target would check more (#979).
+ */
+export function statusBarList(count: BundleCount | undefined): "issues" | "notChecked" {
+  return count !== undefined && count.problems + count.notes === 0 && pickTargetLine(count.notChecked) ? "notChecked" : "issues";
+}
+
+/** ` · Pick a target to check 2 more`, in plain text, only when picking a target would help (#979). */
+function pickTargetLabel(count: BundleCount): string {
+  const line = pickTargetLine(count.notChecked);
+  return line ? ` · ${line}` : "";
 }
 
 const plural = (count: number, word: string) => (count === 1 ? `1 ${word}` : `${count} ${word}s`);
@@ -203,6 +220,10 @@ function sumCounts(bundles: readonly BundleStatus[]): BundleCount {
       errors: (sum.errors ?? 0) + (bundle.count.errors ?? 0),
       notes: sum.notes + bundle.count.notes,
       graphOnly: (sum.graphOnly ?? 0) + (bundle.count.graphOnly ?? 0),
+      notChecked: {
+        pickTarget: (sum.notChecked?.pickTarget ?? 0) + (bundle.count.notChecked?.pickTarget ?? 0),
+        other: (sum.notChecked?.other ?? 0) + (bundle.count.notChecked?.other ?? 0),
+      },
     }),
     { problems: 0, errors: 0, notes: 0, graphOnly: 0 },
   );
@@ -246,7 +267,7 @@ function singleBundleView(bundle: BundleStatus): StatusBarView {
   const icon = count.problems > 0 ? problemIcon(count) : count.notes > 0 ? "$(info)" : "$(pass)";
   const label = count.problems > 0 ? "" : contentsLabel(contents);
   return {
-    text: `${icon} Bundle: ${summary}${label}`,
+    text: `${icon} Bundle: ${summary}${label}${pickTargetLabel(count)}`,
     tooltip: covered ? `Checked ${covered}.` : `Checked "${name}".`,
     warning: false,
   };
@@ -273,7 +294,7 @@ function folderView(bundles: readonly BundleStatus[], count: BundleCount): Statu
       : count.notes > 0
         ? ["$(info)", plural(count.notes, "note")]
         : ["$(pass)", `no problems${contentsLabel(totalContents(bundles))}`];
-  return { text: `${icon} ${scope}: ${result}`, ...tooltip, warning: false };
+  return { text: `${icon} ${scope}: ${result}${pickTargetLabel(count)}`, ...tooltip, warning: false };
 }
 
 /** What the checked bundles' checks covered, added up (#981). */

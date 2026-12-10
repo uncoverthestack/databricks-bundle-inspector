@@ -7,3 +7,7 @@ resources:
           notebook_task:
             # Missing on purpose, so the job itself has a problem and Issues is available.
             notebook_path: ./src/missing_notebook
+        - task_key: from_variable
+          notebook_task:
+            # A path the structural preview can't know: listed under Not checked, not Issues (#979).
+            notebook_path: ${workspace.file_path}/src/etl.py

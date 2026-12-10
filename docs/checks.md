@@ -6,6 +6,8 @@ These are the problems the inspector reports. Each one is listed in the Problems
 
 Severities: an **error** is likely to fail `bundle deploy` or the job run, a **warning** may fail or behave differently from what you expect, and a **note** is worth a look but often fine.
 
+**Not checked.** Six codes say what the inspector couldn't look at, not that something is wrong: `path_not_checked`, `environments_not_checked`, `parameters_not_checked`, `check_incomplete`, `unknown_task_type` and `job_only_in_target`. They are in no count of problems or notes and not in the Problems panel. The graph lists them under **Not checked**, apart from Issues, each with what you can do: **Pick a target**, or **Nothing to do** when only a run shows it or the inspector doesn't support it yet. A task's details name what wasn't checked (**Parameters not checked**, **File not checked**), so a task the inspector did read never looks skipped. The sidebar and the status bar say `Pick a target to check 2 more` when a target would check them. Copied reviews and the command-line tool list them as before.
+
 Most findings are worded as "may": the inspector reads your local files, while the Databricks CLI and the workspace decide at deploy and run time.
 
 Suggestions for parameter, widget, task and environment names ignore letter case, `_` and `-`, and allow one missing, extra, wrong or adjacent swapped letter. Names shorter than three characters after removing separators, digit-only differences (`step_1` / `step_2`), and whole words added or removed (`catalog` / `target_catalog`) get no suggestion. If more than one name qualifies, none is suggested. File, folder, table and column suggestions use their existing matching rules.
@@ -141,7 +143,7 @@ A pipeline glob (`folder/**`) gets it too when every file in its folder is left 
 
 A task or pipeline path uses a variable, such as `${var.nb_dir}/load.py`, so the structural preview doesn't know which file it is, and none of the checks that read the file ran: missing file, notebook rules, widgets, secrets, task values and files `bundle deploy` would skip. This note says so, so that "not checked" never looks like "no problems".
 
-- **Severity:** note.
+- **Severity:** note. Listed under **Not checked** in the graph, the sidebar and the status bar, apart from problems; it is not in VS Code's Problems panel.
 - **Example:** `notebook_path: ${var.nb_dir}/load.py`.
 - **Fix:** pick a target in the graph. The Databricks CLI then resolves the variable, with its value from the target, overrides or environment, and the file is checked. Nothing needs to change in the bundle.
 - **Limits:** the inspector doesn't resolve variables itself, as their values can come from places the preview doesn't see (`BUNDLE_VAR_<name>`, `--var`, `.databricks/bundle/<target>/variable-overrides.json`). Remote paths (`/Workspace/...`, `dbfs:/`) and paths in a job with `git_source` get no note. With `workspace.sync_mode: immutable`, a target's paths point at the snapshot deploy will upload; they are read from the local files as for any other target.
@@ -170,7 +172,7 @@ The inspector could not finish one or more checks on a local source file. This r
 
 A check stopped before it could examine all its inputs. This is a note about coverage, not a mistake in the bundle. Pipeline glob upload checks stop after 2,000 files and report folders they cannot read. They do not infer that all files are uploaded or supported from a partial listing.
 
-- **Severity:** note.
+- **Severity:** note. Listed under **Not checked** in the graph, the sidebar and the status bar, apart from problems; it is not in VS Code's Problems panel.
 - **Fix:** narrow the pipeline glob or inspect its uploaded files separately. Make unreadable folders readable and check again.
 
 
@@ -273,7 +275,7 @@ A task's `environment_key` names an environment the job doesn't have.
 
 A job's `environments` list is a variable, such as `environments: ${var.envs}`, or one of its environment keys is, and no target is picked. The structural preview keeps the variable as text, so it doesn't know the job's environments, and `unknown_environment_key` didn't run on its tasks. This note says so, so that "not checked" never looks like "no problems".
 
-- **Severity:** note.
+- **Severity:** note. Listed under **Not checked** in the graph, the sidebar and the status bar, apart from problems; it is not in VS Code's Problems panel.
 - **Example:** `Not checked: job "nightly"'s environments use a variable, so they aren't known yet. Pick a target in the graph to check it.` The command-line tool says "Use --target to check it." instead.
 - **Fix:** pick a target in the graph. The Databricks CLI then fills in the variable and each task's `environment_key` is checked. Nothing needs to change in the bundle. Checked live on Databricks CLI v1.28.0: with a target, a misspelled key is found; a job like this with the right keys deploys and runs.
 - **Limits:** only for a job where a task or a for-each task's inner task sets `environment_key`. A list that is still a variable with a target picked gets no note.
@@ -545,7 +547,7 @@ A pipeline task refreshes a table or flow its pipeline doesn't create.
 
 A job is written only under a target, such as `targets.prod.resources.jobs.nightly`, and no target is picked. The structural preview leaves that job out, so it isn't in the graph and none of the job checks ran on it. This note says so, so that "not checked" never looks like "no problems".
 
-- **Severity:** note, in the panel's Issues list and the command-line tool's output. It is not in VS Code's Problems panel, the YAML file or the review report.
+- **Severity:** note, in the graph's **Not checked** list, the sidebar, the status bar and the command-line tool's output. It is not in VS Code's Problems panel, the YAML file or the review report.
 - **Example:** `Job "nightly" is only in target "prod": pick prod to check it.` A job written under several targets gets one note naming them all. The command-line tool says "check it with --target prod." instead.
 - **Fix:** pick the target in the graph, or pass `--target` to the command-line tool. The Databricks CLI then adds the job to the bundle and every check runs on it. Nothing needs to change in the bundle.
 - **Limits:** a job also written in the bundle's own `resources` gets no note, as it is checked already.
@@ -608,7 +610,7 @@ A task passes a parameter that its notebook never reads as a widget. Often harml
 
 A task passes parameters to a notebook, and the notebook reads widgets by names only known when it runs, such as `dbutils.widgets.get(name)`, `dbutils.widgets.getAll()`, or passing `dbutils.widgets` to other code. Because the inspector cannot match the task's parameters to runtime widget names, it reports this note instead of guessing that those parameters are unused.
 
-- **Severity:** note.
+- **Severity:** note. Listed under **Not checked** in the graph, the sidebar and the status bar, apart from problems; it is not in VS Code's Problems panel.
 - **Example:** `base_parameters: { a: "1", c: "2" }` on a notebook that calls `dbutils.widgets.get(name)`: `Not checked whether the notebook uses "a", "c": it reads widgets by names only known at runtime.`
 - **Fix:** check the notebook's runtime widget code by hand to confirm the parameters are used, or read the widgets by literal name. Nothing needs to change if the notebook uses them at runtime.
 - **Limits:** parameters already matched by a literal widget read or default in the notebook are excluded from this note. When every task parameter is matched, no note is shown.
@@ -933,7 +935,7 @@ The CLI reports a field it doesn't know, or one that is deprecated, for your CLI
 
 A task type the inspector doesn't recognise. It does not mean the task is invalid: the graph shows it without type-specific details.
 
-- **Severity:** note.
+- **Severity:** note. Listed under **Not checked** in the graph, the sidebar and the status bar, apart from problems; it is not in VS Code's Problems panel.
 - **Fix:** nothing needed. If it is a newer task type, the inspector may not support it yet.
 
 ### `git_source_not_recommended`

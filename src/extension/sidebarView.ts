@@ -4,6 +4,7 @@ import {
   cliRow,
   graphRow,
   graphRowOffersSignIn,
+  notCheckedRow,
   problemsRow,
   profileRow,
   targetsRow,
@@ -20,6 +21,7 @@ export const OPEN_TARGET_COMMAND = "databricksBundleInspector.sidebar.openTarget
 export const CHOOSE_CLI_COMMAND = "databricksBundleInspector.chooseCli";
 
 export const OPEN_PROBLEMS_COMMAND = "databricksBundleInspector.sidebar.openProblems";
+export const OPEN_NOT_CHECKED_COMMAND = "databricksBundleInspector.sidebar.openNotChecked";
 export const INSPECT_COMMAND = "databricksBundleInspector.sidebar.inspect";
 export const SIGN_IN_COMMAND = "databricksBundleInspector.sidebar.openSignInTerminal";
 
@@ -28,6 +30,7 @@ export type BundlesElement =
   | { kind: "bundle"; root: string }
   | { kind: "graph"; root: string }
   | { kind: "problems"; root: string }
+  | { kind: "notChecked"; root: string }
   | { kind: "targets"; root: string }
   | { kind: "target"; root: string; target: string };
 
@@ -109,7 +112,14 @@ export class BundlesTreeProvider implements vscode.TreeDataProvider<BundlesEleme
       return this.current().list.map((bundle) => this.element("bundle", bundle.root));
     }
     if (element.kind === "bundle") {
-      return [this.element("graph", element.root), this.element("problems", element.root), this.element("targets", element.root)];
+      const bundle = this.find(element.root);
+      return [
+        this.element("graph", element.root),
+        this.element("problems", element.root),
+        // Only when something wasn't checked (#979).
+        ...(bundle && notCheckedRow(bundle) ? [this.element("notChecked", element.root)] : []),
+        this.element("targets", element.root),
+      ];
     }
     if (element.kind === "targets") {
       const bundle = this.find(element.root);
@@ -169,6 +179,16 @@ export class BundlesTreeProvider implements vscode.TreeDataProvider<BundlesEleme
         if (row.canOpen) {
           created.command = { command: OPEN_PROBLEMS_COMMAND, title: "Open the First Problem", arguments: [element] };
         }
+        return created;
+      }
+      case "notChecked": {
+        const row = notCheckedRow(bundle);
+        const created = item("Not checked");
+        created.description = row?.description ?? "";
+        created.tooltip = row?.tooltip ?? "";
+        // No severity colour: this is about the inspector, not a fault in the bundle.
+        created.iconPath = new vscode.ThemeIcon("eye-closed");
+        created.command = { command: OPEN_NOT_CHECKED_COMMAND, title: "Show What Wasn't Checked", arguments: [element] };
         return created;
       }
       case "targets": {

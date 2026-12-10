@@ -41,6 +41,8 @@ import { orderBySeverity, severityMeta } from "./lib/issueSeverity";
 import { hasTextSelection } from "./lib/textSelection";
 import { signsInAsLine } from "./lib/signsInAs";
 import { targetOnlyJobNotes } from "./lib/targetOnlyJobNotes";
+import { isNotChecked } from "../bundle/notCheckedFindings";
+import { buildNotCheckedItems, taskNotChecked } from "./lib/notCheckedItems";
 import { buildBundleOverview } from "../bundle/bundleOverview";
 import { typeWords } from "./lib/overviewView";
 import { resourceSelectionProperties } from "./lib/resourceTelemetry";
@@ -611,6 +613,69 @@ function IssueSummarySection({ items, onOpenFile }) {
   );
 }
 
+/**
+ * What the inspector couldn't check on this task (issue 979). Apart from the Issue Summary and
+ * grey, with no severity: it is about the inspector, not a fault in the task. Each row names
+ * what wasn't checked, so a task that was read never looks skipped as a whole.
+ */
+function NotCheckedSection({ items, onOpenFile }) {
+  if (!items?.length) return null;
+  return (
+    <section data-not-checked>
+      <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">
+        Not Checked · {items.length}
+      </div>
+      <div className="overflow-hidden rounded-xl border border-line">
+        {items.map((item) => {
+          const clickable = Boolean(item.file && onOpenFile);
+          const open = () => onOpenFile(item.file, item.line, item.column);
+          return (
+            <div
+              key={item.id}
+              role={clickable ? "button" : undefined}
+              tabIndex={clickable ? 0 : undefined}
+              onClick={clickable ? () => !hasTextSelection() && open() : undefined}
+              onKeyDown={clickable ? (event) => event.key === "Enter" && open() : undefined}
+              className={[
+                "flex items-start gap-2 border-b border-line px-3 py-2.5 last:border-0",
+                clickable
+                  ? "cursor-pointer outline-none hover:bg-hover focus:bg-hover focus:ring-1 focus:ring-accent"
+                  : "",
+              ].join(" ")}
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+                  {item.subject}
+                </div>
+                <div className="mt-0.5 break-words text-xs font-medium text-fg">{item.title}</div>
+                {item.fixHint && (
+                  <div className="mt-1 whitespace-pre-line text-[11px] leading-snug text-fg-soft">
+                    {item.fixHint}
+                  </div>
+                )}
+                {item.step && (
+                  <div className="mt-1 text-[11px] font-medium text-fg-soft" data-not-checked-step>
+                    {item.step}
+                  </div>
+                )}
+              </div>
+              {item.location && (
+                <span
+                  title={item.location}
+                  className="ml-2 max-w-28 shrink-0 truncate text-[10px] font-semibold text-fg-soft"
+                >
+                  {item.line ? `Ln ${item.line}` : item.location}
+                  {clickable && <span className="ml-1">↗</span>}
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 function parameterFlowSegmentDisplay(segment) {
   if (segment.label === "JOB") return "Job default";
   if (segment.label === "TASK") return "Task value";
@@ -1034,6 +1099,7 @@ function DetailPanel({
   parsedBundle,
   targetName,
   inspectorIssues,
+  notChecked = [],
   onSelectTask,
   pipelineKeys = [],
   onSelectPipeline,
@@ -1349,6 +1415,7 @@ function DetailPanel({
           items={issueSummaryItems}
           onOpenFile={onOpenFile}
         />
+        <NotCheckedSection items={notChecked} onOpenFile={onOpenFile} />
 
         {/* Task Configuration */}
         <section>
@@ -1741,6 +1808,7 @@ function SignInBanner({ signIn, fallbackMessage, onOpenTerminal, onCheckAgain, o
  *   onCheckTargetAgain: (target: string) => void,
  *   onOpenSignInGuide: () => void,
  *   focusIssuesNonce: number | null,
+ *   focusList?: "notChecked" | null,
  *   initialResource: import("../bundle/resourceFiles").GraphResource | undefined,
  *   onSelectTarget: (target: string | null | undefined) => void,
  *   onOpenFile: (filePath: string, line?: number | null, column?: number | null, resourceType?: string) => void,
@@ -1755,7 +1823,7 @@ export default function App({
   resolutionBundle,
   graph,
   validationIssues = [],
-  inspectorIssues = [],
+  inspectorIssues: allFindings = [],
   inspectedTarget,
   inspectedTargetMode,
   requestedTarget,
@@ -1769,6 +1837,7 @@ export default function App({
   onCheckTargetAgain,
   onOpenSignInGuide,
   focusIssuesNonce,
+  focusList,
   initialResource,
   onSelectTarget,
   onOpenFile,
@@ -1783,11 +1852,14 @@ export default function App({
   const [focusRequest, setFocusRequest] = useState(null);
   // Set when the user drags or zooms the job graph, so it is never refitted under them (issue 552).
   const graphMovedByUser = useRef(false);
+  // What the inspector couldn't check is not a problem in the bundle (issue 979): every count,
+  // box and list below reads `inspectorIssues`, which leaves it out.
+  const inspectorIssues = useMemo(() => allFindings.filter((issue) => !isNotChecked(issue)), [allFindings]);
   const [activeHeaderPanel, setActiveHeaderPanel] = useState(() =>
-    focusIssuesNonce ? "issues" : null,
+    focusIssuesNonce ? (focusList === "notChecked" ? "notChecked" : "issues") : null,
   );
   const [graphMode, setGraphMode] = useState(() =>
-    focusIssuesNonce ? "issues" : "all",
+    focusIssuesNonce && focusList !== "notChecked" ? "issues" : "all",
   );
 
   // Stable across renders: the graph hands its click handler to every task box, and a new
@@ -1964,11 +2036,27 @@ export default function App({
     [graph, jobNode, effectiveResolutionBundle, effectiveTargetName, inspectorIssues],
   );
 
-  // A job only a target writes is in no graph here, so its note goes to the Issues list
-  // only: not the report, the Problems panel or the bundle overview.
-  const issueListIssues = useMemo(
-    () => [...inspectorIssues, ...targetOnlyJobNotes(graph?.targetOnlyJobs)],
-    [inspectorIssues, graph],
+  // What wasn't checked, with a job only a target writes: that job is in no graph here, so
+  // its note is in this list only, not the Problems panel or the bundle overview.
+  const notCheckedFindings = useMemo(
+    () => [...allFindings.filter((issue) => isNotChecked(issue)), ...targetOnlyJobNotes(graph?.targetOnlyJobs)],
+    [allFindings, graph],
+  );
+  const targetPicked = inspectedTargetMode === "target";
+  const notCheckedItems = useMemo(
+    () => (graph ? buildNotCheckedItems(graph, jobNode ?? null, notCheckedFindings, targetPicked) : []),
+    [graph, jobNode, notCheckedFindings, targetPicked],
+  );
+  // The copied review keeps every finding, as before: nothing goes silent there.
+  const reviewIssueItems = useMemo(
+    () =>
+      graph
+        ? buildIssueItems(graph, jobNode ?? null, effectiveResolutionBundle, effectiveTargetName, validationIssues, [
+            ...allFindings,
+            ...targetOnlyJobNotes(graph.targetOnlyJobs),
+          ])
+        : [],
+    [graph, jobNode, effectiveResolutionBundle, effectiveTargetName, validationIssues, allFindings],
   );
 
   const headerPanelItems = useMemo(
@@ -1980,7 +2068,7 @@ export default function App({
             effectiveResolutionBundle,
             effectiveTargetName,
             validationIssues,
-            issueListIssues,
+            inspectorIssues,
           )
         : {
             tasks: [],
@@ -1997,7 +2085,7 @@ export default function App({
                   effectiveResolutionBundle,
                   effectiveTargetName,
                   validationIssues,
-                  issueListIssues,
+                  inspectorIssues,
                 )
               : [],
           },
@@ -2007,13 +2095,16 @@ export default function App({
       effectiveResolutionBundle,
       effectiveTargetName,
       validationIssues,
-      issueListIssues,
+      inspectorIssues,
     ],
   );
 
-  const activeHeaderPanelItems = activeHeaderPanel
-    ? (headerPanelItems[activeHeaderPanel] ?? [])
-    : [];
+  const activeHeaderPanelItems =
+    activeHeaderPanel === "notChecked"
+      ? notCheckedItems
+      : activeHeaderPanel
+        ? (headerPanelItems[activeHeaderPanel] ?? [])
+        : [];
   const activeHeaderPanelTitle =
     {
       tasks: "Tasks",
@@ -2023,6 +2114,7 @@ export default function App({
       secrets: "Secret Scopes",
       compute: "Compute",
       issues: selectedJobKey ? "Issues in This Job" : "Bundle Issues",
+      notChecked: "Not Checked",
     }[activeHeaderPanel] ?? "";
   const selectedJobIssueCount = headerPanelItems.issues?.length ?? 0;
   // With no problem in view, Issues has nothing to filter: it is dimmed and says why, and a
@@ -2040,6 +2132,8 @@ export default function App({
     if (graphMode === "issues") setGraphMode("all");
     if (activeHeaderPanel === "issues") setActiveHeaderPanel(null);
   }
+  // The Not checked list closes when the job in view has nothing unchecked.
+  if (graph && activeHeaderPanel === "notChecked" && notCheckedItems.length === 0) setActiveHeaderPanel(null);
   const parameterFlowsForJob = useMemo(
     () => buildParameterFlowsForJob(graph, jobNode),
     [graph, jobNode],
@@ -2187,7 +2281,7 @@ export default function App({
   };
 
   function selectPanelItem(item) {
-    onTelemetry?.("issue_item_selected");
+    if (item.kind !== "notChecked") onTelemetry?.("issue_item_selected");
     if (item.taskId) {
       // From the overview, a task's problem opens the task's job first.
       const jobId = graph.nodes.find((node) => node.id === item.taskId)?.parentId;
@@ -2289,7 +2383,8 @@ export default function App({
     if (!onCopyReviewSummary) return;
     if (pipelineView) {
       onCopyReviewSummary(
-        pipelineReviewSummary(pipelineView, {
+        // The copied review keeps what wasn't checked on the pipeline, as before.
+        pipelineReviewSummary(buildPipelineView(graph, parsedBundle, pipelineView.key, allFindings) ?? pipelineView, {
           bundleName: parsedBundle?.bundle?.name ?? "Unknown bundle",
           targetLabel,
           bundleRoot,
@@ -2305,7 +2400,7 @@ export default function App({
         graph,
         jobNode,
         targetLabel,
-        headerPanelItems,
+        headerPanelItems: { ...headerPanelItems, issues: reviewIssueItems },
         parameterFlows: parameterFlowsForJob,
         notChecked: graph ? notCheckedIn(graph) : [],
       }),
@@ -2347,6 +2442,9 @@ export default function App({
         onGraphModeChange={handleGraphModeChange}
         issueCount={selectedJobIssueCount}
         nothingToFilterNote={nothingToFilterNote}
+        notCheckedCount={notCheckedItems.length}
+        notCheckedOpen={activeHeaderPanel === "notChecked"}
+        onToggleNotChecked={() => setActiveHeaderPanel((panel) => (panel === "notChecked" ? null : "notChecked"))}
         onCopyReviewSummary={
           onCopyReviewSummary && !lakebaseProject ? handleCopyReviewSummary : undefined
         }
@@ -2554,6 +2652,7 @@ export default function App({
             parsedBundle={effectiveResolutionBundle}
             targetName={effectiveTargetName}
             inspectorIssues={inspectorIssues}
+            notChecked={taskNotChecked(selectedNodeId, notCheckedFindings, targetPicked)}
             onSelectTask={selectTaskNode}
             pipelineKeys={pipelineKeys}
             onSelectPipeline={bundleOverview ? showPipelineOnOverview : undefined}
