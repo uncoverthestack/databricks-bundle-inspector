@@ -24,3 +24,8 @@ ipynb|G
 dbutils_getarg|G
 bare_dbutils|S
 dbutils_alias|G
+dbu_func|G
+dbu_module|G
+dbu_direct|G
+dbu_bare|S
+dbu_other|S

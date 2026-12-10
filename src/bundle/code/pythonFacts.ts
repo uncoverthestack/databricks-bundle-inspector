@@ -51,6 +51,8 @@ export interface PythonCallFact {
   executedAt?: number;
   /** The call is in the body of an if or elif with a literal False condition. */
   inFalseBranch?: true;
+  /** The receiver was made by `DBUtils(...)` (from `pyspark.dbutils`), not the global `dbutils` (#1004). */
+  viaDBUtils?: true;
   /** A widget read guarded by a `try/except` fallback or `"<name>" in dbutils.widgets.getAll()`. */
   guarded?: true;
   /** A `getAll()` call used only on the right side of `"<literal>" in ...` or `"<literal>" not in ...`. */
@@ -88,11 +90,12 @@ export function argumentFact(args: readonly PythonArgumentFact[], keyword: strin
 }
 
 type Value =
-  | { kind: "dbutils" }
-  | { kind: "module"; module: DbutilsModule | "jobs" }
-  | { kind: "method"; module: DbutilsModule; method: string }
+  /** `viaDBUtils`: made by calling `DBUtils(...)`, not the notebook's global `dbutils` (#1004). */
+  | { kind: "dbutils"; viaDBUtils?: true }
+  | { kind: "module"; module: DbutilsModule | "jobs"; viaDBUtils?: true }
+  | { kind: "method"; module: DbutilsModule; method: string; viaDBUtils?: true }
   /** `DBUtils`, `get_dbutils`: called, they return dbutils. */
-  | { kind: "factory" }
+  | { kind: "factory"; name: "DBUtils" | "get_dbutils" }
   | { kind: "clientClass" }
   | { kind: "client" }
   | { kind: "sdkSecrets" }
@@ -109,7 +112,7 @@ const DBUTILS: Value = { kind: "dbutils" };
  */
 function builtin(name: string): Value {
   if (name === "dbutils") return DBUTILS;
-  if (name === "DBUtils" || name === "get_dbutils") return { kind: "factory" };
+  if (name === "DBUtils" || name === "get_dbutils") return { kind: "factory", name };
   if (name === "WorkspaceClient") return { kind: "clientClass" };
   return UNKNOWN;
 }
@@ -506,7 +509,7 @@ function readFacts(root: SyntaxNode): PythonFacts {
       case "call": {
         const callee = child(node, "function");
         const value = callee ? resolve(callee, depth + 1) : UNKNOWN;
-        if (value.kind === "factory") return DBUTILS;
+        if (value.kind === "factory") return value.name === "DBUtils" ? { kind: "dbutils", viaDBUtils: true } : DBUTILS;
         if (value.kind === "clientClass") return { kind: "client" };
         return UNKNOWN;
       }
@@ -517,11 +520,12 @@ function readFacts(root: SyntaxNode): PythonFacts {
         const object = child(node, "object");
         const owner = object ? resolve(object, depth + 1) : UNKNOWN;
         if (owner.kind === "dbutils") {
-          return DBUTILS_MODULES.has(attribute) ? { kind: "module", module: attribute as DbutilsModule | "jobs" } : UNKNOWN;
+          if (!DBUTILS_MODULES.has(attribute)) return UNKNOWN;
+          return { kind: "module", module: attribute as DbutilsModule | "jobs", ...(owner.viaDBUtils ? { viaDBUtils: true as const } : {}) };
         }
         if (owner.kind === "module") {
           if (owner.module === "jobs") return attribute === "taskValues" ? { kind: "module", module: "jobs.taskValues" } : UNKNOWN;
-          return { kind: "method", module: owner.module, method: attribute };
+          return { kind: "method", module: owner.module, method: attribute, ...(owner.viaDBUtils ? { viaDBUtils: true as const } : {}) };
         }
         if (owner.kind === "client" && attribute === "secrets") return { kind: "sdkSecrets" };
         if (owner.kind === "sdkSecrets") return { kind: "sdkMethod", method: attribute };
@@ -717,6 +721,7 @@ function readFacts(root: SyntaxNode): PythonFacts {
       ...(inFalseBranch(node) ? { inFalseBranch: true } : {}),
       ...(guarded ? { guarded: true } : {}),
       ...(literalMembershipOnly ? { literalMembershipOnly: true } : {}),
+      ...(value.kind === "method" && value.viaDBUtils ? { viaDBUtils: true } : {}),
     });
   }
 

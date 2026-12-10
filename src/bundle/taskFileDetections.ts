@@ -1925,10 +1925,18 @@ async function importedModuleReads(notebook: string, imports: readonly string[])
             // A module has no `dbutils` or `getArgument` of its own: without
             // `from databricks.sdk.runtime import dbutils` the read fails the run with a NameError,
             // and so does a bare `getArgument(...)` (live, same runs).
-            if (moduleFacts.imports?.includes("databricks.sdk.runtime.dbutils")) {
+            // `dbutils = DBUtils(spark)` after `from pyspark.dbutils import DBUtils` reads the task's
+            // parameters too (live, serverless, CLI v1.31.0, 2026-12-10, two runs, #1004). Only reads
+            // on a value made by that call count; a bare `dbutils` there is still a NameError.
+            const sdkRuntime = moduleFacts.imports?.includes("databricks.sdk.runtime.dbutils") === true;
+            const pysparkDbutils = moduleFacts.imports?.includes("pyspark.dbutils.DBUtils") === true;
+            if (sdkRuntime || pysparkDbutils) {
               const offsets = new Map<WidgetDetection, number>();
+              const viaDBUtils = new Set(moduleFacts.calls.filter((call) => call.viaDBUtils).map((call) => call.start));
               for (const read of factWidgets(moduleFacts, views.document, (offset) => sourceLineAt(views, offset), offsets)) {
-                const bare = views.document.startsWith("getArgument", offsets.get(read) ?? -1);
+                const at = offsets.get(read) ?? -1;
+                const bare = views.document.startsWith("getArgument", at);
+                if (!sdkRuntime && !viaDBUtils.has(at)) continue;
                 if (read.name && read.method !== "getAll" && !bare) names.add(read.name);
               }
             }

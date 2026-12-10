@@ -18,6 +18,6 @@ describe("unused_parameter with imported helpers, case by case", () => {
     );
     const expected = readFileSync(path.join(ROOT, "expected.txt"), "utf8").trim().split(/\r?\n/).map((line) => line.split("|"));
     expect(expected.map(([task]) => `${task}=${noted.has(task) ? "S" : "G"}`)).toEqual(expected.map(([task, want]) => `${task}=${want}`));
-    expect(expected).toHaveLength(26);
+    expect(expected).toHaveLength(31);
   });
 });
