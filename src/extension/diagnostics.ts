@@ -254,19 +254,24 @@ export interface BundleProblem {
  * The errors and warnings of a bundle's last check, by file then line, as the Problems
  * panel lists them, and how many more have no file to point at (the graph shows those).
  * Together they make up the count the sidebar and the status bar show.
+ *
+ * @param level `"notes"` lists the information-level entries instead, for a bundle that has nothing worse.
  */
-export function bundleProblems(bundleRoot: string): { inFiles: BundleProblem[]; graphOnly: number } {
+export function bundleProblems(
+  bundleRoot: string,
+  level: "problems" | "notes" = "problems",
+): { inFiles: BundleProblem[]; graphOnly: number } {
   const inFiles: BundleProblem[] = [];
   const byFile = diagnosticsByBundle.get(bundleRoot) ?? new Map<string, StoredDiagnostic[]>();
   for (const file of [...byFile.keys()].sort()) {
     const uri = vscode.Uri.file(file);
     const problems = (byFile.get(file) ?? [])
-      .filter(({ diagnostic }) => isProblem(diagnostic.severity))
+      .filter(({ diagnostic }) => isProblem(diagnostic.severity) === (level === "problems"))
       .map(({ diagnostic: { range, severity, message }, owner }) => ({ uri, range, severity, message, owner }))
       .sort((a, b) => a.range.start.compareTo(b.range.start));
     inFiles.push(...problems);
   }
-  return { inFiles, graphOnly: graphOnlyByBundle.get(bundleRoot)?.problems ?? 0 };
+  return { inFiles, graphOnly: graphOnlyByBundle.get(bundleRoot)?.[level] ?? 0 };
 }
 
 /** Clears what a bundle put in the Problems panel, for a bundle that is gone. */
@@ -292,18 +297,20 @@ export function forgetBundleDiagnostics(
 export function folderProblemCount(
   bundleRoots: Iterable<string>,
   collection: vscode.DiagnosticCollection,
-): { problems: number; notes: number; graphOnly: number } {
-  const count = { problems: 0, notes: 0, graphOnly: 0 };
+): { problems: number; errors: number; notes: number; graphOnly: number } {
+  const count = { problems: 0, errors: 0, notes: 0, graphOnly: 0 };
   const files = new Set<string>();
   for (const root of bundleRoots) {
-    const graphOnly = graphOnlyByBundle.get(root) ?? { problems: 0, notes: 0 };
+    const graphOnly = graphOnlyByBundle.get(root) ?? { problems: 0, errors: 0, notes: 0 };
     count.problems += graphOnly.problems;
+    count.errors += graphOnly.errors;
     count.notes += graphOnly.notes;
     count.graphOnly += graphOnly.problems + graphOnly.notes;
     for (const file of diagnosticsByBundle.get(root)?.keys() ?? []) files.add(file);
   }
   for (const file of files) {
     for (const diagnostic of collection.get(vscode.Uri.file(file)) ?? []) {
+      if (diagnostic.severity === vscode.DiagnosticSeverity.Error) count.errors++;
       if (
         diagnostic.severity === vscode.DiagnosticSeverity.Error ||
         diagnostic.severity === vscode.DiagnosticSeverity.Warning

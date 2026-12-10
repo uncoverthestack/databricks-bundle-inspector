@@ -32,7 +32,7 @@ describe("bundleSummary", () => {
     expect(bundleSummary("pending", none)).toBe("not checked yet");
     expect(bundleSummary("cli_missing", none)).toBe("Databricks CLI not found");
     expect(bundleSummary("checked", none)).toBe("no problems");
-    expect(bundleSummary("checked", { problems: 1, notes: 9 })).toBe("1 problem");
+    expect(bundleSummary("checked", { problems: 1, notes: 9 })).toBe("1 problem, 9 notes");
     expect(bundleSummary("checked", { problems: 4, notes: 0 })).toBe("4 problems");
     expect(bundleSummary("checked", { problems: 0, notes: 1 })).toBe("1 note");
     expect(bundleSummary("checked", { problems: 0, notes: 67 })).toBe("67 notes");
@@ -99,8 +99,17 @@ describe("statusBarView, one bundle", () => {
     expect(one("checked", { problems: 0, notes: 1 })?.text).toBe("$(info) Bundle: 1 note");
   });
 
-  test("leads with the problems when there are notes too", () => {
-    expect(one("checked", { problems: 2, notes: 5 })?.text).toBe("$(warning) Bundle: 2 problems");
+  test("leads with the problems and counts the notes too, as the Problems panel does (#957)", () => {
+    expect(one("checked", { problems: 2, notes: 5 })?.text).toBe("$(warning) Bundle: 2 problems, 5 notes");
+    expect(one("checked", { problems: 1, notes: 12 })?.text).toBe("$(warning) Bundle: 1 problem, 12 notes");
+    expect(one("checked", { problems: 1, errors: 1, notes: 1 })?.text).toBe("$(error) Bundle: 1 problem, 1 note");
+  });
+
+  test("uses the error icon once one problem is an error, the warning icon for warnings only (#957)", () => {
+    expect(one("checked", { problems: 20, errors: 20, notes: 0 })?.text).toBe("$(error) Bundle: 20 problems");
+    expect(one("checked", { problems: 3, errors: 1, notes: 4 })?.text).toBe("$(error) Bundle: 3 problems, 4 notes");
+    expect(one("checked", { problems: 3, errors: 0, notes: 0 })?.text).toBe("$(warning) Bundle: 3 problems");
+    expect(one("failed", { problems: 1, errors: 1, notes: 0 })?.text).toBe("$(error) Bundle: 1 problem");
   });
 
   test("shows the errors of a check that failed", () => {
@@ -158,6 +167,21 @@ describe("statusBarView, several bundles", () => {
     const view = statusBarView([bundle("sales", "checked"), bundle("marketing", "checked", { problems: 5, notes: 0 })]);
     expect(view?.text).toBe("$(warning) 2 bundles: 5 problems");
     expect(view?.tooltipList).toEqual(["marketing: 5 problems", "sales: no problems"]);
+  });
+
+  test("several bundles: notes are counted next to problems (#957)", () => {
+    const folder = statusBarView(
+      [bundle("sales", "checked", { problems: 1, notes: 12 }), bundle("ops", "checked")],
+    );
+    expect(folder?.text).toBe("$(warning) 2 bundles: 1 problem, 12 notes");
+    expect(folder?.tooltipList).toEqual(["sales: 1 problem, 12 notes", "ops: no problems"]);
+  });
+
+  test("several bundles: the error icon once any bundle has an error (#957)", () => {
+    const bundles = [bundle("sales", "checked", { problems: 2, errors: 0, notes: 0 }), bundle("ops", "checked", { problems: 1, errors: 1, notes: 0 })];
+    expect(statusBarView(bundles)?.text).toBe("$(error) 2 bundles: 3 problems");
+    expect(statusBarView(bundles, { problems: 3, errors: 1, notes: 0, graphOnly: 0 })?.text).toBe("$(error) 2 bundles: 3 problems");
+    expect(statusBarView(bundles, { problems: 3, errors: 0, notes: 0, graphOnly: 0 })?.text).toBe("$(warning) 2 bundles: 3 problems");
   });
 
   test("uses the folder count it is given, which counts a shared file once", () => {

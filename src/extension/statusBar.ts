@@ -74,6 +74,12 @@ export interface BundleCount {
 
 const plural = (count: number, word: string) => (count === 1 ? `1 ${word}` : `${count} ${word}s`);
 
+/** "1 problem", or "1 problem, 12 notes" when there are notes too, so the count agrees with the Problems panel (#957). */
+function problemsAndNotes(count: BundleCount): string {
+  const problems = plural(count.problems, "problem");
+  return count.notes > 0 ? `${problems}, ${plural(count.notes, "note")}` : problems;
+}
+
 /**
  * One bundle's result in a few words, as the item and the bundle list show it.
  * A check that failed but still reported errors shows those errors.
@@ -85,7 +91,7 @@ export function bundleSummary(
 ): string {
   if (!state || state === "pending") return "not checked yet";
   if (state === "cli_missing") return cliIssueWords(cliIssue).text;
-  if (count.problems > 0) return plural(count.problems, "problem");
+  if (count.problems > 0) return problemsAndNotes(count);
   if (state === "failed") return "not checked";
   if (count.notes > 0) return plural(count.notes, "note");
   return "no problems";
@@ -178,11 +184,20 @@ function sumCounts(bundles: readonly BundleStatus[]): BundleCount {
   return bundles.reduce<BundleCount>(
     (sum, bundle) => ({
       problems: sum.problems + bundle.count.problems,
+      errors: (sum.errors ?? 0) + (bundle.count.errors ?? 0),
       notes: sum.notes + bundle.count.notes,
       graphOnly: (sum.graphOnly ?? 0) + (bundle.count.graphOnly ?? 0),
     }),
-    { problems: 0, notes: 0, graphOnly: 0 },
+    { problems: 0, errors: 0, notes: 0, graphOnly: 0 },
   );
+}
+
+/**
+ * The icon for a result with problems: the error icon once one of them is an error, as
+ * VS Code's own counter beside the item shows them (#957).
+ */
+function problemIcon(count: BundleCount): string {
+  return (count.errors ?? 0) > 0 ? "$(error)" : "$(warning)";
 }
 
 function cliMissingView(issue: CliIssue | undefined): StatusBarView {
@@ -212,7 +227,7 @@ function singleBundleView(bundle: BundleStatus): StatusBarView {
   }
 
   const covered = contents ? describeContents(contents) : "";
-  const icon = count.problems > 0 ? "$(warning)" : count.notes > 0 ? "$(info)" : "$(pass)";
+  const icon = count.problems > 0 ? problemIcon(count) : count.notes > 0 ? "$(info)" : "$(pass)";
   const label = count.problems > 0 ? "" : contentsLabel(contents);
   return {
     text: `${icon} Bundle: ${summary}${label}`,
@@ -238,7 +253,7 @@ function folderView(bundles: readonly BundleStatus[], count: BundleCount): Statu
   const scope = checked === total ? `${total} bundles` : `${checked} of ${total} bundles checked`;
   const [icon, result] =
     count.problems > 0
-      ? ["$(warning)", plural(count.problems, "problem")]
+      ? [problemIcon(count), problemsAndNotes(count)]
       : count.notes > 0
         ? ["$(info)", plural(count.notes, "note")]
         : ["$(pass)", "no problems"];

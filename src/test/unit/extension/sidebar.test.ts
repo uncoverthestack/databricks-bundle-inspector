@@ -171,9 +171,29 @@ describe("problemsRow", () => {
   });
 
   test("none found says its scope rather than claiming the bundle passed", () => {
-    const row = problemsRow(bundle({ count: { problems: 0, notes: 1 } }));
+    const row = problemsRow(bundle({ count: { problems: 0, notes: 0 } }));
     expect(row).toMatchObject({ description: "none found · structural preview", status: "none", canOpen: false });
     expect(row.tooltip).toContain("A target can still have its own");
+  });
+
+  test("only notes: says how many, as the status bar does, and a click opens them (#957)", () => {
+    const one = problemsRow(bundle({ count: { problems: 0, notes: 1 } }));
+    expect(one).toMatchObject({ description: "1 note · structural preview", status: "notes", canOpen: true });
+    expect(one.tooltip).toContain("1 note, and no problems. Click to open it where it is.");
+    const several = problemsRow(bundle({ count: { problems: 0, notes: 12 } }));
+    expect(several.description).toBe("12 notes · structural preview");
+    expect(several.tooltip).toContain("Click to see all 12, by file, and pick one");
+  });
+
+  test("notes beside problems leave the row about the problems", () => {
+    expect(problemsRow(bundle({ count: { problems: 1, notes: 12 } }))).toMatchObject({
+      description: "1 · structural preview",
+      status: "problems",
+    });
+  });
+
+  test("a failed check with only notes is still not checked", () => {
+    expect(problemsRow(bundle({ state: "failed", count: { problems: 0, notes: 3 } })).description).toBe("not checked");
   });
 
   test("no result yet, or none possible, says what to do", () => {

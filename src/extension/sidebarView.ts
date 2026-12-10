@@ -54,6 +54,7 @@ function statusIcon(status: SidebarStatus): vscode.ThemeIcon {
 function problemsIcon(status: ProblemsRow["status"]): vscode.ThemeIcon {
   if (status === "errors") return new vscode.ThemeIcon("error", new vscode.ThemeColor("problemsErrorIcon.foreground"));
   if (status === "problems") return new vscode.ThemeIcon("warning", new vscode.ThemeColor("problemsWarningIcon.foreground"));
+  if (status === "notes") return new vscode.ThemeIcon("info", new vscode.ThemeColor("problemsInfoIcon.foreground"));
   if (status === "none") return new vscode.ThemeIcon("pass", new vscode.ThemeColor("testing.iconPassed"));
   return new vscode.ThemeIcon("circle-large-outline");
 }
