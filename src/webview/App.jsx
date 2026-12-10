@@ -140,7 +140,7 @@ function ConfigRow({ label, value, title, detail, tone = "default", onClick, chi
           <span
             title={title}
             className={[
-              "min-w-0 flex-1 [overflow-wrap:anywhere] text-xs leading-relaxed",
+              "min-w-0 flex-1 whitespace-pre-line [overflow-wrap:anywhere] text-xs leading-relaxed",
               valueClass,
             ].join(" ")}
           >
@@ -362,7 +362,11 @@ function getTaskTargetRows(node, primaryFileRef, primaryFileStatus) {
     rows.push({
       key: "task-target",
       label: getTaskSubtitleLabel(node),
-      value: subtitle,
+      // A condition's operator in words goes under the comparison, not after it.
+      value:
+        node.taskData?.taskType === "condition"
+          ? subtitle.replace(/ - (Equal to|Not equal|(Greater|Less) than( or equal)?)$/, "\n$1")
+          : subtitle,
       title: subtitle,
       tone: "default",
       resolvedPath: null,
