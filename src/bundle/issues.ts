@@ -1,4 +1,5 @@
 import { rootIncludedFiles } from "./includeFiles.js";
+import type { CodeLanguage } from "./code/notebookViews.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { withVisibleDirectionControls } from "./visibleText.js";
 import path from "node:path";
@@ -363,6 +364,61 @@ function runTargetIssues(
   return issues;
 }
 
+/** A Run Job task in this bundle that passes parameters to a job. */
+interface RunJobCaller {
+  jobKey: string;
+  taskKey: string;
+}
+
+/**
+ * For each job, the names Run Job tasks in the bundle pass to it, and which tasks pass
+ * them (#943). `job_parameters` reach the child's widgets, declared there or not.
+ * `notebook_params` do too, but the run fails when the child declares job parameters or
+ * the caller also sets `job_parameters` (live, CLI v1.30.0, 2026-12-08).
+ */
+function runJobPassedNames(parsedBundle: ParsedBundleConfig): Map<string, Map<string, RunJobCaller[]>> {
+  const record = (value: unknown): Record<string, unknown> =>
+    value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const jobs = record(parsedBundle.resources?.jobs);
+  const passed = new Map<string, Map<string, RunJobCaller[]>>();
+  for (const [jobKey, job] of Object.entries(jobs)) {
+    const tasks = record(job).tasks;
+    for (const task of Array.isArray(tasks) ? tasks : []) {
+      const inner = record(record(record(task).for_each_task).task);
+      for (const part of [record(task), inner]) {
+        const runJob = record(part.run_job_task);
+        const child = /^\$\{resources\.jobs\.([^.}]+)\.id\}$/.exec(String(runJob.job_id ?? "").trim())?.[1];
+        if (child === undefined || !own(jobs, child)) continue;
+        const jobParameters = Object.keys(record(runJob.job_parameters));
+        const declared = record(jobs[child]).parameters;
+        const legacyWorks = jobParameters.length === 0 && (!Array.isArray(declared) || declared.length === 0);
+        const names = legacyWorks ? Object.keys(record(runJob.notebook_params)) : jobParameters;
+        const byName = passed.get(child) ?? new Map<string, RunJobCaller[]>();
+        passed.set(child, byName);
+        for (const name of names) {
+          byName.set(name, [...(byName.get(name) ?? []), { jobKey, taskKey: String(part.task_key ?? record(task).task_key) }]);
+        }
+      }
+    }
+  }
+  return passed;
+}
+
+/** The row and fix for a widget only calling jobs pass: the line that gives it a default. */
+function callerOnlyWidget(name: string, language: CodeLanguage, callers: RunJobCaller[]): { title: string; fixHint: string } {
+  const jobKeys = [...new Set(callers.map((caller) => caller.jobKey))];
+  const more = jobKeys.length > 1 ? ` and ${jobKeys.length - 1} more` : "";
+  const line =
+    language === "sql"
+      ? `CREATE WIDGET TEXT ${/^\w+$/.test(name) ? name : `\`${name}\``} DEFAULT '<value>';`
+      : `dbutils.widgets.text(${JSON.stringify(name)}, "<value>")`;
+  const who = callers.map((caller) => `Task "${caller.taskKey}" in job "${caller.jobKey}"`);
+  return {
+    title: `Widget "${name}" may come only from job "${jobKeys[0]}"${more}: give it a default.`,
+    fixHint: `Add this above the read:\n${line}\n${who[0]}${who.length > 1 ? ` (and ${who.length - 1} more)` : ""} can still pass its own value.`,
+  };
+}
+
 /**
  * Compares the widgets a notebook task's notebook reads with the parameters the task
  * receives: its `base_parameters` and the job's parameters, which Databricks pushes
@@ -373,6 +429,7 @@ function widgetParameterIssues(
   task: BundleGraphNode,
   taskData: TaskNodeData,
   jobParameterNames: ReadonlySet<string>,
+  fromCallers: ReadonlyMap<string, RunJobCaller[]> | undefined,
 ): InspectorIssue[] {
   const issues: InspectorIssue[] = [];
   for (const ref of taskData.fileReferences) {
@@ -423,19 +480,23 @@ function widgetParameterIssues(
       if (read.withDefault || read.guarded || passed.has(read.name) || reported.has(read.name)) continue;
       if (defaults.has(read.name) && !read.beforeCreate) continue;
       reported.add(read.name);
-      const suggestion = suggestName(read.name, unreadParameters);
+      // A calling job passes this exact name, so it isn't a misspelling of another one.
+      // A read before the widget is created needs the line moved, not a default added.
+      const callers = read.beforeCreate ? undefined : fromCallers?.get(read.name);
+      const suggestion = callers ? undefined : suggestName(read.name, unreadParameters);
       if (suggestion) suggested.add(suggestion);
+      const called = callers && callerOnlyWidget(read.name, read.language, callers);
       issues.push({
         id: `widget-not-passed:${task.id}:${ref.resolvedPath}:${read.name}`,
         severity: "warning",
         kind: "widget_not_set",
-        title: suggestion
+        title: called ? called.title : suggestion
           ? `Notebook reads widget "${read.name}", which this task may not pass. Did you mean "${suggestion}"?`
           : `Notebook reads widget "${read.name}", which this task may not pass.`,
         taskId: task.id,
         taskName: task.displayName,
         yamlPath: ref.yamlPath,
-        fixHint: read.beforeCreate
+        fixHint: called ? called.fixHint : read.beforeCreate
           ? `The notebook reads this widget before creating it. Move the line that creates it above the read, or pass "${read.name}" in the task's base_parameters or the job's parameters.`
           : `Pass "${read.name}" in the task's base_parameters or the job's parameters, or give the widget a default in the notebook.`,
         ...issueLocation(ref.resolvedPath, read.line),
@@ -707,6 +768,7 @@ function buildInspectorIssuesIndexed(
     issues.push(syncPathsIncompleteIssue(graph.uploadSyncLimitation, bundleRoot, graph.uploadSyncLocation));
   }
 
+  const passedByCallers = runJobPassedNames(parsedBundle);
   for (const [taskIndex, task] of tasks.entries()) {
     const taskData = task.taskData;
     if (!taskData) continue;
@@ -735,7 +797,8 @@ function buildInspectorIssuesIndexed(
     if (!parentJobHasGitSource(graph, task)) {
       const jobParameterNames = new Set(taskData.jobParameterReferences.map((p) => p.name));
       for (const [partIndex, data] of checkedTaskData.entries()) {
-        issues.push(...widgetParameterIssues(graph, task, data, jobParameterNames));
+        const jobKey = (task.parentId ?? data.parentJobId)?.replace(/^resources\.jobs\./, "");
+        issues.push(...widgetParameterIssues(graph, task, data, jobParameterNames, passedByCallers.get(jobKey ?? "")));
         issues.push(...(sqlAnalysis[taskIndex]?.parts[partIndex]?.findings ?? []));
         issues.push(...runTargetIssues(graph, task, data, syncExclusionOf, bundleRoot));
       }
