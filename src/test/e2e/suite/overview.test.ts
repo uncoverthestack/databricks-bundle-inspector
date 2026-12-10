@@ -660,5 +660,29 @@ export function overviewSuite() {
         await sizer.set(STANDARD_PANEL);
       }
     });
+
+    // Last, since it leaves the Get Started page over the panel.
+    it("the Get Started walkthrough opens from VS Code's own page with its three steps (#982)", async () => {
+      // Only the test opens it: the extension never does.
+      await vscode.commands.executeCommand("workbench.action.openWalkthrough", "UncoverTheStack.databricks-bundle-inspector#getStarted", false);
+      const { targetInfos } = await browser.call("Target.getTargets");
+      const page = targetInfos.find((item: any) => item.type === "page" && item.url.includes("workbench"));
+      assert.ok(page, "the VS Code window");
+      const { sessionId: pageSession } = await browser.call("Target.attachToTarget", { targetId: page.targetId, flatten: true });
+      try {
+        const text = async () => (await browser.call("Runtime.evaluate", {
+          expression: `document.querySelector(".gettingStartedContainer")?.innerText ?? ""`, returnByValue: true,
+        }, pageSession)).result?.value as string;
+        await waitFor(async () => (await text()).includes("Check against a target"), "the walkthrough's steps");
+        const shown = await text();
+        for (const expected of ["Get started with Databricks Bundle Inspector", "Open the graph", "See problems", "Check against a target", "Open graph"]) {
+          assert.ok(shown.includes(expected), `${expected} in: ${shown}`);
+        }
+      } finally {
+        await browser.call("Target.detachFromTarget", { sessionId: pageSession });
+      }
+      await sleep(500);
+      await screenshot("walkthrough");
+    });
   });
 }

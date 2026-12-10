@@ -58,6 +58,48 @@
     }
   },
   "contributes": {
+    "walkthroughs": [
+      {
+        "id": "getStarted",
+        "title": "Get started with Databricks Bundle Inspector",
+        "description": "Open the graph, see problems, and check a target.",
+        "steps": [
+          {
+            "id": "openGraph",
+            "title": "Open the graph",
+            "description": "See a job's tasks and what each one depends on.\n[Open graph](command:databricksBundleInspector.inspectBundle)",
+            "media": {
+              "markdown": "walkthrough/graph.md"
+            },
+            "completionEvents": [
+              "onCommand:databricksBundleInspector.inspectBundle"
+            ]
+          },
+          {
+            "id": "seeProblems",
+            "title": "See problems",
+            "description": "Findings are listed in the Problems panel, each on its line.\n[Open problems](command:workbench.actions.view.problems)",
+            "media": {
+              "markdown": "walkthrough/problems.md"
+            },
+            "completionEvents": [
+              "onCommand:workbench.actions.view.problems"
+            ]
+          },
+          {
+            "id": "checkTarget",
+            "title": "Check against a target",
+            "description": "Pick a target in the graph to check it as the Databricks CLI would deploy it.\n[Open guide](command:databricksBundleInspector.openGuide)",
+            "media": {
+              "markdown": "walkthrough/target.md"
+            },
+            "completionEvents": [
+              "onCommand:databricksBundleInspector.openGuide"
+            ]
+          }
+        ]
+      }
+    ],
     "commands": [
       {
         "command": "databricksBundleInspector.inspectBundle",
