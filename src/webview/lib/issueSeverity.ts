@@ -1,6 +1,6 @@
-import { normalizeSeverity, orderBySeverity, severityLabel, severityRank, type IssueSeverity } from "../../bundle/issueSeverity.js";
+import { isNote, issueAndNoteWords, normalizeSeverity, orderBySeverity, severityLabel, severityRank, splitNotes, type IssueSeverity } from "../../bundle/issueSeverity.js";
 
-export { orderBySeverity, type IssueSeverity };
+export { isNote, issueAndNoteWords, orderBySeverity, splitNotes, type IssueSeverity };
 
 export interface SeverityMeta {
   /** The word shown next to the icon, so the colour is never the only cue. */

@@ -1,0 +1,3 @@
+Changed
+
+- **The graph counts notes apart from issues** ([#1008](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/1008)). A note is worth a look but often fine, yet the graph called it an issue: a task with one note showed `1 issue`, and the header's Issues count included every note. Issues now counts errors and warnings only, with the number of notes beside it in blue. The Issues list puts notes after the issues under a **Notes** heading, and a task's details show a `1 note` chip and a **Notes** section apart from the Issue Summary. The status bar and the sidebar already counted them this way (`1 problem, 12 notes`). Finding text, severities and the Problems panel are unchanged.
