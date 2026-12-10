@@ -132,9 +132,9 @@ export default function HeaderChipPanel({ title, items, onClose, onSelectItem })
                         type="button"
                         aria-expanded={open}
                         onClick={() => toggleRun(run.first.id)}
-                        className="flex w-full items-center gap-1 py-1 pl-8 pr-3 text-left text-[11px] font-medium text-link outline-none hover:bg-hover hover:text-link-active focus:bg-hover focus:ring-1 focus:ring-accent"
+                        className="flex w-full items-center gap-1 py-1.5 pl-8 pr-3 text-left text-xs font-medium text-link outline-none hover:bg-hover hover:text-link-active focus:bg-hover focus:ring-1 focus:ring-accent"
                       >
-                        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                         {open ? "Show fewer" : `${run.rest.length} more like this`}
                       </button>
                     )}
@@ -180,7 +180,7 @@ export default function HeaderChipPanel({ title, items, onClose, onSelectItem })
               <>
                 <div
                   data-notes-heading
-                  className="mt-1 border-t border-line px-3 pb-1 pt-2 text-[11px] font-semibold text-info"
+                  className="mt-1 border-t border-line px-3 pb-1.5 pt-2.5 text-[13px] font-semibold text-info"
                 >
                   Notes · {split.notes.length}
                 </div>
