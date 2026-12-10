@@ -53,6 +53,11 @@ export interface PythonCallFact {
   inFalseBranch?: true;
   /** A widget read guarded by a `try/except` fallback or `"<name>" in dbutils.widgets.getAll()`. */
   guarded?: true;
+  /**
+   * A widget read whose own call doesn't parse, such as `get("name)` with the quote never
+   * closed (#1020). Tree-sitter's `hasError` on the call node; any name in it is a guess.
+   */
+  unreadable?: true;
   /** A `getAll()` call used only on the right side of `"<literal>" in ...` or `"<literal>" not in ...`. */
   literalMembershipOnly?: true;
 }
@@ -717,6 +722,7 @@ function readFacts(root: SyntaxNode): PythonFacts {
       ...(inFalseBranch(node) ? { inFalseBranch: true } : {}),
       ...(guarded ? { guarded: true } : {}),
       ...(literalMembershipOnly ? { literalMembershipOnly: true } : {}),
+      ...(isWidgetRead && node.hasError ? { unreadable: true } : {}),
     });
   }
 

@@ -376,7 +376,8 @@ function factWidgets(
         raw: getLineText(document, call.start),
         // A read on something not traceable to dbutils isn't claimed as a named read,
         // but still marks the notebook as reading widgets the inspector can't check.
-        name: method === "getAll" || !call.known ? null : (argumentFact(call.args, "name", 0)?.value ?? null),
+        // A read whose call doesn't parse gives no name: what comes out of it is a guess (#1020).
+        name: method === "getAll" || !call.known || call.unreadable ? null : (argumentFact(call.args, "name", 0)?.value ?? null),
         method,
       };
       if (method === "getArgument") {
@@ -1750,6 +1751,11 @@ export interface WidgetUsage {
    */
   hasDynamicReads: boolean;
   /**
+   * The first widget read whose own line doesn't parse (#1020), here or in a notebook this
+   * one runs with `%run`. Its name can't be known, so parameters can't be matched to reads.
+   */
+  unreadableRead?: { file: string; line: number };
+  /**
    * A widget created by a name the inspector can't know, such as `dbutils.widgets.text(name, d)`
    * in a helper or a loop, here or in a notebook this one runs with `%run`. Any read may be of
    * that widget, so reads aren't reported as unset (#767).
@@ -1869,6 +1875,8 @@ function resolveRunTarget(fromFile: string, target: string, rule: NotebookHeader
 
 function isDynamicWidgetCall(call: PythonFacts["calls"][number]): boolean {
   if (call.inFalseBranch || call.module !== "widgets" || !WIDGET_READ_METHODS.has(call.method)) return false;
+  // A read that doesn't parse isn't one by a runtime name: see `unreadableRead` (#1020).
+  if (call.unreadable) return false;
   if (call.literalMembershipOnly) return false;
   return call.method === "getAll" || !call.known || (argumentFact(call.args, "name", 0)?.value ?? null) === null;
 }
@@ -1969,6 +1977,7 @@ export async function detectWidgetUsageInFile(
   const hasOwnDynamicReads = facts
     ? facts.calls.some(isDynamicWidgetCall) || facts.passesWidgets
     : python.some((d) => d.name === null) || passesWidgetsObject(views.python);
+  const unreadableCall = facts?.calls.find((call) => call.unreadable && !call.inFalseBranch && call.module === "widgets");
   const usage: WidgetUsage = {
     reads: [...python.flatMap(withLanguage("python")), ...sql.reads.flatMap(withLanguage("sql"))].sort(
       (a, b) => a.line - b.line || (readOffsets.get(a) ?? 0) - (readOffsets.get(b) ?? 0),
@@ -1976,6 +1985,7 @@ export async function detectWidgetUsageInFile(
     defaults: [...pythonDefaults, ...sql.defaults],
     defaultLanguages,
     hasDynamicReads: hasOwnDynamicReads,
+    ...(unreadableCall ? { unreadableRead: { file: path.resolve(filePath), line: lineAt(unreadableCall.start) } } : {}),
     hasDynamicCreates: facts ? factCreatesDynamicWidget(facts) : scanCreatesDynamicWidget(views.python),
     hasUnresolvedRuns: false,
     runReadNames: [],
@@ -2014,6 +2024,7 @@ export async function detectWidgetUsageInFile(
     // Widgets the run notebook defines exist for this notebook too.
     usage.defaults.push(...child.defaults);
     usage.hasDynamicReads ||= child.hasDynamicReads;
+    if (!usage.unreadableRead && child.unreadableRead) usage.unreadableRead = child.unreadableRead;
     // A widget the run notebook creates by an unknown name exists for this notebook too.
     usage.hasDynamicCreates ||= child.hasDynamicCreates;
     usage.hasUnresolvedRuns ||= child.hasUnresolvedRuns;

@@ -24,26 +24,31 @@ export function isNotChecked(issue: { kind?: string | undefined }): boolean {
 }
 
 /** What the user can do about something that wasn't checked. */
-export type NotCheckedStep = "pick_target" | "run_only" | "unsupported";
+export type NotCheckedStep = "pick_target" | "run_only" | "unsupported" | "fix_line";
 
 export const NOT_CHECKED_STEP_TEXT: Record<NotCheckedStep, string> = {
   pick_target: "Pick a target",
   run_only: "Nothing to do; only a run shows this",
   unsupported: "Nothing to do; the inspector doesn't support it yet",
+  fix_line: "Fix this line to check it",
 };
+
+/** The id prefix of a parameters_not_checked finding caused by a widget read that doesn't parse (#1020). */
+export const UNREADABLE_READ_ID = "parameters-unreadable:";
 
 /**
  * The next step for a finding, or `undefined` when none is confirmed to work: a variable that
  * stays unresolved with a target picked, and upload or sync rules that couldn't be checked.
  */
-export function notCheckedStep(kind: string | undefined, targetPicked: boolean): NotCheckedStep | undefined {
+export function notCheckedStep(kind: string | undefined, targetPicked: boolean, id?: string): NotCheckedStep | undefined {
   switch (kind) {
     case "path_not_checked":
     case "environments_not_checked":
     case "job_only_in_target":
       return targetPicked ? undefined : "pick_target";
     case "parameters_not_checked":
-      return "run_only";
+      // A read whose line doesn't parse: fixing the line lets it be checked (#1020).
+      return id?.startsWith(UNREADABLE_READ_ID) ? "fix_line" : "run_only";
     case "unknown_task_type":
       return "unsupported";
     default:
