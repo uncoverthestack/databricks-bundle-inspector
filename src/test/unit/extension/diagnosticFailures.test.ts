@@ -87,6 +87,26 @@ describe("incomplete findings do not become a clean check", () => {
   });
 });
 
+describe("a Databricks CLI that can't be used is not a problem in the bundle's files (#987)", () => {
+  const failure = (errorCode: string): Extract<validation.BundleResult, { ok: false }> =>
+    ({ ok: false, error: { bundleDir: root, bundleName: "test", error: "Databricks CLI not found.", errorCode } });
+  test.each(["CLI_NOT_FOUND", "CLI_NOT_EXECUTABLE"])("%s puts nothing on databricks.yml", async (errorCode) => {
+    await updateBundleDiagnostics(failure(errorCode), root, collection, new Map());
+    expect(messages()).toEqual([]);
+    expect(bundleProblemCount(root)).toMatchObject({ problems: 0, errors: 0 });
+  });
+  test("findings from an earlier check are cleared, not left as if current", async () => {
+    await updateBundleDiagnostics(result("old warning"), root, collection, new Map());
+    expect(messages()).toEqual(["old warning"]);
+    await updateBundleDiagnostics(failure("CLI_NOT_FOUND"), root, collection, new Map());
+    expect(messages()).toEqual([]);
+  });
+  test("near miss: any other failed check still shows its error", async () => {
+    await updateBundleDiagnostics(failure("VALIDATION_FAILED"), root, collection, new Map());
+    expect(messages()).toEqual(["Databricks CLI not found."]);
+  });
+});
+
 describe("the newest requested check owns findings", () => {
   test("a slow earlier file scan cannot overwrite newer findings or loaded files", async () => {
     const slow = deferred<Awaited<ReturnType<typeof inspector.checkedGraphOf>>>();

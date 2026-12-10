@@ -213,6 +213,11 @@ export function cliNotFoundSuite() {
       assert.deepEqual(shown?.bundles.map((bundle) => [bundle.description, bundle.status]), [
         ["Databricks CLI not found", "cli_missing"],
       ]);
+      // Nothing is wrong with the bundle's files, so the Problems panel stays empty (#987).
+      assert.deepEqual(
+        vscode.languages.getDiagnostics().flatMap(([, diagnostics]) => diagnostics.map((diagnostic) => diagnostic.message)),
+        [],
+      );
       assert.deepEqual(shown?.settings.cli, {
         label: "Databricks CLI",
         description: "not found",

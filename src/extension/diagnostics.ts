@@ -462,7 +462,11 @@ export async function updateBundleDiagnostics(
   } else if (inspectorIssues) {
     completeFindingsByBundle.set(bundleRoot, inspectorIssues);
   }
-  if (!result.ok && graphOnly.errors === 0 && ![...fresh.values()].some((diagnostics) =>
+  // A Databricks CLI that can't be found or run is not a fault in the bundle's files: the
+  // status bar and the sidebar say it, so `databricks.yml` gets no error for it (#987).
+  const cliUnusable = !result.ok &&
+    (result.error.errorCode === "CLI_NOT_FOUND" || result.error.errorCode === "CLI_NOT_EXECUTABLE");
+  if (!result.ok && !cliUnusable && graphOnly.errors === 0 && ![...fresh.values()].some((diagnostics) =>
     diagnostics.some((diagnostic) => diagnostic.severity === vscode.DiagnosticSeverity.Error))) {
     const file = BUNDLE_FILE_NAMES.map((name) => path.join(bundleRoot, name)).find(existsSync) ?? path.join(bundleRoot, "databricks.yml");
     const diagnostic = new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), result.error.error, vscode.DiagnosticSeverity.Error);
