@@ -605,6 +605,10 @@ export function overviewSuite() {
         assert.match(cardText, /Pick a target to see its values\./, "the card says no target is picked");
         assert.equal(await has("[data-overview-bundle]"), false, "no box stands for the bundle");
 
+        // A typed name (an artifact's) is shown whole, as written, on its own line.
+        const artifactName = await evaluate(`(() => { const el = document.querySelector('[data-bundle-section="Artifact overview_kitchen_sink_wheel"] [data-bundle-section-name]'); return el && { text: el.innerText, cut: el.scrollWidth > el.clientWidth }; })()`) as { text: string; cut: boolean } | null;
+        assert.deepEqual(artifactName, { text: "overview_kitchen_sink_wheel", cut: false }, "the artifact name is shown whole");
+
         // A long label never squeezes its value to a letter per line.
         await evaluate(`document.querySelector('[data-bundle-section="Permissions"] button').click()`);
         await waitFor(async () => Boolean(await evaluate(`document.querySelector('[data-bundle-section="Permissions"] dd')`)), "the permissions opened");

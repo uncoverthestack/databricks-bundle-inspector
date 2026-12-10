@@ -22,6 +22,8 @@ export interface SettingRow {
 export interface SettingSection {
   title: string;
   rows: SettingRow[];
+  /** A name the user typed (an artifact's key): the panel shows `kind` as the heading and this on its own line under it, uncut. */
+  named?: { kind: string; name: string };
 }
 
 export interface AlsoSetField {

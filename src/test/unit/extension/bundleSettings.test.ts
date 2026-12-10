@@ -158,6 +158,7 @@ describe("bundleSettings", () => {
       },
       {
         title: "Artifact lib",
+        named: { kind: "Artifact", name: "lib" },
         rows: [
           { label: "Type", value: "whl", yamlPath: "artifacts.lib.type" },
           { label: "Dynamic version", value: "false", yamlPath: "artifacts.lib.dynamic_version" },
@@ -211,6 +212,7 @@ describe("bundleSettings", () => {
       },
       {
         title: "Artifact app",
+        named: { kind: "Artifact", name: "app" },
         rows: [
           { label: "Files", value: "1", lines: ["a.py"], yamlPath: "artifacts.app.files" },
           { label: "Include", value: "1", lines: ["src/**"], yamlPath: "artifacts.app.include" },
@@ -267,14 +269,17 @@ describe("bundleSettings", () => {
       },
       {
         title: "Artifact from_var",
+        named: { kind: "Artifact", name: "from_var" },
         rows: [{ label: "Value", value: "${var.one_artifact}", expression: true, yamlPath: "artifacts.from_var" }],
       },
       {
         title: "Artifact empty_obj",
+        named: { kind: "Artifact", name: "empty_obj" },
         rows: [{ label: "Artifact", value: "Configured", yamlPath: "artifacts.empty_obj" }],
       },
       {
         title: "Artifact expr_fields",
+        named: { kind: "Artifact", name: "expr_fields" },
         rows: [
           { label: "Files", value: "${var.files}", expression: true, yamlPath: "artifacts.expr_fields.files" },
           { label: "Include", value: "${var.include}", expression: true, yamlPath: "artifacts.expr_fields.include" },
@@ -309,6 +314,7 @@ describe("bundleSettings", () => {
       },
       {
         title: "Artifact pkg",
+        named: { kind: "Artifact", name: "pkg" },
         rows: [{ label: "Type", value: "whl", yamlPath: "artifacts.pkg.type" }],
       },
     ]);

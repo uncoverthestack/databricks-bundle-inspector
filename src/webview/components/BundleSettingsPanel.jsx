@@ -107,10 +107,23 @@ export default function BundleSettingsPanel({ bundle, hasTarget = false, onOpenF
             {bundle.settings.sections.map((section) => {
               const summary = sectionSummary(section);
               const open = summary.opens && Boolean(openSections?.has(section.title));
-              const line = (
+              const value = (
+                <span className={`min-w-0 flex-1 truncate text-xs ${summary.grey ? "text-muted" : "text-fg"}`}>{summary.text}</span>
+              );
+              // A typed name (an artifact's) goes on its own line, as written, so it is never cut; a
+              // section that opens drops its "N set" count there, since opening shows the rows.
+              const line = section.named ? (
+                <>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className={heading}>{section.named.kind}</span>
+                    <span data-bundle-section-name className="text-xs text-fg [overflow-wrap:anywhere]">{section.named.name}</span>
+                  </span>
+                  {!summary.opens && value}
+                </>
+              ) : (
                 <>
                   <span className={`max-w-[45%] shrink-0 truncate ${heading}`}>{section.title}</span>
-                  <span className={`min-w-0 flex-1 truncate text-xs ${summary.grey ? "text-muted" : "text-fg"}`}>{summary.text}</span>
+                  {value}
                 </>
               );
               return (
