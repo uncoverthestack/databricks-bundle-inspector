@@ -54,6 +54,8 @@ export interface JobStructureFinding {
   taskKey?: string;
   /** What tells two findings on one line apart: the missing key, the loop edge, the repeated name. */
   subject: string;
+  /** The one dependency a finding rejects, as written, so the graph can mark that line alone (#977). */
+  dependency?: { taskKey: string; outcome?: string };
   title: string;
   fixHint: string;
   location?: YamlLocation;

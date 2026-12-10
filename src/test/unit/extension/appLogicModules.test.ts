@@ -303,7 +303,7 @@ describe("job graph layout (#392)", () => {
   });
 
   test("an outcome a check rejects is drawn broken and red; one it does not judge stays grey (#977)", () => {
-    const rejected = { kind: "invalid_outcome", severity: "error" as const, taskId: task("skip").id };
+    const rejected = { kind: "invalid_outcome", severity: "error" as const, taskId: task("skip").id, dependency: { taskKey: "check", outcome: "maybe" } };
     const middle = (list: Parameters<typeof buildDagFlow>[4]) => {
       const flow = buildDagFlow(withOutcomes("maybe"), "nightly", bundle, null, list);
       const line = toSkip(flow).find((edge) => edge.sourceHandle === "other")!;
@@ -316,7 +316,7 @@ describe("job graph layout (#392)", () => {
 
   test("a missing outcome leaves the crossed exit, with no label on its line (#977)", () => {
     const edges = graph.edges.map((edge) => (edge === skipEdge() ? { ...edge, data: {} } : edge));
-    const missing = { kind: "outcome_missing", severity: "error" as const, taskId: task("skip").id };
+    const missing = { kind: "outcome_missing", severity: "error" as const, taskId: task("skip").id, dependency: { taskKey: "check" } };
     const flow = buildDagFlow({ ...graph, edges }, "nightly", bundle, null, [missing]);
     expect(toSkip(flow).map((edge) => [edge.sourceHandle, edge.label])).toEqual([["other", undefined]]);
   });

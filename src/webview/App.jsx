@@ -51,7 +51,7 @@ import { variableSourceLocation } from "./lib/variableSource";
 import { basename, buildTaskAdjacency, collectReachable, formatSourceLocation, getFileStatus, getTaskPath, summarizeTaskIssues } from "./lib/taskIssues";
 import { buildIssueItems } from "./lib/issueItems";
 import { buildSearchItems, buildStatPanelItems, displayResolvedValue, variableResolutionLabel } from "./lib/headerItems";
-import { branchGroups, splitOperator } from "./lib/branchGroups";
+import { branchGroups, isRejectedDependency, splitOperator } from "./lib/branchGroups";
 import { NODE_H, NODE_W, buildDagFlow, compactTaskName, dependencyOutcomeLabel, dependencyOutcomeTone } from "./lib/dagFlow";
 import { missingJobsReason } from "./lib/missingJobsReason";
 import { problemTone } from "./lib/taskProblems";
@@ -362,7 +362,7 @@ function getTaskTargetRows(node, primaryFileRef, primaryFileStatus) {
   if (subtitle && !fileBackedSubtitle) {
     // A condition's subtitle ends with its operator in words, which gets a row of its own.
     const { comparison: value, operator } =
-      node.taskData?.taskType === "condition" ? splitOperator(subtitle) : { comparison: subtitle, operator: undefined };
+      node.taskData?.taskType === "condition" ? splitOperator(subtitle, node.data?.condition_task?.op) : { comparison: subtitle, operator: undefined };
     rows.push({
       key: "task-target",
       label: getTaskSubtitleLabel(node),
@@ -1073,9 +1073,7 @@ function DetailPanel({
       edge,
       task: nodeById.get(edge.target),
       outcome: edge.data?.outcome,
-      broken: inspectorIssues.some(
-        (issue) => (issue.kind === "invalid_outcome" || issue.kind === "outcome_missing") && issue.taskId === edge.target,
-      ),
+      broken: isRejectedDependency(inspectorIssues, edge),
     }))
     .filter((item) => item.task?.nodeType === "task");
   const currentJobTaskIds = new Set(

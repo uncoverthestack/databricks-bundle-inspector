@@ -6,7 +6,7 @@
 // A type only: React Flow 13 ships as ES modules alone, which the unit tests (Jest) can't load.
 import type { MarkerType } from "@xyflow/react";
 import type { ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
-import { splitOperator } from "./branchGroups.js";
+import { isRejectedDependency, splitOperator, type OutcomeIssue } from "./branchGroups.js";
 import { isDrawnDependency, taskLevels } from "./taskLevels.js";
 import { taskProblemCounts, type TaskProblemCounts, type TaskProblemIssue, type TaskProblemTone } from "./taskProblems.js";
 import { taskBoxProblems, type GraphLike, type TaskNode } from "./taskIssues.js";
@@ -79,19 +79,19 @@ export function dependencyOutcomeTone() {
   };
 }
 
+function conditionOp(task: object): unknown {
+  return (task as { data?: { condition_task?: { op?: unknown } } }).data?.condition_task?.op;
+}
+
 export function buildDagFlow(
   graph: GraphLike,
   selectedJobKey: string | null | undefined,
   parsedBundle: Bundle,
   targetName: Target,
-  inspectorIssues: ReadonlyArray<TaskProblemIssue & { kind?: string }> = [],
+  inspectorIssues: ReadonlyArray<TaskProblemIssue & OutcomeIssue> = [],
 ) {
   // Each box reads the problem list Issues uses, so the boxes add up to its count (issue 393).
   const problemsByTask = taskProblemCounts(inspectorIssues);
-  // The tasks whose outcome a check rejects. One it can't judge, such as an unfilled variable, is not here.
-  const badOutcomeTasks = new Set(
-    inspectorIssues.filter((i) => i.kind === "invalid_outcome" || i.kind === "outcome_missing").map((i) => i.taskId),
-  );
   const flowNodes: Array<Record<string, unknown> & { id: string }> = [];
   const flowEdges: Array<Record<string, unknown> & { id: string | undefined }> = [];
   const empty = { flowNodes, flowEdges, jobNode: null as GraphLike["nodes"][number] | null, taskCount: 0 };
@@ -120,7 +120,7 @@ export function buildDagFlow(
     if (!taskIds.has(edge.source) || !taskIds.has(edge.target)) continue;
     incomingByTask.get(edge.target)?.push(edge.source);
     if (exitFor(dependencyOutcomeLabel(edge)) === "other") needsOtherExit.add(edge.source);
-    if (exitFor(dependencyOutcomeLabel(edge)) === "other" && badOutcomeTasks.has(edge.target)) exitsInError.add(edge.source);
+    if (exitFor(dependencyOutcomeLabel(edge)) === "other" && isRejectedDependency(inspectorIssues, edge)) exitsInError.add(edge.source);
   }
 
   // The tasks with a True and a False line from the same condition.
@@ -212,7 +212,7 @@ export function buildDagFlow(
           fullName: task.displayName,
           kind: task.kind,
           typeLabel: task.taskTypeLabel,
-          subtitle: isCondition && task.subtitle ? splitOperator(task.subtitle).comparison : task.subtitle,
+          subtitle: isCondition && task.subtitle ? splitOperator(task.subtitle, conditionOp(task)).comparison : task.subtitle,
           ...(splitEntry.has(task.id) ? { splitEntry: true } : {}),
           ...(isCondition ? { branchExits: { other: needsOtherExit.has(task.id), otherIsError: exitsInError.has(task.id) } } : {}),
           ...taskBoxProblems(task, parsedBundle, targetName, inspectorIssues, problemsByTask),
@@ -231,6 +231,7 @@ export function buildDagFlow(
     if (!label) continue;
     labelsByLine.set(lineOf(e), [...(labelsByLine.get(lineOf(e)) ?? []), label]);
   }
+  const rejectedLines = new Set(depEdges.filter((e) => isRejectedDependency(inspectorIssues, e)).map(lineOf));
   const drawnLines = new Set<string>();
   depEdges.forEach((e: GraphEdge) => {
     if (!taskById.has(e.source) || !isDrawnDependency(e, levelCache)) return;
@@ -243,7 +244,7 @@ export function buildDagFlow(
     const lineLabel = exit === "true" || exit === "false" ? null : outcomeLabel;
     const greyTone = dependencyOutcomeTone();
     // Broken and red, so the mistake is seen on the line that has it.
-    const broken = exit === "other" && badOutcomeTasks.has(e.target);
+    const broken = exit === "other" && rejectedLines.has(line);
     const outcomeTone =
       broken
         ? { ...greyTone, stroke: UI_COLOR.error, labelBorder: UI_COLOR.error }

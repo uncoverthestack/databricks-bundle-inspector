@@ -139,4 +139,6 @@ export interface InspectorIssue {
   yamlPath?: string;
   fixHint?: string;
   fix?: IssueFix;
+  /** For a rejected `depends_on` entry: the task it names and the outcome written. */
+  dependency?: { taskKey: string; outcome?: string };
 }

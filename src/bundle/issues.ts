@@ -1319,6 +1319,7 @@ function jobStructureIssues(graph: BundleGraph): InspectorIssue[] {
         ? { taskId: `${jobId}.tasks.${finding.taskKey}`, taskName: finding.taskKey }
         : { resourceId: jobId }),
       fixHint: finding.fixHint,
+      ...(finding.dependency ? { dependency: finding.dependency } : {}),
       ...issueLocation(file, line, column),
     };
   });
