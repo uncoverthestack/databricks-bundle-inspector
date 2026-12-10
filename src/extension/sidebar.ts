@@ -181,9 +181,9 @@ export function graphRowOffersSignIn(bundle: SidebarBundle): boolean {
 }
 
 export interface ProblemsRow extends ChildRow {
-  /** The icon: errors found, only warnings found, none found, or no result to show. */
-  status: "errors" | "problems" | "none" | "unknown";
-  /** Clicking opens the first problem in the YAML. Only when there is one. */
+  /** The icon: errors found, only warnings found, only notes found, none found, or no result to show. */
+  status: "errors" | "problems" | "notes" | "none" | "unknown";
+  /** Clicking opens the first problem in the YAML, or the first note when notes are all there is. */
   canOpen: boolean;
 }
 
@@ -227,6 +227,19 @@ export function problemsRow(bundle: SidebarBundle): ProblemsRow {
       tooltip: "The check stopped before it could look for problems. Open the graph to see the Databricks CLI's error.",
       status: "unknown",
       canOpen: false,
+    };
+  }
+  if (bundle.count.notes > 0) {
+    // Nothing worse than notes: say so, as the status bar does, in place of "none found" (#957).
+    return {
+      description: `${plural(bundle.count.notes, "note")} · structural preview`,
+      tooltip: `${capitalize(plural(bundle.count.notes, "note"))}, and no problems. ${
+        bundle.count.notes === 1
+          ? "Click to open it where it is."
+          : `Click to see all ${bundle.count.notes}, by file, and pick one to open it where it is.`
+      } ${scope}`,
+      status: "notes",
+      canOpen: true,
     };
   }
   return {

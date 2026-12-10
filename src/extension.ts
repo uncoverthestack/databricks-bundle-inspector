@@ -1902,7 +1902,11 @@ export function activate(extensionContext: vscode.ExtensionContext) {
    * list shows each one in the editor. Problems with no line in a file are in the graph.
    */
   async function openBundleProblems(root: string): Promise<void> {
-    const { inFiles, graphOnly } = bundleProblems(root);
+    const problems = bundleProblems(root);
+    // A bundle with nothing worse than notes lists its notes (#957).
+    const notesOnly = problems.inFiles.length === 0 && problems.graphOnly === 0;
+    const { inFiles, graphOnly } = notesOnly ? bundleProblems(root, "notes") : problems;
+    const word = notesOnly ? "note" : "problem";
     if (inFiles.length === 1 && graphOnly === 0) return openProblem(inFiles[0]!);
     if (inFiles.length === 0) {
       if (graphOnly > 0) await openGraph(root);
@@ -1925,7 +1929,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         });
       }
       // The task first: several tasks often share one message, such as the same missing file.
-      const icon = problem.severity === vscode.DiagnosticSeverity.Error ? "$(error)" : "$(warning)";
+      const icon = problem.severity === vscode.DiagnosticSeverity.Error ? "$(error)" : notesOnly ? "$(info)" : "$(warning)";
       items.push({
         label: `${icon} ${problem.owner ? `${problem.owner} · ` : ""}${problem.message}`,
         description: `Ln ${problem.range.start.line + 1}`,
@@ -1936,7 +1940,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       items.push(
         { label: "Only in the graph", kind: vscode.QuickPickItemKind.Separator },
         {
-          label: `$(type-hierarchy) ${graphOnly === 1 ? "1 problem has" : `${graphOnly} problems have`} no line in a file`,
+          label: `$(type-hierarchy) ${graphOnly === 1 ? `1 ${word} has` : `${graphOnly} ${word}s have`} no line in a file`,
           description: "opens the graph",
           graph: true,
         },
@@ -1944,8 +1948,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     }
     const total = inFiles.length + graphOnly;
     const picked = await vscode.window.showQuickPick(items, {
-      title: `${path.basename(root)}: ${total} problems · structural preview`,
-      placeHolder: "Go to a problem…",
+      title: `${path.basename(root)}: ${total} ${word}s · structural preview`,
+      placeHolder: `Go to a ${word}…`,
       matchOnDescription: true,
       onDidSelectItem: (item) => {
         const problem = (item as Item).problem;

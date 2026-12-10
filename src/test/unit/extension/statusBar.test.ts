@@ -103,6 +103,13 @@ describe("statusBarView, one bundle", () => {
     expect(one("checked", { problems: 2, notes: 5 })?.text).toBe("$(warning) Bundle: 2 problems");
   });
 
+  test("uses the error icon once one problem is an error, the warning icon for warnings only (#957)", () => {
+    expect(one("checked", { problems: 20, errors: 20, notes: 0 })?.text).toBe("$(error) Bundle: 20 problems");
+    expect(one("checked", { problems: 3, errors: 1, notes: 4 })?.text).toBe("$(error) Bundle: 3 problems");
+    expect(one("checked", { problems: 3, errors: 0, notes: 0 })?.text).toBe("$(warning) Bundle: 3 problems");
+    expect(one("failed", { problems: 1, errors: 1, notes: 0 })?.text).toBe("$(error) Bundle: 1 problem");
+  });
+
   test("shows the errors of a check that failed", () => {
     expect(one("failed", { problems: 1, notes: 0 })?.text).toBe("$(warning) Bundle: 1 problem");
   });
@@ -158,6 +165,13 @@ describe("statusBarView, several bundles", () => {
     const view = statusBarView([bundle("sales", "checked"), bundle("marketing", "checked", { problems: 5, notes: 0 })]);
     expect(view?.text).toBe("$(warning) 2 bundles: 5 problems");
     expect(view?.tooltipList).toEqual(["marketing: 5 problems", "sales: no problems"]);
+  });
+
+  test("several bundles: the error icon once any bundle has an error (#957)", () => {
+    const bundles = [bundle("sales", "checked", { problems: 2, errors: 0, notes: 0 }), bundle("ops", "checked", { problems: 1, errors: 1, notes: 0 })];
+    expect(statusBarView(bundles)?.text).toBe("$(error) 2 bundles: 3 problems");
+    expect(statusBarView(bundles, { problems: 3, errors: 1, notes: 0, graphOnly: 0 })?.text).toBe("$(error) 2 bundles: 3 problems");
+    expect(statusBarView(bundles, { problems: 3, errors: 0, notes: 0, graphOnly: 0 })?.text).toBe("$(warning) 2 bundles: 3 problems");
   });
 
   test("uses the folder count it is given, which counts a shared file once", () => {

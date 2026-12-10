@@ -178,11 +178,20 @@ function sumCounts(bundles: readonly BundleStatus[]): BundleCount {
   return bundles.reduce<BundleCount>(
     (sum, bundle) => ({
       problems: sum.problems + bundle.count.problems,
+      errors: (sum.errors ?? 0) + (bundle.count.errors ?? 0),
       notes: sum.notes + bundle.count.notes,
       graphOnly: (sum.graphOnly ?? 0) + (bundle.count.graphOnly ?? 0),
     }),
-    { problems: 0, notes: 0, graphOnly: 0 },
+    { problems: 0, errors: 0, notes: 0, graphOnly: 0 },
   );
+}
+
+/**
+ * The icon for a result with problems: the error icon once one of them is an error, as
+ * VS Code's own counter beside the item shows them (#957).
+ */
+function problemIcon(count: BundleCount): string {
+  return (count.errors ?? 0) > 0 ? "$(error)" : "$(warning)";
 }
 
 function cliMissingView(issue: CliIssue | undefined): StatusBarView {
@@ -212,7 +221,7 @@ function singleBundleView(bundle: BundleStatus): StatusBarView {
   }
 
   const covered = contents ? describeContents(contents) : "";
-  const icon = count.problems > 0 ? "$(warning)" : count.notes > 0 ? "$(info)" : "$(pass)";
+  const icon = count.problems > 0 ? problemIcon(count) : count.notes > 0 ? "$(info)" : "$(pass)";
   const label = count.problems > 0 ? "" : contentsLabel(contents);
   return {
     text: `${icon} Bundle: ${summary}${label}`,
@@ -238,7 +247,7 @@ function folderView(bundles: readonly BundleStatus[], count: BundleCount): Statu
   const scope = checked === total ? `${total} bundles` : `${checked} of ${total} bundles checked`;
   const [icon, result] =
     count.problems > 0
-      ? ["$(warning)", plural(count.problems, "problem")]
+      ? [problemIcon(count), plural(count.problems, "problem")]
       : count.notes > 0
         ? ["$(info)", plural(count.notes, "note")]
         : ["$(pass)", "no problems"];
