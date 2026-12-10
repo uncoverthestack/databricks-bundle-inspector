@@ -201,6 +201,50 @@ export function issueCodesSuite() {
       }
     });
 
+    it("the same mistake in several tasks: Fix all changes every one, and only where two or more remain (#985)", async function () {
+      const document = await vscode.workspace.openTextDocument(resource);
+      const original = document.getText();
+      async function replaceDocument(text: string): Promise<void> {
+        const edit = new vscode.WorkspaceEdit();
+        edit.replace(resource, new vscode.Range(0, 0, document.lineCount, 0), text);
+        await vscode.workspace.applyEdit(edit);
+        await document.save();
+      }
+      const missing = () => vscode.languages.getDiagnostics(resource)
+        .filter(item => codeValue(item.code) === "notebook_missing_extension");
+      const titlesAt = async (diagnostic: vscode.Diagnostic) => (await vscode.commands.executeCommand<vscode.CodeAction[]>(
+        "vscode.executeCodeActionProvider", resource, diagnostic.range, vscode.CodeActionKind.QuickFix.value,
+      ));
+      try {
+        // Near miss: one finding only, so there is nothing more to fix at once.
+        assert.equal(missing().length, 1);
+        assert.deepEqual((await titlesAt(missing()[0]!)).map(action => action.title).filter(title => title.startsWith("Fix all")), []);
+
+        const tasks = Array.from({ length: 3 }, (_, index) =>
+          `        - task_key: extract_${index}\n          notebook_task:\n            notebook_path: ../src/etl`,
+        ).join("\n");
+        await replaceDocument(`resources:\n  jobs:\n    nightly:\n      name: issue_codes_nightly\n      tasks:\n${tasks}\n`);
+        await waitFor(() => missing().length === 3, "three findings");
+
+        // One line changed by hand and not saved: its fix no longer fits, so it is left out.
+        const first = missing().sort((left, right) => left.range.start.line - right.range.start.line)[0]!;
+        const byHand = new vscode.WorkspaceEdit();
+        byHand.insert(resource, new vscode.Position(first.range.start.line, document.lineAt(first.range.start.line).text.length), "_other");
+        await vscode.workspace.applyEdit(byHand);
+        const last = missing().sort((left, right) => left.range.start.line - right.range.start.line).at(-1)!;
+        const actions = await titlesAt(last);
+        const all = actions.find(action => action.title.startsWith("Fix all"));
+        assert.equal(all?.title, "Fix all 2 in this bundle", JSON.stringify(actions.map(action => action.title)));
+        assert.ok(all.edit);
+        assert.ok(await vscode.workspace.applyEdit(all.edit));
+        assert.equal(document.getText().split("notebook_path: ../src/etl.py").length - 1, 2);
+        assert.equal(document.getText().split("notebook_path: ../src/etl_other").length - 1, 1);
+      } finally {
+        await replaceDocument(original);
+        await waitFor(() => missing().length === 1, "original fixture restored");
+      }
+    });
+
     it("a missing notebook names the one that fits, opens it to the side, and changes the path to it", async function () {
       const document = await vscode.workspace.openTextDocument(resource);
       const original = document.getText();

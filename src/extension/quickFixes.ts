@@ -27,8 +27,15 @@ export function forgetBundleFixes(bundleRoot: string): void {
   fixesByBundle.delete(bundleRoot);
 }
 
-function storedFixFor(uri: vscode.Uri, diagnostic: vscode.Diagnostic): StoredFix | undefined {
-  for (const fixes of fixesByBundle.values()) {
+/** A fix and the fixes of the bundle it came from. */
+interface FoundFix {
+  fix: StoredFix;
+  bundleRoot: string;
+  bundleFixes: ReadonlyMap<string, StoredFix[]>;
+}
+
+function storedFixFor(uri: vscode.Uri, diagnostic: vscode.Diagnostic): FoundFix | undefined {
+  for (const [bundleRoot, fixes] of fixesByBundle) {
     const match = fixes
       .get(uri.toString())
       ?.find(
@@ -37,9 +44,37 @@ function storedFixFor(uri: vscode.Uri, diagnostic: vscode.Diagnostic): StoredFix
           fix.message === diagnostic.message &&
           fix.kind === codeValue(diagnostic.code),
       );
-    if (match) return match;
+    if (match) return { fix: match, bundleRoot, bundleFixes: fixes };
   }
   return undefined;
+}
+
+/** Every fix of one kind a bundle's last check offered, with the file each is in. */
+export function fixesOfKind(
+  bundleFixes: ReadonlyMap<string, readonly StoredFix[]>,
+  kind: InspectorIssueKind,
+): Array<{ file: string; fix: StoredFix }> {
+  const found: Array<{ file: string; fix: StoredFix }> = [];
+  const seen = new Set<string>();
+  for (const [file, fixes] of bundleFixes) {
+    for (const fix of fixes) {
+      if (fix.kind !== kind || fix.column === undefined) continue;
+      // One finding per place: two tasks can report the same value at the same spot.
+      const place = `${file}\n${fix.line}\n${fix.column}`;
+      if (seen.has(place)) continue;
+      seen.add(place);
+      found.push({ file, fix });
+    }
+  }
+  return found;
+}
+
+/** The text a fix replaces in a document, or `undefined` when the line no longer holds it. */
+function replacementIn(document: vscode.TextDocument, fix: StoredFix): { range: vscode.Range; text: string } | undefined {
+  if (fix.column === undefined || fix.line >= document.lineCount) return undefined;
+  const edit = fixEdit(document.lineAt(fix.line).text, fix.oldText, fix.newText, fix.column);
+  if (!edit) return undefined;
+  return { range: new vscode.Range(fix.line, edit.start, fix.line, edit.end), text: edit.text };
 }
 
 export const QUICK_FIX_APPLIED_COMMAND = "databricksBundleInspector.quickFixApplied";
@@ -49,25 +84,23 @@ export const QUICK_FIX_APPLIED_COMMAND = "databricksBundleInspector.quickFixAppl
  * file still holds the value the check read, at the place it read it.
  */
 export class InspectorQuickFixProvider implements vscode.CodeActionProvider {
-  provideCodeActions(
+  async provideCodeActions(
     document: vscode.TextDocument,
     _range: vscode.Range,
     context: vscode.CodeActionContext,
-  ): vscode.CodeAction[] {
+  ): Promise<vscode.CodeAction[]> {
     const actions: vscode.CodeAction[] = [];
+    const fixAllOffered = new Set<string>();
     for (const diagnostic of context.diagnostics) {
-      const fix = storedFixFor(document.uri, diagnostic);
-      if (!fix || fix.column === undefined || fix.line >= document.lineCount) continue;
-      const edit = fixEdit(document.lineAt(fix.line).text, fix.oldText, fix.newText, fix.column);
+      const found = storedFixFor(document.uri, diagnostic);
+      if (!found) continue;
+      const { fix } = found;
+      const edit = replacementIn(document, fix);
       if (!edit) continue;
 
       const action = new vscode.CodeAction(fix.title, vscode.CodeActionKind.QuickFix);
       action.edit = new vscode.WorkspaceEdit();
-      action.edit.replace(
-        document.uri,
-        new vscode.Range(fix.line, edit.start, fix.line, edit.end),
-        edit.text,
-      );
+      action.edit.replace(document.uri, edit.range, edit.text);
       action.diagnostics = [diagnostic];
       action.isPreferred = true;
       action.command = { command: QUICK_FIX_APPLIED_COMMAND, title: "", arguments: [fix.kind] };
@@ -83,7 +116,46 @@ export class InspectorQuickFixProvider implements vscode.CodeActionProvider {
         open.diagnostics = [diagnostic];
         actions.push(open);
       }
+      // The same mistake in other tasks: all of them in one step (#985).
+      const offered = `${found.bundleRoot}\n${fix.kind}`;
+      if (fixAllOffered.has(offered)) continue;
+      fixAllOffered.add(offered);
+      const all = await fixAllAction(document, found, diagnostic);
+      if (all) actions.push(all);
     }
     return actions;
   }
+}
+
+/**
+ * One action that applies every fix of the same kind in the bundle, each only where its
+ * file still holds the value the check read. Offered when two or more still apply.
+ */
+async function fixAllAction(
+  current: vscode.TextDocument,
+  found: FoundFix,
+  diagnostic: vscode.Diagnostic,
+): Promise<vscode.CodeAction | undefined> {
+  const sameKind = fixesOfKind(found.bundleFixes, found.fix.kind);
+  if (sameKind.length < 2) return undefined;
+  const edit = new vscode.WorkspaceEdit();
+  let count = 0;
+  const documents = new Map<string, vscode.TextDocument | undefined>([[current.uri.toString(), current]]);
+  for (const { file, fix } of sameKind) {
+    if (!documents.has(file)) {
+      // Reads the file as it is now, with unsaved changes if it is open; shows nothing.
+      documents.set(file, await vscode.workspace.openTextDocument(vscode.Uri.parse(file)).then((d) => d, () => undefined));
+    }
+    const document = documents.get(file);
+    const replacement = document && replacementIn(document, fix);
+    if (!document || !replacement) continue;
+    edit.replace(document.uri, replacement.range, replacement.text);
+    count++;
+  }
+  if (count < 2) return undefined;
+  const action = new vscode.CodeAction(`Fix all ${count} in this bundle`, vscode.CodeActionKind.QuickFix);
+  action.edit = edit;
+  action.diagnostics = [diagnostic];
+  action.command = { command: QUICK_FIX_APPLIED_COMMAND, title: "", arguments: [found.fix.kind] };
+  return action;
 }
