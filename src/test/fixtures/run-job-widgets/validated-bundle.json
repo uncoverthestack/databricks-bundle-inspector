@@ -1,0 +1,89 @@
+{
+  "bundle": {
+    "name": "run_job_widgets"
+  },
+  "resources": {
+    "jobs": {
+      "child": {
+        "name": "child",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/load.py"
+            },
+            "task_key": "load"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./src/report.sql"
+            },
+            "task_key": "report"
+          }
+        ]
+      },
+      "declares": {
+        "name": "declares",
+        "parameters": [
+          {
+            "default": "x",
+            "name": "other"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/load.py"
+            },
+            "task_key": "load"
+          }
+        ]
+      },
+      "parent": {
+        "name": "parent",
+        "tasks": [
+          {
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "prod"
+              }
+            },
+            "task_key": "p"
+          },
+          {
+            "run_job_task": {
+              "job_id": "${resources.jobs.declares.id}",
+              "notebook_params": {
+                "env": "prod"
+              }
+            },
+            "task_key": "legacy"
+          }
+        ]
+      },
+      "second": {
+        "name": "second",
+        "tasks": [
+          {
+            "for_each_task": {
+              "inputs": "[\"a\"]",
+              "task": {
+                "run_job_task": {
+                  "job_id": "${resources.jobs.child.id}",
+                  "notebook_params": {
+                    "region": "eu"
+                  }
+                },
+                "task_key": "inner"
+              }
+            },
+            "task_key": "each"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "default": {}
+  }
+}

@@ -578,7 +578,7 @@ function IssueSummarySection({ items, onOpenFile }) {
                   </div>
                 )}
                 {item.fixHint && (
-                  <div className="mt-1 text-[11px] leading-snug text-fg-soft">
+                  <div className="mt-1 whitespace-pre-line text-[11px] leading-snug text-fg-soft">
                     {item.fixHint}
                   </div>
                 )}

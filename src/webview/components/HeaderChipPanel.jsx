@@ -112,7 +112,7 @@ export default function HeaderChipPanel({ title, items, onClose, onSelectItem })
                         </span>
                       )}
                       {item.fixHint && (
-                        <span className="mt-1 block text-[11px] leading-snug text-fg-soft">
+                        <span className="mt-1 block whitespace-pre-line text-[11px] leading-snug text-fg-soft">
                           {item.fixHint}
                         </span>
                       )}
