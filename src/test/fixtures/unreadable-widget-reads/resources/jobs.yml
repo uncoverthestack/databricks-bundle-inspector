@@ -1,0 +1,34 @@
+resources:
+  jobs:
+    issue_case:
+      name: issue_case
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ../src/issue_case/nb.py
+            base_parameters:
+              table_name: x
+    run_child:
+      name: run_child
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ../src/run_child/nb.py
+            base_parameters:
+              table_name: x
+    runtime_name:
+      name: runtime_name
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ../src/runtime_name/nb.py
+            base_parameters:
+              table_name: x
+    error_elsewhere:
+      name: error_elsewhere
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ../src/error_elsewhere/nb.py
+            base_parameters:
+              table_name: x

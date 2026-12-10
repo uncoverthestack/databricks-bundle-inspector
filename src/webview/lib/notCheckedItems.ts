@@ -17,8 +17,8 @@ export interface NotCheckedItem extends IssueItem {
   step?: string | undefined;
 }
 
-const stepText = (kind: string | undefined, targetPicked: boolean): string | undefined => {
-  const step = notCheckedStep(kind, targetPicked);
+const stepText = (kind: string | undefined, targetPicked: boolean, id?: string): string | undefined => {
+  const step = notCheckedStep(kind, targetPicked, id);
   return step ? NOT_CHECKED_STEP_TEXT[step] : undefined;
 };
 
@@ -45,7 +45,7 @@ export function buildNotCheckedItems(
       file: issue.file,
       line: issue.line,
       column: issue.column,
-      step: stepText(issue.kind, targetPicked),
+      step: stepText(issue.kind, targetPicked, issue.id),
     }));
 }
 
@@ -75,7 +75,7 @@ export function taskNotChecked(
       subject: notCheckedSubject(issue.kind),
       title: withoutPickTarget(issue.title ?? ""),
       fixHint: issue.fixHint,
-      step: stepText(issue.kind, targetPicked),
+      step: stepText(issue.kind, targetPicked, issue.id),
       file: issue.file,
       line: issue.line,
       column: issue.column,

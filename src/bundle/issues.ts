@@ -25,6 +25,7 @@ import { closestName } from "./closestName.js";
 import { suggestName } from "./nameSuggestion.js";
 import { queryOutputColumns } from "./sqlColumns.js";
 import { splitName } from "./pipelineDataFlow.js";
+import { UNREADABLE_READ_ID } from "./notCheckedFindings.js";
 import { checkRunTarget, unquote } from "./runTargets.js";
 import { findVariableLoops } from "./variableLoops.js";
 import { findWorkspacePathClashes } from "./workspacePathClashes.js";
@@ -560,6 +561,25 @@ function widgetParameterIssues(
         fixHint:
           "The notebook reads a widget name from a variable, calls dbutils.widgets.getAll(), or passes dbutils.widgets to other code, so the inspector can't match these parameters to reads.",
         ...issueLocation(ref.resolvedPath, fileNode?.codeFacts?.dynamicWidgetReadLine ?? 1),
+      });
+      continue;
+    }
+
+    // A widget read whose line doesn't parse may be of any name (#1020): say that, not "runtime".
+    if (usage.unreadableRead) {
+      const names = unread.map((parameter) => `"${parameter.name}"`).join(", ");
+      const { file, line } = usage.unreadableRead;
+      const where = ref.resolvedPath && path.resolve(ref.resolvedPath) === file ? `line ${line}` : `line ${line} of ${path.basename(file)}`;
+      issues.push({
+        id: `${UNREADABLE_READ_ID}${task.id}:${ref.yamlPath}`,
+        severity: "info",
+        kind: "parameters_not_checked",
+        title: `Not checked whether the notebook uses ${names}: ${where} can't be read.`,
+        taskId: task.id,
+        taskName: task.displayName,
+        yamlPath: ref.yamlPath,
+        fixHint: "A widget read on this line couldn't be read, for example a quote that isn't closed.",
+        ...issueLocation(file, line),
       });
       continue;
     }
