@@ -1,0 +1,22 @@
+{
+  "check": "task_without_type",
+  "issue": 988,
+  "note": "docs/checks.md#task_without_type: a task with no task type passes validate and fails deploy with \"No task defined for load\" (Databricks CLI v1.31.0, Free Edition, 2026-12-10, 2 runs each). broken: notebook_path beside an empty notebook_task. bare: only a task_key. The working bundle differs only in the indentation of notebook_path.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "No task defined for load"
+    },
+    "bare": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "No task defined for load"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

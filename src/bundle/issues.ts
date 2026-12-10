@@ -769,13 +769,19 @@ function buildInspectorIssuesIndexed(
   }
 
   const passedByCallers = runJobPassedNames(parsedBundle);
+  // Tasks with no task type at all have their own finding, on the task's line (#988).
+  const tasksWithoutType = new Set(
+    (graph.jobStructureFindings ?? [])
+      .filter((finding) => finding.kind === "task_without_type")
+      .map((finding) => `resources.jobs.${finding.jobKey}.tasks.${finding.taskKey}`),
+  );
   for (const [taskIndex, task] of tasks.entries()) {
     const taskData = task.taskData;
     if (!taskData) continue;
 
     // An unrecognised task type is a gap in the inspector, not a problem in the
     // bundle: an invalid task key is already reported by the CLI as an unknown field.
-    if (taskData.taskType === "unknown") {
+    if (taskData.taskType === "unknown" && !tasksWithoutType.has(task.id)) {
       issues.push({
         id: `unknown-task:${task.id}`,
         severity: "info",

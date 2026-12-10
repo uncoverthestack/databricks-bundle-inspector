@@ -76,6 +76,7 @@ export const CHECKS = {
   cluster_setting_dropped: { family: "jobs", stops: "silent" },
   invalid_job_parameter_name: { family: "jobs", stops: "deploy" },
   invalid_task_key: { family: "jobs", stops: "deploy" },
+  task_without_type: { family: "jobs", stops: "deploy" },
   outcome_without_condition: { family: "jobs", stops: "deploy" },
   invalid_outcome: { family: "jobs", stops: "deploy" },
   outcome_missing: { family: "jobs", stops: "deploy" },

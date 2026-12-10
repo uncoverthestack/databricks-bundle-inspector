@@ -344,7 +344,7 @@ targets:
       j: {
         tasks: [
           { task_key: "up", condition_task: {} },
-          { task_key: "down", depends_on: [{ task_key: "up", outcome: "true" }, { task_key: "up", outcome: "True" }] },
+          { task_key: "down", depends_on: [{ task_key: "up", outcome: "true" }, { task_key: "up", outcome: "True" }], notebook_task: { notebook_path: "./nb.py" } },
         ],
       },
     };
@@ -737,6 +737,67 @@ targets:
   test("near miss (multiple_task_types): a target that changes only the notebook path is not reported", () => {
     const resolved = merged({ notebook_task: { notebook_path: "./nb2.py" } });
     expect(kinds(check(swap(NB, "notebook_task: { notebook_path: ./nb2.py }"), { activeTarget: "prod" }, resolved))).toEqual([]);
+  });
+});
+
+describe("task_without_type", () => {
+  // Live on CLI v1.31.0, Free Edition, 2026-12-10, two runs each (#988): validate passes and
+  // deploy stops with "No task defined for load", for both shapes below. The control deploys and runs.
+  const JOB = (task: string, targets = "") => `resources:
+  jobs:
+    j:
+      tasks:
+        - task_key: load
+${task}${targets}`;
+  const TARGET = (task: string) => `targets:
+  prod:
+    resources:
+      jobs:
+        j:
+          tasks:
+            - task_key: load
+              ${task}
+`;
+
+  test.each([
+    ["only a task key", ""],
+    ["notebook_path beside an empty notebook_task", "          notebook_task:\n          notebook_path: ./nb.py\n"],
+    ["settings but no type", "          timeout_seconds: 60\n"],
+  ])("a task with %s is reported on its own line", (_case, task) => {
+    const findings = check(JOB(task));
+    expect(summary(findings)).toEqual(['task_without_type @5: Task "load" has no task type, so deploy may fail.']);
+    expect(findings[0]!.fixHint).toContain('Deploy fails with "No task defined for load".');
+  });
+
+  test.each([
+    ["a notebook task", `          ${NB}\n`],
+    ["a task type this list does not have yet", "          brand_new_task: { thing: 1 }\n"],
+    ["a task type the preview leaves as a variable", "          notebook_task: ${var.notebook}\n"],
+  ])("near miss (task_without_type): %s is not reported", (_case, task) => {
+    expect(kinds(check(JOB(task)))).toEqual([]);
+  });
+
+  test("near miss (task_without_type): a type written empty, which the CLI leaves out of its output, is not reported", () => {
+    // As in the Databricks CLI's own test bundle for required fields: `run_job_task: {}`.
+    const resolved = { j: { tasks: [{ task_key: "load" }] } };
+    expect(kinds(check(JOB("          run_job_task: {}\n"), {}, resolved))).toEqual([]);
+    // The same resolved task with nothing written is reported.
+    expect(kinds(check(JOB(""), {}, resolved))).toEqual(["task_without_type"]);
+  });
+
+  test("near miss (task_without_type): in the preview, a task a target gives a type is not reported", () => {
+    const text = JOB("", TARGET(NB));
+    const targets = (sourceFile(text).doc as any).targets;
+    expect(kinds(check(text, { targets }))).toEqual([]);
+  });
+
+  test("with that target picked, the CLI has merged the type in, so nothing is reported; with another target it is", () => {
+    const text = JOB("", TARGET(NB));
+    const targets = (sourceFile(text).doc as any).targets;
+    const merged = { j: { tasks: [{ task_key: "load", notebook_task: { notebook_path: "./nb.py" } }] } };
+    expect(kinds(check(text, { activeTarget: "prod", targets }, merged))).toEqual([]);
+    const unmerged = { j: { tasks: [{ task_key: "load" }] } };
+    expect(kinds(check(text, { activeTarget: "dev", targets }, unmerged))).toEqual(["task_without_type"]);
   });
 });
 
