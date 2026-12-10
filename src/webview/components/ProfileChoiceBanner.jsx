@@ -5,7 +5,7 @@ const BUTTON =
 
 /**
  * Shown when several sign-in profiles match the target's workspace. Two or three get a
- * button each (#983); otherwise one button opens the picker.
+ * button each (issue 983); otherwise one button opens the picker.
  *
  * @param {{
  *   names: string[],
