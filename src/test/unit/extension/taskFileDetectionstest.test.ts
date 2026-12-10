@@ -1340,6 +1340,33 @@ describe("qualified name filtering for URLs, paths, Python module calls, and SQL
     expect(names).toEqual([]);
   });
 
+  test("skips table.column when the table is named unaliased after FROM or JOIN (#999)", async () => {
+    const file = await sql(
+      "qn-sql-unaliased-table",
+      [
+        "SELECT sales.region, sum(sales.amount) FROM finance_catalog.reporting.sales GROUP BY sales.region;",
+        "SELECT a.id FROM finance_catalog.reporting.orders a JOIN finance_catalog.reporting.sales ON sales.id = a.id;",
+        "SELECT sales.region FROM finance_catalog.reporting.orders;",
+        "SELECT sales.orders.id FROM finance_catalog.reporting.sales;",
+        "SELECT sales.id FROM main.sales.sales;",
+      ].join("\n"),
+    );
+    const names = await detectQualifiedNamesInFile(file);
+    expect(names).toEqual([
+      { parts: ["finance_catalog", "reporting", "sales"], line: 1 },
+      { parts: ["finance_catalog", "reporting", "orders"], line: 2 },
+      { parts: ["finance_catalog", "reporting", "sales"], line: 2 },
+      // Control: `sales` is not a table in this statement.
+      { parts: ["sales", "region"], line: 3 },
+      { parts: ["finance_catalog", "reporting", "orders"], line: 3 },
+      // Three-part names are judged as before.
+      { parts: ["sales", "orders", "id"], line: 4 },
+      { parts: ["finance_catalog", "reporting", "sales"], line: 4 },
+      // The table itself, in the bundle's schema, is still found.
+      { parts: ["main", "sales", "sales"], line: 5 },
+    ]);
+  });
+
   test("sqlAliasesByStatement splits statements and extracts CTEs and aliases", () => {
     const tokens = tokenizeSql(
       [
