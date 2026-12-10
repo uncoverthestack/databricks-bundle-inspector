@@ -777,6 +777,14 @@ ${task}${targets}`;
     expect(kinds(check(JOB(task)))).toEqual([]);
   });
 
+  test("near miss (task_without_type): a type written empty, which the CLI leaves out of its output, is not reported", () => {
+    // As in the Databricks CLI's own test bundle for required fields: `run_job_task: {}`.
+    const resolved = { j: { tasks: [{ task_key: "load" }] } };
+    expect(kinds(check(JOB("          run_job_task: {}\n"), {}, resolved))).toEqual([]);
+    // The same resolved task with nothing written is reported.
+    expect(kinds(check(JOB(""), {}, resolved))).toEqual(["task_without_type"]);
+  });
+
   test("near miss (task_without_type): in the preview, a task a target gives a type is not reported", () => {
     const text = JOB("", TARGET(NB));
     const targets = (sourceFile(text).doc as any).targets;

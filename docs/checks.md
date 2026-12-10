@@ -414,7 +414,7 @@ A task has no task type: none of `notebook_task`, `sql_task`, `spark_python_task
 - **Severity:** error.
 - **Example:** `notebook_path` indented one level too little, so it sits beside an empty `notebook_task:` in place of under it. `bundle validate` passes, with a warning about an unknown field at most. `bundle deploy` fails with `No task defined for load`. A task with only a `task_key` fails the same way. Checked live on Databricks CLI v1.31.0 (2026-12-10, two runs each); the same job with the path indented under `notebook_task` deploys and runs.
 - **Fix:** give the task one task type, with its settings indented under it.
-- **Limits:** in the structural preview, a task that some target gives a type is not reported; pick the target to check it. A for-each task's inner task is not checked. A `*_task` key the inspector does not know yet counts as a type (see [`unknown_task_type`](#unknown_task_type)).
+- **Limits:** in the structural preview, a task that some target gives a type is not reported; pick the target to check it. A for-each task's inner task is not checked. A task type written with nothing under it (`run_job_task: {}`) counts as a type, and so does a `*_task` key the inspector does not know yet (see [`unknown_task_type`](#unknown_task_type)).
 
 ### `outcome_without_condition`
 

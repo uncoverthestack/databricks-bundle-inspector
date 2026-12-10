@@ -331,6 +331,24 @@ function someTargetSetsTaskType(options: JobStructureOptions, jobKey: string, ta
     }));
 }
 
+/**
+ * Whether the YAML as written gives this task a type, in the job or in the picked target. The CLI
+ * leaves an empty one (`run_job_task: {}`) out of what it prints, so the resolved task alone
+ * can't tell "no type" from "a type with nothing set", which fails for other reasons.
+ */
+function writtenTaskHasType(files: SourceFile[], options: JobStructureOptions, jobKey: string, taskKey: string): boolean {
+  const tasksOf = (root: unknown) => list(record(record(record(record(root).resources).jobs)[jobKey]).tasks).map(record);
+  return files.some((file) => {
+    const doc = record(file.doc);
+    return [
+      ...tasksOf(doc).map((task) => [undefined, task] as const),
+      ...(options.activeTarget !== undefined
+        ? tasksOf(record(doc.targets)[options.activeTarget]).map((task) => [options.activeTarget, task] as const)
+        : []),
+    ].some(([name, task]) => keyOf(task.task_key, name, options) === taskKey && hasTaskType(task));
+  });
+}
+
 export function findJobSettingProblems(
   jobs: Record<string, unknown>,
   files: SourceFile[],
@@ -512,8 +530,12 @@ export function findJobSettingProblems(
       // A task with no task type (#988): validate passes and deploy stops with "No task defined
       // for <key>". Live on CLI v1.31.0, 2026-12-10, two runs each: a task with only a key, and
       // one whose notebook_path sits beside an empty notebook_task. In the preview a target may
-      // still give it one, so then it is left alone.
-      if (ownKey !== undefined && ownKey !== "" && !hasTaskType(task) && !(target === undefined && someTargetSetsTaskType(options, jobKey, taskKey))) {
+      // still give it one, so then it is left alone, as is a type written with nothing under it.
+      if (
+        ownKey !== undefined && ownKey !== "" && !hasTaskType(task) &&
+        !(target === undefined && someTargetSetsTaskType(options, jobKey, taskKey)) &&
+        !writtenTaskHasType(files, options, jobKey, taskKey)
+      ) {
         findings.push({
           kind: "task_without_type",
           jobKey,
