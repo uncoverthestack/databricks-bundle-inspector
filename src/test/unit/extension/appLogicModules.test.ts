@@ -274,7 +274,7 @@ describe("job graph layout (#392)", () => {
     edges: [...graph.edges, ...outcomes.map((outcome) => ({ ...skipEdge(), id: `${skipEdge().id}-${outcome}`, data: { outcome } }))],
   });
   const exitsOf = (flow: ReturnType<typeof buildDagFlow>) =>
-    (flow.flowNodes.find((node) => node.id === task("check").id)?.data as { branchExits: { other: boolean } }).branchExits;
+    (flow.flowNodes.find((node) => node.id === task("check").id)?.data as { branchExits: { other: boolean; otherIsError: boolean } }).branchExits;
   const toSkip = (flow: ReturnType<typeof buildDagFlow>) => flow.flowEdges.filter((edge) => edge.target === task("skip").id);
 
   test("a condition's branches start at their own exits, with no label on the line (#977)", () => {
@@ -282,21 +282,36 @@ describe("job graph layout (#392)", () => {
     expect(flow.flowEdges.map((edge) => edge.sourceHandle).filter(Boolean).sort()).toEqual(["false", "true"]);
     expect(flow.flowEdges.filter((edge) => edge.label)).toEqual([]);
     expect(flow.flowEdges).toHaveLength(4);
-    expect(exitsOf(flow)).toEqual({ other: false });
+    expect(exitsOf(flow)).toEqual({ other: false, otherIsError: false });
   });
 
   test("a task waiting on both outcomes gets a line from each exit (#914, #977)", () => {
     const lines = toSkip(buildDagFlow(withOutcomes("true"), "nightly", bundle, null, issues));
-    expect(lines.map((edge) => edge.sourceHandle).sort()).toEqual(["false", "true"]);
+    expect(lines.map((edge) => [edge.sourceHandle, edge.targetHandle]).sort()).toEqual([
+      ["false", "in-false"],
+      ["true", "in-true"],
+    ]);
   });
 
   test("other outcomes share the middle exit and one quoted label (#915, #977)", () => {
     const flow = buildDagFlow(withOutcomes("False", "maybe"), "nightly", bundle, null, issues);
-    expect(exitsOf(flow)).toEqual({ other: true });
+    expect(exitsOf(flow)).toEqual({ other: true, otherIsError: false });
     expect(toSkip(flow).map((edge) => [edge.sourceHandle, edge.label])).toEqual([
       ["false", undefined],
       ["other", '"False" / "maybe"'],
     ]);
+  });
+
+  test("an outcome a check rejects is drawn broken and red; one it does not judge stays grey (#977)", () => {
+    const rejected = { kind: "invalid_outcome", severity: "error" as const, taskId: task("skip").id };
+    const middle = (list: Parameters<typeof buildDagFlow>[4]) => {
+      const flow = buildDagFlow(withOutcomes("maybe"), "nightly", bundle, null, list);
+      const line = toSkip(flow).find((edge) => edge.sourceHandle === "other")!;
+      const style = line.style as { stroke: string; strokeDasharray?: string };
+      return [line.label, style.stroke, Boolean(style.strokeDasharray), exitsOf(flow).otherIsError];
+    };
+    expect(middle([rejected])).toEqual(['Invalid: "maybe"', UI_COLOR.error, true, true]);
+    expect(middle([])).toEqual(['"maybe"', UI_COLOR.muted, false, false]);
   });
 
   test("a box's problems: the inspector's list when there is one, else its own recount", () => {
@@ -319,17 +334,12 @@ describe("job graph layout (#392)", () => {
     // Issue 915: a wrongly spelled outcome is shown as written, not as a valid branch.
     expect(dependencyOutcomeLabel({ data: { outcome: " TRUE " } })).toBe('" TRUE "');
     expect(dependencyOutcomeLabel({ data: { outcome: "False" } })).toBe('"False"');
-    expect(dependencyOutcomeTone('"False"').dash).toBeUndefined();
     expect(dependencyOutcomeLabel({ data: { outcome: "" } })).toBeNull();
     // Spaces alone: deploy rejects it, so it keeps a label that shows it (#915).
     expect(dependencyOutcomeLabel({ data: { outcome: "   " } })).toBe('"   "');
     expect(dependencyOutcomeLabel({ data: { outcome: "maybe" } })).toBe('"maybe"');
-    // Issue 554: every line is grey; False is also dashed. No ok green, no link blue.
-    for (const label of ["True", "False", null]) {
-      expect(dependencyOutcomeTone(label).stroke).toBe(UI_COLOR.muted);
-      expect([UI_COLOR.ok, UI_COLOR.link, UI_COLOR.error, UI_COLOR.warning]).not.toContain(dependencyOutcomeTone(label).labelColor);
-    }
-    expect(dependencyOutcomeTone("False").dash).toBeDefined();
-    expect(dependencyOutcomeTone("True").dash).toBeUndefined();
+    // Issue 554: every line is grey. No ok green, no link blue.
+    expect(dependencyOutcomeTone().stroke).toBe(UI_COLOR.muted);
+    expect([UI_COLOR.ok, UI_COLOR.link, UI_COLOR.error, UI_COLOR.warning]).not.toContain(dependencyOutcomeTone().labelColor);
   });
 });

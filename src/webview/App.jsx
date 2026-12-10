@@ -79,7 +79,7 @@ function TaskPill({ task, outcome, onSelectTask }) {
     typeof outcome === "string" && outcome.length > 0
       ? dependencyOutcomeLabel({ data: { outcome } })
       : null;
-  const outcomeTone = dependencyOutcomeTone(outcomeLabel);
+  const outcomeTone = dependencyOutcomeTone();
 
   return (
     <button

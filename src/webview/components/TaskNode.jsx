@@ -48,7 +48,14 @@ export default function TaskNode({ data, selected }) {
       data-problem-tone={tone}
       className={`flex items-center gap-2.5 ${exits ? "h-16" : "h-12"} rounded-xl border px-3 cursor-pointer transition-all hover:border-fg-soft`}
     >
+      {/* First, so a line that names no way in uses it. */}
       <Handle type="target" position={Position.Left} style={{ opacity: 0 }} />
+      {data.splitEntry && (
+        <>
+          <Handle id="in-true" type="target" position={Position.Left} style={{ opacity: 0, top: "28%" }} />
+          <Handle id="in-false" type="target" position={Position.Left} style={{ opacity: 0, top: "72%" }} />
+        </>
+      )}
       <TypeDot kind={data.kind} dot />
       <div className="flex-1 min-w-0">
         <div className="text-[13px] font-medium text-fg truncate leading-none mb-0.5">
@@ -70,7 +77,7 @@ export default function TaskNode({ data, selected }) {
           <Handle id="true" type="source" position={Position.Right} style={{ ...EXIT_DOT, top: EXIT_TOP.true }} />
           <Handle id="false" type="source" position={Position.Right} style={{ ...EXIT_DOT, top: EXIT_TOP.false }} />
           {exits.other && (
-            <Handle id="other" type="source" position={Position.Right} style={{ opacity: 0, top: EXIT_TOP.other }} />
+            <Handle id="other" type="source" position={Position.Right} style={{ ...EXIT_DOT, top: EXIT_TOP.other, ...(exits.otherIsError ? { borderColor: UI_COLOR.error } : {}) }} />
           )}
         </>
       ) : (
