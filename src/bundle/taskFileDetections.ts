@@ -1200,6 +1200,8 @@ interface SqlAnalysisFrame {
   openedAliasAllowed: boolean;
   afterTableExpr: boolean;
   sawAsAfterTable: boolean;
+  /** The table just read after FROM/JOIN/USING, until an alias follows it or not. */
+  lastTable?: { name: string; aliased: boolean } | undefined;
 }
 
 function newSqlFrame(): SqlAnalysisFrame {
@@ -1217,9 +1219,14 @@ function newSqlFrame(): SqlAnalysisFrame {
   };
 }
 
-function analyzeSqlStatement(tokens: readonly SqlToken[]): { aliases: Set<string>; tablePositions: Set<number> } {
+function analyzeSqlStatement(tokens: readonly SqlToken[]): {
+  aliases: Set<string>;
+  tablePositions: Set<number>;
+  unaliasedTables: Set<string>;
+} {
   const aliases = new Set<string>();
   const tablePositions = new Set<number>();
+  const tableRefs: Array<{ name: string; aliased: boolean }> = [];
   const stack: SqlAnalysisFrame[] = [newSqlFrame()];
   const top = () => stack[stack.length - 1]!;
 
@@ -1245,6 +1252,8 @@ function analyzeSqlStatement(tokens: readonly SqlToken[]): { aliases: Set<string
       if (frame.expectingTable) {
         nextFrame.openedAsTableExpr = true;
         nextFrame.openedAliasAllowed = frame.aliasAllowed;
+        // A subquery in table position: its alias is not the previous table's.
+        frame.lastTable = undefined;
       } else if (frame.afterTableExpr) {
         nextFrame.openedAsTableExpr = true;
         nextFrame.openedAliasAllowed = true;
@@ -1331,6 +1340,7 @@ function analyzeSqlStatement(tokens: readonly SqlToken[]): { aliases: Set<string
         const upper = token.value.toUpperCase();
         if (token.kind === "quoted_identifier" || (!NON_ALIAS_SQL_KEYWORDS.has(upper) && upper !== "OF")) {
           aliases.add(token.value.toLowerCase());
+          if (frame.lastTable) frame.lastTable.aliased = true;
           continue;
         }
       }
@@ -1350,6 +1360,7 @@ function analyzeSqlStatement(tokens: readonly SqlToken[]): { aliases: Set<string
         }
         if (token.kind === "quoted_identifier" || !NON_ALIAS_SQL_KEYWORDS.has(upper)) {
           aliases.add(token.value.toLowerCase());
+          if (frame.lastTable) frame.lastTable.aliased = true;
           frame.afterTableExpr = false;
           continue;
         }
@@ -1371,6 +1382,12 @@ function analyzeSqlStatement(tokens: readonly SqlToken[]): { aliases: Set<string
         if (refEnd !== -1) {
           for (let k = i; k <= refEnd; k++) tablePositions.add(k);
           const allowAlias = frame.aliasAllowed;
+          const last = tokens[refEnd]!;
+          frame.lastTable = undefined;
+          if (allowAlias && (last.kind === "word" || last.kind === "quoted_identifier")) {
+            frame.lastTable = { name: last.value.toLowerCase(), aliased: false };
+            tableRefs.push(frame.lastTable);
+          }
           frame.expectingTable = false;
           frame.aliasAllowed = false;
           if (allowAlias) {
@@ -1454,7 +1471,8 @@ function analyzeSqlStatement(tokens: readonly SqlToken[]): { aliases: Set<string
     }
   }
 
-  return { aliases, tablePositions };
+  const unaliasedTables = new Set(tableRefs.filter((ref) => !ref.aliased).map((ref) => ref.name));
+  return { aliases, tablePositions, unaliasedTables };
 }
 
 function isWithCteStart(tokens: readonly SqlToken[], withIndex: number): boolean {
@@ -1513,7 +1531,7 @@ function collectSqlQualifiedNames(
 ): QualifiedName[] {
   const names: QualifiedName[] = [];
   for (const statement of splitSqlStatements(tokens)) {
-    const { aliases, tablePositions } = analyzeSqlStatement(statement);
+    const { aliases, tablePositions, unaliasedTables } = analyzeSqlStatement(statement);
     for (let i = 0; i < statement.length; i++) {
       const token = statement[i]!;
       if (token.kind === "string") {
@@ -1542,7 +1560,12 @@ function collectSqlQualifiedNames(
           !quoted.some(Boolean) &&
           parts[0]!.toLowerCase() === "www" &&
           DOMAIN_TLDS.has(parts[parts.length - 1]!.toLowerCase());
-        const isAliasedColumn = !tablePositions.has(i) && aliases.has(parts[0]!.toLowerCase());
+        // `sales.region` after `FROM other.schema.sales` with no alias: SQL reads `sales` as that table (#999).
+        // `sales.fn(x)` is still a function in schema `sales`: a column can't be called.
+        const first = parts[0]!.toLowerCase();
+        const isCall = nextTok?.value === "(" && nextTok.kind !== "string";
+        const isAliasedColumn = !tablePositions.has(i) &&
+          (aliases.has(first) || (parts.length === 2 && !isCall && unaliasedTables.has(first)));
         if (!hasAdjacentDelimiter && !isWwwDomain && !isAliasedColumn) {
           names.push({
             parts,
