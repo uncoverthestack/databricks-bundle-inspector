@@ -7,8 +7,8 @@ The CLI adds a target's name prefix to every schema the bundle defines (`apply_p
 | `python_code` | `spark.table("workspace.dbi_sales.orders")`; also reads `${resources.schemas.sales.name}` from a widget | Not checked for schema references: Python strings are outside coverage |
 | `sql_code` | `` `workspace`.`dbi_sales`.orders ``, `dbi_sales.orders`, and the name in a comment | Warning once for the file. The comment doesn't count |
 | `comments_only` | the name in a comment, a docstring with no dot, a plain string with no dot | No issue: a name on its own is not read as a schema |
-| `literal_parameter` | `schema: dbi_sales`, `table: workspace.dbi_sales.orders` | Warning for each parameter |
-| job `uses_schema` | job parameter `target_schema` defaults to `dbi_sales` | Warning once for the job |
+| `literal_parameter` | `schema: dbi_sales`, `table: workspace.dbi_sales.orders` | Warning for `table`. `schema` is a bare name read only in Python, so it may be a label and is not reported (#1000) |
+| job `uses_schema` | job parameter `target_schema` defaults to `dbi_sales` | No issue: a bare name that no task's SQL uses as a schema (#1000) |
 | `other_schema` | `dbi_sales_archive`, `dbi_sales_orders` | No issue: other names |
 | `from_git` job | | No issue: the notebook comes from Git |
 
