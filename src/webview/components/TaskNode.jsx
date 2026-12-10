@@ -77,7 +77,23 @@ export default function TaskNode({ data, selected }) {
           <Handle id="true" type="source" position={Position.Right} style={{ ...EXIT_DOT, top: EXIT_TOP.true }} />
           <Handle id="false" type="source" position={Position.Right} style={{ ...EXIT_DOT, top: EXIT_TOP.false }} />
           {exits.other && (
-            <Handle id="other" type="source" position={Position.Right} style={{ ...EXIT_DOT, top: EXIT_TOP.other, ...(exits.otherIsError ? { borderColor: UI_COLOR.error } : {}) }} />
+            <Handle
+              id="other"
+              type="source"
+              position={Position.Right}
+              // A crossed ring for a wrong or missing outcome: the line has no exit to attach to.
+              style={{
+                ...EXIT_DOT,
+                top: EXIT_TOP.other,
+                ...(exits.otherIsError ? { width: 12, height: 12, borderColor: UI_COLOR.error } : {}),
+              }}
+            >
+              {exits.otherIsError && (
+                <svg data-broken-exit viewBox="0 0 10 10" className="pointer-events-none block h-full w-full" aria-hidden="true">
+                  <path d="M2.5 2.5l5 5M7.5 2.5l-5 5" stroke={UI_COLOR.error} strokeWidth="1.6" strokeLinecap="round" />
+                </svg>
+              )}
+            </Handle>
           )}
         </>
       ) : (
