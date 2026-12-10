@@ -1,0 +1,112 @@
+{
+  "bundle": {
+    "name": "run-job-parameter-dot"
+  },
+  "resources": {
+    "jobs": {
+      "child": {
+        "name": "child",
+        "parameters": [
+          {
+            "default": "child-default",
+            "name": "env"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./child.py"
+            },
+            "task_key": "inspect"
+          }
+        ]
+      },
+      "control": {
+        "name": "control",
+        "parameters": [
+          {
+            "default": "parent-sentinel",
+            "name": "a_b"
+          }
+        ],
+        "tasks": [
+          {
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{job.parameters.a_b}}"
+              }
+            },
+            "task_key": "call"
+          }
+        ]
+      },
+      "declared_dot": {
+        "name": "declared_dot",
+        "parameters": [
+          {
+            "default": "parent-sentinel",
+            "name": "a.b"
+          }
+        ],
+        "tasks": [
+          {
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{job.parameters.a.b}}"
+              }
+            },
+            "task_key": "call"
+          }
+        ]
+      },
+      "loop_dot": {
+        "name": "loop_dot",
+        "parameters": [
+          {
+            "default": "parent-sentinel",
+            "name": "a.b"
+          }
+        ],
+        "tasks": [
+          {
+            "for_each_task": {
+              "inputs": "[\"x\"]",
+              "task": {
+                "run_job_task": {
+                  "job_id": "${resources.jobs.child.id}",
+                  "job_parameters": {
+                    "env": "{{job.parameters.a.b}}"
+                  }
+                },
+                "task_key": "call_inner"
+              }
+            },
+            "task_key": "loop"
+          }
+        ]
+      },
+      "undeclared_dot": {
+        "name": "undeclared_dot",
+        "tasks": [
+          {
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "run-{{job.parameters.a.b}}"
+              }
+            },
+            "task_key": "call"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "probe": {
+      "default": true,
+      "mode": "development"
+    }
+  }
+}

@@ -200,6 +200,12 @@ export function forEachInputsProblem(inputs: string): string | undefined {
 const JOB_PARAMETER_REFERENCE = /\{\{\s*job\.parameters\.(?:\[([^\]]*)\]|([A-Za-z0-9_.-]+))\s*\}\}/g;
 
 /**
+ * `{{job.parameters.a.b}}` with no spaces or brackets: the only dotted form whose Run Job
+ * failure was seen live (#939). Spaced and bracketed forms are left to the other checks.
+ */
+const PLAIN_DOTTED_JOB_PARAMETER = /\{\{job\.parameters\.([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+)\}\}/g;
+
+/**
  * `{{job.parameter.x}}` in a Run Job value, "parameter" without the s, alone or inside other
  * text, also in a loop's inner task. Deploy passes and the run fails "while resolving
  * references", whether or not the job declares x (live, CLI v1.30.0, two runs each, #790).
@@ -797,13 +803,34 @@ export function findJobSettingProblems(
             ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "run_job_task", "job_parameters", key], options)),
           });
         }
+        // A dotted name passes deploy here, then the run fails, even when the caller declares it (#939).
+        const dottedNames = new Set<string>();
+        for (const [key, value] of Object.entries(record(runJob.job_parameters))) {
+          if (typeof value !== "string") continue;
+          for (const [, name] of value.matchAll(PLAIN_DOTTED_JOB_PARAMETER)) {
+            if (!name) continue;
+            dottedNames.add(name);
+            const identity = `run-job-dot\u0000${name}\u0000${prefix.length}`;
+            if (reported.has(identity)) continue;
+            reported.add(identity);
+            findings.push({
+              kind: "run_job_parameter_reference_with_dot",
+              jobKey,
+              taskKey: graphKey,
+              subject: `${name}${prefix.length ? "#inner" : ""}`,
+              title: `Use a job parameter name without a dot in {{job.parameters.${name}}}: the run of task "${inTask}" may fail.`,
+              fixHint: `Deploy passes, then the task fails with "Unexpected error while resolving references", even when a parameter named "${name}" exists. Rename the parameter, for example to "${name.replace(/\./g, "_")}".`,
+              ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "run_job_task", "job_parameters", key], options)),
+            });
+          }
+        }
         // These references resolve against the caller, whose run can add undeclared names.
         // Destination keys are unrestricted and are deliberately not checked.
         if (namesKnown) {
           for (const [key, value] of Object.entries(record(runJob.job_parameters))) {
             if (typeof value !== "string") continue;
             for (const name of jobParameterReferences(value)) {
-              if (known.includes(name)) continue;
+              if (known.includes(name) || dottedNames.has(name)) continue;
               const identity = `run-job\u0000${name}\u0000${prefix.length}`;
               if (reported.has(identity)) continue;
               reported.add(identity);
