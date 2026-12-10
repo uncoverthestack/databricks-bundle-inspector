@@ -44,7 +44,6 @@ export interface SignInDeps {
   cliFile(): Promise<string | undefined>;
   /** The banner changed: post it to the graph and refresh the sidebar. */
   changed(root: string, banner: SignInBanner | undefined): void;
-  telemetry(step: "terminal_opened" | "profile_updated", from?: "graph" | "sidebar"): void;
 }
 
 /**
@@ -218,7 +217,6 @@ export class SignInFlow implements vscode.Disposable {
     terminal.sendText(signInCommand(plan.host, plan.profile, cli.command), false);
     this.watchProfile(flow, configFile, plan, this.picksProfileByHost(root, target));
     flow.stage = "terminal";
-    this.deps.telemetry("terminal_opened", from);
     this.deps.changed(root, this.banner());
   }
 
@@ -333,7 +331,6 @@ export class SignInFlow implements vscode.Disposable {
         }
         watcher.close();
         flow.stage = "updated";
-        this.deps.telemetry("profile_updated");
         this.deps.changed(flow.root, this.banner());
       }, 300);
     });

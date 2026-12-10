@@ -52,7 +52,6 @@ describe("SignInFlow", () => {
       configuredProfile: () => settingProfile,
       cliFile: () => cliLookup,
       changed: (_root, banner) => banners.push(banner),
-      telemetry: () => {},
     });
     signIn.bannerFor(bundle, "dev", "not_logged_in");
     return signIn;
@@ -195,7 +194,6 @@ describe("SignInFlow: leaving the terminal", () => {
       configuredProfile: () => undefined,
       cliFile: async () => undefined,
       changed: (_root, banner) => banners.push(banner),
-      telemetry: () => {},
     });
     signIn.bannerFor(bundle, "dev", "not_logged_in");
     await signIn.openTerminal(bundle, "dev", "graph");

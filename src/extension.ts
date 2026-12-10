@@ -153,7 +153,7 @@ export { isOpenFilePathAllowed };
 /** A sidebar shown this soon after the extension started counts as reopened by VS Code. */
 const SIDEBAR_AT_START_MS = 5_000;
 
-type InspectTrigger = "command" | "issues_command" | "target_switch" | "status_bar" | "sidebar" | "sign_in_retry";
+type InspectTrigger = "command" | "issues_command" | "target_switch" | "status_bar" | "sidebar";
 
 let telemetry: Telemetry | undefined;
 
@@ -918,7 +918,6 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       }
       refreshSidebar?.();
     },
-    telemetry: (step, from) => telemetry?.logUsage("sign_in", { step, ...(from ? { from } : {}) }),
   });
   extensionContext.subscriptions.push(signInFlow);
   // The latest user navigation owns the panel, even if an older CLI finishes later.
@@ -1671,7 +1670,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   /** The sign-in banner's Check again: the banner says "Checking" until the check ends. */
   async function checkTargetAgain(root: string, target: string): Promise<void> {
     signInFlow.markChecking(root, target);
-    await inspectBundle(target, { trigger: "sign_in_retry" }, root);
+    await inspectBundle(target, { trigger: "target_switch" }, root);
   }
 
   /** A target picked in the graph's dropdown, or the structural preview for `undefined`. */
@@ -2079,7 +2078,6 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     vscode.commands.registerCommand(SIGN_IN_COMMAND, (element?: BundlesElement) => {
       const target = element ? sidebarBundles().find((bundle) => bundle.root === element.root)?.graphTarget?.target : undefined;
       if (!element || !target) return undefined;
-      logSidebarAction("open_sign_in_terminal");
       return signInFlow.openTerminal(element.root, target, "sidebar");
     }),
     vscode.commands.registerCommand(OPEN_PROBLEMS_COMMAND, (element?: BundlesElement) => {
