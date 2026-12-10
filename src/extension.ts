@@ -1374,6 +1374,13 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         void send(openPanel.webview, { type: "focusIssues" });
         return;
       }
+      // No bundle file in front, as from the Get Started page (#982): the bundle the
+      // extension found, or the one picked when there are several.
+      if (!bundleDirOverride && foundBundles.size > 0) {
+        const found = foundBundles.size === 1 ? [...foundBundles][0] : await pickFoundBundle(statusBarBundle());
+        if (found) await inspectBundle(requestedTarget, options, found);
+        return;
+      }
       logInspect("no_bundle_file");
       vscode.window.showInformationMessage(
         "Open a databricks.yml file, or a resource file it includes, then use Open Graph.",
@@ -1508,6 +1515,12 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         { ...options, initialResource, preserveView: options?.trigger === "target_switch" },
       );
       if (!bundleMessageData) return;
+
+      // Ticks the Get Started steps (#982), however the graph was opened.
+      void vscode.commands.executeCommand("setContext", "databricksBundleInspector.graphOpened", true);
+      if (requestedTarget && !showsPreview) {
+        void vscode.commands.executeCommand("setContext", "databricksBundleInspector.targetChecked", true);
+      }
 
       // Create or show webview panel
       const shown = livePanel();
@@ -2157,27 +2170,32 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     }),
   );
 
+  /** Asks which of the found bundles to open in the graph; undefined when the pick is closed. */
+  async function pickFoundBundle(preferred: string | undefined): Promise<string | undefined> {
+    const picked = await vscode.window.showQuickPick(
+      orderForPicking([...foundBundles], preferred).map((root) => {
+        const check = bundleChecks.get(root);
+        return {
+          label: path.basename(root),
+          description: vscode.workspace.asRelativePath(root, true),
+          detail: bundleSummary(check?.state, bundleProblemCount(root), check?.cliIssue),
+          root,
+        };
+      }),
+      {
+        title: "Databricks Bundle Inspector",
+        placeHolder: "Which bundle do you want to open in the graph?",
+        matchOnDescription: true,
+      },
+    );
+    return picked?.root;
+  }
+
   const statusBarDisposable = vscode.commands.registerCommand(STATUS_BAR_COMMAND, async () => {
     let bundleRoot = statusBarBundle();
     if (foundBundles.size > 1) {
-      const picked = await vscode.window.showQuickPick(
-        orderForPicking([...foundBundles], bundleRoot).map((root) => {
-          const check = bundleChecks.get(root);
-          return {
-            label: path.basename(root),
-            description: vscode.workspace.asRelativePath(root, true),
-            detail: bundleSummary(check?.state, bundleProblemCount(root), check?.cliIssue),
-            root,
-          };
-        }),
-        {
-          title: "Databricks Bundle Inspector",
-          placeHolder: "Which bundle do you want to open in the graph?",
-          matchOnDescription: true,
-        },
-      );
-      if (!picked) return;
-      bundleRoot = picked.root;
+      bundleRoot = await pickFoundBundle(bundleRoot);
+      if (!bundleRoot) return;
     }
     await inspectBundle(undefined, { focusIssues: true, trigger: "status_bar" }, bundleRoot);
   });

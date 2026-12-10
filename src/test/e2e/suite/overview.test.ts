@@ -662,27 +662,56 @@ export function overviewSuite() {
     });
 
     // Last, since it leaves the Get Started page over the panel.
-    it("the Get Started walkthrough opens from VS Code's own page with its three steps (#982)", async () => {
-      // Only the test opens it: the extension never does.
+    it("the Get Started walkthrough shows its three steps, and its Open graph button opens the graph (#982)", async () => {
+      // With only the Get Started page open, no file says which bundle: the button must still find it.
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      const graphTabOpen = () => vscode.window.tabGroups.all.some((group) => group.tabs.some((tab) =>
+        tab.input instanceof vscode.TabInputWebview && tab.label === "Databricks Bundle Inspector"));
+      await waitFor(async () => !graphTabOpen(), "the graph closed");
       await vscode.commands.executeCommand("workbench.action.openWalkthrough", "UncoverTheStack.databricks-bundle-inspector#getStarted", false);
       const { targetInfos } = await browser.call("Target.getTargets");
       const page = targetInfos.find((item: any) => item.type === "page" && item.url.includes("workbench"));
       assert.ok(page, "the VS Code window");
       const { sessionId: pageSession } = await browser.call("Target.attachToTarget", { targetId: page.targetId, flatten: true });
       try {
-        const text = async () => (await browser.call("Runtime.evaluate", {
-          expression: `document.querySelector(".gettingStartedContainer")?.innerText ?? ""`, returnByValue: true,
-        }, pageSession)).result?.value as string;
+        const run = async (expression: string) => (await browser.call("Runtime.evaluate", { expression, returnByValue: true }, pageSession)).result?.value;
+        const text = async () => (await run(`document.querySelector(".gettingStartedContainer")?.innerText ?? ""`)) as string;
         await waitFor(async () => (await text()).includes("Check against a target"), "the walkthrough's steps");
         const shown = await text();
         for (const expected of ["Get started with Databricks Bundle Inspector", "Open the graph", "See problems", "Check against a target", "Open graph"]) {
           assert.ok(shown.includes(expected), `${expected} in: ${shown}`);
         }
+        assert.equal(vscode.window.activeTextEditor, undefined, "no text editor in front of the button");
+
+        // One screenshot per step, without the chat pane or the test window's own notification.
+        await vscode.commands.executeCommand("workbench.action.closeAuxiliaryBar");
+        await vscode.commands.executeCommand("notifications.clearAll");
+        const openStep = async (title: string) => {
+          const opened = await run(`(() => {
+            const step = [...document.querySelectorAll(".getting-started-step")].find((element) => element.innerText.trim().startsWith(${JSON.stringify(title)}));
+            step?.click();
+            return Boolean(step);
+          })()`);
+          assert.equal(opened, true, `the step ${title}`);
+          await sleep(700);
+        };
+        for (const [title, name] of [["See problems", "walkthrough-problems"], ["Check against a target", "walkthrough-target"], ["Open the graph", "walkthrough"]] as const) {
+          await openStep(title);
+          await screenshot(name);
+        }
+
+        // The first step's button, as a person clicks it.
+        const clicked = await run(`(() => {
+          const button = [...document.querySelectorAll(".gettingStartedContainer button, .gettingStartedContainer a")]
+            .find((element) => element.textContent.trim() === "Open graph" && element.getClientRects().length > 0);
+          button?.click();
+          return Boolean(button);
+        })()`);
+        assert.equal(clicked, true, "the Open graph button on screen");
       } finally {
         await browser.call("Target.detachFromTarget", { sessionId: pageSession });
       }
-      await sleep(500);
-      await screenshot("walkthrough");
+      await waitFor(async () => graphTabOpen(), "the graph opened from the walkthrough's button");
     });
   });
 }

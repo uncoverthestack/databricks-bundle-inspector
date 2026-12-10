@@ -63,22 +63,26 @@
         "id": "getStarted",
         "title": "Get started with Databricks Bundle Inspector",
         "description": "Open the graph, see problems, and check a target.",
+        "featuredFor": [
+          "**/databricks.yml",
+          "**/databricks.yaml"
+        ],
         "steps": [
           {
             "id": "openGraph",
             "title": "Open the graph",
-            "description": "See a job's tasks and what each one depends on.\n[Open graph](command:databricksBundleInspector.inspectBundle)",
+            "description": "See everything the bundle defines, and each job's tasks and what they depend on.\n[Open graph](command:databricksBundleInspector.inspectBundle)",
             "media": {
               "markdown": "walkthrough/graph.md"
             },
             "completionEvents": [
-              "onCommand:databricksBundleInspector.inspectBundle"
+              "onContext:databricksBundleInspector.graphOpened"
             ]
           },
           {
             "id": "seeProblems",
             "title": "See problems",
-            "description": "Findings are listed in the Problems panel, each on its line.\n[Open problems](command:workbench.actions.view.problems)",
+            "description": "Findings are listed in the Problems panel, each on the line it is about.\n[Open problems](command:workbench.actions.view.problems)",
             "media": {
               "markdown": "walkthrough/problems.md"
             },
@@ -89,12 +93,12 @@
           {
             "id": "checkTarget",
             "title": "Check against a target",
-            "description": "Pick a target in the graph to check it as the Databricks CLI would deploy it.\n[Open guide](command:databricksBundleInspector.openGuide)",
+            "description": "Pick a target in the graph's dropdown to check it as the Databricks CLI would deploy it.\n[Open graph](command:databricksBundleInspector.inspectBundle)",
             "media": {
               "markdown": "walkthrough/target.md"
             },
             "completionEvents": [
-              "onCommand:databricksBundleInspector.openGuide"
+              "onContext:databricksBundleInspector.targetChecked"
             ]
           }
         ]
