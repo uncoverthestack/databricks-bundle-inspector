@@ -18,13 +18,18 @@ export type TaskBoxData = {
   kind: string | undefined;
   typeLabel: string | undefined;
   subtitle: string | undefined;
-  branchOutcomes: string[];
+  /** An If/else task's exits (#977). `other` is the middle one, for an outcome that is neither. */
+  branchExits?: { other: boolean } | undefined;
   issueCounts: TaskProblemCounts;
   problemTone: TaskProblemTone;
 };
 
 export const NODE_W = 260;
 export const NODE_H = 48;
+/** An If/else box, tall enough for its True and False exits (#977). */
+export const CONDITION_NODE_H = 64;
+/** How far down an If/else box each exit sits. `other` is for any other or missing outcome. */
+export const EXIT_TOP = { true: 20, other: CONDITION_NODE_H / 2, false: 44 } as const;
 const LEVEL_GAP = 340;
 const V_GAP = 76;
 const START_X = 60;
@@ -50,6 +55,11 @@ export function dependencyOutcomeLabel(edge: { data?: Record<string, unknown> } 
   if (outcome === "true") return "True";
   if (outcome === "false") return "False";
   return JSON.stringify(outcome);
+}
+
+/** The exit of an If/else box that a line with this label starts at (#977). */
+function exitFor(label: string | null): keyof typeof EXIT_TOP {
+  return label === "True" ? "true" : label === "False" ? "false" : "other";
 }
 
 /**
@@ -98,12 +108,12 @@ export function buildDagFlow(
 
   const taskById = new Map(allTasks.map((task) => [task.id, task]));
   const incomingByTask = new Map<string, string[]>(allTasks.map((task) => [task.id, []]));
-  const branchOutcomesByTask = new Map<string, string[]>(allTasks.map((task) => [task.id, []]));
+  const conditionIds = new Set(allTasks.filter((task) => (task.data as { condition_task?: unknown } | undefined)?.condition_task).map((task) => task.id));
+  const needsOtherExit = new Set<string>();
   for (const edge of depEdges) {
     if (!taskIds.has(edge.source) || !taskIds.has(edge.target)) continue;
     incomingByTask.get(edge.target)?.push(edge.source);
-    const outcomeLabel = dependencyOutcomeLabel(edge);
-    if (outcomeLabel) branchOutcomesByTask.get(edge.source)?.push(outcomeLabel);
+    if (exitFor(dependencyOutcomeLabel(edge)) === "other") needsOtherExit.add(edge.source);
   }
 
   // Group by level, sort within level alphabetically.
@@ -172,54 +182,60 @@ export function buildDagFlow(
 
     tasks.forEach((task) => {
       const row = rowByTask.get(task.id) ?? 0;
+      const isCondition = conditionIds.has(task.id);
+      const height = isCondition ? CONDITION_NODE_H : NODE_H;
       flowNodes.push({
         id: task.id,
         type: "task",
-        position: { x, y: (canvasH - NODE_H) / 2 + (row - maxRow / 2) * V_GAP },
+        position: { x, y: (canvasH - height) / 2 + (row - maxRow / 2) * V_GAP },
         width: NODE_W,
-        height: NODE_H,
+        height,
         initialWidth: NODE_W,
-        initialHeight: NODE_H,
+        initialHeight: height,
         data: {
           name: compactTaskName(task.displayName),
           fullName: task.displayName,
           kind: task.kind,
           typeLabel: task.taskTypeLabel,
           subtitle: task.subtitle,
-          branchOutcomes: [...new Set(branchOutcomesByTask.get(task.id) ?? [])],
+          ...(isCondition ? { branchExits: { other: needsOtherExit.has(task.id) } } : {}),
           ...taskBoxProblems(task, parsedBundle, targetName, inspectorIssues, problemsByTask),
         } satisfies TaskBoxData,
       });
     });
   });
 
-  // A task that waits on more than one outcome of the same condition has two lines on one
-  // path, so one label hid the other. They are drawn as one line, its labels joined (#914).
-  const labelsByPair = new Map<string, string[]>();
+  // Lines that leave one exit for one task share a path, so one label would hide the other.
+  // They are drawn as one line, its labels joined (#914).
+  const lineOf = (e: GraphEdge) =>
+    `${e.source}\u0000${e.target}\u0000${conditionIds.has(e.source) ? exitFor(dependencyOutcomeLabel(e)) : ""}`;
+  const labelsByLine = new Map<string, string[]>();
   for (const e of depEdges) {
     const label = dependencyOutcomeLabel(e);
     if (!label) continue;
-    const pair = `${e.source}\u0000${e.target}`;
-    labelsByPair.set(pair, [...(labelsByPair.get(pair) ?? []), label]);
+    labelsByLine.set(lineOf(e), [...(labelsByLine.get(lineOf(e)) ?? []), label]);
   }
-  const drawnPairs = new Set<string>();
+  const drawnLines = new Set<string>();
   depEdges.forEach((e: GraphEdge) => {
     if (!taskById.has(e.source) || !isDrawnDependency(e, levelCache)) return;
-    const pair = `${e.source}\u0000${e.target}`;
-    if (drawnPairs.has(pair)) return;
-    drawnPairs.add(pair);
-    const rank = (label: string) => (label === "True" ? 0 : label === "False" ? 1 : 2);
-    const labels = [...new Set(labelsByPair.get(pair) ?? [])].sort((a, b) => rank(a) - rank(b));
-    const outcomeLabel = labels.length > 0 ? labels.join(" / ") : dependencyOutcomeLabel(e);
+    const line = lineOf(e);
+    if (drawnLines.has(line)) return;
+    drawnLines.add(line);
+    const exit = conditionIds.has(e.source) ? exitFor(dependencyOutcomeLabel(e)) : null;
+    const outcomeLabel = [...new Set(labelsByLine.get(line) ?? [])].join(" / ") || null;
+    // The True and False exits are named on the box, so only another outcome needs words.
+    const lineLabel = exit === "true" || exit === "false" ? null : outcomeLabel;
     const outcomeTone = dependencyOutcomeTone(outcomeLabel);
     flowEdges.push({
       id: e.id,
       source: e.source,
       target: e.target,
-      type: "straight",
-      ...(outcomeLabel
+      // Curved from an exit, so the two branches part at once.
+      type: exit ? "default" : "straight",
+      ...(exit ? { sourceHandle: exit } : {}),
+      ...(lineLabel
         ? {
-            label: outcomeLabel,
+            label: lineLabel,
             labelStyle: { fill: outcomeTone.labelColor, fontSize: 11, fontWeight: 700 },
             labelBgStyle: { fill: outcomeTone.labelBg, stroke: outcomeTone.labelBorder, strokeWidth: 1 },
             labelBgPadding: [6, 4],

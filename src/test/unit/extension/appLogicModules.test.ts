@@ -6,7 +6,7 @@ import { parse } from "yaml";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
 import { buildInspectorIssues } from "../../../bundle/issues.js";
-import { buildDagFlow, compactTaskName, dependencyOutcomeLabel, dependencyOutcomeTone, NODE_H, NODE_W } from "../../../webview/lib/dagFlow.js";
+import { CONDITION_NODE_H, buildDagFlow, compactTaskName, dependencyOutcomeLabel, dependencyOutcomeTone, NODE_H, NODE_W } from "../../../webview/lib/dagFlow.js";
 import { buildSearchItems, buildStatPanelItems, displayResolvedValue, variableResolutionLabel } from "../../../webview/lib/headerItems.js";
 import { buildIssueItems } from "../../../webview/lib/issueItems.js";
 import {
@@ -253,31 +253,50 @@ describe("header panels and search (#392)", () => {
 });
 
 describe("job graph layout (#392)", () => {
-  test("one column per level, left to right, each box the same size", () => {
+  test("one column per level, left to right, If/else boxes taller", () => {
     const { flowNodes, jobNode, taskCount } = buildDagFlow(graph, "nightly", bundle, null, issues);
     expect(jobNode?.id).toBe(job().id);
     expect(taskCount).toBe(4);
     const x = (key: string) => (flowNodes.find((node) => node.id === task(key).id)?.position as { x: number }).x;
     expect([x("check"), x("load"), x("skip"), x("a_task_with_a_name_longer_than_twenty_six")]).toEqual([60, 400, 400, 740]);
-    expect(flowNodes.every((node) => node.width === NODE_W && node.height === NODE_H)).toBe(true);
+    expect(flowNodes.every((node) => node.width === NODE_W)).toBe(true);
+    expect(flowNodes.map((node) => [node.id, node.height])).toEqual(
+      expect.arrayContaining([
+        [task("check").id, CONDITION_NODE_H],
+        [task("load").id, NODE_H],
+      ]),
+    );
   });
 
-  test("a condition task's branches are labelled lines, and the box lists its outcomes", () => {
-    const { flowNodes, flowEdges } = buildDagFlow(graph, "nightly", bundle, null, issues);
-    expect(flowEdges.map((edge) => edge.label).filter(Boolean).sort()).toEqual(["False", "True"]);
-    expect(flowEdges).toHaveLength(4);
-    const check = flowNodes.find((node) => node.id === task("check").id)?.data as { branchOutcomes: string[] };
-    expect(check.branchOutcomes.sort()).toEqual(["False", "True"]);
+  const skipEdge = () => graph.edges.find((edge) => edge.kind === "depends_on" && edge.target === task("skip").id)!;
+  const withOutcomes = (...outcomes: string[]) => ({
+    ...graph,
+    edges: [...graph.edges, ...outcomes.map((outcome) => ({ ...skipEdge(), id: `${skipEdge().id}-${outcome}`, data: { outcome } }))],
+  });
+  const exitsOf = (flow: ReturnType<typeof buildDagFlow>) =>
+    (flow.flowNodes.find((node) => node.id === task("check").id)?.data as { branchExits: { other: boolean } }).branchExits;
+  const toSkip = (flow: ReturnType<typeof buildDagFlow>) => flow.flowEdges.filter((edge) => edge.target === task("skip").id);
+
+  test("a condition's branches start at their own exits, with no label on the line (#977)", () => {
+    const flow = buildDagFlow(graph, "nightly", bundle, null, issues);
+    expect(flow.flowEdges.map((edge) => edge.sourceHandle).filter(Boolean).sort()).toEqual(["false", "true"]);
+    expect(flow.flowEdges.filter((edge) => edge.label)).toEqual([]);
+    expect(flow.flowEdges).toHaveLength(4);
+    expect(exitsOf(flow)).toEqual({ other: false });
   });
 
-  test("a task waiting on both outcomes of one condition gets one line with both labels (#914)", () => {
-    const skipEdge = graph.edges.find((edge) => edge.kind === "depends_on" && edge.target === task("skip").id)!;
-    const both = { ...graph, edges: [...graph.edges, { ...skipEdge, id: `${skipEdge.id}-true`, data: { outcome: "true" } }] };
-    const { flowEdges } = buildDagFlow(both, "nightly", bundle, null, issues);
-    const toSkip = flowEdges.filter((edge) => edge.target === task("skip").id);
-    expect(toSkip).toHaveLength(1);
-    expect(toSkip[0]!.label).toBe("True / False");
-    expect(toSkip[0]!.style).not.toHaveProperty("strokeDasharray");
+  test("a task waiting on both outcomes gets a line from each exit (#914, #977)", () => {
+    const lines = toSkip(buildDagFlow(withOutcomes("true"), "nightly", bundle, null, issues));
+    expect(lines.map((edge) => edge.sourceHandle).sort()).toEqual(["false", "true"]);
+  });
+
+  test("other outcomes share the middle exit and one quoted label (#915, #977)", () => {
+    const flow = buildDagFlow(withOutcomes("False", "maybe"), "nightly", bundle, null, issues);
+    expect(exitsOf(flow)).toEqual({ other: true });
+    expect(toSkip(flow).map((edge) => [edge.sourceHandle, edge.label])).toEqual([
+      ["false", undefined],
+      ["other", '"False" / "maybe"'],
+    ]);
   });
 
   test("a box's problems: the inspector's list when there is one, else its own recount", () => {
