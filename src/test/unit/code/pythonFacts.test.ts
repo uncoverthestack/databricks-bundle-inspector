@@ -449,6 +449,37 @@ describe("try/except fallbacks and getAll() guards (Item 3)", () => {
     ]);
   });
 
+  test("a read in a function is guarded when every call is in a guarded try (#1002)", async () => {
+    const read = 'def read_limit():\n    return dbutils.widgets.get("w")\n';
+    const guarded = async (code: string) => (await pythonFacts(code)).calls.find((c) => c.args[0]?.value === "w")?.guarded;
+    // The issue's example, a chain of two functions, and a call under contextlib.suppress.
+    expect(await guarded(`${read}try:\n    limit = read_limit()\nexcept Exception:\n    limit = "100"\n`)).toBe(true);
+    expect(await guarded(`${read}def outer():\n    return read_limit()\ntry:\n    a = outer()\nexcept Exception:\n    pass\n`)).toBe(true);
+    expect(await guarded(`import contextlib\n${read}with contextlib.suppress(Exception):\n    a = read_limit()\n`)).toBe(true);
+  });
+
+  test.each([
+    ["one unguarded call", "try:\n    a = read_limit()\nexcept Exception:\n    pass\nb = read_limit()\n"],
+    ["never called", ""],
+    ["passed around", "try:\n    a = read_limit()\nexcept Exception:\n    pass\nhandlers = [read_limit]\n"],
+    ["an except that doesn't catch it", "try:\n    a = read_limit()\nexcept ValueError:\n    pass\n"],
+    ["a call in the except handler", "try:\n    x = 1\nexcept Exception:\n    a = read_limit()\n"],
+    ["a call through an unguarded outer function", "def outer():\n    return read_limit()\na = outer()\n"],
+    ["a name rebound later", "try:\n    a = read_limit()\nexcept Exception:\n    pass\nread_limit = None\n"],
+  ])("a read in a function keeps the warning with %s (#1002)", async (_label, tail) => {
+    const facts = await pythonFacts(`def read_limit():\n    return dbutils.widgets.get("w")\n${tail}`);
+    expect(facts.calls.find((c) => c.args[0]?.value === "w")?.guarded).toBeUndefined();
+  });
+
+  test.each([
+    ["async", 'async def read_limit():\n    return dbutils.widgets.get("w")\n'],
+    ["a generator", 'def read_limit():\n    yield dbutils.widgets.get("w")\n'],
+    ["decorated", 'import functools\n@functools.cache\ndef read_limit():\n    return dbutils.widgets.get("w")\n'],
+  ])("a function that is %s is not followed (#1002)", async (_label, definition) => {
+    const facts = await pythonFacts(`${definition}try:\n    a = read_limit()\nexcept Exception:\n    pass\n`);
+    expect(facts.calls.find((c) => c.args[0]?.value === "w")?.guarded).toBeUndefined();
+  });
+
   test("marks reads guarded by literal getAll() checks and tags direct getAll() with literalMembershipOnly", async () => {
     const facts = await pythonFacts([
       'if "env" in dbutils.widgets.getAll():',
