@@ -1544,7 +1544,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
               sendDisplayedBundleData(created);
             },
             selectTarget: (m) => void selectTarget(m.target ?? undefined),
-            chooseProfile: () => void chooseProfileFromGraph(),
+            chooseProfile: (message) => void chooseProfileFromGraph(message.profile),
             // The sign-in banner. The target is the one the banner names, checked against the flow.
             openSignInTerminal: (m) => {
               if (panelNavigation.current.bundleRoot) void signInFlow.openTerminal(panelNavigation.current.bundleRoot, m.target, "graph");
@@ -1682,8 +1682,17 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   }
 
   /** The graph's "Choose profile" button: pick one of the matching profiles, then check the target again. */
-  async function chooseProfileFromGraph(): Promise<void> {
+  async function chooseProfileFromGraph(profile?: string): Promise<void> {
     const match = displayedInspection.current?.data.profileChoice;
+    if (profile !== undefined) {
+      // A "Use <profile>" button (#983): only a name the banner on screen offers is saved.
+      if (!match?.names.includes(profile)) return;
+      if (getConfiguredProfile(getConfiguration()) !== profile) {
+        await getConfiguration().update("profile", profile, vscode.ConfigurationTarget.Global);
+      }
+      await selectTarget(panelNavigation.current.requestedTarget);
+      return;
+    }
     if (await chooseProfile(match ?? undefined)) await selectTarget(panelNavigation.current.requestedTarget);
   }
 
@@ -1739,8 +1748,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       })),
       vscode.commands.registerCommand(
         "databricksBundleInspector.test.chooseProfileFromGraph",
-        async () => {
-          await chooseProfileFromGraph();
+        async (profile?: string) => {
+          await chooseProfileFromGraph(profile);
           return displayedInspection.current?.data;
         },
       ),

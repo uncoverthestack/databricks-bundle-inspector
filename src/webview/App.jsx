@@ -12,6 +12,7 @@ import {
 } from "@xyflow/react";
 import { Info, LocateFixed } from "lucide-react";
 import { openingViewport } from "./lib/graphFit";
+import ProfileChoiceBanner from "./components/ProfileChoiceBanner";
 import AppHeader from "./components/AppHeader";
 import BundleOverview from "./components/BundleOverview";
 import HeaderChipPanel from "./components/HeaderChipPanel";
@@ -2381,25 +2382,7 @@ export default function App({
         />
       )}
 
-      {profileChoice && (
-        <div
-          role="status"
-          className="flex shrink-0 flex-wrap items-center gap-3 border-b border-warning/40 bg-warning/10 px-4 py-2 text-xs text-fg"
-        >
-          <span>
-            Several Databricks sign-in profiles match this workspace
-            {profileChoice.names.length > 0 ? ` (${profileChoice.names.join(", ")})` : ""}.
-            Choose the one to use for this target.
-          </span>
-          <button
-            type="button"
-            onClick={onChooseProfile}
-            className="rounded-md border border-warning/60 px-2 py-0.5 font-medium text-fg hover:bg-warning/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            Choose profile
-          </button>
-        </div>
-      )}
+      {profileChoice && <ProfileChoiceBanner names={profileChoice.names} onChooseProfile={onChooseProfile} />}
 
       {!pipelineView && !lakebaseProject && !atOverview && (
         <UsesRow

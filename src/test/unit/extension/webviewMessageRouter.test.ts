@@ -59,6 +59,18 @@ describe("routeWebviewMessage", () => {
     expect(calls[7]![1]).toEqual({ type: "openFile", path: "/b/a.py", line: 3, column: 2, resourceType: "job" });
   });
 
+  it("chooseProfile carries a profile name only when it is text (#983)", () => {
+    const { calls, handlers } = recorder();
+    routeWebviewMessage({ type: "chooseProfile", profile: "dev" }, handlers);
+    routeWebviewMessage({ type: "chooseProfile", profile: { name: "dev" } }, handlers);
+    routeWebviewMessage({ type: "chooseProfile" }, handlers);
+    expect(calls.map(([, message]) => message)).toEqual([
+      { type: "chooseProfile", profile: "dev" },
+      { type: "chooseProfile" },
+      { type: "chooseProfile" },
+    ]);
+  });
+
   it("drops a message whose fields are the wrong kind", () => {
     const { calls, handlers } = recorder();
     routeWebviewMessage({ type: "selectTarget", target: 5 }, handlers);
