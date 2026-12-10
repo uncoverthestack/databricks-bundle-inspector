@@ -87,3 +87,36 @@ describe("Run Job values written {{job.parameter.x}}, without the s (#790)", () 
     expect((await singular()).filter((issue) => quiet.includes(issue.taskId?.split(".")[2] ?? ""))).toEqual([]);
   });
 });
+
+describe("Run Job values with a dotted job parameter name (#939)", () => {
+  const DOT = "run_job_parameter_reference_with_dot";
+  const DOT_ROOT = path.resolve("src/test/fixtures/run-job-parameter-dot");
+  async function dotIssues() {
+    const bundle = JSON.parse(readFileSync(path.join(DOT_ROOT, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
+    const graph = await extractBundleGraph(bundle, DOT_ROOT);
+    return buildInspectorIssues(graph, bundle, [], DOT_ROOT);
+  }
+
+  test("declared, undeclared, embedded and loop forms are run errors on the passed value", async () => {
+    const issues = await dotIssues();
+    const findings = issues.filter((issue) => issue.kind === DOT);
+    expect(findings.map((issue) => issue.taskId).sort()).toEqual([
+      "resources.jobs.declared_dot.tasks.call",
+      "resources.jobs.loop_dot.tasks.loop",
+      "resources.jobs.undeclared_dot.tasks.call",
+    ]);
+    for (const finding of findings) {
+      expect(finding.severity).toBe("error");
+      expect(finding.fixHint).toContain("Unexpected error while resolving references");
+      expect(readFileSync(finding.file!, "utf8").split(/\r?\n/)[finding.line! - 1]).toContain("{{job.parameters.a.b}}");
+    }
+    expect(findings.find((issue) => issue.taskId === "resources.jobs.loop_dot.tasks.loop")!.title).toContain('task "call_inner"');
+    // The dotted name is not also reported as undeclared.
+    expect(issues.filter((issue) => issue.kind === "run_job_parameter_not_declared")).toEqual([]);
+  });
+
+  test("near miss (run_job_parameter_reference_with_dot): a name without a dot stays quiet", async () => {
+    const issues = await dotIssues();
+    expect(issues.filter((issue) => issue.taskId?.startsWith("resources.jobs.control.") && issue.severity !== "info")).toEqual([]);
+  });
+});

@@ -41,6 +41,7 @@ export interface JobStructureFinding {
     | "unknown_job_parameter"
     | "run_job_parameter_not_declared"
     | "run_job_parameter_singular"
+    | "run_job_parameter_reference_with_dot"
     | "job_parameter_reference_with_dot"
     | "job_parameter_in_default"
     | "dollar_job_parameter_reference"
