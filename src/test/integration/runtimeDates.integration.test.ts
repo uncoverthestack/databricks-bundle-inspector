@@ -1,4 +1,4 @@
-import { htmlText } from "../../../scripts/html-text.cjs";
+import { htmlText } from "../../../scripts/html-text.mjs";
 import { describe, expect, test } from "@jest/globals";
 import { RUNTIME_DATES_CHECKED, RUNTIME_RELEASES } from "../../bundle/runtimeSupport.js";
 import { END_OF_LIFE_SENTENCE, RUNTIME_DOCS_PAGES, runtimeReleasesFromDocs } from "./runtimeDocs.js";

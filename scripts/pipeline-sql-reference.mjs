@@ -13,7 +13,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { htmlText } from "./html-text.cjs";
+import { htmlText } from "./html-text.mjs";
 
 const SITE = "https://docs.databricks.com";
 const INDEX = "/gcp/en/ldp/developer/sql-ref";

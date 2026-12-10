@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { htmlText } from "../../../../scripts/html-text.cjs";
+import { htmlText } from "../../../../scripts/html-text.mjs";
 
 describe("HTML text extraction (#794)", () => {
   test("tag attributes containing > cannot leak into a date", () => {
