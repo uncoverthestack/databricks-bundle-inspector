@@ -522,6 +522,7 @@ A value in `run_job_task.job_parameters` has a dot in a `{{job.parameters.…}}`
 - **Example:** `env: "{{job.parameters.a.b}}"`. Validate and deploy pass, then the task fails with `Unexpected error while resolving references`, even when the calling job declares a parameter named `a.b`.
 - **Fix:** rename the parameter without a dot, for example `a_b`, and use that name in the reference.
 - **Scope:** the reference as the whole value or inside other text, in a direct Run Job task or a for-each task's inner Run Job task. In other task fields the same reference fails at deploy and is `job_parameter_reference_with_dot`. A dotted name is not also reported as `run_job_parameter_not_declared`.
+- **Limits:** only `{{job.parameters.a.b}}` with no spaces or brackets failed live. The spaced (`{{ job.parameters.a.b }}`) and bracketed (`{{job.parameters.[a.b]}}`) forms were not tested and are not reported here.
 - **Checked:** Free Edition, Databricks CLI v1.30.0, 2026-12-08, two runs. A reference to a name without a dot resolved.
 
 ### `job_parameter_reference_with_dot`

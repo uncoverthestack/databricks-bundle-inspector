@@ -115,6 +115,19 @@ describe("Run Job values with a dotted job parameter name (#939)", () => {
     expect(issues.filter((issue) => issue.kind === "run_job_parameter_not_declared")).toEqual([]);
   });
 
+  test("spaced and bracketed forms, not tested live, are not reported as errors", async () => {
+    const bundle = JSON.parse(readFileSync(path.join(DOT_ROOT, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
+    const jobs = (bundle.resources as { jobs: Record<string, { tasks: Array<{ run_job_task: { job_parameters: Record<string, string> } }> }> }).jobs;
+    jobs.undeclared_dot!.tasks[0]!.run_job_task.job_parameters = { env: "{{ job.parameters.a.b }}" };
+    jobs.declared_dot!.tasks[0]!.run_job_task.job_parameters = { env: "{{job.parameters.[a.b]}}" };
+    const graph = await extractBundleGraph(bundle, DOT_ROOT);
+    const issues = buildInspectorIssues(graph, bundle, [], DOT_ROOT);
+    expect(issues.filter((issue) => issue.kind === DOT).map((issue) => issue.taskId)).toEqual(["resources.jobs.loop_dot.tasks.loop"]);
+    // The undeclared spaced form keeps the note it had before.
+    expect(issues.filter((issue) => issue.kind === "run_job_parameter_not_declared").map((issue) => issue.taskId))
+      .toEqual(["resources.jobs.undeclared_dot.tasks.call"]);
+  });
+
   test("near miss (run_job_parameter_reference_with_dot): a name without a dot stays quiet", async () => {
     const issues = await dotIssues();
     expect(issues.filter((issue) => issue.taskId?.startsWith("resources.jobs.control.") && issue.severity !== "info")).toEqual([]);
