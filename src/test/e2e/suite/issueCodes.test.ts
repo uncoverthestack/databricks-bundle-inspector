@@ -34,7 +34,7 @@ export function issueCodesSuite() {
     let resource: vscode.Uri;
 
     const diagnostics = () => vscode.languages.getDiagnostics().flatMap(([uri, items]) =>
-      items.filter(item => item.source?.startsWith("Databricks Bundle"))
+      items.filter(item => item.source?.startsWith("Bundle Inspector") || item.source?.startsWith("Databricks CLI"))
         .map(item => ({ uri, item })),
     );
     const finding = (uri: vscode.Uri, kind: string) => vscode.languages.getDiagnostics(uri)

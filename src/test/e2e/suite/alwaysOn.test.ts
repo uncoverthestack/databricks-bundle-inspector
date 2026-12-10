@@ -24,7 +24,7 @@ function inspectorProblems(root: string): { file: string; line: number; kind: st
     .getDiagnostics()
     .flatMap(([uri, diagnostics]) =>
       diagnostics
-        .filter((d) => d.source?.startsWith("Databricks Bundle Inspector"))
+        .filter((d) => d.source?.startsWith("Bundle Inspector"))
         .map((d) => ({
           file: path.relative(root, uri.fsPath).split(path.sep).join("/"),
           line: d.range.start.line + 1,
@@ -41,7 +41,7 @@ function inspectorProblemCount(): number {
     .flatMap(([, diagnostics]) => diagnostics)
     .filter(
       (d) =>
-        d.source?.startsWith("Databricks Bundle Inspector") &&
+        d.source?.startsWith("Bundle Inspector") &&
         (d.severity === vscode.DiagnosticSeverity.Error || d.severity === vscode.DiagnosticSeverity.Warning),
     ).length;
 }

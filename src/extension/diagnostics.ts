@@ -25,12 +25,27 @@ function linkedCode(kind: InspectorIssueKind): { value: string; target: vscode.U
   return { value: kind, target: vscode.Uri.parse(issueDocsUrl(kind, docsVersion)) };
 }
 
+/**
+ * The source the Problems panel prints after each finding. Kept short: the panel gives
+ * the finding and its source one row, and a long source cuts the finding off (#954).
+ */
+export const INSPECTOR_SOURCE = "Bundle Inspector";
+/** The source of the Databricks CLI's own messages, so they can be told from the inspector's. */
+export const CLI_SOURCE = "Databricks CLI";
+
+/**
+ * A finding's source as shown. The bundle names are added only when the open folders
+ * hold several bundles: with one, they say nothing the reader doesn't know.
+ */
+export function shownSource(source: string, bundleNames: readonly string[], severalBundles: boolean): string {
+  return severalBundles ? `${source} (${bundleNames.join(", ")})` : source;
+}
+
 function toVsCodeDiagnostics(
   bundleDiagnostics: BundleDiagnostic[],
   bundleDir: string,
 ): Map<string, vscode.Diagnostic[]> {
   const map = new Map<string, vscode.Diagnostic[]>();
-  const bundleLabel = path.basename(bundleDir);
   for (const d of bundleDiagnostics) {
     if (!d.path) continue;
     const absPath = path.resolve(bundleDir, d.path);
@@ -44,7 +59,7 @@ function toVsCodeDiagnostics(
           ? vscode.DiagnosticSeverity.Warning
           : vscode.DiagnosticSeverity.Information;
     const diagnostic = new vscode.Diagnostic(range, d.message, severity);
-    diagnostic.source = `Databricks Bundle (${bundleLabel})`;
+    diagnostic.source = CLI_SOURCE;
     diagnostic.code = linkedCode("cli_diagnostic");
     const existing = map.get(absPath) ?? [];
     existing.push(diagnostic);
@@ -65,7 +80,6 @@ function inspectorIssuesToVsCodeDiagnostics(
   owners: Map<vscode.Diagnostic, string>,
 ): Map<string, vscode.Diagnostic[]> {
   const map = new Map<string, vscode.Diagnostic[]>();
-  const bundleLabel = path.basename(bundleDir);
   for (const issue of issues) {
     if (!issue.file) continue;
     const line = Math.max(0, (issue.line ?? 1) - 1);
@@ -82,7 +96,7 @@ function inspectorIssuesToVsCodeDiagnostics(
       issueMessage(issue),
       severity,
     );
-    diagnostic.source = `Databricks Bundle Inspector (${bundleLabel})`;
+    diagnostic.source = INSPECTOR_SOURCE;
     diagnostic.code = linkedCode(issue.kind);
     const owner = findingOwner(issue);
     if (owner) owners.set(diagnostic, owner);
@@ -112,6 +126,8 @@ interface StoredDiagnostic {
 // what all of them found, so removing or fixing one bundle leaves the others' findings
 // (see publishFiles). Each bundle's counts come from its own findings here.
 const diagnosticsByBundle = new Map<string, Map<string, StoredDiagnostic[]>>();
+/** Whether the findings in the Problems panel currently name their bundles (see {@link shownSource}). */
+let sourcesNameBundles = false;
 
 export type BundleDiagnosticCheck = RequestCheck;
 const diagnosticRequests = new BundleRequestOwners();
@@ -126,11 +142,16 @@ function codeValue(code: vscode.Diagnostic["code"]): string {
 
 /**
  * Puts in the Problems panel what every bundle found in each of these files. A finding
- * that several bundles report is listed once, naming each bundle in its source; one
- * bundle's repeated findings (tasks sharing an anchor) all stay.
+ * that several bundles report is listed once; one bundle's repeated findings (tasks
+ * sharing an anchor) all stay. With several bundles checked, each source names its bundles.
  */
 function publishFiles(files: Iterable<string>, collection: vscode.DiagnosticCollection): void {
-  for (const file of new Set(files)) {
+  const several = diagnosticsByBundle.size > 1;
+  // Going from one bundle to several, or back, changes every finding's source: show them all again.
+  const republish = several !== sourcesNameBundles;
+  sourcesNameBundles = several;
+  const all = republish ? [...files, ...[...diagnosticsByBundle.values()].flatMap((byFile) => [...byFile.keys()])] : files;
+  for (const file of new Set(all)) {
     const shown = new Map<string, { diagnostic: vscode.Diagnostic; labels: string[] }>();
     for (const [root, byFile] of diagnosticsByBundle) {
       const seen = new Map<string, number>();
@@ -154,13 +175,13 @@ function publishFiles(files: Iterable<string>, collection: vscode.DiagnosticColl
     collection.set(
       uri,
       [...shown.values()].map(({ diagnostic, labels }) => {
-        if (labels.length === 1) return diagnostic;
-        const merged = new vscode.Diagnostic(diagnostic.range, diagnostic.message, diagnostic.severity);
-        if (diagnostic.code !== undefined) merged.code = diagnostic.code;
-        if (diagnostic.source) merged.source = diagnostic.source.replace(/\([^()]*\)$/, `(${labels.join(", ")})`);
-        if (diagnostic.tags) merged.tags = diagnostic.tags;
-        if (diagnostic.relatedInformation) merged.relatedInformation = diagnostic.relatedInformation;
-        return merged;
+        if (!several || !diagnostic.source) return diagnostic;
+        const named = new vscode.Diagnostic(diagnostic.range, diagnostic.message, diagnostic.severity);
+        if (diagnostic.code !== undefined) named.code = diagnostic.code;
+        named.source = shownSource(diagnostic.source, labels, several);
+        if (diagnostic.tags) named.tags = diagnostic.tags;
+        if (diagnostic.relatedInformation) named.relatedInformation = diagnostic.relatedInformation;
+        return named;
       }),
     );
   }
@@ -426,7 +447,7 @@ export async function updateBundleDiagnostics(
     fixes.clear();
     const file = BUNDLE_FILE_NAMES.map((name) => path.join(bundleRoot, name)).find(existsSync) ?? path.join(bundleRoot, "databricks.yml");
     const diagnostic = new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), "The inspector could not finish checking this bundle. Earlier findings are out of date. Check the bundle again.", vscode.DiagnosticSeverity.Error);
-    diagnostic.source = "Databricks Bundle Inspector";
+    diagnostic.source = INSPECTOR_SOURCE;
     diagnostic.code = linkedCode("inspector_check_failed");
     fresh.set(file, [...(fresh.get(file) ?? []), diagnostic]);
     const previous = graphOnlyByBundle.get(bundleRoot);
@@ -438,7 +459,7 @@ export async function updateBundleDiagnostics(
     diagnostics.some((diagnostic) => diagnostic.severity === vscode.DiagnosticSeverity.Error))) {
     const file = BUNDLE_FILE_NAMES.map((name) => path.join(bundleRoot, name)).find(existsSync) ?? path.join(bundleRoot, "databricks.yml");
     const diagnostic = new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), result.error.error, vscode.DiagnosticSeverity.Error);
-    diagnostic.source = "Databricks Bundle Inspector";
+    diagnostic.source = INSPECTOR_SOURCE;
     diagnostic.code = linkedCode("cli_diagnostic");
     fresh.set(file, [...(fresh.get(file) ?? []), diagnostic]);
   }
