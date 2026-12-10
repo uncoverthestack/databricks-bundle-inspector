@@ -314,11 +314,11 @@ describe("job graph layout (#392)", () => {
     expect(middle([])).toEqual(['"maybe"', UI_COLOR.muted, false, false]);
   });
 
-  test("a missing outcome on an If/else dependency says so on its line (#977)", () => {
+  test("a missing outcome leaves the crossed exit, with no label on its line (#977)", () => {
     const edges = graph.edges.map((edge) => (edge === skipEdge() ? { ...edge, data: {} } : edge));
     const missing = { kind: "outcome_missing", severity: "error" as const, taskId: task("skip").id };
     const flow = buildDagFlow({ ...graph, edges }, "nightly", bundle, null, [missing]);
-    expect(toSkip(flow).map((edge) => [edge.sourceHandle, edge.label])).toEqual([["other", "No outcome"]]);
+    expect(toSkip(flow).map((edge) => [edge.sourceHandle, edge.label])).toEqual([["other", undefined]]);
   });
 
   test("a box's problems: the inspector's list when there is one, else its own recount", () => {
