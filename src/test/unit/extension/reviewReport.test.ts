@@ -32,7 +32,6 @@ const issue = (jobId: string, task: string, severity: "error" | "warning", detai
   severity,
   kind: "missing_file",
   title: detail,
-  detail,
   taskId: `${jobId}.tasks.${task}`,
   taskName: task,
   file: "/repo/resources/nightly.job.yml",
@@ -57,6 +56,13 @@ const SALES_JOB = {
 };
 
 describe("jobReviewReport", () => {
+  test("a problem line says what is wrong, not only where (#1037)", async () => {
+    const markdown = await report(bundle(SALES_JOB), (jobId) => [
+      { ...issue(jobId, "extract", "error", "./src/extract.py"), title: "File not found", detail: "./src/extract.py" },
+    ]);
+    expect(markdown).toContain("**extract**: File not found: ./src/extract.py");
+  });
+
   test("long YAML metadata cannot exceed the report's hard character budget", async () => {
     const markdown = await report(bundle({ name: "name".repeat(20_000), tasks: [] }));
     expect(markdown.length).toBeLessThanOrEqual(REVIEW_REPORT_MAX_CHARACTERS);

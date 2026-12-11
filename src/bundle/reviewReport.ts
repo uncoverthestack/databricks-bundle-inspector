@@ -4,6 +4,7 @@ import { taskTypeLabel } from "./graph/bundleGraph.js";
 import { describeCronExpression } from "./graph/cronDescription.js";
 import { issueBelongsToJob, type InspectorIssue } from "./issues.js";
 import { reportLocation } from "./reportLocation.js";
+import { issueMessage } from "./issueMessage.js";
 import { notCheckedForTasks, notCheckedIn } from "./notChecked.js";
 
 /** Past this many tasks the report draws no picture and lists only this many rows. */
@@ -318,7 +319,7 @@ function problemSection(heading: string, word: string, list: readonly InspectorI
   for (const issue of list) {
     const task = issue.taskName ? `**${inline(issue.taskName)}**: ` : "";
     const where = issue.file ? ` (${code(reportLocation(issue.file, issue.line, bundleRoot))})` : "";
-    const line = `${shown + 1}. **${word}** · ${task}${inline(short(issue.detail ?? issue.title, MESSAGE_LIMIT))}${where}`;
+    const line = `${shown + 1}. **${word}** · ${task}${inline(short(issueMessage(issue), MESSAGE_LIMIT))}${where}`;
     if (used + line.length + 1 > room) break;
     lines.push(line);
     used += line.length + 1;

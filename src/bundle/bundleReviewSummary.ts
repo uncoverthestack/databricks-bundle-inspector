@@ -24,6 +24,9 @@ export interface ReviewSummaryIssue {
   subtitle?: string | undefined;
   file?: string | undefined;
   line?: number | undefined;
+  /** The whole finding on one line; `title` and `subtitle` are the list's two halves of it. */
+  message?: string | undefined;
+  taskName?: string | undefined;
 }
 
 type ReviewSummaryTaskFiles = { fileReferences?: readonly (FileStatusReference & { path?: string | undefined })[] | undefined };
@@ -76,13 +79,11 @@ export function buildBundleReviewSummary({
     lines.push("- No issues detected in this job.");
   } else {
     for (const issue of orderBySeverity(issues).slice(0, REVIEW_SUMMARY_ISSUE_LIMIT)) {
-      const taskPrefix =
-        issue.subtitle && issue.subtitle !== issue.title
-          ? `${text(issue.subtitle)}: `
-          : "";
+      const about = issue.message ? issue.taskName : issue.subtitle !== issue.title ? issue.subtitle : undefined;
+      const taskPrefix = about ? `${text(about)}: ` : "";
       const location = reportLocation(issue.file, issue.line, bundleRoot);
       lines.push(
-        `- **${severityLabel(issue.severity)}** · ${taskPrefix}${text(issue.title)}${location ? ` (${text(location)})` : ""}`,
+        `- **${severityLabel(issue.severity)}** · ${taskPrefix}${text(issue.message ?? issue.title)}${location ? ` (${text(location)})` : ""}`,
       );
     }
     if (issues.length > REVIEW_SUMMARY_ISSUE_LIMIT) {

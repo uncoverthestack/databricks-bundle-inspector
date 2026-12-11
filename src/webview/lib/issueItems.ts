@@ -2,6 +2,7 @@
  * The list under Issues for a job, or for the whole bundle when there is no job.
  */
 import { issueGroupName } from "../../bundle/issueLabels.js";
+import { issueMessage } from "../../bundle/issueMessage.js";
 import type { ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
 import { isVariableResolvedForTarget } from "../../bundle/targetResolution.js";
 import { getCurrentJobTaskNodes, getFileStatus, type GraphLike, type TaskIssue } from "./taskIssues.js";
@@ -23,6 +24,9 @@ export interface IssueItem {
   line?: number | undefined;
   column?: number | undefined;
   fixHint?: string | undefined;
+  /** The whole finding on one line, for the copied review: the list splits it in two. */
+  message?: string | undefined;
+  taskName?: string | undefined;
 }
 
 export function buildIssueItems(
@@ -65,6 +69,8 @@ export function buildIssueItems(
           line: issue.line,
           column: issue.column,
           fixHint: issue.fixHint,
+          message: issue.title ? issueMessage({ title: issue.title, ...(issue.detail ? { detail: issue.detail } : {}) }) : issue.detail,
+          taskName: issue.taskName,
         }))
     );
   }
