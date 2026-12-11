@@ -851,7 +851,8 @@ function readFacts(root: SyntaxNode): PythonFacts {
 function importsOf(root: SyntaxNode): Pick<PythonFacts, "imports"> {
   const modules = new Set<string>();
   const visit = (node: SyntaxNode): void => {
-    // `if False: import helper` never runs, so it loads nothing.
+    // `if False: import helper` never runs, so it loads nothing (live, serverless, CLI v1.31.0,
+    // 2026-12-11, two runs, #1043).
     if ((node.type === "import_statement" || node.type === "import_from_statement") && inFalseBranch(node)) return;
     if (node.type === "import_statement") {
       for (const name of node.childrenForFieldName("name")) {

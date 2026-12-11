@@ -1905,7 +1905,8 @@ async function importedModuleReads(notebook: string, imports: readonly string[])
   // The files Python runs for `import a.b.c`, in order: each package's `__init__.py` on the way,
   // then the module. A folder with `__init__.py` wins over a same-named `a.py`; a folder without
   // one is a namespace package that runs nothing; a plain `a.py` has no submodules, so the walk
-  // stops there (Python 3 control, 2026-12-11).
+  // stops there ("'flat' is not a package"). Live on serverless, Databricks CLI v1.31.0,
+  // 2026-12-11, two runs, #1043.
   const resolveFrom = async (from: string, module: string): Promise<string[]> => {
     const dots = /^\.*/.exec(module)![0].length;
     const parts = module.slice(dots).split(".").filter(Boolean);
