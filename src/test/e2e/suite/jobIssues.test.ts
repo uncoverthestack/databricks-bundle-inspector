@@ -152,6 +152,34 @@ export function jobIssuesSuite() {
       assert.ok(chips.includes("1 note"), `the chip says 1 note: ${chips.join(" | ")}`);
       assert.ok(!chips.some((chip) => /issue/i.test(chip)), `no chip calls it an issue: ${chips.join(" | ")}`);
       await screenshot("note-only-task");
+
+      // Only notes left (#1025): fix the bundle's problems on this copy of the fixture, so the
+      // unused parameter is the one finding. The header has no issue count, and the graph and
+      // the status bar give the same counts.
+      writeFileSync(path.join(root, "databricks.yml"), "bundle:\n  name: notes_only\n\ninclude:\n  - resources/*.yml\n");
+      writeFileSync(path.join(root, "resources", "job.yml"), [
+        "resources:",
+        "  jobs:",
+        "    nightly:",
+        "      name: nightly",
+        "      tasks:",
+        "        - task_key: note_only",
+        "          notebook_task:",
+        "            notebook_path: ../src/reads_nothing.py",
+        "            base_parameters:",
+        "              never_read: \"1\"",
+        "",
+      ].join("\n"));
+      await vscode.commands.executeCommand("databricksBundleInspector.inspectBundle");
+      const statusText = async () => (await vscode.commands.executeCommand<{ view?: { text: string } }>("databricksBundleInspector.test.statusBar"))?.view?.text ?? "";
+      await waitFor(async () => /Bundle: 1 note\b/.test(await statusText()) && !(await statusText()).includes("problem"), "the status bar to count only the note");
+      const onlyNotes = (await vscode.commands.executeCommand<{ inspectorIssues: Array<{ kind: string; severity: string }> }>("databricksBundleInspector.test.graphData"))!
+        .inspectorIssues;
+      assert.deepEqual(onlyNotes.map((issue) => issue.severity), ["info"], `only the note is left: ${JSON.stringify(onlyNotes)}`);
+      await waitFor(async () => (await pill("note")) === 1 && (await pill("issue")) === 0, "the header to count one note and no issue");
+      assert.equal(await evaluate(`document.querySelector('[data-graph-mode="issues"] [data-issue-count]') === null`), true, "no issue count in the header");
+      assert.equal(await evaluate(`document.querySelector('[data-graph-mode="issues"]')?.getAttribute("aria-disabled")`), null, "Issues still finds the note");
+      await screenshot("only-notes-header");
     });
   });
 }

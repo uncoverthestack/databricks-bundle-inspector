@@ -68,7 +68,8 @@ async function main() {
   // These suites edit bundle and SQL files to exercise save refreshes. Run copies:
   // a debugger failure must not leave a tracked fixture changed for the next run.
   // runtimeSecrets and lakebaseBranches open unit-test fixtures, which must stay free of a .databricks folder.
-  if (suite === "pipelineFlow" || suite === "overview" || suite === "runtimeSecrets" || suite === "lakebaseBranches") {
+  // jobIssues rewrites its bundle so only a note is left (#1025).
+  if (suite === "pipelineFlow" || suite === "overview" || suite === "runtimeSecrets" || suite === "lakebaseBranches" || suite === "jobIssues") {
     const copy = path.join(await mkdtemp(path.join(os.tmpdir(), "dbi-fixture-")), suite);
     await cp(folder, copy, { recursive: true });
     folder = copy;
