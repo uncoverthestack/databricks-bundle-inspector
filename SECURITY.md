@@ -35,14 +35,38 @@ Only the latest release on the VS Code Marketplace and Open VSX receives fixes.
   system temp folder instead. A test checks that the bundle folder is unchanged after a check.
   Where other users share the temp folder (`/tmp` on Linux), that folder is created for your
   user only, and one another user made or a link is never used: a new private folder is.
-- It never opens your Databricks config file (`~/.databrickscfg`, or the file
-  `DATABRICKS_CONFIG_FILE` names), which holds tokens and secrets. To offer a sign-in it asks
-  the Databricks CLI which profiles there are (`databricks auth profiles`, and for a name that
-  list leaves out, `databricks auth describe`, which shows secrets as `********`), and keeps
-  only each profile's name, host and sign-in type. While the sign-in terminal is open it
-  checks when that file last changed, never what it holds, for up to 10 minutes.
-- The Databricks CLI gets VS Code's environment, so a sign-in set with variables such as
-  `DATABRICKS_HOST` or `DATABRICKS_TOKEN` keeps working. The extension doesn't read or send
-  those values; the profile listing above gets none of them.
 - Usage telemetry never includes paths, names or file contents, and can be turned off.
   See the [README](README.md#telemetry).
+
+## Credential handling
+
+Databricks Bundle Inspector leaves Databricks sign-in and credentials to the official Databricks CLI.
+
+The extension:
+
+- Does not open or parse the Databricks config file (`~/.databrickscfg`, or the file
+  `DATABRICKS_CONFIG_FILE` names) or OAuth token caches.
+- Does not request, store or send Databricks access tokens, refresh tokens or client secrets.
+- Finds your profiles with the CLI's `databricks auth profiles` command and, for a profile that
+  list leaves out, `databricks auth describe`, which shows secrets as `********`. It keeps only
+  each profile's name, host and sign-in type. While the sign-in terminal is open it checks when
+  that file last changed, never what it holds, for up to 10 minutes.
+- Never runs `databricks auth token` or `databricks auth env`.
+- Signs in by typing `databricks auth login` into a terminal for you to run; it never runs it
+  itself.
+- Passes VS Code's environment to the Databricks CLI unchanged, so a sign-in set with variables
+  such as `DATABRICKS_TOKEN` keeps working. It does not read those values, and the profile
+  commands above get none of them.
+- Reads your git config files only to find your global git ignore file, and keeps nothing else
+  from them.
+- Makes no network requests while showing the structural preview. Older Databricks CLI versions
+  may contact a profile's workspace to read its public settings when the extension lists
+  profiles; no credential is sent. When you check a real target, the Databricks CLI contacts
+  that target's workspace.
+- Does not include credentials in telemetry.
+
+A test runs the Databricks CLI with made-up credentials and fails if the structural preview
+makes a request, or if a credential appears in what the extension shows or in any request.
+
+These choices limit how much the extension touches your credentials, but they are not a
+sandbox. Like any VS Code extension, it runs with the permissions of the VS Code extension host.
