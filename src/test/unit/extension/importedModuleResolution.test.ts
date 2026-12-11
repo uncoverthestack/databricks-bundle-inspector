@@ -17,13 +17,16 @@ describe("helper modules a notebook imports (#956)", () => {
   beforeEach(async () => { dir = await fs.mkdtemp(path.join(os.tmpdir(), "dbi-imports-")); });
   afterEach(async () => { await fs.rm(dir, { recursive: true, force: true }); });
 
-  async function reads(notebook: string, files: Record<string, string>): Promise<string[]> {
+  async function reads(notebook: string, files: Record<string, string>, ipynb = false): Promise<string[]> {
     for (const [name, text] of Object.entries(files)) {
       await fs.mkdir(path.dirname(path.join(dir, name)), { recursive: true });
       await fs.writeFile(path.join(dir, name), text);
     }
-    const file = path.join(dir, "main.py");
-    await fs.writeFile(file, HEADER + notebook + "\n");
+    const file = path.join(dir, ipynb ? "main.ipynb" : "main.py");
+    const source = notebook + "\n";
+    await fs.writeFile(file, ipynb
+      ? JSON.stringify({ cells: [{ cell_type: "code", metadata: {}, outputs: [], source: source.split(/(?<=\n)/) }], metadata: { language_info: { name: "python" } }, nbformat: 4, nbformat_minor: 5 })
+      : HEADER + source);
     return (await detectWidgetUsageInFile(file)).importedReadNames;
   }
 
@@ -41,5 +44,7 @@ describe("helper modules a notebook imports (#956)", () => {
     ["if True:\n    import helper", { "helper.py": READS }, ["env"]],
   ])("%s with %j reads %j", async (notebook, files, expected) => {
     expect(await reads(notebook, files)).toEqual(expected);
+    // The same in an .ipynb notebook (live, same runs).
+    expect(await reads(notebook, files, true)).toEqual(expected);
   });
 });
