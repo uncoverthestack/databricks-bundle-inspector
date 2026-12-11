@@ -143,6 +143,11 @@ export function jobIssuesSuite() {
       const section = String(await evaluate(`document.querySelector('section[data-not-checked]').textContent`));
       assert.ok(section.startsWith("Not Checked · 1File not checked"), `the section names what wasn't checked: ${section}`);
       assert.ok(section.includes("Pick a target"), "with its next step");
+      // The details panel takes the graph's right side; the clicked box stays wholly in view (#952).
+      const inView = `(() => { const task = ${box}.getBoundingClientRect(); const graph = ${box}.closest(".react-flow").getBoundingClientRect(); return task.left >= graph.left && task.right <= graph.right && task.top >= graph.top && task.bottom <= graph.bottom; })()`;
+      await sleep(800);
+      await screenshot("clicked-task-in-view");
+      assert.equal(await evaluate(inView), true, `the clicked task is in view: ${await evaluate(`JSON.stringify([${box}.getBoundingClientRect(), ${box}.closest(".react-flow").getBoundingClientRect()])`)}`);
       await screenshot("not-checked-task");
 
       // A task with only a note: a "1 note" chip and a Notes section, and the word "issue" nowhere (#1008).
