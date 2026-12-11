@@ -1497,6 +1497,12 @@ function DetailPanel({
           </div>
         </section>
 
+        <RefSection
+          title="File References"
+          items={fileItems}
+          onOpenFile={onOpenFile}
+        />
+
         <TaskImpactSection
           upstreamCount={upstreamImpactCount}
           downstreamCount={downstreamImpactCount}
@@ -1583,11 +1589,6 @@ function DetailPanel({
 
         <ComputeSection items={computeItems} />
         <VariablesSection items={variableItems} onOpenFile={onOpenFile} targetName={targetName} />
-        <RefSection
-          title="File References"
-          items={fileItems}
-          onOpenFile={onOpenFile}
-        />
         <RefSection
           title={artifactLabels.secrets}
           items={secretItems}
