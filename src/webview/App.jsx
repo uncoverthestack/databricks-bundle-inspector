@@ -2054,10 +2054,15 @@ export default function App({
   const reviewIssueItems = useMemo(
     () =>
       graph
-        ? buildIssueItems(graph, jobNode ?? null, effectiveResolutionBundle, effectiveTargetName, validationIssues, [
-            ...allFindings,
-            ...targetOnlyJobNotes(graph.targetOnlyJobs),
-          ])
+        ? buildIssueItems(
+            graph,
+            jobNode ?? null,
+            effectiveResolutionBundle,
+            effectiveTargetName,
+            validationIssues,
+            [...allFindings, ...targetOnlyJobNotes(graph.targetOnlyJobs)],
+            { withBundleWide: true },
+          )
         : [],
     [graph, jobNode, effectiveResolutionBundle, effectiveTargetName, validationIssues, allFindings],
   );

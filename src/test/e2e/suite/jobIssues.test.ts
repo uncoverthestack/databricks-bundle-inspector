@@ -15,16 +15,16 @@ async function waitFor(check: () => Promise<boolean>, label: string): Promise<vo
   assert.fail(`Timed out waiting for ${label}`);
 }
 
-/** The bundle-wide finding's message, as the job's Issues list shows it. */
+/** The bundle-wide finding's message, as the bundle's Issues list shows it. */
 const BUNDLE_WIDE_MESSAGE = "The bundle has no name";
 
 /**
- * A bundle-wide finding in a job's Issues list shows its message once (#953). The fixture has
- * no bundle name, so the missing-name finding applies to the whole bundle, and the job has a
- * missing notebook so Issues is available.
+ * A bundle-wide finding shows its message once in the bundle's Issues list (#953), and isn't
+ * in a job's list (#955). The fixture has no bundle name, so the missing-name finding applies
+ * to the whole bundle, and the job has a missing notebook so its Issues is available.
  */
 export function jobIssuesSuite() {
-  describe("a job's Issues list with a bundle-wide finding", function () {
+  describe("the Issues lists with a bundle-wide finding", function () {
     this.timeout(120_000);
 
     it("shows the bundle-wide message once, not as its own subtitle (#953)", async function () {
@@ -77,11 +77,7 @@ export function jobIssuesSuite() {
         return false;
       }, "the rendered job dropdown");
 
-      await evaluate(`(() => { const s = ${select}; s.value = 'jobs:nightly'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-      await waitFor(async () => (await evaluate(`${select}?.value`)) === "jobs:nightly", "the job selection");
-      await waitFor(async () => (await evaluate(`document.querySelector('[data-graph-mode="issues"]')?.getAttribute("aria-disabled") !== "true"`)) === true, "Issues available for the job");
-      await evaluate(`document.querySelector('[data-graph-mode="issues"]').click()`);
-
+      await waitFor(async () => Boolean(await evaluate(`Boolean(document.querySelector('[aria-label="Close Bundle Issues"]'))`)), "the Bundle Issues list");
       // Every row that carries the bundle-wide message: its title, and any second line that repeats it.
       const rows = await evaluate(`(() => {
         const titles = [...document.querySelectorAll('section span[title]')].filter((el) => el.getAttribute("title").includes(${JSON.stringify(BUNDLE_WIDE_MESSAGE)}));
@@ -90,29 +86,36 @@ export function jobIssuesSuite() {
           return { text: row ? row.textContent : "", titles: titles.length };
         });
       })()`);
-      assert.ok(Array.isArray(rows) && rows.length === 1, `the bundle-wide finding is one row in the job's Issues list: ${JSON.stringify(rows)}`);
+      assert.ok(Array.isArray(rows) && rows.length === 1, `the bundle-wide finding is one row in the bundle's Issues list: ${JSON.stringify(rows)}`);
       const occurrences = rows[0].text.split(BUNDLE_WIDE_MESSAGE).length - 1;
       assert.equal(occurrences, 1, `the message appears once in its row, not twice: ${JSON.stringify(rows[0].text)}`);
+
+      await evaluate(`(() => { const s = ${select}; s.value = 'jobs:nightly'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+      await waitFor(async () => (await evaluate(`${select}?.value`)) === "jobs:nightly", "the job selection");
+      await waitFor(async () => (await evaluate(`document.querySelector('[data-graph-mode="issues"]')?.getAttribute("aria-disabled") !== "true"`)) === true, "Issues available for the job");
+      await evaluate(`document.querySelector('[data-graph-mode="issues"]').click()`);
 
       // What wasn't checked is not an issue (#979): the path set by a variable is in neither the
       // Issues list nor its count, and has its own list with the next step.
       const issuesText = String(await evaluate(`document.querySelector('[aria-label^="Close Issues"]')?.closest("div.absolute")?.textContent ?? ""`));
-      assert.ok(issuesText.includes(BUNDLE_WIDE_MESSAGE) && !issuesText.includes("uses a variable"), `Issues holds problems only: ${issuesText}`);
-      const kinds = (await vscode.commands.executeCommand<{ inspectorIssues: Array<{ kind: string }> }>("databricksBundleInspector.test.graphData"))!
-        .inspectorIssues.map((issue) => issue.kind);
+      assert.ok(!issuesText.includes(BUNDLE_WIDE_MESSAGE) && !issuesText.includes("uses a variable"), `Issues holds the job's own problems only: ${issuesText}`);
+      const all = (await vscode.commands.executeCommand<{ inspectorIssues: Array<{ kind: string; severity: string; taskId?: string; resourceId?: string }> }>("databricksBundleInspector.test.graphData"))!
+        .inspectorIssues;
+      const kinds = all.map((issue) => issue.kind);
       console.log(`[jobIssues] findings: ${kinds.join(", ")}`);
       assert.equal(kinds.filter((kind) => kind === "path_not_checked").length, 1, `one unchecked path among: ${kinds.join(", ")}`);
+      // The job's own: on one of its tasks or on the job, never the bundle-wide ones (#955).
+      const own = all.filter((issue) => issue.kind !== "path_not_checked" && (issue.taskId || issue.resourceId));
+      assert.ok(own.length < all.length - 1, `at least one bundle-wide finding among: ${kinds.join(", ")}`);
       const pill = (name: string) => evaluate(`Number(document.querySelector('[data-graph-mode="issues"] [data-${name}-count]')?.firstChild?.textContent ?? 0)`);
-      assert.equal((await pill("issue")) + (await pill("note")), kinds.length - 1, "issues and notes together are every finding but the unchecked path");
+      assert.equal((await pill("issue")) + (await pill("note")), own.length, "issues and notes together are the job's own findings");
       // A note is not an issue (#1008): the unused parameter is counted beside the issues, and
       // listed after them under its own heading.
-      const levels = (await vscode.commands.executeCommand<{ inspectorIssues: Array<{ kind: string; severity: string }> }>("databricksBundleInspector.test.graphData"))!
-        .inspectorIssues.filter((issue) => issue.kind !== "path_not_checked").map((issue) => issue.severity);
-      const noteCount = levels.filter((level) => level === "info").length;
-      assert.equal(noteCount, 1, `one note among: ${levels.join(", ")}`);
+      const noteCount = own.filter((issue) => issue.severity === "info").length;
+      assert.equal(noteCount, 1, `one note among: ${kinds.join(", ")}`);
       assert.equal(await pill("note"), 1);
-      assert.equal(await pill("issue"), levels.length - 1);
-      assert.ok(issuesText.includes(`${levels.length - 1} issues, 1 note`), `the list counts them apart: ${issuesText}`);
+      assert.equal(await pill("issue"), own.length - 1);
+      assert.ok(issuesText.includes(`${own.length - 1} issue${own.length === 2 ? "" : "s"}, 1 note`), `the list counts them apart: ${issuesText}`);
       assert.equal(await evaluate(`document.querySelector('[data-notes-heading]')?.textContent`), "Notes · 1");
       assert.equal(await evaluate(`(() => {
         const heading = document.querySelector('[data-notes-heading]');
