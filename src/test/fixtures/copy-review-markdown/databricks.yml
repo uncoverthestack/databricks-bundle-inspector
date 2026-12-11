@@ -1,0 +1,53 @@
+# Copy review Markdown (#1040): a development target, a cron with an underscore in its
+# time zone, a pipeline with a missing source, and resource groups the inspector has no
+# heading for.
+bundle:
+  name: copy-review-markdown
+
+targets:
+  dev:
+    mode: development
+    default: true
+
+resources:
+  jobs:
+    daily:
+      name: Daily
+      schedule:
+        quartz_cron_expression: "0 0 2 * * ?"
+        timezone_id: America/New_York
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ./src/nb.py
+        - task_key: refresh
+          depends_on: [{ task_key: load }]
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.silver.id}
+
+  pipelines:
+    silver:
+      name: Silver
+      catalog: main
+      schema: sales
+      libraries:
+        - file:
+            path: ./src/missing.py
+
+  registered_models:
+    model:
+      name: model
+      catalog_name: main
+      schema_name: sales
+
+  quality_monitors:
+    first:
+      table_name: main.sales.first
+      assets_dir: /Workspace/Shared/monitors
+      output_schema_name: main.sales
+      snapshot: {}
+    second:
+      table_name: main.sales.second
+      assets_dir: /Workspace/Shared/monitors
+      output_schema_name: main.sales
+      snapshot: {}

@@ -1,4 +1,4 @@
-import { escapeMarkdown, markdownCode } from "./markdownText.js";
+import { escapeMarkdown, markdownCode, withoutDevUser } from "./markdownText.js";
 import type { BundleGraph, BundleGraphNode, JobTask, ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { taskTypeLabel } from "./graph/bundleGraph.js";
 import { describeCronExpression } from "./graph/cronDescription.js";
@@ -169,14 +169,20 @@ export function startsText(
   job: Record<string, unknown>,
   jobKey: string,
   parsedBundle: ParsedBundleConfig,
-): { text: string; node: string; markdown?: boolean } {
+): { text: string; node: string; markdown?: boolean; plain?: string } {
   const paused = (value: unknown) =>
     typeof value === "object" && value !== null && (value as { pause_status?: unknown }).pause_status === "PAUSED";
   const schedule = job.schedule as { quartz_cron_expression?: string; timezone_id?: string } | undefined;
   if (schedule?.quartz_cron_expression) {
     const words = describeCronExpression(schedule.quartz_cron_expression, schedule.timezone_id);
     const pause = paused(schedule) ? ", paused" : "";
-    return { text: `${cell(words)}${pause}, cron ${code(schedule.quartz_cron_expression)}`, node: `${words}${pause}`, markdown: true };
+    return {
+      text: `${cell(words)}${pause}, cron ${code(schedule.quartz_cron_expression)}`,
+      node: `${words}${pause}`,
+      markdown: true,
+      // The same words unescaped, for a caller that escapes them its own way (#1040).
+      plain: `${words}${pause}, cron ${schedule.quartz_cron_expression}`,
+    };
   }
   if (job.continuous) {
     const pause = paused(job.continuous) ? ", paused" : "";
@@ -411,7 +417,7 @@ function notCheckedSection(
     "- Whether the clusters, warehouses and other workspace objects the job names exist.",
     "- Code that the job's files import.",
     // What the checks couldn't read in this job's own files (#647).
-    ...items.slice(0, NOT_CHECKED_REPORT_LIMIT).map((item) => `- ${oneLine(escapeMarkdown(item.text))}`),
+    ...items.slice(0, NOT_CHECKED_REPORT_LIMIT).map((item) => `- ${inline(item.text)}`),
     ...(items.length > NOT_CHECKED_REPORT_LIMIT ? [`- ...and ${items.length - NOT_CHECKED_REPORT_LIMIT} more.`] : []),
     ...(others.length > 0
       ? [`- The bundle's ${others.join(" and ")}. Copy ${otherJobs + pipelines === 1 ? "its report" : "their reports"} from the graph.`]
@@ -433,7 +439,7 @@ function checkedAtText(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function plural(count: number, word: string): string {
+export function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 
@@ -453,17 +459,20 @@ function cell(text: string): string {
   return inline(text);
 }
 
-/** Running text: one line, shown as the text it is, never a link, HTML or a mention (#473). */
+/**
+ * Running text: one line, shown as the text it is, never a link, HTML or a mention (#473), and
+ * without the user name a development target adds to the job's name (#1040).
+ */
 function inline(text: string): string {
-  return escapeMarkdown(oneLine(text));
+  return escapeMarkdown(oneLine(withoutDevUser(text)));
 }
 
 /** Inline code that survives backticks and `|` inside it. A code span shows its text as it is. */
 function code(text: string): string {
-  return markdownCode(oneLine(text));
+  return markdownCode(oneLine(withoutDevUser(text)));
 }
 
 /** Text inside a quoted Mermaid label: quotes and angle brackets as entity codes. */
 function mermaidText(text: string): string {
-  return text.replace(/\r?\n/g, " ").replace(/"/g, "#quot;").replace(/</g, "#lt;").replace(/>/g, "#gt;");
+  return withoutDevUser(text).replace(/\r?\n/g, " ").replace(/"/g, "#quot;").replace(/</g, "#lt;").replace(/>/g, "#gt;");
 }

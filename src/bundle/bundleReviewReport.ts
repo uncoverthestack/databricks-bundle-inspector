@@ -3,10 +3,10 @@ import type { InspectorIssue } from "./issues.js";
 import { resolveExpressionForPreview, resolveVariableForTarget } from "./targetResolution.js";
 import { outsideReportVariables, type OutsideReportVariable } from "./reportVariableSources.js";
 import { reportLocation } from "./reportLocation.js";
-import { REVIEW_REPORT_MAX_CHARACTERS, REVIEW_REPORT_TASK_LIMIT, startsText, type ReviewReportContext } from "./reviewReport.js";
+import { plural, REVIEW_REPORT_MAX_CHARACTERS, REVIEW_REPORT_TASK_LIMIT, startsText, type ReviewReportContext } from "./reviewReport.js";
 import { buildBundleOverview, CHECKED_RESOURCE_GROUPS } from "./bundleOverview.js";
 import { own } from "./ownKeys.js";
-import { escapeMarkdown } from "./markdownText.js";
+import { escapeMarkdown, withoutDevUser } from "./markdownText.js";
 
 export interface BundleReviewContext extends ReviewReportContext {
   /** The bundle definition and loaded include files, including ones defining no resources. */
@@ -79,7 +79,7 @@ export function bundleReviewReport(
   // Redact values before formatting, so even a one-character override cannot corrupt
   // Markdown tables, Mermaid identifiers or the report's character-budget accounting.
   const publicText = (value: unknown) => {
-    let result = text(value).replace(/\[dev [^\]]+\]/g, "[development]");
+    let result = withoutDevUser(text(value));
     if (privatePattern) result = result.replace(privatePattern, "[omitted]");
     return result.includes("@") ? result.replace(/\S+/g, token => token.includes("@") ? "[user omitted]" : token) : result;
   };
@@ -139,7 +139,7 @@ export function bundleReviewReport(
         const tasks = graph.nodes.filter(task => task.nodeType === "task" && task.parentId === node.id);
         const runs = tasks.flatMap(task => [task.taskData, task.taskData?.nestedTask].flatMap(data => data?.fileReferences.map(ref => reportLocation(ref.resolvedPath ?? ref.path, undefined, context.bundleRoot)) ?? []));
         const starts = startsText(data, node.resourceKey!, parsed);
-        cells = [inline(node.resourceKey), inline(name), inline(startsTextPlain(starts.text)), String(tasks.length), inline(overview.links.filter(link => link.from === node.id && link.kind === "uses").map(link => label(link.to)).join(", ")), inline([...new Set([...runs, ...overview.links.filter(link => link.from === node.id && link.kind === "runs").map(link => label(link.to))])].join(", ")), ...common];
+        cells = [inline(node.resourceKey), inline(name), inline(starts.plain ?? starts.text), String(tasks.length), inline(overview.links.filter(link => link.from === node.id && link.kind === "uses").map(link => label(link.to)).join(", ")), inline([...new Set([...runs, ...overview.links.filter(link => link.from === node.id && link.kind === "runs").map(link => label(link.to))])].join(", ")), ...common];
       } else if (group === "pipelines") {
         const sources = node.pipelineLibraries?.map(source => reportLocation(source.resolvedPath ?? source.path, undefined, context.bundleRoot)) ?? [];
         cells = [inline(node.resourceKey), inline(name), inline(data.catalog), inline(data.schema ?? data.target), inline(sources.join(", ")), inline(links(node.id, "to")), ...common];
@@ -199,7 +199,7 @@ export function bundleReviewReport(
     `| Databricks CLI | ${inline(context.cliVersion ?? "Unknown")} |`,
     `| Databricks Bundle Inspector | ${inline(context.extensionVersion)} |`,
     `| Checked | ${inline(context.checkedAt.toISOString())} |`, "",
-    `**${errors.length} errors, ${warnings.length} warnings**, ${resources.length} resources, ${variableNames.length} variables, ${files.size} files.`,
+    `**${plural(errors.length, "error")}, ${plural(warnings.length, "warning")}**, ${plural(resources.length, "resource")}, ${plural(variableNames.length, "variable")}, ${plural(files.size, "file")}.`,
   ].join("\n");
   const notChecked = ["### Not checked", "",
     ...issues.filter(issue => issue.kind === "check_incomplete")
@@ -280,7 +280,19 @@ function hasVariableReference(value: unknown, name: string): boolean {
   return false;
 }
 function escapeRegex(value: string): string { return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
-function startsTextPlain(value: string): string { return value.replace(/`+/g, "").replace(/\\\|/g, "|"); }
+/**
+ * "5 jobs", "1 SQL warehouse", "2 resources": what a folded table holds. A group with no
+ * heading of its own is "resources", so a name such as `postgres_branches` is never cut
+ * to make it singular (#1040).
+ */
+function foldedRows(heading: string, count: number): string {
+  const word = heading.startsWith("Other resources") ? "resource" : heading.replace(/^(?!SQL)\w/, (first) => first.toLowerCase()).replace(/s$/, "");
+  return plural(count, word);
+}
+/** Text inside an HTML tag, such as `<summary>`, where GitHub applies no Markdown: HTML escapes only (#1040). */
+function htmlText(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
 function tableText(table: Table, showClean: boolean, limit: number): string {
   const render = (rows: Row[]) => [
     `| ${table.columns.join(" | ")} |`, `|${table.columns.map(() => "---").join("|")}|`,
@@ -289,7 +301,7 @@ function tableText(table: Table, showClean: boolean, limit: number): string {
   const broken = table.rows.filter(row => row.problems).slice(0, limit);
   const clean = table.rows.filter(row => !row.problems);
   return [`#### ${markdownText(table.heading)} (${table.rows.length})`, broken.length ? render(broken) : "",
-    showClean && clean.length ? `<details>\n<summary>${clean.length} ${markdownText((clean.length === 1 ? table.heading.replace(/s$/, "") : table.heading).toLowerCase())} with no reported problems</summary>\n\n${render(clean)}\n\n</details>` : "",
+    showClean && clean.length ? `<details>\n<summary>${htmlText(foldedRows(table.heading, clean.length))} with no reported problems</summary>\n\n${render(clean)}\n\n</details>` : "",
   ].filter(Boolean).join("\n\n");
 }
 function bundleDiagram(resources: BundleGraphNode[], links: Array<{ from: string; to: string }>, issuesFor: (id: string) => InspectorIssue[], publicText: (value: unknown) => string): string {

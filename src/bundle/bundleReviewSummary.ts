@@ -8,15 +8,21 @@ import { fileStatusKey, type FileStatusReference } from "./fileStatus.js";
 import { orderBySeverity, severityLabel } from "./issueSeverity.js";
 import { getCurrentJobTaskNodes } from "./jobTasks.js";
 import { parameterFlowMarkdownLabel, type ParameterFlow } from "./parameterFlows.js";
-import { escapeMarkdown, markdownCode } from "./markdownText.js";
+import { escapeMarkdown, markdownCode, withoutDevUser } from "./markdownText.js";
 import { reportLocation } from "./reportLocation.js";
 import { notCheckedForTasks, notCheckedMarkdown, type NotChecked } from "./notChecked.js";
 
 /** How many problems the summary lists before "...and N more." */
 export const REVIEW_SUMMARY_ISSUE_LIMIT = 12;
 
-/** Running text from the bundle, as the text it is. */
-const text = (value: unknown): string => escapeMarkdown(String(value));
+/**
+ * How many parameter flows the summary lists before "...and N more." A job with many tasks
+ * and parameters made a summary longer than GitHub accepts in a comment (#1040).
+ */
+export const REVIEW_SUMMARY_FLOW_LIMIT = 30;
+
+/** Running text from the bundle, as the text it is, without the user name a development target adds (#1040). */
+const text = (value: unknown): string => escapeMarkdown(withoutDevUser(String(value)));
 
 export interface ReviewSummaryIssue {
   severity?: string | undefined;
@@ -97,12 +103,17 @@ export function buildBundleReviewSummary({
     lines.push("- No job/task parameter to notebook or SQL usage detected.");
   } else {
     const seen = new Set<string>();
+    const flowLines: string[] = [];
     for (const flow of flows) {
       const chain = flow.segments.map(parameterFlowMarkdownLabel).join(" -> ");
       const key = `${flow.taskName}:${flow.name}:${chain}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      lines.push(`- ${markdownCode(flow.name)} (${text(flow.taskName)}): ${chain}`);
+      flowLines.push(`- ${markdownCode(flow.name)} (${text(flow.taskName)}): ${chain}`);
+    }
+    lines.push(...flowLines.slice(0, REVIEW_SUMMARY_FLOW_LIMIT));
+    if (flowLines.length > REVIEW_SUMMARY_FLOW_LIMIT) {
+      lines.push(`- ...and ${flowLines.length - REVIEW_SUMMARY_FLOW_LIMIT} more.`);
     }
   }
 
