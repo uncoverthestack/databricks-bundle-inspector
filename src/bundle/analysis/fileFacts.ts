@@ -8,6 +8,8 @@ export interface FileCodeFacts {
   dynamicWidgetReadLine?: number;
   taskValueUsage?: import("../taskFileDetections.js").TaskValueUsage;
   runTargets?: import("../taskFileDetections.js").RunTarget[];
+  /** The first cell a SQL warehouse can't run, here or in a notebook run with `%run` (#934). */
+  nonSqlCell?: import("../taskFileDetections.js").NonSqlCellFound;
   sqlParameterMarkers?: Array<{ name: string; line: number }>;
   sqlTextParameters?: import("../taskFileDetections.js").SqlTextParameter[];
   qualifiedNames?: import("../taskFileDetections.js").QualifiedName[];

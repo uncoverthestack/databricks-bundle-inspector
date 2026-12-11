@@ -29,9 +29,26 @@ export interface NotebookViews {
   runsOtherNotebooks: boolean;
   /** Each `%run`: the notebook path as written, the `$name="value"` widget values it passes, and its line. */
   runs: readonly NotebookRun[];
+  /** A notebook's first cell that a SQL warehouse can't run, with its line in `document`. */
+  nonSqlCell?: NonSqlCell;
   /** Maps one-based joined source lines to lines in the Jupyter JSON file. */
   sourceLines?: readonly number[];
   sourceSpans?: ReadonlyArray<{ start: number; end: number; line: number }>;
+}
+
+export interface NonSqlCell {
+  what: "Python" | "%sh" | "%pip";
+  line: number;
+}
+
+/**
+ * A cell's magic that a SQL warehouse refuses, from the magic line itself: `%sh`, `%pip`, or
+ * Python written after `%python`. Live, CLI v1.31.0, 2026-12-11 (#934).
+ */
+function refusedMagic(magic: string, rest: string): NonSqlCell["what"] | undefined {
+  const name = magic.toLowerCase();
+  if (name === "sh" || name === "pip") return `%${name}`;
+  return magicLanguage(name) === "python" && rest.trim() !== "" ? "Python" : undefined;
 }
 
 export interface NotebookRun {
@@ -112,8 +129,15 @@ function sourceNotebookLines(
   let magicCell = false;
 
   const header = new RegExp(`^${comment} Databricks notebook source`);
+  // A cell's title is not its first line of code: a titled `%sql` cell is still SQL (#934).
+  const title = new RegExp(`^${comment} DBTITLE `);
+  let nonSqlCell: NonSqlCell | undefined;
   for (const text of content.split("\n")) {
     if (lines.length === 0 && header.test(text)) {
+      lines.push({ text, language: "other", markupLength: 0 });
+      continue;
+    }
+    if (atCellStart && title.test(text)) {
       lines.push({ text, language: "other", markupLength: 0 });
       continue;
     }
@@ -138,15 +162,20 @@ function sourceNotebookLines(
       if (magic) {
         cellLanguage = magicLanguage(magic[1]!);
         magicCell = true;
+        const what = refusedMagic(magic[1]!, text.slice(magic.index + magic[0].length));
+        if (what) nonSqlCell ??= { what, line: lines.length + 1 };
         // The magic line itself (`%sql`) is not code.
         lines.push({ text, language: "other", markupLength: 0 });
         continue;
       }
     }
     const prefix = magicCell ? magicPrefix.exec(text) : null;
-    lines.push({ text, language: cellLanguage, markupLength: prefix ? prefix[0].length : 0 });
+    const markupLength = prefix ? prefix[0].length : 0;
+    // A comment counts: a Python cell holding only one fails too. An empty cell runs.
+    if (cellLanguage === "python" && text.slice(markupLength).trim() !== "") nonSqlCell ??= { what: "Python", line: lines.length + 1 };
+    lines.push({ text, language: cellLanguage, markupLength });
   }
-  return buildViews(lines, runs);
+  return { ...buildViews(lines, runs), ...(nonSqlCell ? { nonSqlCell } : {}) };
 }
 
 const SCALA_MARKUP = /^\/\/ (?:Databricks notebook source|COMMAND -{5,}|MAGIC)/;
@@ -242,6 +271,7 @@ function jupyterLines(raw: string): NotebookViews {
   const runs: NotebookRun[] = [];
   const sourceLines: number[] = [];
   const sourceSpans: Array<{ start: number; end: number; line: number }> = [];
+  let nonSqlCell: NonSqlCell | undefined;
   let documentOffset = 0;
   // JSON is also YAML. Node ranges locate source strings even when their contents repeat.
   const parsed = parseDocument(raw);
@@ -289,10 +319,14 @@ function jupyterLines(raw: string): NotebookViews {
     }
     const language: CellLanguage = !isCode ? "other" : magic ? magicLanguage(magic[1]!) : notebookLanguage;
     cellLines.forEach((text, index) => {
+      const what = magic && index === 0
+        ? refusedMagic(magic[1]!, text.slice(magic.index + magic[0].length))
+        : language === "python" && text.trim() !== "" ? "Python" : undefined;
+      if (what) nonSqlCell ??= { what, line: lines.length + 1 };
       lines.push({ text, language: magic && index === 0 ? "other" : language, markupLength: 0 });
     });
   }
-  return { ...buildViews(lines, runs), sourceLines, sourceSpans };
+  return { ...buildViews(lines, runs), ...(nonSqlCell ? { nonSqlCell } : {}), sourceLines, sourceSpans };
 }
 
 /**

@@ -2326,6 +2326,21 @@ export interface RunTarget {
   file: string;
 }
 
+/** The first cell a SQL warehouse can't run, in a Python, SQL or Jupyter notebook. */
+export interface NonSqlCellFound {
+  file: string;
+  line: number;
+  what: "Python" | "%sh" | "%pip";
+}
+
+export async function detectNonSqlCellInFile(filePath: string, fileTypeHint?: "sql" | "python" | "notebook"): Promise<NonSqlCellFound | undefined> {
+  // Other languages weren't tested, and an R notebook's header reads as a Python one.
+  if (![".py", ".sql", ".ipynb"].includes(path.extname(filePath).toLowerCase())) return undefined;
+  const views = viewsFor(filePath, await fs.readFile(filePath, "utf8"), fileTypeHint);
+  const cell = views.nonSqlCell;
+  return cell ? { file: path.resolve(filePath), line: sourceLine(views, cell.line), what: cell.what } : undefined;
+}
+
 /**
  * The notebooks a notebook pulls in with `%run`, and the ones those pull in, nearest first.
  * Their code runs as part of the notebook, so what it reads counts for the task (#605).

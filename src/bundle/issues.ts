@@ -366,6 +366,37 @@ function runTargetIssues(
   return issues;
 }
 
+/**
+ * A notebook task on a SQL warehouse whose notebook has a cell that isn't SQL (#934): it
+ * deploys, and the run fails with "SQL warehouses only support executing SQL cells".
+ */
+function warehouseCellIssues(
+  graph: BundleGraph,
+  task: BundleGraphNode,
+  taskData: TaskNodeData,
+  written: unknown,
+): InspectorIssue[] {
+  const notebookTask = (written as { notebook_task?: { warehouse_id?: unknown } } | undefined)?.notebook_task;
+  if (!notebookTask?.warehouse_id) return [];
+  return taskData.fileReferences.flatMap((ref) => {
+    if (ref.referenceType !== "notebook" || ref.source === "GIT" || !ref.exists) return [];
+    const cell = nodeWithId(graph, `file:${ref.resolvedPath ?? ref.path}`)?.codeFacts?.nonSqlCell;
+    if (!cell) return [];
+    const name = path.basename(cell.file);
+    return [{
+      id: `warehouse-cell:${task.id}:${cell.file}:${cell.line}`,
+      severity: "error" as const,
+      kind: "warehouse_notebook_not_sql" as const,
+      title: `This ${cell.what} cell in ${name} may fail the run: a SQL warehouse runs only SQL cells.`,
+      fixHint: `The run fails at this cell. Rewrite it in SQL, or remove warehouse_id so the notebook runs on serverless or cluster compute.`,
+      taskId: task.id,
+      taskName: task.displayName,
+      yamlPath: ref.yamlPath,
+      ...issueLocation(cell.file, cell.line),
+    }];
+  });
+}
+
 /** A Run Job task in this bundle that passes parameters to a job. */
 interface RunJobCaller {
   jobKey: string;
@@ -821,6 +852,8 @@ function buildInspectorIssuesIndexed(
         issues.push(...widgetParameterIssues(graph, task, data, jobParameterNames, passedByCallers.get(jobKey ?? "")));
         issues.push(...(sqlAnalysis[taskIndex]?.parts[partIndex]?.findings ?? []));
         issues.push(...runTargetIssues(graph, task, data, syncExclusionOf, bundleRoot));
+        const raw = task.data as { for_each_task?: { task?: unknown } } | undefined;
+        issues.push(...warehouseCellIssues(graph, task, data, partIndex === 0 ? raw : raw?.for_each_task?.task));
       }
     }
 

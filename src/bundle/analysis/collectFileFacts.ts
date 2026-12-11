@@ -11,6 +11,7 @@ import {
   detectDynamicWidgetReadLineInFile,
   detectQualifiedNamesInFile,
   detectSchemaParametersInFile,
+  detectNonSqlCellInFile,
   detectRunTargetsInFile,
   detectSecretInNotebook,
   detectSqlParameterMarkersInFile,
@@ -132,7 +133,16 @@ export async function collectFileFacts(
       }
     }
 
+    let nonSqlCell = referenceType === "notebook"
+      ? await detectNonSqlCellInFile(resolvedPath, fileTypeHint).catch(() => { failed(resolvedPath, "notebook cells"); return undefined; })
+      : undefined;
+    // A notebook run with %run is part of this one, so its cells count too (#934).
+    for (const { file } of includedSecrets) {
+      nonSqlCell ??= await detectNonSqlCellInFile(file).catch(() => { failed(file, "notebook cells"); return undefined; });
+    }
+
     const code: FileCodeFacts = {};
+    if (nonSqlCell) code.nonSqlCell = nonSqlCell;
     if (widgetUsage) code.widgetUsage = widgetUsage;
     if (dynamicWidgetReadLine !== undefined) code.dynamicWidgetReadLine = dynamicWidgetReadLine;
     if (taskValueUsage) code.taskValueUsage = taskValueUsage;
