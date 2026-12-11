@@ -52,13 +52,14 @@ export interface TaskValueReference {
   sourceColumn?: number;
 }
 
-const TASK_VALUE_PATTERN = /\{\{\s*tasks\.(`[\w-]+`|[\w-]+)\.values\.([\w-]+)\s*\}\}/g;
+// A key in backticks reads the same value, as `{{tasks.a.values.`k`}}` (live, CLI v1.30.0, #871).
+const TASK_VALUE_PATTERN = /\{\{\s*tasks\.(`[\w-]+`|[\w-]+)\.values\.(`[\w-]+`|[\w-]+)\s*\}\}/g;
 
 function extractTaskValueRefs(value: string, yamlPath: string, resolveSourceLocation?: SourceLocationResolver): TaskValueReference[] {
   const location = resolveSourceLocation?.(yamlPath);
   return [...value.matchAll(TASK_VALUE_PATTERN)].map((match) => ({
     taskKey: match[1]!.replace(/^`|`$/g, ""),
-    key: match[2]!,
+    key: match[2]!.replace(/^`|`$/g, ""),
     yamlPath,
     ...(location ? { sourceLine: location.line, sourceColumn: location.column } : {}),
     ...(location?.file ? { sourceFile: location.file } : {}),
