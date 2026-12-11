@@ -1631,6 +1631,10 @@ function RecenterJobControl() {
 
 function FocusViewportSync({ focusRequest, flowNodes }) {
   const { setCenter } = useReactFlow();
+  // Opening the task details narrows the graph after the click, so the task is centred
+  // again once the graph has its new size (issue 952).
+  const width = useViewportStore((state) => state.width);
+  const height = useViewportStore((state) => state.height);
 
   useEffect(() => {
     if (!focusRequest) return;
@@ -1640,7 +1644,7 @@ function FocusViewportSync({ focusRequest, flowNodes }) {
       zoom: 1,
       duration: 350,
     });
-  }, [focusRequest, flowNodes, setCenter]);
+  }, [focusRequest, flowNodes, setCenter, width, height]);
 
   return null;
 }
