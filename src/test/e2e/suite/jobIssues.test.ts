@@ -143,11 +143,13 @@ export function jobIssuesSuite() {
       const section = String(await evaluate(`document.querySelector('section[data-not-checked]').textContent`));
       assert.ok(section.startsWith("Not Checked · 1File not checked"), `the section names what wasn't checked: ${section}`);
       assert.ok(section.includes("Pick a target"), "with its next step");
-      // The details panel takes the graph's right side; the clicked box stays wholly in view (#952).
-      const inView = `(() => { const task = ${box}.getBoundingClientRect(); const graph = ${box}.closest(".react-flow").getBoundingClientRect(); return task.left >= graph.left && task.right <= graph.right && task.top >= graph.top && task.bottom <= graph.bottom; })()`;
+      // The details panel takes the graph's right side; the clicked box is centred in what is left
+      // (#952). Centred, not wholly inside: in a small window the graph is narrower than the box.
+      const offCentre = `(() => { const task = ${box}.getBoundingClientRect(); const graph = ${box}.closest(".react-flow").getBoundingClientRect(); return Math.max(Math.abs((task.left + task.right) - (graph.left + graph.right)), Math.abs((task.top + task.bottom) - (graph.top + graph.bottom))) / 2; })()`;
       await sleep(800);
       await screenshot("clicked-task-in-view");
-      assert.equal(await evaluate(inView), true, `the clicked task is in view: ${await evaluate(`JSON.stringify([${box}.getBoundingClientRect(), ${box}.closest(".react-flow").getBoundingClientRect()])`)}`);
+      const off = Number(await evaluate(offCentre));
+      assert.ok(off < 5, `the clicked task is centred, ${off} px off: ${await evaluate(`JSON.stringify([${box}.getBoundingClientRect(), ${box}.closest(".react-flow").getBoundingClientRect()])`)}`);
       await screenshot("not-checked-task");
 
       // A task with only a note: a "1 note" chip and a Notes section, and the word "issue" nowhere (#1008).
