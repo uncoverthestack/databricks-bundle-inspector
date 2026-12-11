@@ -588,6 +588,63 @@ export function overviewSuite() {
       assert.ok(shown.details <= shown.room + 1 && shown.page <= shown.width + 1, `no sideways scroll: ${JSON.stringify(shown)}`);
     });
 
+    it("problem cards name what is missing, wrap a long task key, and link to the rest in Issues (#1050)", async () => {
+      await showPanel();
+      const root = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
+      const file = vscode.Uri.file(path.join(root, "databricks.yml"));
+      const original = Buffer.from(await vscode.workspace.fs.readFile(file)).toString("utf8");
+      const eol = original.includes("\r\n") ? "\r\n" : "\n";
+      const JOB = "resources.jobs.long_names";
+      // A valid 100-character task key, and four missing notebooks: three cards, one left for Issues.
+      const longKey = `t${"k".repeat(99)}`;
+      const job = [
+        "  jobs:",
+        "    long_names:",
+        "      name: long_names",
+        "      tasks:",
+        ...[longKey, "second", "third", "fourth"].flatMap((key) => [
+          `        - task_key: ${key}`,
+          "          notebook_task:",
+          `            notebook_path: ./src/missing_${key === longKey ? "first" : key}`,
+        ]),
+      ];
+      const lines = original.split(/\r?\n/);
+      const at = lines.findIndex((line) => line === "resources:");
+      assert.ok(at >= 0, "the fixture has a resources block");
+      let shown: any;
+      try {
+        await vscode.workspace.fs.writeFile(file, Buffer.from([...lines.slice(0, at + 1), ...job, ...lines.slice(at + 1)].join(eol), "utf8"));
+        await waitFor(async () => (await read()).boxes.some((box) => box.id === JOB), "the job's box after the save");
+        await click(JOB);
+        await waitFor(async () => Number(await evaluate(`document.querySelectorAll("[data-overview-problem]").length`)) === 3, "three problem cards");
+        // Each card names its own missing notebook: the title alone is the same for all of them.
+        const details = (await evaluate(`[...document.querySelectorAll("[data-overview-problem-detail]")].map((el) => el.textContent)`)) as string[];
+        assert.equal(new Set(details).size, 3, `three different details: ${JSON.stringify(details)}`);
+        assert.ok(details.some((detail) => detail.includes("missing_first")), `the long task's notebook is named: ${JSON.stringify(details)}`);
+        await sizer.set({ width: 350, height: STANDARD_PANEL.height });
+        await sleep(300);
+        shown = await evaluate(`(() => {
+          const details = document.querySelector("[data-overview-details]");
+          return { width: innerWidth, details: details.scrollWidth, room: details.clientWidth, page: document.scrollingElement.scrollWidth, text: details.textContent };
+        })()`);
+        await screenshot("problem-cards-350");
+        await sizer.set(STANDARD_PANEL);
+        assert.ok(shown.text.includes(longKey), "the long task key is on a card");
+        assert.ok(shown.details <= shown.room + 1 && shown.page <= shown.width + 1, `no sideways scroll: ${JSON.stringify({ ...shown, text: undefined })}`);
+        // The fourth problem: its line opens the header's Issues list.
+        assert.equal(await evaluate(`document.querySelector("[data-overview-more-problems]")?.textContent`), "and 1 more in Issues");
+        await evaluate(`document.querySelector("[data-overview-more-problems]").click()`);
+        await waitFor(async () => Boolean(await evaluate(`Boolean(document.querySelector('[aria-label="Close Bundle Issues"]'))`)), "the Bundle Issues list");
+      } finally {
+        await sizer.set(STANDARD_PANEL);
+        await vscode.workspace.fs.writeFile(file, Buffer.from(original, "utf8"));
+      }
+      // With no problem left, the panel goes back to All on its own.
+      await waitFor(async () => !(await read()).boxes.some((box) => box.id === JOB), "the job gone");
+      await waitFor(async () => (await read()).boxes.length === 6, "every resource's box back");
+      await evaluate(`document.querySelector("[data-overview-details] [aria-label='Close details']")?.click()`);
+    });
+
     it("the bundle settings card shows when no box is selected, and a box's details link back to it (#903)", async () => {
       await showPanel();
       const card = "[data-bundle-settings-panel]";

@@ -240,6 +240,8 @@ export interface OverviewIssue {
   taskId?: string;
   resourceId?: string;
   title?: string;
+  /** What tells one problem from another of the same kind, such as the missing path. */
+  detail?: string;
   taskName?: string;
   fixHint?: string;
   file?: string;
@@ -251,6 +253,8 @@ export interface OverviewIssue {
 export interface OverviewProblem {
   severity: "error" | "warning";
   title: string;
+  /** The missing path, name or value, which the title leaves out. */
+  detail?: string;
   /** The task it is on, when it is a task's problem shown on its job. */
   taskName?: string;
   fixHint?: string;
@@ -516,6 +520,8 @@ export function buildBundleOverview(
       owner.problemList.push({
         severity: issue.severity,
         title: issue.title,
+        // Two of one kind share a title; the detail (the missing path or name) tells them apart.
+        ...(issue.detail && issue.detail !== issue.title ? { detail: issue.detail } : {}),
         ...(issue.taskId && issue.taskName ? { taskName: issue.taskName } : {}),
         ...(issue.fixHint ? { fixHint: issue.fixHint } : {}),
         ...(issue.file ? { file: issue.file } : {}),
