@@ -74,7 +74,7 @@ async function showNotice(
   onAcknowledged: () => void,
 ): Promise<void> {
   const choice = await vscode.window.showInformationMessage(
-    "Databricks Bundle Inspector collects anonymous usage data, never paths, names or file contents. You can turn it off any time.",
+    "Help improve Databricks Bundle Inspector by sharing anonymous usage data. Never paths, names or file contents.",
     "Learn More",
     "Turn Off",
   );
