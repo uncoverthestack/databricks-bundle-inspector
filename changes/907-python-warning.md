@@ -1,0 +1,3 @@
+Fixed
+
+- **The Python warning says what the skipped step would have done** ([#907](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/907)). A bundle with a `python:` section always got "resources defined in Python are missing here", which was only true when the section sets `resources`. The warning now follows what the section sets: resources defined in Python may be missing (`resources`), changes its mutators make may be missing (`mutators`), both, or neither, for a section with only `venv_path`. It still says the code was not run. Read from what `databricks bundle validate` prints, which keeps the section even though the inspector doesn't let it run code.

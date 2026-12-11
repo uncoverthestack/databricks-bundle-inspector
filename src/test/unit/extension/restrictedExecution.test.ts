@@ -7,6 +7,7 @@ import {
   BUNDLE_ROOT_VARIABLE,
   bundleCliEnv,
   explainCodeNotRun,
+  pythonNotRunMessage,
   restrictedCliEnv,
 } from "../../../databricksCli/restrictedExecution.js";
 
@@ -104,5 +105,44 @@ describe("explainCodeNotRun", () => {
     ];
 
     expect(await explainCodeNotRun(others, dir)).toBe(others);
+  });
+});
+
+// What the CLI prints in restricted mode for each kind of python section (CLI v1.31.0, #907):
+// the section itself, also mirrored under experimental.python.
+describe("the Python warning says what the skipped step would have done (#907)", () => {
+  const STEP = "This bundle's Python code (the python section) was not run. The inspector never runs code from a bundle";
+
+  test.each([
+    ["resources", { python: { resources: ["resources:load_resources"] } }, `${STEP}, so resources defined in Python may be missing here.`],
+    ["mutators only", { python: { mutators: ["mutators:add_tag"] } }, `${STEP}, so changes its mutators make to resources may be missing here.`],
+    [
+      "resources and mutators",
+      { python: { mutators: ["mutators:add_tag"], resources: ["resources:load_resources"] } },
+      `${STEP}, so resources defined in Python, and changes its mutators make, may be missing here.`,
+    ],
+    ["venv_path only", { python: { venv_path: ".venv" } }, `${STEP}.`],
+    ["the older experimental.python", { experimental: { python: { resources: ["r:f"] } } }, `${STEP}, so resources defined in Python may be missing here.`],
+    ["empty lists", { python: { resources: [], mutators: [], venv_path: ".venv" } }, `${STEP}.`],
+    ["no bundle output", undefined, `${STEP}, so what it shows may differ from a deploy.`],
+  ])("%s", (_case, bundle, message) => {
+    expect(pythonNotRunMessage(bundle)).toBe(message);
+  });
+
+  test("explainCodeNotRun reads the CLI's output", async () => {
+    const dir = await bundleDir("databricks.yml", "bundle:\n  name: demo\npython:\n  mutators:\n    - m:f\n");
+    const stdout = JSON.stringify({ bundle: { name: "demo" }, python: { mutators: ["m:f"] } });
+    const [diagnostic] = await explainCodeNotRun([{ severity: "error", message: PYTHON_ERROR }], dir, stdout);
+    expect(diagnostic?.message).toBe(`${STEP}, so changes its mutators make to resources may be missing here.`);
+    const [unreadable] = await explainCodeNotRun([{ severity: "error", message: PYTHON_ERROR }], dir, "not json");
+    expect(unreadable?.message).toBe(`${STEP}, so what it shows may differ from a deploy.`);
+  });
+
+  test("no wording says running bundle commands elsewhere is safe", () => {
+    for (const bundle of [undefined, { python: { venv_path: ".venv" } }, { python: { mutators: ["m"] } }]) {
+      const message = pythonNotRunMessage(bundle);
+      expect(message).toContain("was not run");
+      expect(message).not.toMatch(/safe|nothing|no code/i);
+    }
   });
 });
