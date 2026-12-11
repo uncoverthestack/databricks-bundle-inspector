@@ -216,7 +216,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
   const usedBy = links.filter((link) => link.to === item.id);
   const fileName = item.file ? item.file.split(/[\\/]/).pop() : "";
   const shownProblems = (item.problemList ?? []).slice(0, MAX_PROBLEMS_SHOWN);
-  const hiddenProblems = problemCount(item) - shownProblems.length;
+  const hiddenProblems = (item.problemList ?? []).length - shownProblems.length;
   const linkList = (/** @type {string} */ title, /** @type {OverviewLink[]} */ list, /** @type {"from" | "to"} */ otherEnd) =>
     list.length > 0 && (
       <div className="flex flex-col gap-1.5">
@@ -312,12 +312,15 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
             <div key={index} className="flex gap-1.5 rounded-md border border-line bg-widget px-2 py-1.5" data-overview-problem={problem.severity}>
               <SeverityIcon severity={problem.severity} className="mt-0.5 shrink-0" style={{ color: problem.severity === "error" ? UI_COLOR.error : UI_COLOR.warning }} />
               <div className="flex min-w-0 flex-col gap-0.5">
-                <div className="text-xs text-fg">{problem.title}</div>
+                <div className="text-xs text-fg">
+                  {problem.taskName && <span className="font-semibold">{problem.taskName}: </span>}
+                  {problem.title}
+                </div>
                 {problem.fixHint && <div className="whitespace-pre-line text-[11px] leading-snug text-fg-soft">{problem.fixHint}</div>}
                 {problem.file && (
                   <button
                     type="button"
-                    onClick={() => problem.file && onOpenFile?.(problem.file, problem.line, undefined, item.kind)}
+                    onClick={() => problem.file && onOpenFile?.(problem.file, problem.line, problem.column)}
                     className="self-start break-all text-left text-[11px] text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
                     {problem.file.split(/[\\/]/).pop()}
@@ -327,7 +330,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
               </div>
             </div>
           ))}
-          {hiddenProblems > 0 && <div className="text-[11px] text-fg-soft">and {hiddenProblems} more</div>}
+          {hiddenProblems > 0 && <div className="text-[11px] text-fg-soft">and {hiddenProblems} more in Issues</div>}
         </div>
       )}
       {item.trigger && (

@@ -240,18 +240,23 @@ export interface OverviewIssue {
   taskId?: string;
   resourceId?: string;
   title?: string;
+  taskName?: string;
   fixHint?: string;
   file?: string;
   line?: number;
+  column?: number;
 }
 
 /** One error or warning on a box, as its details show it. */
 export interface OverviewProblem {
   severity: "error" | "warning";
   title: string;
+  /** The task it is on, when it is a task's problem shown on its job. */
+  taskName?: string;
   fixHint?: string;
   file?: string;
   line?: number;
+  column?: number;
 }
 
 const RESOURCE_REFERENCE = /^\$\{resources\.([^.}]+)\.([^.}]+)\.[^}]+\}$/;
@@ -511,9 +516,11 @@ export function buildBundleOverview(
       owner.problemList.push({
         severity: issue.severity,
         title: issue.title,
+        ...(issue.taskId && issue.taskName ? { taskName: issue.taskName } : {}),
         ...(issue.fixHint ? { fixHint: issue.fixHint } : {}),
         ...(issue.file ? { file: issue.file } : {}),
         ...(issue.line ? { line: issue.line } : {}),
+        ...(issue.column ? { column: issue.column } : {}),
       });
     }
   }
