@@ -600,7 +600,7 @@ export function overviewSuite() {
       assert.ok(shown.details <= shown.room + 1 && shown.page <= shown.width + 1, `no sideways scroll: ${JSON.stringify(shown)}`);
     });
 
-    it("problem cards name what is missing, wrap a long task key, and link to the rest in Issues (#1050)", async () => {
+    it("problem cards name what is missing, wrap a long task key, and open the rest in place (#1050)", async () => {
       await showPanel();
       const root = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
       const file = vscode.Uri.file(path.join(root, "databricks.yml"));
@@ -642,10 +642,22 @@ export function overviewSuite() {
         await sizer.set(STANDARD_PANEL);
         assert.ok(shown.text.includes(longKey), "the long task key is on a card");
         assert.ok(shown.details <= shown.room + 1 && shown.page <= shown.width + 1, `no sideways scroll: ${JSON.stringify({ ...shown, text: undefined })}`);
-        // The fourth problem: its line opens the header's Issues list.
-        assert.equal(await evaluate(`document.querySelector("[data-overview-more-problems]")?.textContent`), "and 1 more in Issues");
-        await evaluate(`document.querySelector("[data-overview-more-problems]").click()`);
-        await waitFor(async () => Boolean(await evaluate(`Boolean(document.querySelector('[aria-label="Close Bundle Issues"]'))`)), "the Bundle Issues list");
+        // The fourth problem opens in the details, and the view stays on All with no list open.
+        const more = `document.querySelector("[data-overview-more-problems]")`;
+        const cardCount = async () => Number(await evaluate(`document.querySelectorAll("[data-overview-problem]").length`));
+        assert.equal(await evaluate(`${more}?.textContent`), "Show 1 more");
+        const boxesBefore = (await read()).boxes.length;
+        await evaluate(`${more}.click()`);
+        await waitFor(async () => (await cardCount()) === 4, "the fourth card");
+        assert.ok(String(await evaluate(`[...document.querySelectorAll("[data-overview-problem]")].at(-1).textContent`)).includes("missing_fourth"), "the fourth card names its notebook");
+        assert.equal(await evaluate(`${more}.textContent + "|" + ${more}.getAttribute("aria-expanded")`), "Show fewer|true");
+        await evaluate(`${more}.scrollIntoView()`);
+        await sleep(300);
+        await screenshot("problem-cards-all");
+        assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Bundle Issues"]'))`), false, "no Issues list opens");
+        assert.equal((await read()).boxes.length, boxesBefore, "the view stays on All: no box folds away");
+        await evaluate(`${more}.click()`);
+        await waitFor(async () => (await cardCount()) === 3, "back to three cards");
       } finally {
         await sizer.set(STANDARD_PANEL);
         await vscode.workspace.fs.writeFile(file, Buffer.from(original, "utf8"));

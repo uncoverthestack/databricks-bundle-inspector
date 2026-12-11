@@ -203,12 +203,11 @@ function OverviewRow({ item, note, state, onHover, onToggle, onOpen, register, p
  *   onOpen: (item: OverviewItem) => void,
  *   onOpenFile?: OpenFile | undefined,
  *   onClose: () => void,
- *   onShowIssues?: (() => void) | undefined,
  *   pipelines: Pipelines | undefined,
  *   resolveName?: ((value: string) => string) | undefined,
  * }} props
  */
-function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFile, onClose, onShowIssues, pipelines, resolveName }) {
+function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFile, onClose, pipelines, resolveName }) {
   // The bundle's settings card shows while no box is selected (issue 903); this goes back to it.
   const bundle = overview.bundle;
   const pipeline = item.kind === "pipeline" ? pipelines?.get(item.id) : undefined;
@@ -216,8 +215,12 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
   const uses = links.filter((link) => link.from === item.id);
   const usedBy = links.filter((link) => link.to === item.id);
   const fileName = item.file ? item.file.split(/[\\/]/).pop() : "";
-  const shownProblems = (item.problemList ?? []).slice(0, MAX_PROBLEMS_SHOWN);
-  const hiddenProblems = (item.problemList ?? []).length - shownProblems.length;
+  // Past the first few, the rest open here (issue 1050): the Issues list folds alike problems,
+  // so sending people there hid them again. A new box starts folded: the parent keys this by id.
+  const [allProblems, setAllProblems] = useState(false);
+  const problemList = item.problemList ?? [];
+  const foldedProblems = Math.max(0, problemList.length - MAX_PROBLEMS_SHOWN);
+  const shownProblems = allProblems ? problemList : problemList.slice(0, MAX_PROBLEMS_SHOWN);
   const linkList = (/** @type {string} */ title, /** @type {OverviewLink[]} */ list, /** @type {"from" | "to"} */ otherEnd) =>
     list.length > 0 && (
       <div className="flex flex-col gap-1.5">
@@ -332,19 +335,17 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
               </div>
             </div>
           ))}
-          {hiddenProblems > 0 &&
-            (onShowIssues ? (
-              <button
-                type="button"
-                data-overview-more-problems
-                onClick={onShowIssues}
-                className="self-start text-left text-[11px] text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              >
-                and {hiddenProblems} more in Issues
-              </button>
-            ) : (
-              <div className="text-[11px] text-fg-soft">and {hiddenProblems} more in Issues</div>
-            ))}
+          {foldedProblems > 0 && (
+            <button
+              type="button"
+              data-overview-more-problems
+              aria-expanded={allProblems}
+              onClick={() => setAllProblems((open) => !open)}
+              className="self-start text-left text-[11px] text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              {allProblems ? "Show fewer" : `Show ${foldedProblems} more`}
+            </button>
+          )}
         </div>
       )}
       {item.trigger && (
@@ -422,7 +423,6 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
  *   find?: string,
  *   problemsOnly?: boolean,
  *   onShowAll?: () => void,
- *   onShowIssues?: () => void,
  *   scrollMemoryRef?: { current: number | null },
  *   openedGroups?: Set<string>,
  *   onOpenGroup?: (id: string) => void,
@@ -444,8 +444,6 @@ export default function BundleOverview({
   // The header's Issues switch: only boxes with a problem, and what they link to.
   problemsOnly = false,
   onShowAll,
-  // Opens the header's Issues list, where a box's problems past the first few are.
-  onShowIssues,
   // Holds how far the overview was scrolled, kept by the panel while a job or pipeline is open.
   // `null` until the overview has been scrolled at all; 0 is the top, a real place.
   scrollMemoryRef,
@@ -757,6 +755,7 @@ export default function BundleOverview({
       )}
       {selected && (
         <OverviewDetails
+          key={selected.id}
           overview={overview}
           item={selected}
           itemById={itemById}
@@ -764,7 +763,6 @@ export default function BundleOverview({
           onOpen={onOpen}
           onOpenFile={onOpenFile}
           onClose={() => setSelectedId(null)}
-          onShowIssues={onShowIssues}
           pipelines={pipelines}
           resolveName={resolveName}
         />
