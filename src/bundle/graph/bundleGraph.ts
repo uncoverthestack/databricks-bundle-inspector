@@ -1757,6 +1757,7 @@ async function buildBundleGraph(
     hasUnescapedVar(value, /\$\{var\.([A-Za-z0-9_-]+)/g, (match) => process.env[`BUNDLE_VAR_${match[1]}`] !== undefined);
   const jobStructureOptions = {
     ...(activeTarget ? { activeTarget } : {}),
+    ...(cliOutput.python || toRecord(toRecord(cliOutput)?.experimental)?.python ? { pythonResources: true } : {}),
     ...(parsedBundle.targets ? { targets: parsedBundle.targets as Record<string, unknown> } : {}),
     resolve: (value: string, target: string | undefined) =>
       setOutsideFiles(value) || (!target && hasUnescapedVar(value, /\$\{var\.([^}]+)\}/g, (match) => defaultUnusedByTargets(parsedBundle, match[1]!)))
