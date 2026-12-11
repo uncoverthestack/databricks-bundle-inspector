@@ -7,7 +7,8 @@
 import { dataFlowNotChecked, notCheckedMarkdown } from "../../bundle/notChecked.js";
 import type { PipelineDataFlow } from "../../bundle/pipelineDataFlow.js";
 import { orderBySeverity, severityMeta } from "./issueSeverity.js";
-import { escapeMarkdown } from "../../bundle/markdownText.js";
+import { escapeMarkdown, withoutDevUser } from "../../bundle/markdownText.js";
+import { issueMessage } from "../../bundle/issueMessage.js";
 import { reportLocation } from "../../bundle/reportLocation.js";
 import { jobTriggerWords, type JobTriggerWords } from "../../bundle/jobTrigger.js";
 
@@ -250,27 +251,29 @@ export function pipelineReviewSummary(
     resolveName?: (value: string) => string;
   },
 ): string {
+  // Bundle text, shown as the text it is, without the user name a development target adds (#1040).
+  const text = (value: string): string => escapeMarkdown(withoutDevUser(value));
   const lines = [
     "## Databricks Bundle Review",
     "",
-    `Bundle: ${escapeMarkdown(bundleName)}`,
-    `Target: ${escapeMarkdown(targetLabel)}`,
-    `Pipeline: ${escapeMarkdown(resolveName(view.name))}`,
+    `Bundle: ${text(bundleName)}`,
+    `Target: ${text(targetLabel)}`,
+    `Pipeline: ${text(resolveName(view.name))}`,
     "",
     "### Issues",
   ];
   if (view.issues.length === 0) lines.push("- No issues detected in this pipeline.");
   for (const issue of orderBySeverity(view.issues).slice(0, 12)) {
     const location = reportLocation(issue.file, issue.line, bundleRoot);
-    lines.push(`- **${severityMeta(issue.severity).label}** · ${escapeMarkdown(issue.title)}${location ? ` (${escapeMarkdown(location)})` : ""}`);
+    lines.push(`- **${severityMeta(issue.severity).label}** · ${text(issueMessage(issue))}${location ? ` (${text(location)})` : ""}`);
   }
   if (view.issues.length > 12) lines.push(`- ...and ${view.issues.length - 12} more.`);
 
   lines.push("", "### Run by");
   if (view.runBy.length === 0) lines.push("- No job in this bundle runs this pipeline.");
   for (const runner of view.runBy) {
-    const starts = runner.trigger ? ` · ${escapeMarkdown(runner.trigger.full)}` : "";
-    lines.push(`- ${escapeMarkdown(resolveName(runner.jobName))} (task ${escapeMarkdown(runner.taskKey)})${starts}`);
+    const starts = runner.trigger ? ` · ${text(runner.trigger.full)}` : "";
+    lines.push(`- ${text(resolveName(runner.jobName))} (task ${text(runner.taskKey)})${starts}`);
   }
 
   lines.push("", "### Sources", `- ${view.sources.length} source${view.sources.length === 1 ? "" : "s"} in libraries`);
@@ -278,7 +281,7 @@ export function pipelineReviewSummary(
   for (const source of view.sources) counts.set(source.status, (counts.get(source.status) ?? 0) + 1);
   for (const [status, count] of counts) lines.push(`- ${count} ${STATUS_WORDS[status]}`);
   // What the data flow didn't read, so a summary never looks complete when it isn't (#611).
-  lines.push(...notCheckedMarkdown(view.dataFlow ? dataFlowNotChecked(view.dataFlow, view.key) : [], escapeMarkdown));
+  lines.push(...notCheckedMarkdown(view.dataFlow ? dataFlowNotChecked(view.dataFlow, view.key) : [], text));
   return lines.join("\n");
 }
 
