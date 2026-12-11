@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { countsFor, problemTone, problemWords, taskProblemCounts, type TaskProblemIssue } from "../../../webview/lib/taskProblems.js";
+import { badgeCounts, countsFor, problemTone, problemWords, taskProblemCounts, type TaskProblemIssue } from "../../../webview/lib/taskProblems.js";
 
 const issue = (taskId: string | undefined, severity: TaskProblemIssue["severity"]): TaskProblemIssue => ({ taskId, severity });
 
@@ -51,5 +51,20 @@ describe("problem words on a badge (issue 555)", () => {
   test("leaves out what there is none of", () => {
     expect(problemWords({ errors: 0, warnings: 1 })).toBe("1 warning");
     expect(problemWords({ errors: 3, warnings: 0, infos: 0 })).toBe("3 errors");
+  });
+});
+
+describe("task box badges keep notes apart (issue 1046)", () => {
+  test("a warning and a note give one issue and one note, not two issues", () => {
+    expect(badgeCounts({ errors: 0, warnings: 1, infos: 1 })).toEqual({ issues: 1, notes: 1 });
+  });
+  test("errors and warnings share the issue badge", () => {
+    expect(badgeCounts({ errors: 2, warnings: 1, infos: 0 })).toEqual({ issues: 3, notes: 0 });
+  });
+  test("only notes give a note badge and no issue badge", () => {
+    expect(badgeCounts({ errors: 0, warnings: 0, infos: 3 })).toEqual({ issues: 0, notes: 3 });
+  });
+  test("no counts give no badges", () => {
+    expect(badgeCounts(undefined)).toEqual({ issues: 0, notes: 0 });
   });
 });
