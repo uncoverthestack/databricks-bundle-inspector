@@ -63,6 +63,7 @@ import {
   BundleProgressTracker,
   checkOwners,
   gitHead,
+  progressConditions,
   progressFindings,
   type CheckObservation,
 } from "./telemetry/bundleProgress.js";
@@ -433,6 +434,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     const issues = result.ok && graph ? completeCheckFindings(bundleRoot) : undefined;
     const nodeIds = graph?.nodes.map((node) => node.id) ?? [];
     const loadedFiles = [...(bundleLoadedFiles().get(bundleRoot) ?? [])];
+    // Another target finds other things: its checks are not compared (#1056).
+    const target = result.ok ? (result.data.bundle?.target ?? "") : "";
     // One at a time, so two checks never read and write the stored state at once.
     progressUpdates = progressUpdates
       .then(async () => {
@@ -446,7 +449,12 @@ export function activate(extensionContext: vscode.ExtensionContext) {
           const cli = await resolveDatabricksCli(currentConfiguredCliPath());
           observation = {
             complete: true,
-            conditions: [extensionVersion, cli.ok ? (cli.versionOutput ?? "") : "", gitHead(bundleRoot)].join("\n"),
+            conditions: progressConditions({
+              extensionVersion,
+              cliVersion: cli.ok ? (cli.versionOutput ?? "") : "",
+              gitHead: gitHead(bundleRoot),
+              target,
+            }),
             findings: progressFindings(issues),
             owners: checkOwners(nodeIds, loadedFiles, issues),
           };
