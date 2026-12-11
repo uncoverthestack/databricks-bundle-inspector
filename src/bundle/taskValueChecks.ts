@@ -114,6 +114,8 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         file?: string;
         line?: number;
         yamlPath?: string;
+        /** The task key is in backticks in the YAML. */
+        quotedTask?: true;
         /** Where a read written in the YAML is, in the task's own file. */
         yamlLine?: number;
         /** The file `yamlLine` is in, when not the job's own (#777). */
@@ -145,6 +147,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             taskKey: ref.taskKey,
             key: ref.key,
             yamlPath: ref.yamlPath,
+            ...(ref.quotedTask ? { quotedTask: true as const } : {}),
             ...(ref.sourceLine ? { yamlLine: ref.sourceLine } : {}),
             ...(ref.sourceFile ? { yamlFile: ref.sourceFile } : {}),
             ...(ref.sourceColumn ? { yamlColumn: ref.sourceColumn } : {}),
@@ -232,8 +235,8 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         }
         if (!tasks.has(read.taskKey)) {
           // Written in a field deploy checks, deploy fails: unknown_task_reference reports it
-          // (#926), except a key with a hyphen, which that check leaves alone.
-          if (!read.file && read.yamlPath && !read.taskKey.includes("-") && isReferenceFieldPath(read.yamlPath.replace(/^tasks\.[^.]+\./, ""))) continue;
+          // (#926), except an unquoted key with a hyphen, which that check leaves alone.
+          if (!read.file && read.yamlPath && (read.quotedTask || !read.taskKey.includes("-")) && isReferenceFieldPath(read.yamlPath.replace(/^tasks\.[^.]+\./, ""))) continue;
           const suggestion = suggestName(read.taskKey, [...tasks.keys()]);
           issues.push({
             ...base,

@@ -46,6 +46,8 @@ export interface TaskValueReference {
   taskKey: string;
   key: string;
   yamlPath: string;
+  /** The task key is in backticks, as `{{tasks.`a-b`.values.k}}`. */
+  quotedTask?: true;
   /** The file it is written in, when not the job's own (a target's setting, #777). */
   sourceFile?: string;
   sourceLine?: number;
@@ -61,6 +63,7 @@ function extractTaskValueRefs(value: string, yamlPath: string, resolveSourceLoca
     taskKey: match[1]!.replace(/^`|`$/g, ""),
     key: match[2]!.replace(/^`|`$/g, ""),
     yamlPath,
+    ...(match[1]!.startsWith("`") ? { quotedTask: true as const } : {}),
     ...(location ? { sourceLine: location.line, sourceColumn: location.column } : {}),
     ...(location?.file ? { sourceFile: location.file } : {}),
   }));

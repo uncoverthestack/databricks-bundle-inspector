@@ -79,7 +79,8 @@ export interface PythonFacts {
   /**
    * Modules the file imports, as dotted names, each a module it may load (#956): `import a.b`
    * gives `a.b`; `from a import b` gives `a` and `a.b`, as `b` may be a submodule. A relative
-   * import keeps its leading dots: `from .x import y` gives `.x` and `.x.y`.
+   * import keeps its leading dots: `from .x import y` gives `.x` and `.x.y`. An import under
+   * `if False:` is left out, as it never runs.
    */
   imports?: string[];
 }
@@ -850,6 +851,8 @@ function readFacts(root: SyntaxNode): PythonFacts {
 function importsOf(root: SyntaxNode): Pick<PythonFacts, "imports"> {
   const modules = new Set<string>();
   const visit = (node: SyntaxNode): void => {
+    // `if False: import helper` never runs, so it loads nothing.
+    if ((node.type === "import_statement" || node.type === "import_from_statement") && inFalseBranch(node)) return;
     if (node.type === "import_statement") {
       for (const name of node.childrenForFieldName("name")) {
         const dotted = name?.type === "aliased_import" ? child(name, "name") : name;

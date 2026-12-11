@@ -1886,9 +1886,10 @@ export interface WidgetUsage {
 /**
  * The widget names the local modules a notebook imports read by literal name (#956), and the
  * files read. Checked live on serverless (Databricks CLI v1.30.0, 2026-12-09, two runs): only
- * the notebook's own folder is searched, so `import a.b` is `<folder>/a/b.py` or
- * `<folder>/a/b/__init__.py`, also from inside a module. A relative import in the notebook
- * fails the run ("no known parent package"), so it is followed only inside a package (a module
+ * the notebook's own folder is searched, so `import a.b` runs `<folder>/a/__init__.py` and then
+ * `<folder>/a/b.py` or `<folder>/a/b/__init__.py`, also from inside a module (see `resolveFrom`).
+ * A relative import in the notebook fails the run ("no known parent package"), so it is
+ * followed only inside a package (a module
  * that is not in the notebook's folder itself). A package at the bundle root fails from a
  * notebook in a subfolder ("No module named"), and a file with the notebook header can't be
  * imported, so neither is read. A module's read counts only when it imports `dbutils` from
@@ -1899,7 +1900,13 @@ async function importedModuleReads(notebook: string, imports: readonly string[])
   const names = new Set<string>();
   const files: string[] = [];
   const seen = new Set<string>([path.resolve(notebook)]);
-  const resolveFrom = (from: string, module: string): string[] => {
+  const isFile = (file: string) => fs.stat(file).then((stat) => stat.isFile(), () => false);
+  const isDir = (dir: string) => fs.stat(dir).then((stat) => stat.isDirectory(), () => false);
+  // The files Python runs for `import a.b.c`, in order: each package's `__init__.py` on the way,
+  // then the module. A folder with `__init__.py` wins over a same-named `a.py`; a folder without
+  // one is a namespace package that runs nothing; a plain `a.py` has no submodules, so the walk
+  // stops there (Python 3 control, 2026-12-11).
+  const resolveFrom = async (from: string, module: string): Promise<string[]> => {
     const dots = /^\.*/.exec(module)![0].length;
     const parts = module.slice(dots).split(".").filter(Boolean);
     if (parts.length === 0) return [];
@@ -1911,15 +1918,31 @@ async function importedModuleReads(notebook: string, imports: readonly string[])
       for (let up = 1; up < dots; up++) base = path.dirname(base);
       if (base !== root && !base.startsWith(root + path.sep)) return [];
     }
-    return [path.join(base, ...parts) + ".py", path.join(base, ...parts, "__init__.py")];
+    const found: string[] = [];
+    for (const part of parts) {
+      const folder = path.join(base, part);
+      const init = path.join(folder, "__init__.py");
+      if (await isFile(init)) {
+        found.push(init);
+        base = folder;
+      } else if (await isFile(folder + ".py")) {
+        found.push(folder + ".py");
+        break;
+      } else if (await isDir(folder)) {
+        base = folder;
+      } else {
+        break;
+      }
+    }
+    return found;
   };
   let level: Array<{ from: string; modules: readonly string[] }> = [{ from: path.resolve(notebook), modules: imports }];
   for (let depth = 0; depth < MAX_IMPORT_DEPTH && level.length > 0; depth++) {
     const next: typeof level = [];
     for (const { from, modules } of level) {
       for (const module of modules) {
-        for (const file of resolveFrom(from, module)) {
-          if (seen.has(file) || !(await fs.stat(file).then((stat) => stat.isFile(), () => false))) continue;
+        for (const file of await resolveFrom(from, module)) {
+          if (seen.has(file)) continue;
           seen.add(file);
           try {
             const text = await fs.readFile(file, "utf8");
