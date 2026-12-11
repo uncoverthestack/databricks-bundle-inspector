@@ -138,8 +138,8 @@ beforeAll(async () => {
   overview = buildBundleOverview(
     graph,
     [
-      { severity: "error", taskId: "resources.jobs.daily.tasks.broken" },
-      { severity: "warning", taskId: "resources.jobs.daily.tasks.ingest" },
+      { severity: "warning", taskId: "resources.jobs.daily.tasks.ingest", title: "Ingest may be slow.", taskName: "ingest", file: "/b/databricks.yml", line: 12, column: 7 },
+      { severity: "error", taskId: "resources.jobs.daily.tasks.broken", title: "Broken has no notebook.", fixHint: "Set notebook_path." },
       { severity: "warning", resourceId: "resources.pipelines.events" },
       { severity: "info", resourceId: "resources.pipelines.events" },
       { severity: "error" },
@@ -261,6 +261,18 @@ describe("buildBundleOverview", () => {
     expect(item("resources.pipelines.events")?.problems).toEqual({ errors: 0, warnings: 1 });
     // One with no owner, one on a resource the graph does not have.
     expect(overview.bundleWide).toEqual({ errors: 1, warnings: 1 });
+  });
+
+  test("keeps each problem's words, fix and line on its box, errors first (issue 1048)", () => {
+    expect(item("resources.jobs.daily")?.problemList).toEqual([
+      { severity: "error", title: "Broken has no notebook.", fixHint: "Set notebook_path." },
+      { severity: "warning", title: "Ingest may be slow.", taskName: "ingest", file: "/b/databricks.yml", line: 12, column: 7 },
+    ]);
+    expect(item("resources.jobs.weekly")?.problemList).toEqual([]);
+    // A problem that names no task gets no task label.
+    expect(item("resources.jobs.daily")?.problemList[0]?.taskName).toBeUndefined();
+    // A problem with no words is still counted, but has nothing to show.
+    expect(item("resources.pipelines.events")?.problemList).toEqual([]);
   });
 
   test("the boxes and bundle-wide count add up to every error and warning", () => {
