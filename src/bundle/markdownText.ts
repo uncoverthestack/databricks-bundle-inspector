@@ -52,7 +52,7 @@ export function escapeMarkdown(text: string): string {
         // `~` too: GitHub shows `~text~` and `~~text~~` struck through.
         .replace(/[\\`*_[\]~]/g, "\\$&")
         .replaceAll("|", "\\|")
-        .replace(/\r?\n/g, " "),
+        .replace(/\r\n?|\n/g, " "),
     ),
   ));
 }
@@ -61,7 +61,7 @@ export function escapeMarkdown(text: string): string {
 export function markdownCode(text: string, { tableCell = true }: { tableCell?: boolean } = {}): string {
   // GFM consumes a backslash before a table pipe even inside a code span. Other
   // backslashes are literal code and must remain unchanged (e.g. Windows paths).
-  const flat = Array.from(text.replace(/\r?\n/g, " "), (character) =>
+  const flat = Array.from(text.replace(/\r\n?|\n/g, " "), (character) =>
     tableCell && character === "|" ? "\\|" : character,
   ).join("");
   const runs = flat.match(/`+/g) ?? [];

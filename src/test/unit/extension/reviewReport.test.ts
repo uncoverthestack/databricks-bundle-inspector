@@ -279,3 +279,14 @@ describe("jobReviewReport", () => {
     expect(markdown).toContain("- The workspace: this is the structural preview, read from the bundle's files only.");
   });
 });
+
+describe("text with a lone carriage return stays on its line", () => {
+  test("a cron with \\r cannot add a link or new line to the report", async () => {
+    const markdown = await report(
+      bundle({ ...SALES_JOB, name: "Nightly\r[x](https://example.com)", schedule: { quartz_cron_expression: "0 0 2 * * ?\r[x](https://example.com)", timezone_id: "UTC" } }),
+    );
+    expect(markdown).not.toMatch(/\r/);
+    // Escaped, in a code span or in a quoted Mermaid label, it shows as text; a line of its own would render a link.
+    expect(markdown.split("\n").some((line) => line.trimStart().startsWith("[x]"))).toBe(false);
+  });
+});

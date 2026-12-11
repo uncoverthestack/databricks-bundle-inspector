@@ -225,3 +225,17 @@ describe("fileRunByName", () => {
     }
   });
 });
+
+describe("PATH folders that come with a project are never searched", () => {
+  test("node_modules/.bin folders, here and in any parent, are left out", () => {
+    // npm exec and npx put <folder>/node_modules/.bin for the current folder and every parent on PATH.
+    expect(
+      pathEntries("/repo/sub/node_modules/.bin:/repo/node_modules/.bin:/usr/local/bin", "linux"),
+    ).toEqual(["/usr/local/bin"]);
+    expect(pathEntries("C:\\repo\\NODE_MODULES\\.bin;C:\\tools", "win32")).toEqual(["C:\\tools"]);
+  });
+
+  test("a folder only named like node_modules is kept", () => {
+    expect(pathEntries("/opt/node_modules_tools/bin", "linux")).toEqual(["/opt/node_modules_tools/bin"]);
+  });
+});
