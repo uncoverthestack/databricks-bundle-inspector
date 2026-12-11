@@ -153,9 +153,9 @@ describe("task problems (#392)", () => {
 });
 
 describe("Issues list (#392)", () => {
-  test("with a job, its tasks' problems and bundle-wide ones, grouped by kind", () => {
+  test("with a job, its tasks' problems and its own, grouped by kind", () => {
     const items = buildIssueItems(graph, job(), bundle, null, [], issues);
-    expect(items.length).toBe(issues.filter((issue) => !issue.resourceId || issue.taskId || issue.resourceId === job().id).length);
+    expect(items.length).toBe(issues.filter((issue) => issue.taskId || issue.resourceId === job().id).length);
     expect(items.find((item) => item.title?.includes("missing_notebook"))?.group).toBe("Missing Files");
   });
 
@@ -163,6 +163,13 @@ describe("Issues list (#392)", () => {
     const other: TaskIssue = { id: "x", kind: "missing_pipeline_source", severity: "error", title: "t", resourceId: "resources.pipelines.p" };
     expect(buildIssueItems(graph, job(), bundle, null, [], [other])).toEqual([]);
     expect(buildIssueItems(graph, null, bundle, null, [], [other]).map((item) => item.group)).toEqual(["Missing Pipeline Sources"]);
+  });
+
+  test("a bundle-wide problem is in the bundle's list and the copied review, not a job's list (#955)", () => {
+    const wide: TaskIssue = { id: "w", kind: "missing_bundle_name", severity: "warning", title: "t" };
+    expect(buildIssueItems(graph, job(), bundle, null, [], [wide])).toEqual([]);
+    expect(buildIssueItems(graph, null, bundle, null, [], [wide])).toHaveLength(1);
+    expect(buildIssueItems(graph, job(), bundle, null, [], [wide], { withBundleWide: true })).toHaveLength(1);
   });
 
   test("without the inspector's problems, the recount and the CLI's diagnostics", () => {

@@ -1,7 +1,7 @@
 # For the job Issues e2e suite (#953). No bundle name, so the bundle-wide
-# missing_bundle_name finding applies to the job's Issues list. Keep the name out.
+# missing_bundle_name finding belongs to the whole bundle. Keep the name out.
 bundle:
-  description: bundle-wide finding shown in a job's Issues list
+  description: bundle-wide finding kept out of a job's Issues list
 
 include:
   - resources/*.yml
