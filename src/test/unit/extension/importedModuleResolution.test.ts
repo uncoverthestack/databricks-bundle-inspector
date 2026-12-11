@@ -4,9 +4,10 @@ import * as os from "os";
 import * as path from "path";
 import { detectWidgetUsageInFile } from "../../../bundle/taskFileDetections.js";
 
-// Which helper files a notebook's imports run, the way Python finds them (checked with a local
-// Python 3 control, 2026-12-11): `import a.b` runs a/__init__.py and then a/b.py; a folder with
-// __init__.py wins over a same-named a.py; an import under `if False:` runs nothing.
+// Which helper files a notebook's imports run (live on serverless, Databricks CLI v1.31.0,
+// 2026-12-11, two runs, #1043): `import a.b` runs a/__init__.py and then a/b.py; a folder with
+// __init__.py wins over a same-named a.py; a folder without one is passed through; a plain a.py
+// has no submodules; an import under `if False:` runs nothing.
 const HEADER = "# Databricks notebook source\n";
 const READS = "from databricks.sdk.runtime import dbutils\nenv = dbutils.widgets.get(\"env\")\n";
 const NO_READ = "from databricks.sdk.runtime import dbutils\nx = 1\n";
