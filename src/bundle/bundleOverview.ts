@@ -8,6 +8,7 @@ import { buildJobUses, computeName, jobUsesIndex, type UsesSource } from "./jobU
 import { clusterSettings, jobOwnSettings, objectValue, serverlessSettings, warehouseSettings, type ComputeSettings } from "./computeSettings.js";
 import { bundleSettings, type BundleSettings, type BundleSettingsSource } from "./bundleSettings.js";
 import { buildLakebaseProjects } from "./lakebaseBranches.js";
+import { issueMessage } from "./issueMessage.js";
 
 export type OverviewColumn = "workloads" | "uses";
 
@@ -252,10 +253,12 @@ export interface OverviewIssue {
 /** One error or warning on a box, as its details show it. */
 export interface OverviewProblem {
   severity: "error" | "warning";
+  /**
+   * The finding's one line, as the Issues list and Problems panel show it: the title, then the
+   * detail (the missing path or field), so two problems of one kind never read the same.
+   */
   title: string;
-  /** The missing path, name or value, which the title leaves out. */
-  detail?: string;
-  /** The task it is on, when it is a task's problem shown on its job. */
+  /** The task it is on, when it is a task's problem shown on its job and the line doesn't name it. */
   taskName?: string;
   fixHint?: string;
   file?: string;
@@ -517,12 +520,13 @@ export function buildBundleOverview(
     if (issue.severity === "error") counts.errors += 1;
     else counts.warnings += 1;
     if (owner && issue.title) {
+      const message = issueMessage({ title: issue.title, ...(issue.detail && issue.detail !== issue.title ? { detail: issue.detail } : {}) });
+      // A line that already names its task in quotes gets no "task:" in front (issue 1050).
+      const namesTask = Boolean(issue.taskName) && message.includes(`"${issue.taskName}"`);
       owner.problemList.push({
         severity: issue.severity,
-        title: issue.title,
-        // Two of one kind share a title; the detail (the missing path or name) tells them apart.
-        ...(issue.detail && issue.detail !== issue.title ? { detail: issue.detail } : {}),
-        ...(issue.taskId && issue.taskName ? { taskName: issue.taskName } : {}),
+        title: message,
+        ...(issue.taskId && issue.taskName && !namesTask ? { taskName: issue.taskName } : {}),
         ...(issue.fixHint ? { fixHint: issue.fixHint } : {}),
         ...(issue.file ? { file: issue.file } : {}),
         ...(issue.line ? { line: issue.line } : {}),

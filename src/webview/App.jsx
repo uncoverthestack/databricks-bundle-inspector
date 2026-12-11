@@ -2391,12 +2391,6 @@ export default function App({
     setActiveHeaderPanel(value === "issues" ? "issues" : null);
   }
 
-  // "and N more in Issues" on an overview box: the Issues view, with its list open, whatever was showing.
-  function showIssuesList() {
-    if (graphMode !== "issues") handleGraphModeChange("issues");
-    else setActiveHeaderPanel("issues");
-  }
-
   function handleCopyReviewSummary() {
     if (atOverview) {
       onCopyReviewReport?.();
@@ -2557,7 +2551,6 @@ export default function App({
               find={searchValue}
               problemsOnly={graphMode === "issues"}
               onShowAll={() => handleGraphModeChange("all")}
-              onShowIssues={showIssuesList}
               scrollMemoryRef={overviewScroll}
               openedGroups={overviewOpenedGroups}
               onOpenGroup={(id) => setOverviewOpenedGroups((current) => new Set(current).add(id))}

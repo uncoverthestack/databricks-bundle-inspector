@@ -372,11 +372,23 @@ export function overviewSuite() {
         // A click on the search icon opens the box.
         await sizer.set({ width: 790, height: STANDARD_PANEL.height });
         await sleep(300);
-        await evaluate(`document.querySelector("header [data-search-open] input").focus()`);
-        await sleep(100);
-        focused = await measure();
-        await evaluate(`document.querySelector("header [data-search-open] input").blur()`);
+        // VS Code 1.150 can move focus back to the webview's page a moment after focus() (#966),
+        // and a window without focus sends no focus event: focus it again until the box opens (#1052).
+        await browser.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
+        const searchInput = `document.querySelector("header [data-search-open] input")`;
+        try {
+          await waitFor(async () => {
+            await evaluate(`(() => { const input = ${searchInput}; if (document.activeElement !== input) input.focus(); })()`);
+            await sleep(100);
+            focused = await measure();
+            return focused.searchOpen === true;
+          }, "the search box open after focus");
+        } catch {
+          // The assertion below reports what was measured.
+        }
+        await evaluate(`${searchInput}.blur()`);
       } finally {
+        await browser.call("Emulation.setFocusEmulationEnabled", { enabled: false }, sessionId).catch(() => undefined);
         await sizer.set(STANDARD_PANEL);
       }
       assert.deepEqual(
@@ -588,7 +600,7 @@ export function overviewSuite() {
       assert.ok(shown.details <= shown.room + 1 && shown.page <= shown.width + 1, `no sideways scroll: ${JSON.stringify(shown)}`);
     });
 
-    it("problem cards name what is missing, wrap a long task key, and link to the rest in Issues (#1050)", async () => {
+    it("problem cards name what is missing, wrap a long task key, and open the rest in place (#1050)", async () => {
       await showPanel();
       const root = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
       const file = vscode.Uri.file(path.join(root, "databricks.yml"));
@@ -618,9 +630,8 @@ export function overviewSuite() {
         await click(JOB);
         await waitFor(async () => Number(await evaluate(`document.querySelectorAll("[data-overview-problem]").length`)) === 3, "three problem cards");
         // Each card names its own missing notebook: the title alone is the same for all of them.
-        const details = (await evaluate(`[...document.querySelectorAll("[data-overview-problem-detail]")].map((el) => el.textContent)`)) as string[];
-        assert.equal(new Set(details).size, 3, `three different details: ${JSON.stringify(details)}`);
-        assert.ok(details.some((detail) => detail.includes("missing_first")), `the long task's notebook is named: ${JSON.stringify(details)}`);
+        const cards = (await evaluate(`[...document.querySelectorAll("[data-overview-problem]")].map((el) => el.textContent)`)) as string[];
+        assert.deepEqual(cards.map((card) => /missing_(?:first|second|third|fourth)/.exec(card)?.[0]), ["missing_first", "missing_second", "missing_third"], `each card names its notebook: ${JSON.stringify(cards)}`);
         await sizer.set({ width: 350, height: STANDARD_PANEL.height });
         await sleep(300);
         shown = await evaluate(`(() => {
@@ -631,10 +642,22 @@ export function overviewSuite() {
         await sizer.set(STANDARD_PANEL);
         assert.ok(shown.text.includes(longKey), "the long task key is on a card");
         assert.ok(shown.details <= shown.room + 1 && shown.page <= shown.width + 1, `no sideways scroll: ${JSON.stringify({ ...shown, text: undefined })}`);
-        // The fourth problem: its line opens the header's Issues list.
-        assert.equal(await evaluate(`document.querySelector("[data-overview-more-problems]")?.textContent`), "and 1 more in Issues");
-        await evaluate(`document.querySelector("[data-overview-more-problems]").click()`);
-        await waitFor(async () => Boolean(await evaluate(`Boolean(document.querySelector('[aria-label="Close Bundle Issues"]'))`)), "the Bundle Issues list");
+        // The fourth problem opens in the details, and the view stays on All with no list open.
+        const more = `document.querySelector("[data-overview-more-problems]")`;
+        const cardCount = async () => Number(await evaluate(`document.querySelectorAll("[data-overview-problem]").length`));
+        assert.equal(await evaluate(`${more}?.textContent`), "Show 1 more");
+        const boxesBefore = (await read()).boxes.length;
+        await evaluate(`${more}.click()`);
+        await waitFor(async () => (await cardCount()) === 4, "the fourth card");
+        assert.ok(String(await evaluate(`[...document.querySelectorAll("[data-overview-problem]")].at(-1).textContent`)).includes("missing_fourth"), "the fourth card names its notebook");
+        assert.equal(await evaluate(`${more}.textContent + "|" + ${more}.getAttribute("aria-expanded")`), "Show fewer|true");
+        await evaluate(`${more}.scrollIntoView()`);
+        await sleep(300);
+        await screenshot("problem-cards-all");
+        assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Bundle Issues"]'))`), false, "no Issues list opens");
+        assert.equal((await read()).boxes.length, boxesBefore, "the view stays on All: no box folds away");
+        await evaluate(`${more}.click()`);
+        await waitFor(async () => (await cardCount()) === 3, "back to three cards");
       } finally {
         await sizer.set(STANDARD_PANEL);
         await vscode.workspace.fs.writeFile(file, Buffer.from(original, "utf8"));

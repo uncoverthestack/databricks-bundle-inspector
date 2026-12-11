@@ -115,6 +115,7 @@ resources:
 
 let root: string;
 let overview: BundleOverview;
+let graph: Awaited<ReturnType<typeof extractBundleGraph>>;
 
 function item(id: string): OverviewItem | undefined {
   return overview.groups.flatMap((group) => group.items).find((entry) => entry.id === id);
@@ -134,7 +135,7 @@ beforeAll(async () => {
   );
   writeFileSync(path.join(root, "plain.py"), "# Databricks notebook source\nprint(1)\n");
   const config = parse(BUNDLE_YAML) as ParsedBundleConfig;
-  const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
+  graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
   overview = buildBundleOverview(
     graph,
     [
@@ -265,17 +266,31 @@ describe("buildBundleOverview", () => {
 
   test("keeps each problem's words, fix and line on its box, errors first (issue 1048)", () => {
     expect(item("resources.jobs.daily")?.problemList).toEqual([
-      // The detail names the missing path, which tells two problems of one kind apart.
-      { severity: "error", title: "Broken has no notebook.", detail: "./src/broken.py", fixHint: "Set notebook_path." },
+      // The detail (the missing path) follows the title, so two problems of one kind never read the same.
+      { severity: "error", title: "Broken has no notebook: ./src/broken.py", fixHint: "Set notebook_path." },
       { severity: "warning", title: "Ingest may be slow.", taskName: "ingest", file: "/b/databricks.yml", line: 12, column: 7 },
     ]);
     expect(item("resources.jobs.weekly")?.problemList).toEqual([]);
-    // A detail that only repeats the title is left out.
-    expect(item("resources.jobs.daily")?.problemList[1]?.detail).toBeUndefined();
+    // A detail that only repeats the title is not said twice: "Ingest may be slow." above.
     // A problem that names no task gets no task label.
     expect(item("resources.jobs.daily")?.problemList[0]?.taskName).toBeUndefined();
     // A problem with no words is still counted, but has nothing to show.
     expect(item("resources.pipelines.events")?.problemList).toEqual([]);
+  });
+
+  test("a line that names its task in quotes gets no task label in front (issue 1050)", () => {
+    const named = buildBundleOverview(graph, [
+      { severity: "error", taskId: "resources.jobs.daily.tasks.ingest", taskName: "ingest", title: 'Move the libraries of task "ingest" to an environment.' },
+      { severity: "error", taskId: "resources.jobs.daily.tasks.ingest", taskName: "ingest", title: "File not found", detail: "./src/ingest_old" },
+      // Only the task's own name in quotes counts, not a longer name that starts with it.
+      { severity: "warning", taskId: "resources.jobs.daily.tasks.ingest", taskName: "ingest", title: 'Task "ingest_all" reads it.' },
+    ]);
+    const list = named.groups.flatMap((group) => group.items).find((entry) => entry.id === "resources.jobs.daily")?.problemList;
+    expect(list?.map((problem) => [problem.taskName, problem.title])).toEqual([
+      [undefined, 'Move the libraries of task "ingest" to an environment.'],
+      ["ingest", "File not found: ./src/ingest_old"],
+      ["ingest", 'Task "ingest_all" reads it.'],
+    ]);
   });
 
   test("the boxes and bundle-wide count add up to every error and warning", () => {
