@@ -155,6 +155,8 @@ export interface OverviewItem {
   file?: string;
   line?: number;
   problems: ProblemCounts;
+  /** Its errors and warnings in words, errors first, so its details can show them with their fix. */
+  problemList: OverviewProblem[];
   /** A compute box's settings for its details (issue 417), when the bundle sets any. */
   settings?: ComputeSettings;
   /**
@@ -237,6 +239,19 @@ export interface OverviewIssue {
   severity: string;
   taskId?: string;
   resourceId?: string;
+  title?: string;
+  fixHint?: string;
+  file?: string;
+  line?: number;
+}
+
+/** One error or warning on a box, as its details show it. */
+export interface OverviewProblem {
+  severity: "error" | "warning";
+  title: string;
+  fixHint?: string;
+  file?: string;
+  line?: number;
 }
 
 const RESOURCE_REFERENCE = /^\$\{resources\.([^.}]+)\.([^.}]+)\.[^}]+\}$/;
@@ -270,7 +285,7 @@ function outsideGroupOf(node: GraphNode): OverviewGroupDefinition {
 }
 
 /** The box for a warehouse, schema or other resource named outside the bundle, as a job's Uses row names it. */
-function outsideItem(node: GraphNode, resolve: (value: string) => string): Omit<OverviewItem, "problems" | "column" | "groupId"> {
+function outsideItem(node: GraphNode, resolve: (value: string) => string): Omit<OverviewItem, "problems" | "problemList" | "column" | "groupId"> {
   if (node.nodeType === "warehouse") {
     const name = computeName(node, resolve);
     return { id: node.id, kind: "warehouse", label: name.label, source: name.source, ...(name.expression ? { expression: name.expression } : {}), hasChecks: false };
@@ -306,9 +321,9 @@ export function buildBundleOverview(
   const items = new Map<string, OverviewItem>();
   const links = new Map<string, OverviewLink>();
 
-  function addItem(item: Omit<OverviewItem, "problems" | "column" | "groupId">, group: OverviewGroupDefinition): void {
+  function addItem(item: Omit<OverviewItem, "problems" | "problemList" | "column" | "groupId">, group: OverviewGroupDefinition): void {
     if (items.has(item.id)) return;
-    items.set(item.id, { ...item, groupId: group.id, column: group.column, problems: { errors: 0, warnings: 0 } });
+    items.set(item.id, { ...item, groupId: group.id, column: group.column, problems: { errors: 0, warnings: 0 }, problemList: [] });
   }
 
   function addLink(from: string, to: string, kind: OverviewLink["kind"], taskIds: string[], taskNames: string[]): void {
@@ -488,9 +503,23 @@ export function buildBundleOverview(
   for (const issue of issues) {
     if (issue.severity !== "error" && issue.severity !== "warning") continue;
     const ownerId = issue.taskId ? nodeById.get(issue.taskId)?.parentId : issue.resourceId;
-    const counts = (ownerId ? items.get(ownerId)?.problems : undefined) ?? bundleWide;
+    const owner = ownerId ? items.get(ownerId) : undefined;
+    const counts = owner?.problems ?? bundleWide;
     if (issue.severity === "error") counts.errors += 1;
     else counts.warnings += 1;
+    if (owner && issue.title) {
+      owner.problemList.push({
+        severity: issue.severity,
+        title: issue.title,
+        ...(issue.fixHint ? { fixHint: issue.fixHint } : {}),
+        ...(issue.file ? { file: issue.file } : {}),
+        ...(issue.line ? { line: issue.line } : {}),
+      });
+    }
+  }
+
+  for (const item of items.values()) {
+    item.problemList.sort((a, b) => Number(b.severity === "error") - Number(a.severity === "error"));
   }
 
   // Task order inside a link follows the job's graph order.
@@ -516,6 +545,8 @@ export function buildBundleOverview(
       const item = items.get(id)!;
       projectItem.problems.errors += item.problems.errors;
       projectItem.problems.warnings += item.problems.warnings;
+      projectItem.problemList.push(...item.problemList);
+      projectItem.problemList.sort((a, b) => Number(b.severity === "error") - Number(a.severity === "error"));
       items.delete(id);
     }
     for (const [key, link] of [...links]) {
