@@ -194,10 +194,11 @@ export function forEachInputsProblem(inputs: string): string | undefined {
 }
 
 /**
- * `{{job.parameters.x}}` and `{{job.parameters.[x]}}`, spaces inside the braces allowed. The
- * name is what deploy looks up; a dot in it, even in brackets, is never found.
+ * `{{job.parameters.x}}`, `{{job.parameters.[x]}}` and ``{{job.parameters.`x`}}``, spaces
+ * inside the braces allowed. The name is what deploy looks up; a dot in it, even in brackets,
+ * is never found. An unknown name in backticks fails deploy too (live, CLI v1.31.0, #926).
  */
-const JOB_PARAMETER_REFERENCE = /\{\{\s*job\.parameters\.(?:\[([^\]]*)\]|([A-Za-z0-9_.-]+))\s*\}\}/g;
+const JOB_PARAMETER_REFERENCE = /\{\{\s*job\.parameters\.(?:\[([^\]]*)\]|`([^`]*)`|([A-Za-z0-9_.-]+))\s*\}\}/g;
 
 /**
  * `{{job.parameters.a.b}}` with no spaces or brackets: the only dotted form whose Run Job
@@ -216,7 +217,18 @@ const SINGULAR_JOB_PARAMETER = /\{\{job\.parameter\.([A-Za-z0-9_-]+)\}\}/;
 
 /** The job parameter names a text refers to, in order. */
 export function jobParameterReferences(text: string): string[] {
-  return [...text.matchAll(JOB_PARAMETER_REFERENCE)].map((match) => match[1] ?? match[2]!);
+  return [...text.matchAll(JOB_PARAMETER_REFERENCE)].map((match) => match[1] ?? match[2] ?? match[3]!);
+}
+
+/**
+ * `{{tasks.<key>.<field>}}`, the key and each part of the field bare or in backticks: the
+ * field is `run_id`, `result_state`, `values.x`, `output.first_row.total` and so on.
+ */
+const TASK_REFERENCE = /\{\{\s*tasks\.(?:`([\w-]+)`|([\w-]+))\.((?:`[^`]*`|[\w-]+)(?:\.(?:`[^`]*`|[\w-]+))*)\s*\}\}/g;
+
+/** Names written in backticks, whose dotted form was not tested live: no dot finding for them. */
+function backtickedJobParameterReferences(text: string): Set<string> {
+  return new Set([...text.matchAll(JOB_PARAMETER_REFERENCE)].flatMap((match) => (match[2] !== undefined ? [match[2]] : [])));
 }
 
 /**
@@ -244,6 +256,15 @@ function referenceFields(task: Record<string, unknown>): { path: (string | numbe
   listOf(["dbt_task", "commands"]);
   add(["for_each_task", "inputs"], record(task.for_each_task).inputs);
   return fields;
+}
+
+/**
+ * Whether a task value read at `path` (below `tasks.<key>.`, as `resources/task.ts` writes it)
+ * is in a field `referenceFields` reads: there an unknown task is `unknown_task_reference`'s,
+ * as deploy fails on it, so `task_value_unknown_task` leaves it alone (#926).
+ */
+export function isReferenceFieldPath(path: string): boolean {
+  return /^(?:for_each_task\.task\.)?(?:notebook_task\.base_parameters\.[^.]+|condition_task\.(?:left|right)|(?:spark_python_task|python_wheel_task)\.parameters\[\d+\]|python_wheel_task\.named_parameters\.[^.]+|sql_task\.parameters\.[^.]+|dbt_task\.commands\[\d+\])$|^for_each_task\.inputs$/.test(path);
 }
 
 /** A cluster that sets a worker count and autoscaling, of which Databricks keeps autoscale (#752). */
@@ -852,25 +873,45 @@ export function findJobSettingProblems(
             for (const match of text.matchAll(/\{\{\s*tasks\.(?:`([\w-]+)`|([\w-]+))\.(result_state|error_code|values\.[\w-]+)\s*\}\}/g)) {
               const referenced = match[1] ?? match[2]!;
               const bareHyphen = match[2]?.includes("-") === true;
-              const unknown = taskNamesKnown && !knownTaskNames.has(referenced);
-              const kind = bareHyphen ? "task_reference_needs_quotes" : unknown && match[3] !== undefined && !match[3].startsWith("values.") ? "unknown_task_reference" : undefined;
-              if (!kind || reported.has(`${kind}:${referenced}:${prefix.length}`)) continue;
+              if (!bareHyphen) continue;
+              const kind = "task_reference_needs_quotes";
+              if (reported.has(`${kind}:${referenced}:${prefix.length}`)) continue;
               reported.add(`${kind}:${referenced}:${prefix.length}`);
               findings.push({
                 kind, jobKey, taskKey: graphKey, subject: `${referenced}${prefix.length ? "#inner" : ""}`,
-                title: bareHyphen
-                  ? `Quote task key "${referenced}" in this reference: deploy may reject the hyphen.`
-                  : `Task reference names "${referenced}", which is not in this job, so deploy may fail.`,
-                fixHint: bareHyphen
-                  ? `Use {{tasks.\`${referenced}\`.${match[3]}}}: task keys containing hyphens need backticks in condition references.`
-                  : "Use the task_key of a task in the same job. Deploy rejects an unknown task in result_state or error_code references.",
+                title: `Quote task key "${referenced}" in this reference: deploy may reject the hyphen.`,
+                fixHint: `Use {{tasks.\`${referenced}\`.${match[3]}}}: task keys containing hyphens need backticks in condition references.`,
                 ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
               });
             }
           }
 
+          // Any field of a task that doesn't exist fails deploy, task values too, here and in
+          // a notebook's parameters (#871, #926). An unquoted hyphen outside a condition
+          // wasn't tested.
+          if (taskNamesKnown) {
+            for (const match of text.matchAll(TASK_REFERENCE)) {
+              const referenced = match[1] ?? match[2]!;
+              const field = match[3]!;
+              if (knownTaskNames.has(referenced)) continue;
+              if (match[2]?.includes("-") === true) continue;
+              const kind = "unknown_task_reference";
+              if (reported.has(`${kind}:${referenced}:${prefix.length}`)) continue;
+              reported.add(`${kind}:${referenced}:${prefix.length}`);
+              const suggestion = suggestName(referenced, [...knownTaskNames].filter((name): name is string => name !== undefined));
+              findings.push({
+                kind, jobKey, taskKey: graphKey, subject: `${referenced}${prefix.length ? "#inner" : ""}`,
+                title: `Task reference names "${referenced}", which is not in this job, so deploy may fail.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
+                fixHint: `Use the task_key of a task in the same job. Deploy fails with "Invalid reference: 'tasks.${referenced}.${field}'. Task '${referenced}' does not exist."`,
+                ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
+              });
+            }
+          }
+
+          const backticked = backtickedJobParameterReferences(text);
           for (const name of jobParameterReferences(text)) {
             const dotted = name.includes(".");
+            if (dotted && backticked.has(name)) continue;
             if (!dotted && (!namesKnown || known.includes(name))) continue;
             const kind = dotted ? "job_parameter_reference_with_dot" : "unknown_job_parameter";
             if (reported.has(`${kind}\u0000${name}\u0000${prefix.length}`)) continue;

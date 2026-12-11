@@ -49,11 +49,12 @@ describe("task value reads written in YAML: where they are reported", () => {
             notebook_path: ../src/nb.py
             base_parameters:
               first: plain
-              n: "{{tasks.zzz.values.x}}"
+              n: "{{tasks.a.values.x}}"
 `);
-    // Line 15 is `n: "{{tasks.zzz.values.x}}"`, its value at column 18.
-    expect(yaml.split("\n")[14]).toContain("{{tasks.zzz.values.x}}");
-    expect(await taskValueFindings(yaml)).toEqual(["task_value_unknown_task job.yml:15:18"]);
+    // Line 15 is `n: "{{tasks.a.values.x}}"`, its value at column 18. Task "a" sets no values.
+    // (A task that doesn't exist here is unknown_task_reference's, #926.)
+    expect(yaml.split("\n")[14]).toContain("{{tasks.a.values.x}}");
+    expect(await taskValueFindings(yaml)).toEqual(["task_value_key_not_set job.yml:15:18"]);
   });
 
   test("a {{tasks...}} in a description is text for people, not a read (#925)", async () => {
@@ -67,24 +68,24 @@ describe("task value reads written in YAML: where they are reported", () => {
     expect(await taskValueFindings(yaml)).toEqual([]);
   });
 
-  test("near miss (task_value_unknown_task): beside a description, a real read is still reported (#925)", async () => {
+  test("near miss (task_value_key_not_set): beside a description, a real read is still reported (#925)", async () => {
     const yaml = job(`        - task_key: b
           description: "Example {{tasks.zzz.values.x}}"
           depends_on: [{task_key: a}]
           notebook_task:
             notebook_path: ../src/nb.py
             base_parameters:
-              n: "{{tasks.zzz.values.x}}"
+              n: "{{tasks.a.values.x}}"
 `);
     expect(yaml.split("\n")[14]).toContain("n: ");
-    expect(await taskValueFindings(yaml)).toEqual(["task_value_unknown_task job.yml:15:18"]);
+    expect(await taskValueFindings(yaml)).toEqual(["task_value_key_not_set job.yml:15:18"]);
   });
 
   test("a read in a list and one in a for-each loop's inner task", async () => {
     const yaml = job(`        - task_key: b
           spark_python_task:
             python_file: ../src/nb.py
-            parameters: ["--n", "{{tasks.zzz.values.x}}"]
+            parameters: ["--n", "{{tasks.a.values.x}}"]
         - task_key: loop
           for_each_task:
             inputs: "[1]"
@@ -93,12 +94,13 @@ describe("task value reads written in YAML: where they are reported", () => {
               notebook_task:
                 notebook_path: ../src/nb.py
                 base_parameters:
-                  n: "{{tasks.yyy.values.x}}"
+                  n: "{{tasks.a.values.y}}"
 `);
     const lines = yaml.split("\n");
     const lineOf = (text: string) => lines.findIndex((line) => line.includes(text)) + 1;
+    // Neither waits for "a": task_value_not_upstream at each read.
     const result = await taskValueFindings(yaml);
-    expect(result.map((r) => r.split(":")[1])).toEqual([String(lineOf("tasks.zzz")), String(lineOf("tasks.yyy"))]);
+    expect(result.map((r) => r.split(":")[1])).toEqual([String(lineOf("tasks.a.values.x")), String(lineOf("tasks.a.values.y"))]);
   });
 
   test("task data from before this list existed falls back to the task's own line", async () => {
@@ -207,5 +209,59 @@ describe("task value reads written in YAML: where they are reported", () => {
 
   test("near miss (task_value_from_other_branch): the producer on the same branch", async () => {
     expect((await taskValueFindings(branchJob("false"))).filter((f) => f.startsWith("task_value_from_other_branch"))).toEqual([]);
+  });
+});
+
+describe("task value reads written in YAML: a job with git_source (#926)", () => {
+  const withGit = (yaml: string) =>
+    yaml.replace("      name: j\n", "      name: j\n      git_source: { git_url: https://example.com/r.git, git_provider: gitHub, git_branch: main }\n");
+
+  test("its YAML reads are still checked", async () => {
+    const yaml = withGit(job(`        - task_key: b
+          notebook_task:
+            notebook_path: ../src/nb.py
+            base_parameters:
+              n: "{{tasks.a.values.x}}"
+`));
+    expect((await taskValueFindings(yaml)).map((line) => line.split(" ")[0])).toEqual(["task_value_not_upstream"]);
+  });
+
+  test("near miss (task_value_key_not_set): its code comes from Git, so the keys a task sets are not judged", async () => {
+    const yaml = withGit(job(`        - task_key: b
+          depends_on: [{task_key: a}]
+          notebook_task:
+            notebook_path: ../src/nb.py
+            base_parameters:
+              n: "{{tasks.a.values.x}}"
+`));
+    expect(await taskValueFindings(yaml)).toEqual([]);
+  });
+});
+
+describe("task value reads written in YAML: a key in backticks (#926)", () => {
+  test("is read like a plain key", async () => {
+    const yaml = job(`        - task_key: b
+          depends_on: [{task_key: a}]
+          notebook_task:
+            notebook_path: ../src/nb.py
+            base_parameters:
+              n: "{{tasks.a.values.\`x\`}}"
+`);
+    expect(await taskValueFindings(yaml)).toEqual(["task_value_key_not_set job.yml:14:18"]);
+    // Without located reads, the settings' text is read the same way.
+    expect((await taskValueFindings(yaml, true)).map((line) => line.split(" ")[0])).toEqual(["task_value_key_not_set"]);
+  });
+});
+
+describe("task value reads written in YAML: a task key with a hyphen (#926)", () => {
+  test("a missing one stays task_value_unknown_task, as unknown_task_reference leaves it alone", async () => {
+    const yaml = job(`        - task_key: b
+          depends_on: [{task_key: a}]
+          notebook_task:
+            notebook_path: ../src/nb.py
+            base_parameters:
+              n: "{{tasks.my-step.values.x}}"
+`);
+    expect(await taskValueFindings(yaml)).toEqual(["task_value_unknown_task job.yml:14:18"]);
   });
 });

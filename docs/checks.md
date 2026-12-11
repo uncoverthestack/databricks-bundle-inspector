@@ -335,12 +335,14 @@ A job writes multiple types inside `trigger`, such as `periodic` and `file_arriv
 
 ### `unknown_task_reference`
 
-A condition operand references an unknown task through `result_state` or `error_code`.
+A task refers to a task that isn't in its job, such as `{{tasks.injest.run_id}}` or `{{tasks.injest.result_state}}`.
 
 - **Severity:** error.
-- **Example:** `{{tasks.injest.result_state}}` when the job has only `ingest`. Validate passes; deploy rejects the reference.
+- **Example:** `{{tasks.injest.result_state}}` when the job has only `ingest`. Validate passes; deploy fails with `Invalid reference: 'tasks.injest.result_state'. Task 'injest' does not exist.` The finding suggests a close match.
 - **Fix:** use a task key from this job.
-- **Checked:** CLI v1.30.0, 2026-12-06, twice for each field, with controls using the existing task. Other fields are not covered by this check. Task value references keep their existing checks.
+- **Checked:** `result_state` and `error_code` in a condition on CLI v1.30.0, 2026-12-06; `run_id` in a condition and in a notebook's `base_parameters` on CLI v1.31.0, 2026-12-11 (#926). Twice each, with controls using the existing task that deploy and run. The same fields as `unknown_job_parameter` are read, and any task field counts (`run_id`, `execution_count`, `notebook_path`, `output...`): #926 saw each of these fail deploy.
+- **Task values:** `{{tasks.injest.values.ready}}` fails deploy the same way, plain and with the key in backticks (live, CLI v1.31.0, 2026-12-11, twice each, #926), also in a job with `git_source` (#926 on CLI v1.30.0). In code, a read of a missing task is `task_value_unknown_task`'s.
+- **Limits:** a key with an unquoted hyphen outside a condition wasn't tested and gets no finding. A task's `description` is not read.
 
 ### `task_reference_needs_quotes`
 
@@ -490,7 +492,7 @@ A task refers to `{{job.parameters.<name>}}`, and its job has no parameter with 
 - **Severity:** error.
 - **Example:** `base_parameters: {env: "{{job.parameters.evn}}"}` in a job whose parameter is `env`. Deploy fails with `Reference 'job.parameters.evn' in task 'load' refers to an undefined job parameter 'evn'. Please add this parameter to your job before referencing it in your tasks.` Letter case counts: `{{job.parameters.Env}}` fails the same way. A job with no parameters at all fails too.
 - **Fix:** use the name of one of the job's parameters, or add the parameter. The finding suggests a close match.
-- **Checked fields:** `notebook_task.base_parameters`, `condition_task.left` and `right`, `spark_python_task.parameters`, `python_wheel_task.parameters` and `named_parameters`, `sql_task.parameters`, `dbt_task.commands` and `for_each_task.inputs`, also in a for-each task's inner task. Each was deployed with an unknown name on Databricks CLI v1.28.0 on 2026-11-25 and failed. Spaces inside the braces (`{{ job.parameters.x }}`), brackets (`{{job.parameters.[x]}}`) and a reference inside other text count.
+- **Checked fields:** `notebook_task.base_parameters`, `condition_task.left` and `right`, `spark_python_task.parameters`, `python_wheel_task.parameters` and `named_parameters`, `sql_task.parameters`, `dbt_task.commands` and `for_each_task.inputs`, also in a for-each task's inner task. Each was deployed with an unknown name on Databricks CLI v1.28.0 on 2026-11-25 and failed. Spaces inside the braces (`{{ job.parameters.x }}`), brackets (`{{job.parameters.[x]}}`), backticks (``{{job.parameters.`x`}}``, live on CLI v1.31.0, #926) and a reference inside other text count. A dotted name in backticks wasn't tested and gets no finding.
 - **Limits:** a task's `description` deploys with any name, so it is not checked; nor are fields not tested. The job is checked as the CLI resolved it, so a parameter a target adds counts. When a parameter name can't be resolved offline, the job's references aren't judged. The older `${job.parameters.<name>}` form is not this check.
 - **Run Job tasks:** source references in `run_job_task.job_parameters` are informational instead: see `run_job_parameter_not_declared`. Callers can supply undeclared names at runtime.
 
@@ -700,11 +702,12 @@ Task code or a task's parameters write the name of a schema this bundle defines,
 
 ### `task_value_unknown_task`
 
-`dbutils.jobs.taskValues.get(...)` or `{{tasks.<task>.values.<key>}}` reads from a task that isn't in the job. Databricks reports this as an error when the job runs.
+`dbutils.jobs.taskValues.get(...)` or `{{tasks.<task>.values.<key>}}` reads from a task that isn't in the job. Databricks reports this as an error when the job runs. Written in a task field that `unknown_task_reference` reads, deploy fails instead, so that check reports it (#926).
 
 - **Severity:** warning.
 - **Example:** `taskValues.get(taskKey="ingets", key="rows")` in a job whose task is `ingest`.
 - **Fix:** use the `task_key` of a task in the same job. When the name is close to one, the warning suggests it.
+- **Git:** in a job with `git_source`, references written in the YAML are checked; the task's code comes from Git and is not read.
 - **Limits:** a `{{tasks...}}` in a task's `description` is not read: Databricks doesn't fill it in, and a task named there that doesn't exist deploys and runs (live, Databricks CLI v1.30.0, 2026-12-08).
 
 ### `task_value_not_upstream`

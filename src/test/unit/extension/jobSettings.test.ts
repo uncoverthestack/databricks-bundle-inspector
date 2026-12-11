@@ -1,6 +1,6 @@
 import { describe, expect, test } from "@jest/globals";
 import { parse } from "yaml";
-import { findJobSettingProblems, forEachInputsProblem, jobParameterReferences } from "../../../bundle/jobSettings.js";
+import { findJobSettingProblems, forEachInputsProblem, isReferenceFieldPath, jobParameterReferences } from "../../../bundle/jobSettings.js";
 import { parseYamlLocations } from "../../../bundle/sourceLocations.js";
 import type { JobStructureOptions } from "../../../bundle/jobStructure.js";
 
@@ -516,7 +516,9 @@ describe("for_each_run_job_concurrency", () => {
   });
 
   test.each(["{{tasks.up.values.items}}", "${var.items}"])("unknown input count retains the concurrency check: %s", (inputs) => {
-    expect(kinds(check(bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: false", inputs)))).toEqual(["for_each_run_job_concurrency"]);
+    // There is no task "up" in this job, which is unknown_task_reference's finding (#926).
+    const found = kinds(check(bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: false", inputs)));
+    expect(found.filter((kind) => kind !== "unknown_task_reference")).toEqual(["for_each_run_job_concurrency"]);
   });
 
   test("skips unresolved variable in concurrency or max_concurrent_runs", () => {
@@ -664,6 +666,23 @@ describe("job parameter references", () => {
 
   test("near miss (unknown_job_parameter): a parameter the job defines deploys", () => {
     expect(check(job(`          notebook_task: { notebook_path: ./nb.py, base_parameters: { p: "{{job.parameters.env}}" } }\n`))).toEqual([]);
+  });
+
+  // Live, CLI v1.31.0, 2 runs each (#926): an unknown name in backticks fails deploy with
+  // "refers to an undefined job parameter"; a defined one deploys and runs.
+  test("a name in backticks is checked too", () => {
+    expect(summary(check(job("          notebook_task: { notebook_path: ./nb.py, base_parameters: { p: \"{{job.parameters.`evn`}}\" } }\n")))).toEqual([
+      'unknown_job_parameter @7: Job parameter "evn" may not exist. Did you mean "env"?',
+    ]);
+    expect(jobParameterReferences("{{ job.parameters.`a` }} and {{job.parameters.[b]}} and {{job.parameters.c}}")).toEqual(["a", "b", "c"]);
+  });
+
+  test("near miss (unknown_job_parameter): a defined name in backticks deploys", () => {
+    expect(check(job("          notebook_task: { notebook_path: ./nb.py, base_parameters: { p: \"{{job.parameters.`env`}}\" } }\n"))).toEqual([]);
+  });
+
+  test("a dotted name in backticks, not tested live, gets no finding", () => {
+    expect(check(job("          notebook_task: { notebook_path: ./nb.py, base_parameters: { p: \"{{job.parameters.`a.b`}}\" } }\n"))).toEqual([]);
   });
 
   describe("job_parameter_reference_with_dot", () => {
@@ -887,5 +906,107 @@ describe("cluster_setting_dropped on for_each_task inner task", () => {
     expect(summary(findings)).toEqual([
       'cluster_setting_dropped @12: Remove num_workers or autoscale from task "inner_task"\'s cluster: Databricks may keep only autoscale.',
     ]);
+  });
+});
+
+// Live, CLI v1.31.0, 2 runs each (#926): a task that doesn't exist in `run_id`, in a notebook's
+// parameters and in a condition, fails deploy with "Task 'injest' does not exist"; the same
+// reference to a real task deploys and runs.
+describe("unknown_task_reference beyond result_state and error_code (#926)", () => {
+  const tasks = (ref: string, where: "notebook" | "condition" = "notebook") => `resources:
+  jobs:
+    j:
+      tasks:
+        - task_key: ingest
+          ${NB}
+        - task_key: load
+          depends_on: [{ task_key: ingest }]
+${where === "notebook"
+    ? `          notebook_task: { notebook_path: ./nb.py, base_parameters: { p: "${ref}" } }`
+    : `          condition_task: { op: NOT_EQUAL, left: "${ref}", right: "0" }`}
+`;
+
+  test.each([
+    ["run_id in a notebook's parameters", "{{tasks.injest.run_id}}", "notebook"],
+    ["run_id in a condition", "{{tasks.injest.run_id}}", "condition"],
+    ["another task field", "{{tasks.injest.execution_count}}", "notebook"],
+    ["an output field", "{{tasks.injest.output.first_row.total}}", "notebook"],
+    ["a task key in backticks", "{{tasks.`injest`.notebook_path}}", "notebook"],
+  ] as const)("%s fails deploy", (_case, ref, where) => {
+    const findings = check(tasks(ref, where));
+    expect(summary(findings)).toEqual([
+      'unknown_task_reference @9: Task reference names "injest", which is not in this job, so deploy may fail. Did you mean "ingest"?',
+    ]);
+    expect(findings[0]!.fixHint).toContain("Task 'injest' does not exist");
+  });
+
+  test("near miss (unknown_task_reference): the same fields on a real task deploy", () => {
+    for (const ref of ["{{tasks.ingest.run_id}}", "{{tasks.ingest.output.first_row.total}}", "{{tasks.`ingest`.run_id}}"]) {
+      expect(check(tasks(ref))).toEqual([]);
+      expect(check(tasks(ref, "condition"))).toEqual([]);
+    }
+  });
+
+  // Live, CLI v1.31.0, 2 runs each: a task value of a task that doesn't exist fails deploy too,
+  // plain and with the key in backticks.
+  test.each([
+    ["a task value", "{{tasks.injest.values.ready}}"],
+    ["a task value with its key in backticks", "{{tasks.injest.values.`ready`}}"],
+  ])("%s fails deploy", (_case, ref) => {
+    expect(kinds(check(tasks(ref)))).toEqual(["unknown_task_reference"]);
+    expect(check(tasks(ref))[0]!.fixHint).toContain(`'tasks.injest.values.`);
+  });
+
+  test("a job with git_source is checked the same way", () => {
+    const text = tasks("{{tasks.injest.values.ready}}").replace("    j:\n", "    j:\n      git_source: { git_url: https://example.com/r.git, git_provider: gitHub, git_branch: main }\n");
+    expect(kinds(check(text))).toEqual(["unknown_task_reference"]);
+  });
+
+  test("near miss (unknown_task_reference): a task value of a real task deploys", () => {
+    expect(check(tasks("{{tasks.ingest.values.ready}}"))).toEqual([]);
+    expect(check(tasks("{{tasks.ingest.values.`ready`}}"))).toEqual([]);
+  });
+
+  test("a task's description is not read", () => {
+    const text = tasks("{{tasks.ingest.run_id}}").replace("        - task_key: load\n", "        - task_key: load\n          description: \"{{tasks.nope.run_id}}\"\n");
+    expect(check(text)).toEqual([]);
+  });
+});
+
+describe("isReferenceFieldPath (#926)", () => {
+  // Must name the fields referenceFields reads, so a task value of a missing task there is
+  // reported once, by unknown_task_reference, and elsewhere by task_value_unknown_task.
+  test.each([
+    "notebook_task.base_parameters.p",
+    "condition_task.left",
+    "condition_task.right",
+    "spark_python_task.parameters[0]",
+    "python_wheel_task.parameters[1]",
+    "python_wheel_task.named_parameters.p",
+    "sql_task.parameters.p",
+    "dbt_task.commands[0]",
+    "for_each_task.inputs",
+    "for_each_task.task.notebook_task.base_parameters.p",
+  ])("%s is read", (path) => expect(isReferenceFieldPath(path)).toBe(true));
+
+  test.each(["description", "notebook_task.notebook_path", "run_job_task.job_parameters.p", "for_each_task.task.for_each_task.inputs"])(
+    "%s is not",
+    (path) => expect(isReferenceFieldPath(path)).toBe(false),
+  );
+
+  test("each field it names gets unknown_task_reference for a missing task's value", () => {
+    const fields = [
+      "notebook_task: { notebook_path: ./nb.py, base_parameters: { p: R } }",
+      "condition_task: { op: EQUAL_TO, left: R, right: x }",
+      "spark_python_task: { python_file: ./a.py, parameters: [R] }",
+      "python_wheel_task: { package_name: p, entry_point: e, parameters: [R] }",
+      "python_wheel_task: { package_name: p, entry_point: e, named_parameters: { p: R } }",
+      "sql_task: { warehouse_id: w, file: { path: ./a.sql }, parameters: { p: R } }",
+      "dbt_task: { commands: [R] }",
+    ];
+    for (const field of fields) {
+      const text = `resources:\n  jobs:\n    j:\n      tasks:\n        - task_key: a\n          ${field.replace("R", '"{{tasks.nope.values.x}}"')}\n`;
+      expect([field, kinds(check(text))]).toEqual([field, ["unknown_task_reference"]]);
+    }
   });
 });

@@ -6,6 +6,7 @@ import type { InspectorIssue } from "./analysis/findings.js";
 import { suggestName } from "./nameSuggestion.js";
 import type { BundleGraph, BundleGraphNode } from "./graph/bundleGraph.js";
 import { issueLocation, sourceFileForTask } from "./issueParts.js";
+import { isReferenceFieldPath } from "./jobSettings.js";
 
 function parentJobHasGitSource(graph: BundleGraph, task: BundleGraphNode): boolean {
   const parentId = task.parentId ?? task.taskData?.parentJobId;
@@ -23,7 +24,7 @@ function innerTaskKey(task: BundleGraphNode): string | undefined {
 }
 
 // `{{tasks.<task_key>.values.<key>}}` in task settings.
-const TASK_VALUE_REFERENCE = /\{\{\s*tasks\.(`[\w-]+`|[\w-]+)\.values\.([\w-]+)\s*\}\}/g;
+const TASK_VALUE_REFERENCE = /\{\{\s*tasks\.(`[\w-]+`|[\w-]+)\.values\.(`[\w-]+`|[\w-]+)\s*\}\}/g;
 
 /**
  * Checks task values (https://docs.databricks.com/aws/en/jobs/task-values), read with
@@ -64,6 +65,8 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
    */
   const keysSetBy = (task: BundleGraphNode, innerOnly = false): Set<string> | undefined => {
     const data = task.taskData;
+    // Code in a job with git_source comes from Git, not the local files (#926).
+    if (parentJobHasGitSource(graph, task)) return undefined;
     const parts = !data ? [] : innerOnly ? (data.nestedTask ? [data.nestedTask] : []) : [data, ...(data.nestedTask ? [data.nestedTask] : [])];
     const refs = parts.flatMap((d) => d.fileReferences);
     const scanned = refs.filter((ref) => ref.referenceType === "notebook" || ref.referenceType === "python_script");
@@ -102,7 +105,8 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
     };
 
     for (const [readerKey, reader] of tasks) {
-      if (parentJobHasGitSource(graph, reader)) continue;
+      // A job with git_source runs code from Git, so only the YAML's references are read (#926).
+      const fromGit = parentJobHasGitSource(graph, reader);
       const reads: Array<{
         taskKey: string;
         key: string | null;
@@ -116,7 +120,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         yamlFile?: string;
         yamlColumn?: number;
       }> = [];
-      const readerRefs = reader.taskData
+      const readerRefs = reader.taskData && !fromGit
         ? [reader.taskData, ...(reader.taskData.nestedTask ? [reader.taskData.nestedTask] : [])].flatMap((d) => d.fileReferences)
         : [];
       for (const ref of readerRefs) {
@@ -149,7 +153,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
       } else {
         const settings = JSON.stringify(reader.data ?? {});
         for (const match of settings.matchAll(TASK_VALUE_REFERENCE)) {
-          reads.push({ taskKey: match[1]!.replace(/^`|`$/g, ""), key: match[2]!, yamlPath: `tasks.${readerKey}` });
+          reads.push({ taskKey: match[1]!.replace(/^`|`$/g, ""), key: match[2]!.replace(/^`|`$/g, ""), yamlPath: `tasks.${readerKey}` });
         }
       }
 
@@ -227,6 +231,9 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
           continue;
         }
         if (!tasks.has(read.taskKey)) {
+          // Written in a field deploy checks, deploy fails: unknown_task_reference reports it
+          // (#926), except a key with a hyphen, which that check leaves alone.
+          if (!read.file && read.yamlPath && !read.taskKey.includes("-") && isReferenceFieldPath(read.yamlPath.replace(/^tasks\.[^.]+\./, ""))) continue;
           const suggestion = suggestName(read.taskKey, [...tasks.keys()]);
           issues.push({
             ...base,
