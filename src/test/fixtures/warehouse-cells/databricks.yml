@@ -1,0 +1,41 @@
+bundle:
+  name: warehouse_cells
+resources:
+  jobs:
+    j:
+      name: j
+      tasks:
+        - task_key: python_code
+          notebook_task: { notebook_path: ./src/python_code.py, warehouse_id: abc123 }
+        - task_key: comment_only
+          notebook_task: { notebook_path: ./src/comment_only.py, warehouse_id: abc123 }
+        - task_key: python_cell
+          notebook_task: { notebook_path: ./src/python_cell.sql, warehouse_id: abc123 }
+        - task_key: shell
+          notebook_task: { notebook_path: ./src/shell.sql, warehouse_id: abc123 }
+        - task_key: pip
+          notebook_task: { notebook_path: ./src/pip.sql, warehouse_id: abc123 }
+        - task_key: runs_python
+          notebook_task: { notebook_path: ./src/runs_python.sql, warehouse_id: abc123 }
+        - task_key: jupyter
+          notebook_task: { notebook_path: ./src/code.ipynb, warehouse_id: abc123 }
+        - task_key: plain
+          notebook_task: { notebook_path: ./src/plain.sql, warehouse_id: abc123 }
+        - task_key: all_sql
+          notebook_task: { notebook_path: ./src/all_sql.py, warehouse_id: abc123 }
+        - task_key: empty_cell
+          notebook_task: { notebook_path: ./src/empty_cell.py, warehouse_id: abc123 }
+        - task_key: titled_py
+          notebook_task: { notebook_path: ./src/titled.py, warehouse_id: abc123 }
+        - task_key: titled_sql
+          notebook_task: { notebook_path: ./src/titled.sql, warehouse_id: abc123 }
+        - task_key: jupyter_empty
+          notebook_task: { notebook_path: ./src/empty_cell.ipynb, warehouse_id: abc123 }
+        - task_key: no_warehouse
+          notebook_task: { notebook_path: ./src/python_code.py }
+        - task_key: loop
+          for_each_task:
+            inputs: '[1]'
+            task:
+              task_key: inner
+              notebook_task: { notebook_path: ./src/python_code.py, warehouse_id: abc123 }

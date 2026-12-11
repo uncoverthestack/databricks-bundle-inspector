@@ -1,0 +1,18 @@
+{
+  "check": "warehouse_notebook_not_sql",
+  "issue": 934,
+  "note": "docs/checks.md#warehouse_notebook_not_sql: serverless SQL warehouse, Databricks CLI v1.31.0, 2026-12-11.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "only support executing SQL cells"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

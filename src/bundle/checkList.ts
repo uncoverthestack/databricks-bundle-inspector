@@ -119,6 +119,7 @@ export const CHECKS = {
   task_value_key_not_set: { family: "code", stops: "run" },
   secret_scope_name_mismatch: { family: "code", stops: "run" },
   run_target_not_found: { family: "code", stops: "run" },
+  warehouse_notebook_not_sql: { family: "code", stops: "run" },
   // Bundle configuration
   missing_bundle_name: { family: "configuration", stops: "deploy" },
   empty_bundle_name_in_root_path: { family: "configuration", stops: "silent" },
