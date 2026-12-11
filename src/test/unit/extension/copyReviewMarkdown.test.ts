@@ -39,6 +39,13 @@ describe("escaping (#1040)", () => {
     expect(withoutDevUser("[dev jane_doe] nightly")).toBe("[development] nightly");
     expect(withoutDevUser("[prod] nightly [dev]")).toBe("[prod] nightly [dev]");
   });
+
+  test("the development prefix is found in linear time", () => {
+    // The first pattern took about 3 seconds here; CodeQL flagged it as polynomial.
+    const start = Date.now();
+    withoutDevUser("[dev ".repeat(40_000));
+    expect(Date.now() - start).toBeLessThan(500);
+  });
 });
 
 describe("a pipeline's copied review (#1040)", () => {

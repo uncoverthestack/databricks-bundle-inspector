@@ -37,7 +37,8 @@ export function withoutIssueReferences(text: string): string {
  * always done this.
  */
 export function withoutDevUser(text: string): string {
-  return text.replace(/\[dev [^\]]+\]/g, "[development]");
+  // `[` is left out of the name too, so text with many `[dev ` and no `]` stays linear (CodeQL).
+  return text.replace(/\[dev [^[\]]+\]/g, "[development]");
 }
 
 /** HTML and Markdown escaped, on one line. `|` too, for table cells. Not for code spans, which show text as it is. */
