@@ -559,7 +559,7 @@ function widgetParameterIssues(
         taskName: task.displayName,
         yamlPath: ref.yamlPath,
         fixHint:
-          "The notebook reads a widget name from a variable, calls dbutils.widgets.getAll(), or passes dbutils.widgets to other code, so the inspector can't match these parameters to reads.",
+          "The notebook reads a widget name from a variable, calls dbutils.widgets.getAll() or getCurrentBindings(), or passes dbutils.widgets to other code, so the inspector can't match these parameters to reads.",
         ...issueLocation(ref.resolvedPath, fileNode?.codeFacts?.dynamicWidgetReadLine ?? 1),
       });
       continue;

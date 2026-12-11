@@ -236,6 +236,32 @@ describe("guarded widget reads, dead code, cross-language defaults, and paramete
     expect(uncreated.map((i) => i.kind)).toEqual(["widget_not_set", "widget_not_set"]);
   });
 
+  // Live, serverless, CLI v1.31.0, 2026-12-11, 2 runs each (#1003): getCurrentBindings()
+  // returned the task's base_parameters and the job's parameters, as getAll() did.
+  test("getCurrentBindings() reads every parameter, as getAll() does", async () => {
+    // The note points at the line of the call: line 2 is the first after the header.
+    for (const [code, line] of [
+      ["params = dict(dbutils.notebook.entry_point.getCurrentBindings())\nenv = params[\"env\"]", 2],
+      ["entry = dbutils.notebook.entry_point\nparams = entry.getCurrentBindings()", 3],
+      ["params = dbutils.widgets.getAll()", 2],
+    ] as const) {
+      const issues = await inspectTempNotebook(code, { env: "prod" });
+      expect([code, issues.map((issue) => `${issue.kind} @${issue.line}`)]).toEqual([code, [`parameters_not_checked @${line}`]]);
+    }
+  });
+
+  test("a membership test on getCurrentBindings(), not tested live, doesn't guard a read", async () => {
+    const issues = await inspectTempNotebook(
+      'if "env" in dbutils.notebook.entry_point.getCurrentBindings():\n    env = dbutils.widgets.get("env")',
+    );
+    expect(issues.map((issue) => issue.kind)).toEqual(["widget_not_set"]);
+  });
+
+  test("near miss (unused_parameter): another entry_point method still leaves the parameter unread", async () => {
+    const issues = await inspectTempNotebook("ctx = dbutils.notebook.entry_point.getDbutils()", { env: "prod" });
+    expect(issues.map((issue) => issue.kind)).toEqual(["unused_parameter"]);
+  });
+
   test("near miss (parameters_not_checked): stays quiet when every task parameter is read by name", async () => {
     const issues = await inspectTempNotebook(
       [
