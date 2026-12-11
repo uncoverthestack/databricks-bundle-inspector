@@ -23,7 +23,7 @@ const NOTICE_ACKNOWLEDGED_KEY = "telemetry.noticeAcknowledgedIn";
 const SETTING_SECTION = "databricksBundleInspector";
 const SETTING_KEY = "telemetry.enabled";
 const LEARN_MORE_URL =
-  "https://github.com/uncoverthestack/databricks-bundle-inspector#telemetry";
+  "https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/docs/telemetry.md";
 const FLUSH_INTERVAL_MS = 60_000;
 const FLUSH_THRESHOLD = 20;
 
@@ -74,11 +74,11 @@ async function showNotice(
   onAcknowledged: () => void,
 ): Promise<void> {
   const choice = await vscode.window.showInformationMessage(
-    "Databricks Bundle Inspector collects usage data (features used, never paths, names or file contents) to guide development. Nothing is sent from this window. Sending starts in another VS Code window or after a restart, so you have time to turn it off.",
+    "Help improve Databricks Bundle Inspector by sharing anonymous usage data. Never paths, names or file contents.",
     "Learn More",
-    "Disable",
+    "Turn Off",
   );
-  if (choice === "Disable") {
+  if (choice === "Turn Off") {
     await vscode.workspace
       .getConfiguration(SETTING_SECTION)
       .update(SETTING_KEY, false, vscode.ConfigurationTarget.Global);
