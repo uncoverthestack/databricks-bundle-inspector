@@ -203,11 +203,12 @@ function OverviewRow({ item, note, state, onHover, onToggle, onOpen, register, p
  *   onOpen: (item: OverviewItem) => void,
  *   onOpenFile?: OpenFile | undefined,
  *   onClose: () => void,
+ *   onShowIssues?: (() => void) | undefined,
  *   pipelines: Pipelines | undefined,
  *   resolveName?: ((value: string) => string) | undefined,
  * }} props
  */
-function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFile, onClose, pipelines, resolveName }) {
+function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFile, onClose, onShowIssues, pipelines, resolveName }) {
   // The bundle's settings card shows while no box is selected (issue 903); this goes back to it.
   const bundle = overview.bundle;
   const pipeline = item.kind === "pipeline" ? pipelines?.get(item.id) : undefined;
@@ -311,17 +312,19 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
           {shownProblems.map((problem, index) => (
             <div key={index} className="flex gap-1.5 rounded-md border border-line bg-widget px-2 py-1.5" data-overview-problem={problem.severity}>
               <SeverityIcon severity={problem.severity} className="mt-0.5 shrink-0" style={{ color: problem.severity === "error" ? UI_COLOR.error : UI_COLOR.warning }} />
-              <div className="flex min-w-0 flex-col gap-0.5">
+              {/* Task keys and paths can be one long word: they wrap, so the details never scroll sideways. */}
+              <div className="flex min-w-0 flex-col gap-0.5 wrap-anywhere">
                 <div className="text-xs text-fg">
                   {problem.taskName && <span className="font-semibold">{problem.taskName}: </span>}
                   {problem.title}
                 </div>
+                {problem.detail && <div className="text-[11px] text-fg-soft" data-overview-problem-detail>{problem.detail}</div>}
                 {problem.fixHint && <div className="whitespace-pre-line text-[11px] leading-snug text-fg-soft">{problem.fixHint}</div>}
                 {problem.file && (
                   <button
                     type="button"
                     onClick={() => problem.file && onOpenFile?.(problem.file, problem.line, problem.column)}
-                    className="self-start break-all text-left text-[11px] text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    className="max-w-full self-start break-all text-left text-[11px] text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
                     {problem.file.split(/[\\/]/).pop()}
                     {problem.line ? `:${problem.line}` : ""}
@@ -330,7 +333,19 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
               </div>
             </div>
           ))}
-          {hiddenProblems > 0 && <div className="text-[11px] text-fg-soft">and {hiddenProblems} more in Issues</div>}
+          {hiddenProblems > 0 &&
+            (onShowIssues ? (
+              <button
+                type="button"
+                data-overview-more-problems
+                onClick={onShowIssues}
+                className="self-start text-left text-[11px] text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                and {hiddenProblems} more in Issues
+              </button>
+            ) : (
+              <div className="text-[11px] text-fg-soft">and {hiddenProblems} more in Issues</div>
+            ))}
         </div>
       )}
       {item.trigger && (
@@ -408,6 +423,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
  *   find?: string,
  *   problemsOnly?: boolean,
  *   onShowAll?: () => void,
+ *   onShowIssues?: () => void,
  *   scrollMemoryRef?: { current: number | null },
  *   openedGroups?: Set<string>,
  *   onOpenGroup?: (id: string) => void,
@@ -429,6 +445,8 @@ export default function BundleOverview({
   // The header's Issues switch: only boxes with a problem, and what they link to.
   problemsOnly = false,
   onShowAll,
+  // Opens the header's Issues list, where a box's problems past the first few are.
+  onShowIssues,
   // Holds how far the overview was scrolled, kept by the panel while a job or pipeline is open.
   // `null` until the overview has been scrolled at all; 0 is the top, a real place.
   scrollMemoryRef,
@@ -747,6 +765,7 @@ export default function BundleOverview({
           onOpen={onOpen}
           onOpenFile={onOpenFile}
           onClose={() => setSelectedId(null)}
+          onShowIssues={onShowIssues}
           pipelines={pipelines}
           resolveName={resolveName}
         />
