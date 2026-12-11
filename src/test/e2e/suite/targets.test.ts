@@ -430,7 +430,7 @@ export function targetsSuite() {
         await writeFile(config, "[ok]\nhost = https://ok.example.invalid\nnot a key value line\n");
         await openTerminal();
         assert.equal(typed.length, 0);
-        assert.match((await banner())?.blockedReason ?? "", /has a line the Databricks CLI can't read/);
+        assert.match((await banner())?.blockedReason ?? "", /the Databricks CLI can't read/);
         if (process.platform === "win32") return;
         await writeFile(config, "");
         await vscode.commands.executeCommand("databricksBundleInspector.test.checkTargetAgain", "dev");
@@ -439,7 +439,7 @@ export function targetsSuite() {
         try {
           await openTerminal();
           assert.equal(typed.length, 0);
-          assert.match((await banner())?.blockedReason ?? "", /can't be read/);
+          assert.match((await banner())?.blockedReason ?? "", /can't read/);
         } finally {
           await chmod(config, 0o600);
         }
@@ -452,7 +452,7 @@ export function targetsSuite() {
         assert.equal(typed.length, 1);
       });
 
-      it("a sign-in to another profile is not this one's, and this one's own rewrite is", async function () {
+      it("a sign-in to another profile is not this one's, and neither is a rewrite that changes nothing listed", async function () {
         this.timeout(120_000);
         const web = `[web-e2e]\nhost = ${HOST}\nauth_type = databricks-cli\n`;
         await writeFile(config, web);
@@ -467,11 +467,14 @@ export function targetsSuite() {
         await sleep(1_500);
         assert.equal((await banner())?.stage, "terminal");
 
-        // What `auth login --profile web-e2e` writes again: the same file, and a new copy.
+        // What `auth login --profile web-e2e` writes again: the same file, and a new copy. The
+        // CLI's list can't tell it from a token changed in another profile, so the file alone
+        // doesn't count it; the terminal's exit code does, with shell integration (#1060).
         await sleep(50);
         await writeFile(`${config}.bak`, await readFile(config, "utf8"));
         await writeFile(config, await readFile(config, "utf8"));
-        await waitFor(async () => (await banner())?.stage === "updated", "the profile-updated banner");
+        await sleep(1_500);
+        assert.equal((await banner())?.stage, "terminal");
       });
 
       it("a sign-in from another terminal under another name counts when the CLI picks the profile by host", async function () {
@@ -479,9 +482,12 @@ export function targetsSuite() {
         // No profile in Settings or the bundle, and ambiguous has a host: the CLI picks the profile by host.
         await setProfile(undefined);
         const data = (await pickTarget("ambiguous")) as GraphData & { signIn?: Banner };
-        assert.deepEqual(data?.signIn, { target: "ambiguous", stage: "needed", signsInAs: { profile: "ambiguous", source: "new" } });
+        // A made-up name: the host's first label and a random ending (#1060).
+        const made = data?.signIn?.signsInAs?.profile ?? "";
+        assert.match(made, /^ambiguous-[a-z0-9]{4}$/);
+        assert.deepEqual(data?.signIn, { target: "ambiguous", stage: "needed", signsInAs: { profile: made, source: "new" } });
         await openTerminal();
-        assert.deepEqual(typed.map((entry) => entry.text), ['databricks auth login --host "https://ambiguous.example.invalid" --profile "ambiguous"']);
+        assert.deepEqual(typed.map((entry) => entry.text), [`databricks auth login --host "https://ambiguous.example.invalid" --profile "${made}"`]);
 
         // Another workspace under another name is still not this sign-in.
         await writeFile(config, "[someone-else]\nhost = https://other.example.invalid\nauth_type = databricks-cli\n");
@@ -514,15 +520,24 @@ export function targetsSuite() {
         await setProfile(undefined);
         const data = (await pickTarget("dev")) as GraphData & { signIn?: Banner };
         assert.deepEqual(data?.signIn, { target: "dev", stage: "needed", signsInAs: { profile: "DEFAULT", source: "default" } });
-        // A browser profile for the workspace under another name: the CLI wouldn't use it here.
-        await writeFile(config, `[web-e2e]\nhost = ${HOST}\nauth_type = databricks-cli\n`);
+        // An empty config file holds no DEFAULT the CLI leaves out, so DEFAULT is offered.
         await openTerminal();
         assert.deepEqual(typed.map((entry) => entry.text), [`databricks auth login --host "${HOST}" --profile "DEFAULT"`]);
 
         // What `auth login --profile DEFAULT` writes: a copy of the old file, then DEFAULT.
         await writeFile(`${config}.bak`, await readFile(config, "utf8"));
-        await writeFile(config, `[DEFAULT]\nhost = ${HOST}\nauth_type = databricks-cli\n\n[web-e2e]\nhost = ${HOST}\nauth_type = databricks-cli\n`);
+        await writeFile(config, `[DEFAULT]\nhost = ${HOST}\nauth_type = databricks-cli\n`);
         await waitFor(async () => (await banner())?.stage === "updated", "the sign-in saved banner");
+      });
+
+      it("a target with no host: with other profiles and no DEFAULT listed, DEFAULT isn't offered, as one with no host may be there", async function () {
+        this.timeout(120_000);
+        await setProfile(undefined);
+        await writeFile(config, `[web-e2e]\nhost = ${HOST}\nauth_type = databricks-cli\n`);
+        await pickTarget("dev");
+        await openTerminal();
+        assert.equal(typed.length, 0);
+        assert.match((await banner())?.blockedReason ?? "", /doesn't list a "DEFAULT" profile/);
       });
 
       it("a target with no host: a DEFAULT with a token is not replaced, and the banner says to pick a profile", async function () {

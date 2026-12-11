@@ -37,3 +37,36 @@ Only the latest release on the VS Code Marketplace and Open VSX receives fixes.
   user only, and one another user made or a link is never used: a new private folder is.
 - Usage telemetry never includes paths, names or file contents, and can be turned off.
   See the [README](README.md#telemetry).
+
+## Credential handling
+
+Databricks Bundle Inspector leaves Databricks sign-in and credentials to the official Databricks CLI.
+
+The extension:
+
+- Does not open or parse the Databricks config file (`~/.databrickscfg`, or the file
+  `DATABRICKS_CONFIG_FILE` names) or OAuth token caches.
+- Does not request, store or send Databricks access tokens, refresh tokens or client secrets.
+- Finds your profiles with the CLI's `databricks auth profiles` command only, and keeps each
+  profile's name, host and sign-in type. It never asks the CLI about a single profile, as that
+  can make the CLI sign in with it. While the sign-in terminal is open it checks when that file
+  last changed and how big it is, never what it holds, for up to 10 minutes.
+- Never runs `databricks auth token`, `databricks auth env` or `databricks auth describe`.
+- Signs in by typing `databricks auth login` into a terminal for you to run; it never runs it
+  itself.
+- Passes VS Code's environment to the Databricks CLI unchanged, so a sign-in set with variables
+  such as `DATABRICKS_TOKEN` keeps working. It does not read those values, and the profile
+  commands above get none of them.
+- Reads your git config files only to find your global git ignore file, and keeps nothing else
+  from them.
+- Makes no network requests while showing the structural preview. Older Databricks CLI versions
+  may contact a profile's workspace to read its public settings when the extension lists
+  profiles; no credential is sent. When you check a real target, the Databricks CLI contacts
+  that target's workspace.
+- Does not include credentials in telemetry.
+
+A test runs the Databricks CLI with made-up credentials and fails if the structural preview
+makes a request, or if a credential appears in what the extension shows or in any request.
+
+These choices limit how much the extension touches your credentials, but they are not a
+sandbox. Like any VS Code extension, it runs with the permissions of the VS Code extension host.

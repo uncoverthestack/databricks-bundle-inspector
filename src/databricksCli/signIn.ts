@@ -1,6 +1,8 @@
+import { randomInt } from "node:crypto";
 import path from "node:path";
 import { isScalar, parseDocument } from "yaml";
 import { anchorsOf, entries } from "../bundle/variableSources.js";
+import type { ProfileSection, ProfileSections } from "./profiles.js";
 
 /**
  * Signing in for a target: the extension types `databricks auth login` into a terminal and
@@ -15,49 +17,11 @@ import { anchorsOf, entries } from "../bundle/variableSources.js";
  * - The CLI rewrites the whole config file and keeps a `.bak` copy beside it.
  */
 
-/** One `[section]` of the config file, keys lower-cased. */
-export type ConfigSection = Record<string, string>;
+/** One profile: its `host` and `auth_type`, as the Databricks CLI reports them (see profiles.ts). */
+export type ConfigSection = ProfileSection;
 
-/** Every section of a `.databrickscfg` file, by name as written. */
-export type ConfigSections = Map<string, ConfigSection>;
-
-/**
- * The sections of a `.databrickscfg` file, or undefined when a line isn't one the CLI reads,
- * as then nobody can say which profiles it holds. Read from the file, not `databricks auth
- * profiles`, which leaves out a profile with no host (checked on CLI 0.299.0 and 1.21.0),
- * though signing in under its name would still replace it. Read as `auth profiles` reads it
- * on CLI 0.299.0 and 1.21.0: keys before the first `[section]` are the DEFAULT profile, a
- * section name ends at the line's last `]` (so `[a] # note` is `a`) and keeps its spaces,
- * `:` works as `=`, and a line with neither makes the CLI refuse the whole file.
- */
-export function parseConfigSections(text: string): ConfigSections | undefined {
-  const sections: ConfigSections = new Map();
-  let current: ConfigSection | undefined;
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith(";") || line.startsWith("#")) continue;
-    if (line.startsWith("[")) {
-      const close = line.lastIndexOf("]");
-      if (close <= 1) return undefined;
-      const name = line.slice(1, close);
-      current = sections.get(name) ?? {};
-      sections.set(name, current);
-      continue;
-    }
-    const delimiter = line.search(/[=:]/);
-    if (delimiter <= 0) return undefined;
-    if (!current) {
-      current = sections.get("DEFAULT") ?? {};
-      sections.set("DEFAULT", current);
-    }
-    const key = line.slice(0, delimiter).trim().toLowerCase();
-    // An inline comment starts with a space then ; or #, as the CLI's ini reader reads it.
-    let value = line.slice(delimiter + 1).replace(/\s[;#].*$/, "").trim();
-    if (value.length >= 2 && (value[0] === '"' || value[0] === "'") && value.endsWith(value[0]!)) value = value.slice(1, -1);
-    current[key] = value;
-  }
-  return sections;
-}
+/** Every profile of the config file, by name as written. */
+export type ConfigSections = ProfileSections;
 
 /** A section that signs in through the browser: what `auth login` writes. */
 export function isBrowserSignIn(section: ConfigSection | undefined): boolean {
@@ -113,15 +77,28 @@ export function terminalCli(
   return /^[A-Za-z0-9_./\\][A-Za-z0-9_.~/\\:+-]*$/.test(cliFile) ? { command: cliFile } : undefined;
 }
 
-/** A profile name for a new sign-in: the host's first label (`adb-1234` from `adb-1234.azuredatabricks.net`), unique in the file. */
-export function newProfileName(host: string, sections: ConfigSections): string {
+/**
+ * A short random ending for a new profile name: 4 letters or digits, about 1.7 million kinds.
+ * The CLI's profile list leaves out profiles with no host, and signing in under one of their
+ * names replaces it, so a made-up name must not be one somebody could already have (#1060).
+ */
+export function randomNameEnding(): string {
+  const letters = "abcdefghijklmnopqrstuvwxyz0123456789";
+  return Array.from({ length: 4 }, () => letters[randomInt(letters.length)]).join("");
+}
+
+/**
+ * A profile name for a new sign-in: the host's first label and an ending (`adb-1234-k7f2` from
+ * `adb-1234.azuredatabricks.net`), unique among the profiles the CLI lists.
+ */
+export function newProfileName(host: string, sections: ConfigSections, ending: string): string {
   let label = "";
   try {
     label = new URL(host).hostname.split(".")[0] ?? "";
   } catch {
     // Not a URL: the fallback name.
   }
-  const base = label.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "databricks";
+  const base = `${label.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "databricks"}-${ending}`;
   // Names that differ only in letter case count as taken, as different tools read them differently.
   const taken = new Set([...sections.keys(), "default", "__settings__"].map((name) => name.toLowerCase()));
   if (!taken.has(base)) return base;
@@ -198,6 +175,8 @@ export function planSignIn(options: {
   profile: string | null | undefined;
   sections: ConfigSections;
   defaultOnly?: boolean;
+  /** The ending of a made-up name (see {@link randomNameEnding}): the same for one sign-in. */
+  nameEnding?: string;
 }): SignInPlan {
   const { sections } = options;
   if (options.defaultOnly && options.profile === undefined) {
@@ -242,7 +221,7 @@ export function planSignIn(options: {
     .map(([name]) => name)
     .sort((a, b) => a.localeCompare(b))[0];
   if (existing) return { kind: "ready", host: options.host, profile: existing, reuses: true };
-  return { kind: "ready", host: options.host, profile: newProfileName(options.host, sections), reuses: false };
+  return { kind: "ready", host: options.host, profile: newProfileName(options.host, sections, options.nameEnding ?? randomNameEnding()), reuses: false };
 }
 
 /**
@@ -272,28 +251,22 @@ export function signsInAs(
 }
 
 /**
- * Whether the CLI has updated the profile being signed in: after the change it signs in
- * through the browser for that workspace, and it is new, its settings changed, or the CLI
- * rewrote the file with no other profile changed (it writes the `.bak` copy each time it
- * saves a sign-in, whichever profile that is). Another edit to the file, or a sign-in to
- * another profile, is not one.
+ * Whether the profiles the CLI lists show the profile being signed in as saved: it signs in
+ * through the browser for that workspace, and it is new or its host or sign-in type changed.
+ * Signing in again to a profile that already was one changes nothing listed; the terminal's
+ * exit code tells that (see signInFlow.ts), never a change to another profile (#1060).
  */
 export function profileUpdated(options: {
   before: ConfigSections;
   after: ConfigSections;
   profile: string;
   host: string;
-  backupChanged: boolean;
 }): boolean {
   const { before, after, profile } = options;
   const was = before.get(profile);
   const now = after.get(profile);
   if (!now || !isBrowserSignIn(now) || workspaceOf(now.host) !== workspaceOf(options.host)) return false;
-  if (!was || text(was) !== text(now)) return true;
-  if (!options.backupChanged) return false;
-  const others = (sections: ConfigSections) =>
-    JSON.stringify([...sections].filter(([name]) => name !== profile).map(([name, section]) => [name, text(section)]).sort());
-  return others(before) === others(after);
+  return !was || text(was) !== text(now);
 }
 
 /**

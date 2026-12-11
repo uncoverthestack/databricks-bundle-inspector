@@ -1,8 +1,14 @@
 import { describe, test, expect } from "@jest/globals";
+import os from "node:os";
+import path from "node:path";
 import {
+  listProfiles,
   parseAmbiguousProfiles,
   parseProfileList,
+  profileListEnv,
   profilesForHost,
+  readProfileSections,
+  sectionsFromProfileList,
 } from "../../../databricksCli/profiles.js";
 
 // Messages as printed by `bundle validate -t <target>` when two profiles in the config
@@ -61,4 +67,85 @@ describe("profilesForHost", () => {
     ];
     expect(profilesForHost(profiles, "https://a.cloud.databricks.com").map((p) => p.name)).toEqual(["a", "b"]);
   });
+});
+
+// Output of Databricks CLI v1.31.0 for a throwaway config file (#1060). Paths shortened.
+const PROFILES_1_31 = JSON.stringify({
+  profiles: [
+    { name: "withhost", host: "https://adb-111.azuredatabricks.net", cloud: "azure", auth_type: "databricks-cli", valid: false },
+    { name: "tokenprof", host: "https://adb-222.azuredatabricks.net", cloud: "azure", auth_type: "", valid: false },
+    { name: "weird name", host: "https://adb-333.azuredatabricks.net", cloud: "azure", auth_type: "", valid: false },
+  ],
+});
+describe("profiles from the Databricks CLI, never from the file (#1060)", () => {
+  test("auth profiles: host and auth type of each profile, an empty auth type left out", () => {
+    expect(sectionsFromProfileList(PROFILES_1_31)).toEqual(
+      new Map([
+        ["withhost", { host: "https://adb-111.azuredatabricks.net", auth_type: "databricks-cli" }],
+        ["tokenprof", { host: "https://adb-222.azuredatabricks.net" }],
+        ["weird name", { host: "https://adb-333.azuredatabricks.net" }],
+      ]),
+    );
+    // An empty file, or one with only comments.
+    expect(sectionsFromProfileList('{"profiles": null}')).toEqual(new Map());
+    expect(sectionsFromProfileList("not json")).toBeUndefined();
+    expect(sectionsFromProfileList("{}")).toBeUndefined();
+  });
+
+  test("the CLI gets the file in full and no other DATABRICKS_ setting", () => {
+    expect(profileListEnv("/t/cfg", { PATH: "/usr/bin", DATABRICKS_HOST: "h", DATABRICKS_TOKEN: "t", databricks_config_profile: "p" })).toEqual({
+      PATH: "/usr/bin",
+      DATABRICKS_CONFIG_FILE: "/t/cfg",
+    });
+  });
+
+  test("no file yet is no profiles; any other failure is a reason, so nothing is offered", async () => {
+    const fail = (stderr: string) => (async () => {
+      throw Object.assign(new Error("exit 1"), { stderr });
+    }) as unknown as Parameters<typeof readProfileSections>[2];
+    const missing = fail("Error: cannot parse config file: no configuration file found at /t/cfg; please create one by running 'databricks auth login'");
+    expect(await readProfileSections("databricks", "/t/cfg", missing)).toEqual({ sections: new Map() });
+    const broken = fail("Error: cannot parse config file: key-value delimiter not found: badline");
+    expect(await readProfileSections("databricks", "/t/cfg", broken)).toEqual({ reason: expect.stringMatching(/can't read \/t\/cfg/) });
+  });
+
+  test("what the CLI prints is read; output that isn't the expected JSON is a reason, never a guess", async () => {
+    const answer = (stdout: string) => (async () => ({ stdout, stderr: "" })) as unknown as Parameters<typeof readProfileSections>[2];
+    const env: NodeJS.ProcessEnv[] = [];
+    const recording = (async (_file: string, _args: string[], options: { env: NodeJS.ProcessEnv }) => {
+      env.push(options.env);
+      return { stdout: PROFILES_1_31, stderr: "" };
+    }) as unknown as Parameters<typeof readProfileSections>[2];
+    const read = await readProfileSections("databricks", "/t/cfg", recording);
+    expect("sections" in read && [...read.sections.keys()]).toEqual(["withhost", "tokenprof", "weird name"]);
+    expect(env[0]?.DATABRICKS_CONFIG_FILE).toBe("/t/cfg");
+    expect(await readProfileSections("databricks", "/t/cfg", answer("Error: not json"))).toEqual({ reason: expect.stringMatching(/can't read/) });
+    const noStderr = (async () => {
+      throw new Error("spawn ENOENT");
+    }) as unknown as Parameters<typeof readProfileSections>[2];
+    expect(await readProfileSections("databricks", "/t/cfg", noStderr)).toEqual({ reason: expect.stringMatching(/can't read/) });
+  });
+
+  test("the profile picker's list: the CLI's profiles, or none when it fails", async () => {
+    const ok = (async () => ({ stdout: PROFILES_1_31, stderr: "" })) as unknown as Parameters<typeof listProfiles>[1];
+    const fails = (async () => {
+      throw new Error("exit 1");
+    }) as unknown as Parameters<typeof listProfiles>[1];
+    expect((await listProfiles("databricks", ok)).map((p) => p.name)).toEqual(["withhost", "tokenprof", "weird name"]);
+    expect(await listProfiles("databricks", fails)).toEqual([]);
+  });
+
+  test("a CLI that can't be started: no profiles, or a reason", async () => {
+    const missing = path.join(os.tmpdir(), "dbi-no-such-dir", "databricks");
+    expect(await listProfiles(missing)).toEqual([]);
+    expect(await readProfileSections(missing, "/t/cfg")).toEqual({ reason: expect.stringMatching(/can't read/) });
+  });
+
+  test("a listed profile with no host or sign-in type keeps just its name", () => {
+    expect(parseProfileList(JSON.stringify({ profiles: [{ name: "bare" }, { host: "https://no-name.example.invalid" }] }))).toEqual([{ name: "bare" }]);
+    expect(sectionsFromProfileList(JSON.stringify({ profiles: [{ name: "bare" }] }))).toEqual(new Map([["bare", {}]]));
+  });
+
+
+
 });
