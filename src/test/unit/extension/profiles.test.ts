@@ -1,6 +1,9 @@
 import { describe, test, expect } from "@jest/globals";
+import os from "node:os";
+import path from "node:path";
 import {
   describeHiddenProfile,
+  listProfiles,
   parseAmbiguousProfiles,
   parseProfileList,
   profileListEnv,
@@ -134,6 +137,55 @@ describe("profiles from the Databricks CLI, never from the file (#1060)", () => 
     const broken = fail("Error: cannot parse config file: key-value delimiter not found: badline");
     expect(await readProfileSections("databricks", "/t/cfg", broken)).toEqual({ reason: expect.stringMatching(/can't read \/t\/cfg/) });
     expect(await describeHiddenProfile("databricks", "/t/cfg", "x", broken)).toBe("unreadable");
+  });
+
+  test("what the CLI prints is read; output that isn't the expected JSON is a reason, never a guess", async () => {
+    const answer = (stdout: string) => (async () => ({ stdout, stderr: "" })) as unknown as Parameters<typeof readProfileSections>[2];
+    const env: NodeJS.ProcessEnv[] = [];
+    const recording = (async (_file: string, _args: string[], options: { env: NodeJS.ProcessEnv }) => {
+      env.push(options.env);
+      return { stdout: PROFILES_1_31, stderr: "" };
+    }) as unknown as Parameters<typeof readProfileSections>[2];
+    const read = await readProfileSections("databricks", "/t/cfg", recording);
+    expect("sections" in read && [...read.sections.keys()]).toEqual(["withhost", "tokenprof", "weird name"]);
+    expect(env[0]?.DATABRICKS_CONFIG_FILE).toBe("/t/cfg");
+    expect(await readProfileSections("databricks", "/t/cfg", answer("Error: not json"))).toEqual({ reason: expect.stringMatching(/can't read/) });
+    const noStderr = (async () => {
+      throw new Error("spawn ENOENT");
+    }) as unknown as Parameters<typeof readProfileSections>[2];
+    expect(await readProfileSections("databricks", "/t/cfg", noStderr)).toEqual({ reason: expect.stringMatching(/can't read/) });
+    expect(await describeHiddenProfile("databricks", "/t/cfg", "x", noStderr)).toBe("unreadable");
+    expect(await describeHiddenProfile("databricks", "/t/cfg", "x", answer(describe131({ auth_type: { value: "databricks-cli", source: fileSource } })))).toEqual({
+      auth_type: "databricks-cli",
+    });
+  });
+
+  test("the profile picker's list: the CLI's profiles, or none when it fails", async () => {
+    const ok = (async () => ({ stdout: PROFILES_1_31, stderr: "" })) as unknown as Parameters<typeof listProfiles>[1];
+    const fails = (async () => {
+      throw new Error("exit 1");
+    }) as unknown as Parameters<typeof listProfiles>[1];
+    expect((await listProfiles("databricks", ok)).map((p) => p.name)).toEqual(["withhost", "tokenprof", "weird name"]);
+    expect(await listProfiles("databricks", fails)).toEqual([]);
+  });
+
+  test("a CLI that can't be started: no profiles, a reason, or unreadable", async () => {
+    const missing = path.join(os.tmpdir(), "dbi-no-such-dir", "databricks");
+    expect(await listProfiles(missing)).toEqual([]);
+    expect(await readProfileSections(missing, "/t/cfg")).toEqual({ reason: expect.stringMatching(/can't read/) });
+    expect(await describeHiddenProfile(missing, "/t/cfg", "x")).toBe("unreadable");
+  });
+
+  test("a listed profile with no host or sign-in type keeps just its name", () => {
+    expect(parseProfileList(JSON.stringify({ profiles: [{ name: "bare" }, { host: "https://no-name.example.invalid" }] }))).toEqual([{ name: "bare" }]);
+    expect(sectionsFromProfileList(JSON.stringify({ profiles: [{ name: "bare" }] }))).toEqual(new Map([["bare", {}]]));
+  });
+
+  test("auth describe output in an unexpected shape is unreadable or nothing, and only strings are kept as written", () => {
+    expect(sectionFromDescribe(JSON.stringify({ details: {} }))).toBeUndefined();
+    expect(sectionFromDescribe(JSON.stringify({ details: { configuration: [] } }))).toBe("unreadable");
+    expect(sectionFromDescribe(JSON.stringify({ details: { configuration: null } }))).toBe("unreadable");
+    expect(sectionFromDescribe(describe131({ odd: null, host: { value: 42, source: fileSource } }))).toEqual({ host: "set" });
   });
 
   test("the profile name goes to the CLI as one argument, so a name starting with - is not a flag", async () => {

@@ -54,14 +54,14 @@ export function profilesForHost(profiles: DatabricksProfile[], host: string): Da
  * Lists the profiles in `~/.databrickscfg` (or `DATABRICKS_CONFIG_FILE`). With
  * `--skip-validate` the CLI reads the file only and contacts no workspace.
  */
-export async function listProfiles(cliPath: string): Promise<DatabricksProfile[]> {
+export async function listProfiles(cliPath: string, run: typeof execFileAsync = execFileAsync): Promise<DatabricksProfile[]> {
   try {
-    const { stdout } = await execFileAsync(
+    const { stdout } = await run(
       cliPath,
       ["auth", "profiles", "--skip-validate", "--output", "json"],
       { timeout: 10_000 },
     );
-    return parseProfileList(stdout);
+    return parseProfileList(String(stdout));
   } catch {
     return [];
   }
