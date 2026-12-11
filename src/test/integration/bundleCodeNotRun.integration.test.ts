@@ -220,9 +220,25 @@ describe(`the preview's output says why jobs may be missing (${cli})`, () => {
  * Linux and macOS; the CLI matrix runs on Linux.
  */
 const onPosix = process.platform === "win32" ? describe.skip : describe;
-const PYTHON_SECTIONS: { name: string; extra: string[] }[] = [
-  { name: "venv_path only", extra: [] },
-  { name: "resources", extra: ["  resources:", '    - "resources:load_resources"'] },
+const NOT_RUN = "This bundle's Python code (the python section) was not run. The inspector never runs code from a bundle";
+// The warning says what the skipped step would have done, from what the CLI prints (#907).
+const PYTHON_SECTIONS: { name: string; extra: string[]; message: string }[] = [
+  { name: "venv_path only", extra: [], message: `${NOT_RUN}.` },
+  {
+    name: "resources",
+    extra: ["  resources:", '    - "resources:load_resources"'],
+    message: `${NOT_RUN}, so resources defined in Python may be missing here.`,
+  },
+  {
+    name: "mutators",
+    extra: ["  mutators:", '    - "mutators:add_tag"'],
+    message: `${NOT_RUN}, so changes its mutators make to resources may be missing here.`,
+  },
+  {
+    name: "resources and mutators",
+    extra: ["  resources:", '    - "resources:load_resources"', "  mutators:", '    - "mutators:add_tag"'],
+    message: `${NOT_RUN}, so resources defined in Python, and changes its mutators make, may be missing here.`,
+  },
 ];
 const SIGN_IN_ENV = ["DATABRICKS_HOST", "DATABRICKS_TOKEN", "DATABRICKS_CONFIG_FILE", "DATABRICKS_CONFIG_PROFILE"] as const;
 
@@ -299,8 +315,7 @@ onPosix(`a bundle's Python step is not started by the inspector (${cli})`, () =>
         expect(diagnostics).toEqual([
           {
             severity: "warning",
-            message:
-              "This bundle's Python code (the python section) was not run. The inspector never runs code from a bundle, so resources defined in Python are missing here.",
+            message: section.message,
             path: "databricks.yml",
             line: 4,
             column: 1,

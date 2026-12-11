@@ -100,17 +100,37 @@ interface NotRunDiagnostic {
   column?: number;
 }
 
+const PYTHON_NOT_RUN = "This bundle's Python code (the python section) was not run. The inspector never runs code from a bundle";
+
+/**
+ * What the python section's skipped step would have done, from the fields it sets, as the CLI
+ * prints them even in restricted mode (CLI v1.31.0, #907): `resources` adds resources,
+ * `mutators` changes the ones in YAML, and `venv_path` alone does neither. With no bundle
+ * output to read, the plain "may differ" line.
+ */
+export function pythonNotRunMessage(bundle?: unknown): string {
+  const root = (bundle ?? undefined) as { python?: unknown; experimental?: { python?: unknown } } | undefined;
+  const section = (root?.python ?? root?.experimental?.python) as { resources?: unknown; mutators?: unknown } | undefined;
+  if (!section || typeof section !== "object") return `${PYTHON_NOT_RUN}, so what it shows may differ from a deploy.`;
+  const set = (value: unknown) => Array.isArray(value) && value.length > 0;
+  const adds = set(section.resources);
+  const changes = set(section.mutators);
+  if (adds && changes) return `${PYTHON_NOT_RUN}, so resources defined in Python, and changes its mutators make, may be missing here.`;
+  if (adds) return `${PYTHON_NOT_RUN}, so resources defined in Python may be missing here.`;
+  if (changes) return `${PYTHON_NOT_RUN}, so changes its mutators make to resources may be missing here.`;
+  return `${PYTHON_NOT_RUN}.`;
+}
+
 const NOT_RUN = [
   {
     cliError: /running scripts is not allowed when DATABRICKS_BUNDLE_RESTRICTED_CODE_EXECUTION is set/i,
-    message:
+    message: () =>
       "This bundle's scripts (experimental.scripts) were not run. The inspector never runs code from a bundle, so what it shows may differ from a deploy.",
     key: /^\s*scripts\s*:/,
   },
   {
     cliError: /running python code is not allowed when DATABRICKS_BUNDLE_RESTRICTED_CODE_EXECUTION is set/i,
-    message:
-      "This bundle's Python code (the python section) was not run. The inspector never runs code from a bundle, so resources defined in Python are missing here.",
+    message: pythonNotRunMessage,
     key: /^\s*python\s*:/,
   },
 ];
@@ -128,9 +148,18 @@ export function isRestrictedExecutionError(stderr: string | undefined): boolean 
 export async function explainCodeNotRun<T extends NotRunDiagnostic>(
   diagnostics: T[],
   bundleDir: string,
+  /** The CLI's output, when there is any: its bundle says what the python section sets. */
+  stdout?: string,
 ): Promise<T[]> {
   if (!diagnostics.some((d) => NOT_RUN.some((rule) => rule.cliError.test(d.message)))) {
     return diagnostics;
+  }
+  // Read only here, when a rule matched: the output can be large.
+  let bundle: unknown;
+  try {
+    bundle = stdout?.trim() ? JSON.parse(stdout) : undefined;
+  } catch {
+    bundle = undefined;
   }
   let bundleFile = "databricks.yml";
   let lines: string[] = [];
@@ -151,7 +180,7 @@ export async function explainCodeNotRun<T extends NotRunDiagnostic>(
     return {
       ...diagnostic,
       severity: "warning",
-      message: rule.message,
+      message: rule.message(bundle),
       path: bundleFile,
       line: line + 1,
       column: (lines[line]?.search(/\S/) ?? 0) + 1,
