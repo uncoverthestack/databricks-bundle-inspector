@@ -28,6 +28,7 @@ module.exports = {
     "<rootDir>/src/test/integration/realTargetFallback.integration.test.ts",
     "<rootDir>/src/test/integration/verifyCliPath.integration.test.ts",
     "<rootDir>/src/test/integration/signInProfilesCli.integration.test.ts",
+    "<rootDir>/src/test/integration/noCredentialLeaks.integration.test.ts",
     "<rootDir>/src/test/integration/quickFix.integration.test.ts",
     "<rootDir>/src/test/integration/pathSuggestion.integration.test.ts",
     "<rootDir>/src/test/integration/targetOverrideLocation.integration.test.ts",
