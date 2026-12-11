@@ -605,6 +605,15 @@ function readFacts(root: SyntaxNode): PythonFacts {
           if (owner.module === "jobs") return attribute === "taskValues" ? { kind: "module", module: "jobs.taskValues" } : UNKNOWN;
           return { kind: "method", module: owner.module, method: attribute, ...(owner.viaDBUtils ? { viaDBUtils: true as const } : {}) };
         }
+        // `dbutils.notebook.entry_point.getCurrentBindings()` returns every parameter of the
+        // run, task and job ones alike, as `dbutils.widgets.getAll()` does, and `"x" in` it
+        // (or its `.keys()`) guards a read the same way (live, serverless, CLI v1.31.0,
+        // 2026-12-11, 2 runs each, #1003), so it is read as that.
+        if (owner.kind === "method" && owner.module === "notebook" && owner.method === "entry_point") {
+          return attribute === "getCurrentBindings"
+            ? { kind: "method", module: "widgets", method: "getAll", ...(owner.viaDBUtils ? { viaDBUtils: true as const } : {}) }
+            : UNKNOWN;
+        }
         if (owner.kind === "client" && attribute === "secrets") return { kind: "sdkSecrets" };
         if (owner.kind === "sdkSecrets") return { kind: "sdkMethod", method: attribute };
         return UNKNOWN;
