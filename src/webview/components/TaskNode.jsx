@@ -3,7 +3,7 @@ import { Handle, Position } from "@xyflow/react";
 import ProblemBadge from "./ProblemBadge";
 import TypeDot from "./TypeDot";
 import { EXIT_TOP } from "../lib/dagFlow";
-import { problemWords } from "../lib/taskProblems";
+import { badgeCounts, problemWords } from "../lib/taskProblems";
 import { UI_COLOR } from "../lib/vscodeTheme";
 
 // A ring where a branch line starts. Nothing can be dragged from it: the graph is read-only.
@@ -20,7 +20,8 @@ export default function TaskNode({ data, selected }) {
   const tone = data.problemTone ?? "none";
   const toneColor = tone === "error" ? UI_COLOR.error : tone === "warning" ? UI_COLOR.warning : undefined;
   const dimmed = data.focusState === "dimmed";
-  const issueCount = data.issueCounts?.total ?? 0;
+  // Issues and notes get a badge each, so a note never adds to the warning count (issue 1046).
+  const { issues: issueCount, notes: noteCount } = badgeCounts(data.issueCounts);
   const exits = data.branchExits;
   // An If/else box shows its comparison alone: its exits already say what kind of task it is.
   const secondLine = exits
@@ -67,7 +68,14 @@ export default function TaskNode({ data, selected }) {
           </div>
         )}
       </div>
-      {issueCount > 0 && <ProblemBadge count={issueCount} tone={tone} title={problemWords(data.issueCounts)} />}
+      {issueCount > 0 && (
+        <ProblemBadge
+          count={issueCount}
+          tone={tone}
+          title={problemWords({ errors: data.issueCounts?.errors ?? 0, warnings: data.issueCounts?.warnings ?? 0 })}
+        />
+      )}
+      {noteCount > 0 && <ProblemBadge count={noteCount} tone="none" title={problemWords({ errors: 0, warnings: 0, infos: noteCount })} />}
       {exits ? (
         <>
           <div className="flex shrink-0 flex-col items-end gap-3.5 text-[10px] font-semibold leading-[10px] text-fg-soft">

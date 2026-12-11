@@ -46,6 +46,12 @@ export function problemWords(counts: { errors: number; warnings: number; infos?:
   return [part(counts.errors, "error"), part(counts.warnings, "warning"), part(counts.infos ?? 0, "note")].filter(Boolean).join(", ");
 }
 
+/** What a task box shows: errors and warnings on one badge, notes on their own (issue 1046). */
+export function badgeCounts(counts: { errors: number; warnings: number; infos?: number | undefined } | undefined): { issues: number; notes: number } {
+  if (!counts) return { issues: 0, notes: 0 };
+  return { issues: counts.errors + counts.warnings, notes: counts.infos ?? 0 };
+}
+
 export function problemTone(counts: { errors: number; warnings: number; infos?: number | undefined; total?: number | undefined } | undefined): TaskProblemTone {
   if (!counts) return "none";
   if (counts.errors > 0) return "error";

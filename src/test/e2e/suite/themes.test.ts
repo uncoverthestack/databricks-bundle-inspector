@@ -447,7 +447,8 @@ export function themesSuite() {
           const boxes = [...document.querySelectorAll(".react-flow__node")].map((node) => ({
             name: node.querySelector("[title]")?.getAttribute("title") ?? node.textContent,
             tone: node.querySelector("[data-problem-tone]")?.dataset.problemTone,
-            count: Number(node.querySelector("[data-problem-count]")?.dataset.problemCount ?? 0),
+            // Notes have their own grey badge and are not issues (issue 1046).
+            count: Number(node.querySelector("[data-problem-badge]:not([data-problem-badge=info])")?.dataset.problemCount ?? 0),
             badge: node.querySelector("[data-problem-badge]")?.dataset.problemBadge ?? null,
           }));
           const issues = document.querySelector('[data-graph-mode="issues"]');
