@@ -318,7 +318,6 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
                   {problem.taskName && <span className="font-semibold">{problem.taskName}: </span>}
                   {problem.title}
                 </div>
-                {problem.detail && <div className="text-[11px] text-fg-soft" data-overview-problem-detail>{problem.detail}</div>}
                 {problem.fixHint && <div className="whitespace-pre-line text-[11px] leading-snug text-fg-soft">{problem.fixHint}</div>}
                 {problem.file && (
                   <button
