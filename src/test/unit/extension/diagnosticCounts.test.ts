@@ -4,6 +4,8 @@ import path from "node:path";
 import * as inspector from "../../../bundle/inspectBundle.js";
 import * as issues from "../../../bundle/issues.js";
 import type * as validation from "../../../bundle/validateBundle.js";
+import { splitNotes } from "../../../bundle/issueSeverity.js";
+import { isNotChecked } from "../../../bundle/notCheckedFindings.js";
 import { bundleNotChecked, bundleProblemCount, bundleProblems, folderProblemCount, forgetBundleDiagnostics, updateBundleDiagnostics } from "../../../extension/diagnostics.js";
 
 jest.mock("vscode", () => ({
@@ -96,5 +98,47 @@ describe("what wasn't checked is in no count and not in the Problems panel (#979
     expect(bundleNotChecked(root)).toEqual({ pickTarget: 1, other: 0 });
     await check([finding("warning", 2)]);
     expect(bundleNotChecked(root)).toBeUndefined();
+  });
+});
+
+describe("the status bar counts notes as the graph does (#1025)", () => {
+  // What the graph's header counts: every finding but what wasn't checked, split by isNote.
+  const graphCounts = (found: issues.InspectorIssue[]) => {
+    const { issues: problems, notes } = splitNotes(found.filter((issue) => !isNotChecked(issue)));
+    return { problems: problems.length, notes: notes.length };
+  };
+
+  test("every level, in a file or not, gives the same issue and note counts in both", async () => {
+    const found = [
+      finding("error", 1), finding("warning", 2), finding("info", 3),
+      finding("error", 4, false), finding("warning", 5, false), finding("info", 6, false),
+      { ...finding("info", 7), id: "unchecked", kind: "path_not_checked" as const },
+    ];
+    await check(found);
+    expect(graphCounts(found)).toEqual({ problems: 4, notes: 2 });
+    expect(bundleProblemCount(root)).toMatchObject(graphCounts(found));
+    expect(folderProblemCount([root], collection)).toMatchObject(graphCounts(found));
+  });
+
+  test("a level neither knows is a warning in both, not a note in one and an issue in the other", async () => {
+    const odd = { ...finding("info", 1), severity: "hint" } as unknown as issues.InspectorIssue;
+    const oddNoFile = { ...finding("info", 2, false), severity: undefined } as unknown as issues.InspectorIssue;
+    await check([odd, oddNoFile]);
+    expect(graphCounts([odd, oddNoFile])).toEqual({ problems: 2, notes: 0 });
+    expect(bundleProblemCount(root)).toMatchObject({ problems: 2, notes: 0 });
+    expect(shown.get(file)?.map((diagnostic) => diagnostic.severity)).toEqual([vscode.DiagnosticSeverity.Warning]);
+  });
+
+  test("a failed check: a CLI recommendation with no file is a note, its error and warning are problems", async () => {
+    await updateBundleDiagnostics({ ok: false, error: {
+      bundleDir: root, bundleName: "counts", error: "Failed to validate Databricks bundle.", errorCode: "VALIDATION_FAILED",
+      diagnostics: [
+        { severity: "error", message: "broken" },
+        { severity: "warning", message: "odd" },
+        { severity: "info", message: "consider this" },
+      ],
+    } }, root, collection, new Map());
+    expect(bundleProblemCount(root)).toMatchObject({ problems: 2, errors: 1, notes: 1, graphOnly: 3 });
+    expect(bundleProblems(root, "notes").graphOnly).toBe(1);
   });
 });
