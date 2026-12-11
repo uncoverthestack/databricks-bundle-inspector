@@ -235,28 +235,22 @@ export function signsInAs(
 }
 
 /**
- * Whether the CLI has updated the profile being signed in: after the change it signs in
- * through the browser for that workspace, and it is new, its settings changed, or the CLI
- * rewrote the file with no other profile changed (it writes the `.bak` copy each time it
- * saves a sign-in, whichever profile that is). Another edit to the file, or a sign-in to
- * another profile, is not one.
+ * Whether the profiles the CLI lists show the profile being signed in as saved: it signs in
+ * through the browser for that workspace, and it is new or its host or sign-in type changed.
+ * Signing in again to a profile that already was one changes nothing listed; the terminal's
+ * exit code tells that (see signInFlow.ts), never a change to another profile (#1060).
  */
 export function profileUpdated(options: {
   before: ConfigSections;
   after: ConfigSections;
   profile: string;
   host: string;
-  backupChanged: boolean;
 }): boolean {
   const { before, after, profile } = options;
   const was = before.get(profile);
   const now = after.get(profile);
   if (!now || !isBrowserSignIn(now) || workspaceOf(now.host) !== workspaceOf(options.host)) return false;
-  if (!was || text(was) !== text(now)) return true;
-  if (!options.backupChanged) return false;
-  const others = (sections: ConfigSections) =>
-    JSON.stringify([...sections].filter(([name]) => name !== profile).map(([name, section]) => [name, text(section)]).sort());
-  return others(before) === others(after);
+  return !was || text(was) !== text(now);
 }
 
 /**

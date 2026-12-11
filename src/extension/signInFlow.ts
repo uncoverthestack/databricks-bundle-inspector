@@ -16,7 +16,6 @@ import {
   type ProfileSource,
   type SignInPlan,
 } from "../databricksCli/signIn.js";
-import type { ProfileSection } from "../databricksCli/profiles.js";
 
 export type { SignInBanner, SignInStage } from "../shared/webviewMessages.js";
 import type { SignInBanner, SignInStage } from "../shared/webviewMessages.js";
@@ -35,6 +34,8 @@ interface Flow {
   planning?: Promise<void>;
   /** The terminal the command was typed into, so closing it ends the wait. */
   terminal?: vscode.Terminal;
+  /** The profile typed into that terminal, to match its `auth login` when it ends. */
+  typedProfile?: string;
 }
 
 export interface SignInDeps {
@@ -52,11 +53,6 @@ export interface SignInDeps {
    * never opens the file, which holds tokens and secrets. A reason when the CLI can't read it.
    */
   profiles(configFile: string): Promise<{ sections: ConfigSections } | { reason: string }>;
-  /**
-   * A profile `auth profiles` leaves out (one with no host), from `databricks auth describe`:
-   * undefined when the file sets nothing for the name, "unreadable" when the CLI can't say.
-   */
-  hiddenProfile(configFile: string, name: string): Promise<ProfileSection | undefined | "unreadable">;
   /** How often the config file's change times are checked while the sign-in terminal is open (250 ms: two saves a second apart are two changes). Tests shorten it. */
   pollMs?: number;
 }
@@ -104,6 +100,7 @@ export function terminalEnv(
 export class SignInFlow implements vscode.Disposable {
   private flow: Flow | undefined;
   private readonly terminalClosed: vscode.Disposable;
+  private readonly commandEnded: vscode.Disposable | undefined;
 
   constructor(private readonly deps: SignInDeps) {
     // Closing the terminal ends any sign-in running in it: the banner starts over, unless the CLI saved one first.
@@ -117,6 +114,25 @@ export class SignInFlow implements vscode.Disposable {
       void this.planNeeded(flow);
       this.deps.changed(flow.root, this.banner());
     });
+    // Signing in again to a profile that already signs in through the browser changes nothing
+    // the CLI lists. The terminal's shell integration says when the typed `auth login` ended
+    // and how: exit code 0 is this sign-in saved. Without shell integration, Check again (#1060).
+    this.commandEnded = vscode.window.onDidEndTerminalShellExecution?.((event) => {
+      const flow = this.flow;
+      if (!flow || flow.stage !== "terminal" || event.terminal !== flow.terminal || event.exitCode !== 0) return;
+      const line = event.execution.commandLine.value;
+      if (!/\bauth\s+login\b/.test(line) || !line.includes(`--profile "${flow.typedProfile}"`)) return;
+      this.signedIn(flow);
+    });
+  }
+
+  /** The CLI saved this sign-in: no more waiting, and the banner says so. */
+  private signedIn(flow: Flow): void {
+    flow.watch?.stop();
+    delete flow.watch;
+    flow.stage = "updated";
+    this.deps.telemetry("profile_updated");
+    this.deps.changed(flow.root, this.banner());
   }
 
   /**
@@ -254,6 +270,7 @@ export class SignInFlow implements vscode.Disposable {
       env: terminalEnv(cli),
     });
     flow.terminal = terminal;
+    flow.typedProfile = plan.profile;
     terminal.show();
     // Typed, not run: the user reads it and presses Enter.
     terminal.sendText(signInCommand(plan.host, plan.profile, cli.command), false);
@@ -265,6 +282,7 @@ export class SignInFlow implements vscode.Disposable {
 
   dispose(): void {
     this.terminalClosed.dispose();
+    this.commandEnded?.dispose();
     this.reset();
   }
 
@@ -324,9 +342,10 @@ export class SignInFlow implements vscode.Disposable {
   }
 
   /**
-   * The sign-in for the target, from the profiles the CLI lists (`listed`). A name the plan
-   * would use that isn't listed may still be in the file as a profile with no host, which
-   * signing in would replace, so the CLI is asked about it before the name is used.
+   * The sign-in for the target, from the profiles the CLI lists (`listed`). The CLI leaves out
+   * a profile with no host, which signing in would replace, and nothing else tells whether one
+   * is there without signing in with it (`auth describe` does, for some kinds, #1060). So a
+   * name the checks use that isn't listed is offered only when the config file is missing or empty (its size, never its text).
    */
   private async plan(root: string, target: string, askedHost?: string): Promise<{ plan: SignInPlan; listed: ConfigSections }> {
     const workspace = this.workspace(root, target);
@@ -334,36 +353,35 @@ export class SignInFlow implements vscode.Disposable {
     const list = await this.deps.profiles(configFile);
     if ("reason" in list) return { plan: { kind: "blocked", reason: list.reason }, listed: new Map() };
     const listed = list.sections;
-    let sections = listed;
-    const asked = new Set<string>();
-    for (;;) {
-      const plan = planSignIn({
-        host: askedHost ?? workspace.host,
-        // As the CLI picks it: --profile (the setting), then the environment, then the bundle.
-        profile: this.deps.configuredProfile() ?? environmentProfile() ?? workspace.profile,
-        sections,
-        // A host set with a variable still has one when the CLI runs, so it picks by host.
-        defaultOnly: workspace.host === undefined,
-      });
-      const name = plan.kind === "ready" || plan.kind === "needs_host" ? plan.profile : undefined;
-      if (name === undefined || sections.has(name)) return { plan, listed };
-      if (asked.size >= 10) {
-        return { plan: { kind: "blocked", reason: `no free profile name was found in ${configFile}` }, listed };
-      }
-      asked.add(name);
-      const hidden = await this.deps.hiddenProfile(configFile, name);
-      if (hidden === "unreadable") {
-        return { plan: { kind: "blocked", reason: `the Databricks CLI couldn't say whether ${configFile} already has a "${name}" profile` }, listed };
-      }
-      if (!hidden) return { plan, listed };
-      sections = new Map(sections).set(name, hidden);
+    // As the CLI picks it: --profile (the setting), then the environment, then the bundle.
+    const named = this.deps.configuredProfile() ?? environmentProfile() ?? workspace.profile;
+    const plan = planSignIn({
+      host: askedHost ?? workspace.host,
+      profile: named,
+      sections: listed,
+      // A host set with a variable still has one when the CLI runs, so it picks by host.
+      defaultOnly: workspace.host === undefined,
+    });
+    // The name the checks use: the one set, or DEFAULT for a target with no host.
+    const used = typeof named === "string" ? named : named === undefined && workspace.host === undefined ? "DEFAULT" : undefined;
+    const name = plan.kind === "ready" || plan.kind === "needs_host" ? plan.profile : undefined;
+    if (used !== undefined && name === used && !listed.has(used) && (fileSize(configFile) ?? 0) > 0) {
+      return {
+        plan: {
+          kind: "blocked",
+          reason: `the Databricks CLI doesn't list a "${used}" profile, and one with no workspace address may still be in ${configFile}, which signing in would replace`,
+        },
+        listed,
+      };
     }
+    return { plan, listed };
   }
 
   /**
    * Waits for the CLI to save the profile: checks when the config file and its `.bak` copy
    * last changed (never what they hold), and after a change asks the CLI for the profiles
-   * again. Stops on success, when the terminal closes, on Check again, or after 10 minutes.
+   * again. A change counts once the CLI has listed it: a failed listing is tried again, up to
+   * 3 times. Stops on success, when the terminal closes, on Check again, or after 10 minutes.
    * With `anyName`, a sign-in for the workspace under another name counts too, as when the
    * user signs in from their own terminal and the CLI picks the profile by host.
    */
@@ -376,55 +394,68 @@ export class SignInFlow implements vscode.Disposable {
   ): void {
     flow.watch?.stop();
     const backup = `${configFile}.bak`;
+    const pollMs = this.deps.pollMs ?? 250;
     const stamp = () => `${modifiedTime(configFile)}|${modifiedTime(backup)}`;
     // The profiles at the last change that wasn't this sign-in, so a sign-in to another
     // profile in between doesn't hide this one's.
     let before = listed;
-    let backupTime = modifiedTime(backup);
     let seen = stamp();
     let settling: string | undefined;
+    let failures = 0;
+    let retryAt = 0;
     let busy = false;
     const started = Date.now();
     const stop = () => clearInterval(timer);
+    /** A listing that failed: try the same change again later, and give up on it after 3. */
+    const failed = (now: string) => {
+      failures++;
+      if (failures >= 3) seen = now;
+      else retryAt = Date.now() + failures * pollMs * 4;
+    };
     const tick = async () => {
       if (this.flow !== flow || flow.stage !== "terminal" || Date.now() - started > WATCH_LIMIT_MS) return stop();
-      if (busy) return;
+      if (busy || Date.now() < retryAt) return;
       const now = stamp();
       if (now === seen) return;
       // The CLI writes the file and its copy one after the other: list once neither moves.
       if (settling !== now) {
         settling = now;
+        failures = 0;
         return;
       }
       busy = true;
       try {
         const list = await this.deps.profiles(configFile);
         if (this.flow !== flow || flow.stage !== "terminal") return;
+        // Not seen until listed: a slow or failing CLI must not use up the change (#1060).
+        if ("reason" in list) return failed(now);
         seen = now;
         settling = undefined;
-        if ("reason" in list) return;
         const after = list.sections;
-        const time = modifiedTime(backup);
         const signedIn =
-          profileUpdated({ before, after, profile: plan.profile, host: plan.host, backupChanged: time !== backupTime }) ||
+          profileUpdated({ before, after, profile: plan.profile, host: plan.host }) ||
           (anyName && otherProfileSignedIn({ before, after, profile: plan.profile, host: plan.host }) !== undefined);
         if (!signedIn) {
           before = after;
-          backupTime = time;
           return;
         }
-        stop();
-        flow.stage = "updated";
-        this.deps.telemetry("profile_updated");
-        this.deps.changed(flow.root, this.banner());
+        this.signedIn(flow);
       } catch {
-        // Checked again at the next change.
+        failed(now);
       } finally {
         busy = false;
       }
     };
-    const timer = setInterval(() => void tick(), this.deps.pollMs ?? 250);
+    const timer = setInterval(() => void tick(), pollMs);
     flow.watch = { stop };
+  }
+}
+
+function fileSize(file: string): number | undefined {
+  try {
+    return statSync(file).size;
+  } catch {
+    return undefined;
   }
 }
 

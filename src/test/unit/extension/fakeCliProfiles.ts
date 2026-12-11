@@ -4,8 +4,8 @@ import type { ConfigSection, ConfigSections } from "../../../databricksCli/signI
 /**
  * A stand-in for the Databricks CLI's view of a config file, for unit tests only: the
  * extension itself never opens the file and asks the CLI (#1060). Mirrors what the CLI does,
- * checked on v1.31.0: `auth profiles` lists profiles with a host only, `auth describe` shows
- * a profile with no host, and a line the CLI can't read makes it refuse the file.
+ * checked on v1.31.0: `auth profiles` lists profiles with a host only, and a line the CLI
+ * can't read makes it refuse the file.
  */
 function parseConfigSections(text: string): ConfigSections | undefined {
   const sections: ConfigSections = new Map();
@@ -59,17 +59,4 @@ export async function cliProfiles(configFile: string): Promise<{ sections: Confi
     listed.set(name, { host: section.host, ...(section.auth_type ? { auth_type: section.auth_type } : {}) });
   }
   return { sections: listed };
-}
-
-/** As `auth describe`: what the file sets for one name, secrets as `set`; undefined when nothing. */
-export async function cliHiddenProfile(configFile: string, name: string): Promise<ConfigSection | undefined> {
-  let text;
-  try {
-    text = readFileSync(configFile, "utf8");
-  } catch {
-    return undefined;
-  }
-  const section = parseConfigSections(text)?.get(name);
-  if (!section || Object.keys(section).length === 0) return undefined;
-  return Object.fromEntries(Object.entries(section).map(([key, value]) => [key, key === "host" || key === "auth_type" ? value : "set"]));
 }

@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { inspectBundleAnalysis } from "../../bundle/inspectBundle.js";
 import { validateBundle } from "../../bundle/validateBundle.js";
-import { describeHiddenProfile, readProfileSections } from "../../databricksCli/profiles.js";
+import { readProfileSections } from "../../databricksCli/profiles.js";
 import { planSignIn, signsInAs } from "../../databricksCli/signIn.js";
 
 // SECURITY.md says the structural preview makes no network requests and that credentials
@@ -16,6 +16,13 @@ import { planSignIn, signsInAs } from "../../databricksCli/signIn.js";
 const cli = process.env.SEMANTIC_CLI_COMMAND?.trim() || "databricks";
 const CANARY = "CANARY-dbi-credential-7f3e9c";
 const HOST = "https://adb-1234.example.invalid";
+const AZURE_SP = [
+  "azure_workspace_resource_id = /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.Databricks/workspaces/ws",
+  "azure_tenant_id = 11111111-1111-1111-1111-111111111111",
+  "azure_client_id = 22222222-2222-2222-2222-222222222222",
+  `azure_client_secret = ${CANARY}-azure`,
+  "auth_type = azure-client-secret",
+];
 
 /** JSON of anything, Maps and Sets included, to search for the canary. */
 const text = (value: unknown) =>
@@ -64,7 +71,16 @@ describe("no credential leaves through the extension (#1060)", () => {
     signInConfig = path.join(dir, "signin.cfg");
     await writeFile(
       signInConfig,
-      ["[DEFAULT]", `host = ${url}`, `token = ${CANARY}-pat`, "[sp]", `host = ${url}`, "client_id = sp-id", `client_secret = ${CANARY}-sp`, "[hidden]", `token = ${CANARY}-hidden`, ""].join("\n"),
+      [
+        "[DEFAULT]", `host = ${url}`, `token = ${CANARY}-pat`,
+        "[sp]", `host = ${url}`, "client_id = sp-id", `client_secret = ${CANARY}-sp`,
+        "[hidden]", `token = ${CANARY}-hidden`,
+        // Azure service principals sign in at Microsoft as soon as a command resolves their
+        // auth (auth describe did, #1060): listing profiles must not.
+        "[azure-sp]", `host = ${url}`, ...AZURE_SP,
+        "[azure-hidden]", ...AZURE_SP,
+        "",
+      ].join("\n"),
     );
     for (const key of ENV_KEYS) saved[key] = process.env[key];
     // A fresh home folder: no cache from an earlier run hides a request (CLI 0.299.2 caches host metadata).
@@ -113,14 +129,15 @@ describe("no credential leaves through the extension (#1060)", () => {
     const listed = await readProfileSections(cli, signInConfig);
     expect("sections" in listed).toBe(true);
     if (!("sections" in listed)) return;
-    const hidden = await describeHiddenProfile(cli, signInConfig, "hidden");
-    const sections = hidden && hidden !== "unreadable" ? new Map(listed.sections).set("hidden", hidden) : listed.sections;
+    const sections = listed.sections;
     const host = (listed.sections.get("DEFAULT") ?? {}).host ?? HOST;
     const plans = ["DEFAULT", "sp", "hidden", undefined].map((profile) => planSignIn({ host, profile, sections }));
     const banners = plans.map((plan) => signsInAs(plan, { named: "setting", defaultOnly: false }));
-    expect(text({ listed, hidden, plans, banners })).not.toContain(CANARY);
-    // The hidden token profile is seen, so it is never replaced.
-    expect(plans[2]).toMatchObject({ kind: "blocked" });
+    expect(text({ listed, plans, banners })).not.toContain(CANARY);
+    // Only the public settings page older CLIs read; any other request, to a workspace or a
+    // sign-in server such as login.microsoftonline.com, fails this.
+    const firstLines = connections.map((request) => request.split("\r\n")[0] ?? "");
+    expect(firstLines.filter((line) => !/^GET \S*\/\.well-known\/databricks-config HTTP\//.test(line))).toEqual([]);
     expect(connections.join("\n")).not.toContain(CANARY);
     expect(connections.join("\n")).not.toMatch(/^authorization:/im);
   }, 60_000);

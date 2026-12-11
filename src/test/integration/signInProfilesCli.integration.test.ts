@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "@jest/globals";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describeHiddenProfile, readProfileSections } from "../../databricksCli/profiles.js";
+import { readProfileSections } from "../../databricksCli/profiles.js";
 
 // The sign-in reads profiles through the Databricks CLI, never from the file (#1060). This
 // runs the real CLI on a throwaway config file: no workspace is contacted, nothing signs in.
@@ -48,15 +48,6 @@ describe("sign-in profiles from the Databricks CLI (#1060)", () => {
       ]),
     });
     expect(JSON.stringify([...("sections" in result ? result.sections : [])])).not.toContain(SECRET);
-  });
-
-  test("auth describe tells a hidden profile from a name the file doesn't have, and never shows a secret", async () => {
-    expect(await describeHiddenProfile(cli, config, "nohost")).toEqual({ auth_type: "databricks-cli" });
-    const hosttok = await describeHiddenProfile(cli, config, "hosttok");
-    expect(hosttok).toEqual({ token: "set" });
-    expect(JSON.stringify(hosttok)).not.toContain(SECRET);
-    expect(await describeHiddenProfile(cli, config, "empty")).toBeUndefined();
-    expect(await describeHiddenProfile(cli, config, "not-there")).toBeUndefined();
   });
 
   test("no file yet, or an empty one, is no profiles; a file the CLI refuses is a reason", async () => {

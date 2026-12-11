@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import * as vscode from "vscode";
 import { configFilePath, SignInFlow, terminalEnv, type SignInBanner } from "../../../extension/signInFlow.js";
-import { cliHiddenProfile, cliProfiles } from "./fakeCliProfiles.js";
+import { cliProfiles } from "./fakeCliProfiles.js";
 
 // The flow with a stand-in terminal, a CLI lookup the test finishes, and throwaway files.
 // No CLI runs and nothing signs in.
@@ -55,7 +55,6 @@ describe("SignInFlow", () => {
       changed: (_root, banner) => banners.push(banner),
       telemetry: () => {},
       profiles: cliProfiles,
-      hiddenProfile: cliHiddenProfile,
     });
     signIn.bannerFor(bundle, "dev", "not_logged_in");
     return signIn;
@@ -161,6 +160,8 @@ describe("SignInFlow: profiles come from the Databricks CLI, never the file (#10
   let bundle: string;
   let config: string;
   let typed: string[];
+  let terminals: object[];
+  let ended: ((event: unknown) => void) | undefined;
   let banners: Array<SignInBanner | undefined>;
   let steps: string[];
   const saved: Record<string, string | undefined> = {};
@@ -176,13 +177,24 @@ describe("SignInFlow: profiles come from the Databricks CLI, never the file (#10
     process.env.DATABRICKS_CONFIG_FILE = config;
     delete process.env.DATABRICKS_CONFIG_PROFILE;
     typed = [];
+    terminals = [];
     banners = [];
     steps = [];
-    window.createTerminal = () => ({ show: () => {}, sendText: (text: string) => typed.push(text), dispose: () => {} });
+    ended = undefined;
+    window.createTerminal = () => {
+      const terminal = { show: () => {}, sendText: (text: string) => typed.push(text), dispose: () => {} };
+      terminals.push(terminal);
+      return terminal;
+    };
     window.showInputBox = async () => HOST;
+    window.onDidEndTerminalShellExecution = (listener: (event: unknown) => void) => {
+      ended = listener;
+      return { dispose: () => (ended = undefined) };
+    };
   });
 
   afterEach(() => {
+    delete window.onDidEndTerminalShellExecution;
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -198,7 +210,6 @@ describe("SignInFlow: profiles come from the Databricks CLI, never the file (#10
       changed: (_root, banner) => banners.push(banner),
       telemetry: (step) => steps.push(step),
       profiles: cliProfiles,
-      hiddenProfile: cliHiddenProfile,
       pollMs: 5,
       ...deps,
     });
@@ -208,74 +219,138 @@ describe("SignInFlow: profiles come from the Databricks CLI, never the file (#10
   };
   const bundleProfile = (name: string) =>
     writeFileSync(path.join(bundle, "databricks.yml"), `bundle:\n  name: b\ntargets:\n  dev:\n    workspace:\n      host: ${HOST}\n      profile: ${name}\n`);
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 200 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   test("the extension uses only what the CLI reports: a file it couldn't read itself still plans", async () => {
-    // Text the old reader refused. The CLI stand-in lists one profile; the file's text is never used.
+    // Text the CLI would refuse. The stand-in lists one profile; the file's text is never used.
     writeFileSync(config, "not a config file at all");
-    const signIn = await start({ profiles: async () => ({ sections: new Map([["mine", { host: HOST, auth_type: "databricks-cli" }]]) }), hiddenProfile: async () => undefined });
+    const signIn = await start({ profiles: async () => ({ sections: new Map([["mine", { host: HOST, auth_type: "databricks-cli" }]]) }) });
     expect(signIn.bannerOf(bundle)?.signsInAs).toEqual({ profile: "mine", source: "existing" });
     signIn.dispose();
   });
 
-  test("a bundle's profile name that isn't in the file yet is offered, as before", async () => {
+  test("a named profile the CLI doesn't list is offered when the config file is missing or empty", async () => {
     bundleProfile("teammate");
-    const signIn = await start();
+    let signIn = await start();
     expect(signIn.bannerOf(bundle)).toEqual({ target: "dev", stage: "needed", signsInAs: { profile: "teammate", source: "bundle" } });
+    signIn.dispose();
+    rmSync(config);
+    signIn = await start();
+    expect(signIn.bannerOf(bundle)?.signsInAs).toEqual({ profile: "teammate", source: "bundle" });
     signIn.dispose();
   });
 
-  test("a hidden profile with no host and a token is never replaced", async () => {
+  // auth describe would tell, but for an Azure service principal it signs in with the
+  // secret (CLI 0.299.2 and 1.31.0), so nothing asks the CLI about a single profile (#1060).
+  test("a named profile the CLI doesn't list is not offered when the file holds anything: it may be one with no host", async () => {
     bundleProfile("hosttok");
     writeFileSync(config, "[hosttok]\ntoken = fake-test-only\n");
     const signIn = await start();
-    expect(signIn.bannerOf(bundle)?.blockedReason).toMatch(/signs in another way/);
+    expect(signIn.bannerOf(bundle)?.blockedReason).toMatch(/doesn't list a "hosttok" profile/);
+    expect(signIn.bannerOf(bundle)?.signsInAs).toBeUndefined();
     await signIn.openTerminal(bundle, "dev", "graph");
     expect(typed).toEqual([]);
     signIn.dispose();
   });
 
-  test("a hidden browser profile with no host is offered, and gets the host", async () => {
-    bundleProfile("nohost");
-    writeFileSync(config, "[nohost]\nauth_type = databricks-cli\n");
-    const signIn = await start();
-    expect(signIn.bannerOf(bundle)?.signsInAs).toEqual({ profile: "nohost", source: "bundle" });
-    await signIn.openTerminal(bundle, "dev", "graph");
-    expect(typed).toEqual([`databricks auth login --host "${HOST}" --profile "nohost"`]);
-    signIn.dispose();
-  });
-
-  test("a new name taken by a hidden profile moves on to the next free one", async () => {
-    writeFileSync(config, "[flow-cli]\ntoken = fake-test-only\n");
-    const signIn = await start();
-    expect(signIn.bannerOf(bundle)?.signsInAs).toEqual({ profile: "flow-cli-2", source: "new" });
-    signIn.dispose();
-  });
-
-  test("when the CLI can't say whether a name is taken, nothing is offered", async () => {
-    bundleProfile("unknown");
-    const signIn = await start({ hiddenProfile: async () => "unreadable" });
-    expect(signIn.bannerOf(bundle)?.blockedReason).toMatch(/couldn't say whether .* already has a "unknown" profile/);
-    signIn.dispose();
-  });
-
-  test("the saved profile is noticed from the file's change time and a new list, then checking stops", async () => {
+  test("a sign-in that adds the profile is noticed from the file's change time and a new list, then checking stops", async () => {
     let lists = 0;
     const signIn = await start({ profiles: async (file) => (lists++, cliProfiles(file)) });
     await signIn.openTerminal(bundle, "dev", "graph");
     expect(signIn.bannerOf(bundle)?.stage).toBe("terminal");
     const listedBefore = lists;
-    // Nothing changed: the CLI is not asked again.
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await wait(40);
     expect(lists).toBe(listedBefore);
     writeFileSync(config, `[flow-cli]\nhost = ${HOST}\nauth_type = databricks-cli\n`);
     writeFileSync(`${config}.bak`, "");
-    for (let i = 0; i < 100 && signIn.bannerOf(bundle)?.stage !== "updated"; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    await until(() => signIn.bannerOf(bundle)?.stage === "updated");
     expect(signIn.bannerOf(bundle)?.stage).toBe("updated");
     expect(steps).toEqual(["terminal_opened", "profile_updated"]);
     const after = lists;
     writeFileSync(config, "");
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await wait(40);
     expect(lists).toBe(after);
+    signIn.dispose();
+  });
+
+  test("another profile's token changing, with a new .bak, is not this sign-in", async () => {
+    const web = `[web]\nhost = ${HOST}\nauth_type = databricks-cli\n`;
+    writeFileSync(config, `${web}[tok]\nhost = https://tok.example.invalid\ntoken = old-fake\n`);
+    bundleProfile("web");
+    let lists = 0;
+    const signIn = await start({ profiles: async (file) => (lists++, cliProfiles(file)) });
+    await signIn.openTerminal(bundle, "dev", "graph");
+    const listedBefore = lists;
+    writeFileSync(`${config}.bak`, "copy");
+    writeFileSync(config, `${web}[tok]\nhost = https://tok.example.invalid\ntoken = new-fake\n`);
+    await until(() => lists > listedBefore);
+    await wait(40);
+    expect(lists).toBeGreaterThan(listedBefore);
+    expect(signIn.bannerOf(bundle)?.stage).toBe("terminal");
+    expect(steps).toEqual(["terminal_opened"]);
+    signIn.dispose();
+  });
+
+  test("a listing that fails once is tried again, so the saved sign-in is still noticed", async () => {
+    let fail = false;
+    let failures = 0;
+    const signIn = await start({
+      profiles: async (file) => {
+        if (fail) {
+          fail = false;
+          failures++;
+          return { reason: "timed out" };
+        }
+        return cliProfiles(file);
+      },
+    });
+    await signIn.openTerminal(bundle, "dev", "graph");
+    fail = true;
+    writeFileSync(config, `[flow-cli]\nhost = ${HOST}\nauth_type = databricks-cli\n`);
+    await until(() => signIn.bannerOf(bundle)?.stage === "updated");
+    expect(failures).toBe(1);
+    expect(signIn.bannerOf(bundle)?.stage).toBe("updated");
+    signIn.dispose();
+  });
+
+  test("a change the CLI can't list after 3 tries is let go, and the next change is listed", async () => {
+    let failing = false;
+    let calls = 0;
+    const signIn = await start({ profiles: async (file) => (calls++, failing ? { reason: "timed out" } : cliProfiles(file)) });
+    await signIn.openTerminal(bundle, "dev", "graph");
+    expect(signIn.bannerOf(bundle)?.stage).toBe("terminal");
+    failing = true;
+    calls = 0;
+    writeFileSync(config, "[x]\nhost = https://x.example.invalid\n");
+    await until(() => calls >= 3);
+    await wait(100);
+    expect(calls).toBe(3);
+    failing = false;
+    writeFileSync(config, `[flow-cli]\nhost = ${HOST}\nauth_type = databricks-cli\n`);
+    await until(() => signIn.bannerOf(bundle)?.stage === "updated");
+    expect(signIn.bannerOf(bundle)?.stage).toBe("updated");
+    signIn.dispose();
+  });
+
+  test("signing in again to a profile that already was one: the typed command ending with exit code 0 counts", async () => {
+    writeFileSync(config, `[web]\nhost = ${HOST}\nauth_type = databricks-cli\n`);
+    bundleProfile("web");
+    const signIn = await start();
+    await signIn.openTerminal(bundle, "dev", "graph");
+    const terminal = terminals[0];
+    const event = (exitCode: number | undefined, value: string, from: unknown = terminal) => ({ terminal: from, exitCode, execution: { commandLine: { value } } });
+    const command = `databricks auth login --host "${HOST}" --profile "web"`;
+    ended?.(event(1, command));
+    ended?.(event(0, command, {}));
+    ended?.(event(0, 'databricks auth login --host "x" --profile "other"'));
+    ended?.(event(0, "ls"));
+    expect(signIn.bannerOf(bundle)?.stage).toBe("terminal");
+    ended?.(event(0, command));
+    expect(signIn.bannerOf(bundle)?.stage).toBe("updated");
+    expect(steps).toEqual(["terminal_opened", "profile_updated"]);
     signIn.dispose();
   });
 });
@@ -330,7 +405,6 @@ describe("SignInFlow: leaving the terminal", () => {
       changed: (_root, banner) => banners.push(banner),
       telemetry: () => {},
       profiles: cliProfiles,
-      hiddenProfile: cliHiddenProfile,
     });
     signIn.bannerFor(bundle, "dev", "not_logged_in");
     await signIn.openTerminal(bundle, "dev", "graph");

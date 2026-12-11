@@ -67,7 +67,7 @@ export async function listProfiles(cliPath: string, run: typeof execFileAsync = 
   }
 }
 
-/** One profile as the sign-in rules need it: `host` and `auth_type`, and whether it sets anything else. */
+/** One profile as the sign-in rules need it: `host` and `auth_type`, as `auth profiles` lists them. */
 export type ProfileSection = Record<string, string>;
 
 /** The profiles in the config file, by name as written. */
@@ -107,31 +107,6 @@ export function sectionsFromProfileList(json: string): ProfileSections | undefin
   return sections;
 }
 
-/**
- * A profile `auth profiles` leaves out, from `auth describe --profile <name> --output json`: what
- * the config file sets for it, or undefined when it sets nothing (no such profile, or an empty
- * one, which a sign-in has nothing to replace). The CLI prints secrets as `********`; only
- * `host` and `auth_type` are kept as written, any other setting as `set`.
- */
-export function sectionFromDescribe(json: string): ProfileSection | undefined | "unreadable" {
-  let configuration: unknown;
-  try {
-    configuration = (JSON.parse(json) as { details?: { configuration?: unknown } }).details?.configuration;
-  } catch {
-    return "unreadable";
-  }
-  if (configuration === undefined) return undefined;
-  if (!configuration || typeof configuration !== "object" || Array.isArray(configuration)) return "unreadable";
-  const section: ProfileSection = {};
-  for (const [key, entry] of Object.entries(configuration as Record<string, unknown>)) {
-    const source = (entry as { source?: { type?: unknown } } | null)?.source;
-    if (source?.type !== "config file") continue;
-    const value = (entry as { value?: unknown }).value;
-    section[key] = (key === "host" || key === "auth_type") && typeof value === "string" ? value : "set";
-  }
-  return Object.keys(section).length > 0 ? section : undefined;
-}
-
 const NO_CONFIG_FILE = /no configuration file found/i;
 
 /**
@@ -154,25 +129,5 @@ export async function readProfileSections(
   } catch (error) {
     const stderr = String((error as { stderr?: unknown }).stderr ?? "");
     return NO_CONFIG_FILE.test(stderr) ? { sections: new Map() } : unreadable;
-  }
-}
-
-/** {@link sectionFromDescribe} for one name, run by the CLI. "unreadable" when the CLI fails. */
-export async function describeHiddenProfile(
-  cliPath: string,
-  configFile: string,
-  name: string,
-  run: typeof execFileAsync = execFileAsync,
-): Promise<ProfileSection | undefined | "unreadable"> {
-  try {
-    const { stdout } = await run(cliPath, ["auth", "describe", `--profile=${name}`, "--output", "json"], {
-      timeout: 10_000,
-      env: profileListEnv(configFile),
-    });
-    return sectionFromDescribe(String(stdout));
-  } catch (error) {
-    const stderr = String((error as { stderr?: unknown }).stderr ?? "");
-    if (NO_CONFIG_FILE.test(stderr)) return undefined;
-    return "unreadable";
   }
 }

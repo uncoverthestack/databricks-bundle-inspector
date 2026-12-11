@@ -47,11 +47,11 @@ The extension:
 - Does not open or parse the Databricks config file (`~/.databrickscfg`, or the file
   `DATABRICKS_CONFIG_FILE` names) or OAuth token caches.
 - Does not request, store or send Databricks access tokens, refresh tokens or client secrets.
-- Finds your profiles with the CLI's `databricks auth profiles` command and, for a profile that
-  list leaves out, `databricks auth describe`, which shows secrets as `********`. It keeps only
-  each profile's name, host and sign-in type. While the sign-in terminal is open it checks when
-  that file last changed, never what it holds, for up to 10 minutes.
-- Never runs `databricks auth token` or `databricks auth env`.
+- Finds your profiles with the CLI's `databricks auth profiles` command only, and keeps each
+  profile's name, host and sign-in type. It never asks the CLI about a single profile, as that
+  can make the CLI sign in with it. While the sign-in terminal is open it checks when that file
+  last changed and how big it is, never what it holds, for up to 10 minutes.
+- Never runs `databricks auth token`, `databricks auth env` or `databricks auth describe`.
 - Signs in by typing `databricks auth login` into a terminal for you to run; it never runs it
   itself.
 - Passes VS Code's environment to the Databricks CLI unchanged, so a sign-in set with variables

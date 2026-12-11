@@ -32,7 +32,6 @@ import {
   type CliProblem,
 } from "./databricksCli/validateDatabricksCli.js";
 import {
-  describeHiddenProfile,
   listProfiles,
   readProfileSections,
   parseAmbiguousProfiles,
@@ -929,10 +928,6 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       const cli = await resolveDatabricksCli(currentConfiguredCliPath());
       if (!cli.ok) return { reason: "the Databricks CLI can't be run to list the sign-in profiles" };
       return readProfileSections(cli.candidate, configFile);
-    },
-    hiddenProfile: async (configFile, name) => {
-      const cli = await resolveDatabricksCli(currentConfiguredCliPath());
-      return cli.ok ? describeHiddenProfile(cli.candidate, configFile, name) : "unreadable";
     },
   });
   extensionContext.subscriptions.push(signInFlow);

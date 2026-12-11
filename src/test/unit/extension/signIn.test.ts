@@ -285,28 +285,28 @@ describe("profileUpdated: only the profile being signed in", () => {
   const browser = { host, auth_type: "databricks-cli" };
   const other = { host: "https://other.example.com", auth_type: "databricks-cli" };
   const sections = (entries: Record<string, Record<string, string>>): ConfigSections => new Map(Object.entries(entries));
-  const updated = (before: ConfigSections, after: ConfigSections, backupChanged: boolean) =>
-    profileUpdated({ before, after, profile: "web", host, backupChanged });
+  const updated = (before: ConfigSections, after: ConfigSections) => profileUpdated({ before, after, profile: "web", host });
 
-  test("a new browser profile for the workspace", () => {
-    expect(updated(sections({}), sections({ web: browser }), false)).toBe(true);
+  test("a new browser profile for the workspace, or one whose host or sign-in type changed", () => {
+    expect(updated(sections({}), sections({ web: browser }))).toBe(true);
+    expect(updated(sections({ web: { host } }), sections({ web: browser }))).toBe(true);
   });
 
-  test("a profile that was already there counts once the CLI rewrote the file", () => {
-    expect(updated(sections({ web: browser }), sections({ web: { ...browser } }), false)).toBe(false);
-    expect(updated(sections({ web: browser }), sections({ web: { ...browser } }), true)).toBe(true);
-    expect(updated(sections({ web: browser }), sections({ web: { ...browser, workspace_id: "1234" } }), false)).toBe(true);
+  // The list shows only host and sign-in type: signing in again to the same profile, or a
+  // token changed in another, looks the same, so neither counts here (#1060).
+  test("not a profile that was already a browser one, whatever else changed in the file", () => {
+    expect(updated(sections({ web: browser }), sections({ web: { ...browser } }))).toBe(false);
+    expect(updated(sections({ web: browser, tok: { host } }), sections({ web: browser, tok: { host } }))).toBe(false);
   });
 
-  test("not a sign-in to another profile, which rewrites the file and its copy too", () => {
-    expect(updated(sections({ web: browser }), sections({ web: browser, other }), true)).toBe(false);
-    expect(updated(sections({ web: browser, other }), sections({ web: browser, other: { ...other, workspace_id: "9" } }), true)).toBe(false);
+  test("not a sign-in to another profile", () => {
+    expect(updated(sections({ web: browser }), sections({ web: browser, other }))).toBe(false);
   });
 
   test("not when the profile is missing, not a browser one, or for another workspace", () => {
-    expect(updated(sections({}), sections({}), true)).toBe(false);
-    expect(updated(sections({}), sections({ web: { host, token: "x" } }), true)).toBe(false);
-    expect(updated(sections({}), sections({ web: { ...browser, host: "https://other.example.com" } }), true)).toBe(false);
+    expect(updated(sections({}), sections({}))).toBe(false);
+    expect(updated(sections({}), sections({ web: { host } }))).toBe(false);
+    expect(updated(sections({}), sections({ web: { ...browser, host: "https://other.example.com" } }))).toBe(false);
   });
 });
 
