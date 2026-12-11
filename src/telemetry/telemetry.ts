@@ -23,7 +23,7 @@ const NOTICE_ACKNOWLEDGED_KEY = "telemetry.noticeAcknowledgedIn";
 const SETTING_SECTION = "databricksBundleInspector";
 const SETTING_KEY = "telemetry.enabled";
 const LEARN_MORE_URL =
-  "https://github.com/uncoverthestack/databricks-bundle-inspector#telemetry";
+  "https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/docs/telemetry.md";
 const FLUSH_INTERVAL_MS = 60_000;
 const FLUSH_THRESHOLD = 20;
 

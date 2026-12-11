@@ -16,7 +16,7 @@ const mock = vscode as unknown as {
     getConfiguration: () => unknown;
     onDidChangeConfiguration: (listener: (event: unknown) => void) => { dispose(): void };
   };
-  env: { sessionId: string; createTelemetryLogger: (sender: vscode.TelemetrySender) => unknown };
+  env: { sessionId: string; openExternal: (uri: unknown) => unknown; createTelemetryLogger: (sender: vscode.TelemetrySender) => unknown };
 };
 
 let settings: Map<string, unknown>;
@@ -184,6 +184,23 @@ describe("telemetry consent", () => {
 
     expect(notices).toHaveLength(1);
     expect(sentEvents()).toEqual([]);
+  });
+
+  it("opens the telemetry page when Learn More is chosen", async () => {
+    const opened: string[] = [];
+    mock.env.openExternal = (uri) => {
+      opened.push(String(uri));
+      return true;
+    };
+    const { start } = await install();
+    const first = start();
+    first.logUsage("extension_activated");
+    await notices[0]!.answer("Learn More");
+    await first.shutdown();
+
+    expect(opened).toEqual([
+      "https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/docs/telemetry.md",
+    ]);
   });
 
   it("counts Learn More as an answer", async () => {
