@@ -14,6 +14,7 @@ import { forgetBundleFixes, setBundleFixes, type StoredFix } from "./quickFixes.
 import { issueDocsUrl } from "../bundle/issueDocs.js";
 import type { InspectorIssueKind } from "../bundle/issues.js";
 import { BundleRequestOwners, type RequestCheck } from "./requestOwnership.js";
+import { isNote, normalizeSeverity } from "../bundle/issueSeverity.js";
 
 // The installed version, so a code links to the docs of the behaviour the user has.
 let docsVersion: string | undefined;
@@ -42,6 +43,17 @@ export function shownSource(source: string, bundleNames: readonly string[], seve
   return severalBundles ? `${source} (${bundleNames.join(", ")})` : source;
 }
 
+/**
+ * A finding's level as VS Code's. A note here is a note in the graph: both read {@link normalizeSeverity},
+ * so an unknown level is a warning in both places, never a note in one and an issue in the other (#1025).
+ */
+function diagnosticSeverity(severity: string | undefined): vscode.DiagnosticSeverity {
+  const level = normalizeSeverity(severity);
+  return level === "error" ? vscode.DiagnosticSeverity.Error
+    : level === "warning" ? vscode.DiagnosticSeverity.Warning
+    : vscode.DiagnosticSeverity.Information;
+}
+
 function toVsCodeDiagnostics(
   bundleDiagnostics: BundleDiagnostic[],
   bundleDir: string,
@@ -53,13 +65,7 @@ function toVsCodeDiagnostics(
     const line = Math.max(0, (d.line ?? 1) - 1);
     const col = Math.max(0, (d.column ?? 1) - 1);
     const range = new vscode.Range(line, col, line, Number.MAX_SAFE_INTEGER);
-    const severity =
-      d.severity === "error"
-        ? vscode.DiagnosticSeverity.Error
-        : d.severity === "warning"
-          ? vscode.DiagnosticSeverity.Warning
-          : vscode.DiagnosticSeverity.Information;
-    const diagnostic = new vscode.Diagnostic(range, d.message, severity);
+    const diagnostic = new vscode.Diagnostic(range, d.message, diagnosticSeverity(d.severity));
     diagnostic.source = CLI_SOURCE;
     diagnostic.code = linkedCode("cli_diagnostic");
     const existing = map.get(absPath) ?? [];
@@ -86,16 +92,10 @@ function inspectorIssuesToVsCodeDiagnostics(
     const line = Math.max(0, (issue.line ?? 1) - 1);
     const { start: column, end } = issueHighlight(issue);
     const range = new vscode.Range(line, column, line, end);
-    const severity =
-      issue.severity === "error"
-        ? vscode.DiagnosticSeverity.Error
-        : issue.severity === "warning"
-          ? vscode.DiagnosticSeverity.Warning
-          : vscode.DiagnosticSeverity.Information;
     const diagnostic = new vscode.Diagnostic(
       range,
       issueMessage(issue),
-      severity,
+      diagnosticSeverity(issue.severity),
     );
     diagnostic.source = INSPECTOR_SOURCE;
     diagnostic.code = linkedCode(issue.kind);
@@ -376,10 +376,11 @@ export async function updateBundleDiagnostics(
   const fixes = new Map<string, StoredFix[]>();
   // When validation failed, what the CLI reported without a file is all there is.
   const cliGraphOnly = result.ok ? [] : cliDiagnosticsOf(result).filter((d) => !d.path);
+  // A CLI recommendation with no file is a note, as the graph counts it (#1025).
   const graphOnly = {
-    problems: cliGraphOnly.length,
+    problems: cliGraphOnly.filter((d) => !isNote(d.severity)).length,
     errors: cliGraphOnly.filter((d) => d.severity === "error").length,
-    notes: 0,
+    notes: cliGraphOnly.filter((d) => isNote(d.severity)).length,
   };
   const owners = new Map<vscode.Diagnostic, string>();
   if (result.ok) {
@@ -413,8 +414,8 @@ export async function updateBundleDiagnostics(
       for (const issue of problems) {
         if (issue.file) continue;
         if (issue.severity === "error") graphOnly.errors++;
-        if (issue.severity === "error" || issue.severity === "warning") graphOnly.problems++;
-        else graphOnly.notes++;
+        if (isNote(issue.severity)) graphOnly.notes++;
+        else graphOnly.problems++;
       }
     } catch (err) {
       checkFailed = true;
