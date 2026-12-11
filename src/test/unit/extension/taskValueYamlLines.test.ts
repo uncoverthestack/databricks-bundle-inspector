@@ -11,7 +11,7 @@ import { buildInspectorIssues } from "../../../bundle/issues.js";
 const roots: string[] = [];
 afterAll(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
 
-async function taskValueFindings(jobYaml: string, withoutLocatedReads = false) {
+async function taskValueFindings(jobYaml: string, withoutLocatedReads = false, kinds = (kind: string) => kind.startsWith("task_value")) {
   const root = mkdtempSync(path.join(tmpdir(), "dbi-tv-lines-"));
   roots.push(root);
   mkdirSync(path.join(root, "resources"));
@@ -27,7 +27,7 @@ async function taskValueFindings(jobYaml: string, withoutLocatedReads = false) {
   const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
   if (withoutLocatedReads) for (const node of graph.nodes) if (node.taskData) delete node.taskData.taskValueReferences;
   return buildInspectorIssues(graph, config, [], root)
-    .filter((issue) => issue.kind.startsWith("task_value"))
+    .filter((issue) => kinds(issue.kind))
     .map((issue) => `${issue.kind} ${path.basename(issue.file ?? "")}:${issue.line ?? "-"}:${issue.column ?? "-"}`);
 }
 
@@ -42,6 +42,23 @@ const job = (task: string) => `resources:
 ${task}`;
 
 describe("task value reads written in YAML: where they are reported", () => {
+  // A missing task in a field deploy checks is unknown_task_reference's alone, also with a hyphen
+  // in backticks; an unquoted hyphen that check leaves alone (#926).
+  test.each([
+    ["`missing-task`", ["unknown_task_reference job.yml:13:18"]],
+    ["missing_task", ["unknown_task_reference job.yml:13:18"]],
+    ["missing-task", ["task_value_unknown_task job.yml:13:18"]],
+  ])("a value of task %s is reported once", async (key, expected) => {
+    const yaml = job(`        - task_key: b
+          notebook_task:
+            notebook_path: ../src/nb.py
+            base_parameters:
+              n: "{{tasks.${key}.values.x}}"
+`);
+    const missing = (kind: string) => kind === "unknown_task_reference" || kind === "task_value_unknown_task";
+    expect(await taskValueFindings(yaml, false, missing)).toEqual(expected);
+  });
+
   test("a base parameter's read is reported at its own line and column", async () => {
     const yaml = job(`        - task_key: b
           depends_on: [{task_key: a}]
