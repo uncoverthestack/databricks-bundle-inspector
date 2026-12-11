@@ -1010,3 +1010,70 @@ describe("isReferenceFieldPath (#926)", () => {
     }
   });
 });
+
+// Live, CLI v1.31.0, 2026-12-11, two deploys each (#927, #928).
+describe("task_reference_not_upstream, input_outside_for_each and condition_task_in_for_each", () => {
+  const job = (...tasks: string[]) => `resources:\n  jobs:\n    j:\n      tasks:\n${tasks.join("")}`;
+  const task = (key: string, value = "x", deps?: string) =>
+    `        - task_key: ${key}\n${deps ? `          depends_on: [{ task_key: ${deps} }]\n` : ""}          notebook_task: { notebook_path: ./nb.py, base_parameters: { v: "${value}" } }\n`;
+  const loop = (body: string, deps?: string, inputs = "a") =>
+    `        - task_key: loop\n${deps ? `          depends_on: [{ task_key: ${deps} }]\n` : ""}          for_each_task:\n            inputs: '["${inputs}"]'\n            task:\n              task_key: inner\n              ${body}\n`;
+  const inner = (value: string) => `notebook_task: { notebook_path: ./nb.py, base_parameters: { v: "${value}" } }`;
+  const STATE = "{{tasks.up.result_state}}";
+
+  test.each(["result_state", "error_code", "run_id"])("%s of a task it doesn't run after", (field) => {
+    expect(summary(check(job(task("up"), task("r", `{{tasks.up.${field}}}`))))).toEqual([
+      `task_reference_not_upstream @8: Add "up" to depends_on: task "r" reads its ${field} without running after it, so deploy may fail.`,
+    ]);
+  });
+
+  test("a task's own state, loop inputs and an inner task", () => {
+    expect(check(job(task("up", STATE)))[0]!.title).toBe('Task "up" reads its own result_state, so deploy may fail.');
+    // A reference inside the list also fails for its shape, which is for_each_inputs_not_array's.
+    expect(kinds(check(job(task("up"), loop(inner("x"), undefined, STATE))))).toContain("task_reference_not_upstream");
+    expect(kinds(check(job(task("up"), loop(inner(STATE)))))).toEqual(["task_reference_not_upstream"]);
+  });
+
+  test.each([
+    ["a direct dependency", job(task("up"), task("r", STATE, "up"))],
+    ["an indirect dependency", job(task("up"), task("mid", "x", "up"), task("r", STATE, "mid"))],
+    ["an inner task whose loop runs after it", job(task("up"), loop(inner(STATE), "up"))],
+    ["a field that wasn't tested", job(task("up"), task("r", "{{tasks.up.start_time}}"))],
+    ["a dependency from a variable", job(task("up"), task("r", STATE, '"${var.first}"'))],
+  ])("near miss (task_reference_not_upstream): %s is not reported", (_case, text) => {
+    expect(kinds(check(text)).filter((kind) => kind === "task_reference_not_upstream")).toEqual([]);
+  });
+
+  test("near miss (task_reference_not_upstream): the preview leaves a job whose target adds depends_on alone", () => {
+    const targets = { dev: { resources: { jobs: { j: { tasks: [{ task_key: "r", depends_on: [{ task_key: "up" }] }] } } } } };
+    expect(check(job(task("up"), task("r", STATE)), { targets })).toEqual([]);
+  });
+
+  test.each(["{{input}}", "{{input.day}}", "{{ input }}"])("%s outside a loop", (ref) => {
+    expect(summary(check(job(task("r", ref))))).toEqual([
+      `input_outside_for_each @6: Use ${ref} only inside a for-each task: deploy may fail on task "r".`,
+    ]);
+  });
+
+  test("{{input}} in the loop's own inputs", () => {
+    expect(kinds(check(job(loop(inner("x"), undefined, "{{input}}"))))).toContain("input_outside_for_each");
+  });
+
+  test.each([
+    ["an inner task", job(loop(inner("{{input.day}}")))],
+    ["a Run Job value, which deploys", job("        - task_key: r\n          run_job_task: { job_id: 1, job_parameters: { v: \"{{input}}\" } }\n")],
+    ["a job parameter named input", job(task("r", "{{job.parameters.input}}"))],
+  ])("near miss (input_outside_for_each): %s is not reported", (_case, text) => {
+    expect(kinds(check(text)).filter((kind) => kind === "input_outside_for_each")).toEqual([]);
+  });
+
+  test("an if/else task inside a loop", () => {
+    expect(summary(check(job(loop("condition_task: { op: EQUAL_TO, left: a, right: a }"))))).toEqual([
+      'condition_task_in_for_each @10: Move the if/else task "inner" out of the for-each task: deploy may fail.',
+    ]);
+  });
+
+  test("near miss (condition_task_in_for_each): an if/else task beside a loop is fine", () => {
+    expect(check(job("        - task_key: gate\n          condition_task: { op: EQUAL_TO, left: a, right: a }\n", loop(inner("x"))))).toEqual([]);
+  });
+});
