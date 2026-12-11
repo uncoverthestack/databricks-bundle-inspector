@@ -1,6 +1,5 @@
 /**
- * The list under Issues for a job, or for the whole bundle when there is no job. Moved from
- * App.jsx with no change (#392).
+ * The list under Issues for a job, or for the whole bundle when there is no job.
  */
 import { issueGroupName } from "../../bundle/issueLabels.js";
 import type { ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
@@ -33,16 +32,21 @@ export function buildIssueItems(
   targetName: string | null | undefined,
   validationIssues: readonly ValidationIssue[] | null | undefined,
   inspectorIssues: readonly TaskIssue[] = [],
+  // The copied review also lists the findings that belong to the whole bundle.
+  { withBundleWide = false } = {},
 ): IssueItem[] {
   const jobTaskIds = new Set(getCurrentJobTaskNodes(graph, jobNode).map((task) => task.id));
   if (inspectorIssues.length > 0) {
     return (
       inspectorIssues
-        // Same rule as issueBelongsToJob in src/bundle/issues.ts: the job's own tasks,
-        // the job itself, or bundle-wide. Issues on another resource (e.g. a pipeline) are left out.
-        // With no job (e.g. a pipeline-only bundle) this is the bundle-wide list, so keep everything.
+        // A job lists its own tasks' findings and its own: one that belongs to the whole bundle
+        // would make every job look broken (#955). With no job this is the bundle's list.
         .filter((issue) =>
-          !jobNode ? true : issue.taskId ? jobTaskIds.has(issue.taskId) : !issue.resourceId || issue.resourceId === jobNode.id,
+          !jobNode
+            ? true
+            : issue.taskId
+              ? jobTaskIds.has(issue.taskId)
+              : issue.resourceId === jobNode.id || (withBundleWide && !issue.resourceId),
         )
         .map((issue) => ({
           id: issue.id,
