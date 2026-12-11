@@ -1,4 +1,5 @@
 import { rootIncludedFiles } from "./includeFiles.js";
+import { issueMessage } from "./issueMessage.js";
 import type { CodeLanguage } from "./code/notebookViews.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { withVisibleDirectionControls } from "./visibleText.js";
@@ -605,14 +606,7 @@ function widgetParameterIssues(
  * The 0-based columns an editor highlights for an issue on its line: from its column to
  * `endColumn` when it has one (a `{{name}}` placeholder, #484), else to the end of the line.
  */
-/**
- * A finding's one-line message: the title, then the detail after ": ", as VS Code's Problems
- * panel and the command-line tool show it. A title that ends a sentence drops its full stop, so
- * the line never reads "deploy may fail.: ./src/etl".
- */
-export function issueMessage(issue: Pick<InspectorIssue, "title" | "detail">, title = issue.title): string {
-  return issue.detail ? `${title.replace(/\.$/, "")}: ${issue.detail}` : title;
-}
+export { issueMessage };
 
 export function issueHighlight(issue: Pick<InspectorIssue, "column" | "endColumn">): { start: number; end: number } {
   const start = Math.max(0, (issue.column ?? 1) - 1);
