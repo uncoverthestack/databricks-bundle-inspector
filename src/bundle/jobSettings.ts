@@ -226,6 +226,38 @@ export function jobParameterReferences(text: string): string[] {
  */
 const TASK_REFERENCE = /\{\{\s*tasks\.(?:`([\w-]+)`|([\w-]+))\.((?:`[^`]*`|[\w-]+)(?:\.(?:`[^`]*`|[\w-]+))*)\s*\}\}/g;
 
+/** `{{input}}` and `{{input.<key>}}`, a for-each iteration's value (live, CLI v1.31.0, #928). */
+const INPUT_REFERENCE = /\{\{\s*input(?:\.[^{}]*?)?\s*\}\}/;
+
+/** The fields about how a task ran that deploy only allows downstream of it (live, #927). Task values have their own check. */
+const RUN_STATE_FIELDS = new Set(["result_state", "error_code", "run_id"]);
+
+/** Every task `taskKey` runs after, or undefined when a dependency's key can't be told offline. */
+function upstreamTasks(taskKey: string, keyed: Map<string, Record<string, unknown>>, options: JobStructureOptions): Set<string> | undefined {
+  const seen = new Set<string>();
+  const queue = [taskKey];
+  while (queue.length > 0) {
+    const task = keyed.get(queue.pop()!);
+    const dependsOn = task?.depends_on;
+    if (dependsOn !== undefined && dependsOn !== null && !Array.isArray(dependsOn)) return undefined;
+    for (const dependency of list(dependsOn)) {
+      const key = keyOf(record(dependency).task_key, options.activeTarget, options);
+      if (key === undefined) return undefined;
+      if (!seen.has(key)) {
+        seen.add(key);
+        queue.push(key);
+      }
+    }
+  }
+  return seen;
+}
+
+/** Whether a target adds dependencies to the job: the structural preview doesn't apply them. */
+function someTargetSetsDependencies(options: JobStructureOptions, jobKey: string): boolean {
+  return Object.values(options.targets ?? {}).some((settings) =>
+    list(record(record(record(record(settings).resources).jobs)[jobKey]).tasks).some((task) => record(task).depends_on !== undefined));
+}
+
 /** Names written in backticks, whose dotted form was not tested live: no dot finding for them. */
 function backtickedJobParameterReferences(text: string): Set<string> {
   return new Set([...text.matchAll(JOB_PARAMETER_REFERENCE)].flatMap((match) => (match[2] !== undefined ? [match[2]] : [])));
@@ -516,6 +548,7 @@ export function findJobSettingProblems(
     ]);
     const taskNamesKnown = !knownTasks.includes(undefined);
     const knownTaskNames = new Set(knownTasks);
+    const dependenciesKnown = options.activeTarget !== undefined || !someTargetSetsDependencies(options, jobKey);
 
     for (const [taskKey, task] of keyed) {
       const graphKey = graphKeys.get(taskKey) ?? taskKey;
@@ -809,6 +842,20 @@ export function findJobSettingProblems(
           : []),
       ];
       const reported = new Set<string>();
+      // An if/else task can't be a for-each task's inner task (#928).
+      if (isMap(inner.condition_task)) {
+        findings.push({
+          kind: "condition_task_in_for_each",
+          jobKey,
+          taskKey: graphKey,
+          subject: innerKey ?? taskKey,
+          title: `Move the if/else task "${innerKey ?? taskKey}" out of the for-each task: deploy may fail.`,
+          fixHint: `Deploy fails with "A task nested in a For each task cannot be an If/else condition task." Put the condition before or after the loop, or do the test inside the loop's notebook.`,
+          ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["for_each_task", "task", "condition_task"], options)),
+        });
+      }
+      // A for-each's inner task runs after what the loop runs after.
+      const upstream = dependenciesKnown ? upstreamTasks(taskKey, keyed, options) : undefined;
       for (const { prefix, fields, runJob, name: inTask } of checked) {
         // `{{job.parameter.x}}` (singular) deploys, then the run fails resolving it (#790).
         for (const [key, value] of Object.entries(record(runJob.job_parameters))) {
@@ -881,6 +928,47 @@ export function findJobSettingProblems(
                 kind, jobKey, taskKey: graphKey, subject: `${referenced}${prefix.length ? "#inner" : ""}`,
                 title: `Quote task key "${referenced}" in this reference: deploy may reject the hyphen.`,
                 fixHint: `Use {{tasks.\`${referenced}\`.${match[3]}}}: task keys containing hyphens need backticks in condition references.`,
+                ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
+              });
+            }
+          }
+
+          const input = prefix.length === 0 ? INPUT_REFERENCE.exec(text)?.[0] : undefined;
+          if (input !== undefined && !reported.has("input_outside_for_each")) {
+            reported.add("input_outside_for_each");
+            findings.push({
+              kind: "input_outside_for_each",
+              jobKey,
+              taskKey: graphKey,
+              subject: inTask,
+              title: `Use ${input} only inside a for-each task: deploy may fail on task "${inTask}".`,
+              fixHint: `Deploy fails with "{{input}} or {{input.<key>}} references are only allowed in nested task of a For each task." Move the reference into the loop's inner task, or pass the value another way.`,
+              ...located(taskFieldLocation(files, locate, jobKey, taskKey, path, options)),
+            });
+          }
+
+          // How a task ran is only readable after it: deploy rejects the rest (#927).
+          if (upstream !== undefined) {
+            for (const match of text.matchAll(TASK_REFERENCE)) {
+              const referenced = match[1] ?? match[2]!;
+              const field = match[3]!;
+              // A for-each inner task as the one read, and an unquoted hyphen, weren't tested.
+              if (!RUN_STATE_FIELDS.has(field) || !keyed.has(referenced) || upstream.has(referenced)) continue;
+              if (match[2]?.includes("-") === true) continue;
+              if (reported.has(`task_reference_not_upstream:${referenced}:${prefix.length}`)) continue;
+              reported.add(`task_reference_not_upstream:${referenced}:${prefix.length}`);
+              const own = referenced === taskKey && prefix.length === 0;
+              findings.push({
+                kind: "task_reference_not_upstream",
+                jobKey,
+                taskKey: graphKey,
+                subject: `${referenced}${prefix.length ? "#inner" : ""}`,
+                title: own
+                  ? `Task "${inTask}" reads its own ${field}, so deploy may fail.`
+                  : `Add "${referenced}" to depends_on: task "${inTask}" reads its ${field} without running after it, so deploy may fail.`,
+                fixHint: own
+                  ? `Deploy fails with "Reference can only be used in a task that depends on task '${referenced}'." Read it from a task that runs after "${referenced}".`
+                  : `Deploy fails with "Task '${referenced}' must be a dependency of task '${inTask}'." Depending on a task that runs after "${referenced}" is enough.`,
                 ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
               });
             }

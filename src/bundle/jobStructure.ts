@@ -49,7 +49,10 @@ export interface JobStructureFinding {
     | "serverless_task_libraries"
     | "cluster_setting_dropped"
     | "task_key_case_mismatch"
-    | "task_without_type";
+    | "task_without_type"
+    | "task_reference_not_upstream"
+    | "input_outside_for_each"
+    | "condition_task_in_for_each";
   /** The job's resource key, e.g. `nightly` for `resources.jobs.nightly`. */
   jobKey: string;
   /** The task the finding belongs to; none for a job parameter. */

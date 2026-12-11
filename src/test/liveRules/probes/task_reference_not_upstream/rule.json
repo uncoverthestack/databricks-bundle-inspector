@@ -1,0 +1,17 @@
+{
+  "check": "task_reference_not_upstream",
+  "issue": 927,
+  "note": "docs/checks.md#task_reference_not_upstream: Databricks CLI v1.31.0, 2026-12-11.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "must be a dependency of task"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

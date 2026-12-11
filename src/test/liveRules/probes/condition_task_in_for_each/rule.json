@@ -1,0 +1,17 @@
+{
+  "check": "condition_task_in_for_each",
+  "issue": 928,
+  "note": "docs/checks.md#condition_task_in_for_each: Databricks CLI v1.31.0, 2026-12-11.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "cannot be an If/else condition task"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}
