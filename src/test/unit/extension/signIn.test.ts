@@ -3,6 +3,7 @@ import { sectionsOf } from "./fakeCliProfiles.js";
 import {
   isSafeHost,
   newProfileName,
+  randomNameEnding,
   otherProfileSignedIn,
   planSignIn,
   profileUpdated,
@@ -93,12 +94,19 @@ describe("terminalCli: the terminal runs the CLI file the checks use", () => {
 });
 
 describe("newProfileName", () => {
-  test("the host's first label, unique in the file whatever the letter case", () => {
+  test("the host's first label and the ending, unique in the file whatever the letter case", () => {
     const sections = parse(CONFIG);
-    expect(newProfileName("https://dbc-a1b2.cloud.databricks.com", sections)).toBe("dbc-a1b2");
-    // "adb-9" is taken as ADB-9.
-    expect(newProfileName("https://adb-9.azuredatabricks.net", sections)).toBe("adb-9-2");
-    expect(newProfileName("https://default.example.com", sections)).toBe("default-2");
+    expect(newProfileName("https://dbc-a1b2.cloud.databricks.com", sections, "k7f2")).toBe("dbc-a1b2-k7f2");
+    expect(newProfileName("https://adb-9.azuredatabricks.net", new Map([["ADB-9-K7F2", {}]]), "k7f2")).toBe("adb-9-k7f2-2");
+    expect(newProfileName("not a url", sections, "k7f2")).toBe("databricks-k7f2");
+  });
+
+  // A hidden profile with no host could have any natural name; an ending nobody can guess
+  // makes a clash a matter of chance, never set up in advance (#1060).
+  test("the ending is 4 letters or digits, and differs between sign-ins", () => {
+    const endings = new Set(Array.from({ length: 50 }, () => randomNameEnding()));
+    for (const ending of endings) expect(ending).toMatch(/^[a-z0-9]{4}$/);
+    expect(endings.size).toBeGreaterThan(45);
   });
 });
 
@@ -150,10 +158,10 @@ describe("planSignIn: never a name that would be replaced", () => {
   });
 
   test("a new name when no browser profile has the workspace", () => {
-    expect(planSignIn({ host: "https://dbc-a1b2.cloud.databricks.com", profile: undefined, sections })).toEqual({
+    expect(planSignIn({ host: "https://dbc-a1b2.cloud.databricks.com", profile: undefined, sections, nameEnding: "k7f2" })).toEqual({
       kind: "ready",
       host: "https://dbc-a1b2.cloud.databricks.com",
-      profile: "dbc-a1b2",
+      profile: "dbc-a1b2-k7f2",
       reuses: false,
     });
   });
@@ -228,8 +236,8 @@ describe("signsInAs: the name a plan signs in as, and why", () => {
 
   test("a browser profile for the workspace is reused; otherwise a new name from the address", () => {
     expect(why({ host, profile: undefined, sections })).toEqual({ profile: "web", source: "existing" });
-    expect(why({ host: "https://dbc-a1b2.cloud.databricks.com", profile: undefined, sections })).toEqual({
-      profile: "dbc-a1b2",
+    expect(why({ host: "https://dbc-a1b2.cloud.databricks.com", profile: undefined, sections, nameEnding: "k7f2" })).toEqual({
+      profile: "dbc-a1b2-k7f2",
       source: "new",
     });
   });

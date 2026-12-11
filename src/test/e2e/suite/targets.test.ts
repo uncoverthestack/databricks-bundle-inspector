@@ -482,9 +482,12 @@ export function targetsSuite() {
         // No profile in Settings or the bundle, and ambiguous has a host: the CLI picks the profile by host.
         await setProfile(undefined);
         const data = (await pickTarget("ambiguous")) as GraphData & { signIn?: Banner };
-        assert.deepEqual(data?.signIn, { target: "ambiguous", stage: "needed", signsInAs: { profile: "ambiguous", source: "new" } });
+        // A made-up name: the host's first label and a random ending (#1060).
+        const made = data?.signIn?.signsInAs?.profile ?? "";
+        assert.match(made, /^ambiguous-[a-z0-9]{4}$/);
+        assert.deepEqual(data?.signIn, { target: "ambiguous", stage: "needed", signsInAs: { profile: made, source: "new" } });
         await openTerminal();
-        assert.deepEqual(typed.map((entry) => entry.text), ['databricks auth login --host "https://ambiguous.example.invalid" --profile "ambiguous"']);
+        assert.deepEqual(typed.map((entry) => entry.text), [`databricks auth login --host "https://ambiguous.example.invalid" --profile "${made}"`]);
 
         // Another workspace under another name is still not this sign-in.
         await writeFile(config, "[someone-else]\nhost = https://other.example.invalid\nauth_type = databricks-cli\n");

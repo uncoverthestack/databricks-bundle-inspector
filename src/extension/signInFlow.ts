@@ -8,6 +8,7 @@ import {
   otherProfileSignedIn,
   planSignIn,
   profileUpdated,
+  randomNameEnding,
   signInCommand,
   signsInAs,
   targetWorkspace,
@@ -36,6 +37,8 @@ interface Flow {
   terminal?: vscode.Terminal;
   /** The profile typed into that terminal, to match its `auth login` when it ends. */
   typedProfile?: string;
+  /** The ending of a made-up profile name, kept for this sign-in so the banner and terminal agree. */
+  nameEnding: string;
 }
 
 export interface SignInDeps {
@@ -53,6 +56,8 @@ export interface SignInDeps {
    * never opens the file, which holds tokens and secrets. A reason when the CLI can't read it.
    */
   profiles(configFile: string): Promise<{ sections: ConfigSections } | { reason: string }>;
+  /** The ending of a made-up profile name; random unless a test fixes it. */
+  nameEnding?: () => string;
   /** How often the config file's change times are checked while the sign-in terminal is open (250 ms: two saves a second apart are two changes). Tests shorten it. */
   pollMs?: number;
 }
@@ -149,7 +154,7 @@ export class SignInFlow implements vscode.Disposable {
     const same = this.flow && this.flow.root === root && this.flow.target === target;
     if (!same || this.flow!.stage === "checking") {
       this.reset();
-      this.flow = { root, target, stage: "needed" };
+      this.flow = { root, target, stage: "needed", nameEnding: this.deps.nameEnding?.() ?? randomNameEnding() };
     }
     if (this.flow!.stage === "needed") void this.planNeeded(this.flow!);
     return this.banner();
@@ -165,7 +170,7 @@ export class SignInFlow implements vscode.Disposable {
       const { root, target } = flow;
       let plan: SignInPlan;
       try {
-        ({ plan } = await this.plan(root, target));
+        ({ plan } = await this.plan(root, target, flow.nameEnding));
       } catch {
         plan = { kind: "blocked", reason: "the Databricks CLI couldn't list the sign-in profiles" };
       }
@@ -243,7 +248,7 @@ export class SignInFlow implements vscode.Disposable {
       this.deps.changed(root, this.banner());
       return;
     }
-    let { plan, listed } = await this.plan(root, target);
+    let { plan, listed } = await this.plan(root, target, flow.nameEnding);
     if (!this.stillOpening(flow)) return;
     if (plan.kind === "needs_host") {
       const host = await vscode.window.showInputBox({
@@ -255,7 +260,7 @@ export class SignInFlow implements vscode.Disposable {
           isSafeHost(value.trim()) ? undefined : "An https:// address, such as https://adb-1234.7.azuredatabricks.net",
       });
       if (!host || !this.stillOpening(flow)) return;
-      ({ plan, listed } = await this.plan(root, target, host.trim()));
+      ({ plan, listed } = await this.plan(root, target, flow.nameEnding, host.trim()));
       if (!this.stillOpening(flow)) return;
     }
     this.setBlocked(flow, plan);
@@ -347,7 +352,7 @@ export class SignInFlow implements vscode.Disposable {
    * is there without signing in with it (`auth describe` does, for some kinds, #1060). So a
    * name the checks use that isn't listed is offered only when the config file is missing or empty (its size, never its text).
    */
-  private async plan(root: string, target: string, askedHost?: string): Promise<{ plan: SignInPlan; listed: ConfigSections }> {
+  private async plan(root: string, target: string, nameEnding: string, askedHost?: string): Promise<{ plan: SignInPlan; listed: ConfigSections }> {
     const workspace = this.workspace(root, target);
     const configFile = configFilePath(root);
     const list = await this.deps.profiles(configFile);
@@ -361,6 +366,7 @@ export class SignInFlow implements vscode.Disposable {
       sections: listed,
       // A host set with a variable still has one when the CLI runs, so it picks by host.
       defaultOnly: workspace.host === undefined,
+      nameEnding,
     });
     // The name the checks use: the one set, or DEFAULT for a target with no host.
     const used = typeof named === "string" ? named : named === undefined && workspace.host === undefined ? "DEFAULT" : undefined;

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import * as vscode from "vscode";
 import { configFilePath, SignInFlow, terminalEnv, type SignInBanner } from "../../../extension/signInFlow.js";
+import { randomNameEnding } from "../../../databricksCli/signIn.js";
 import { cliProfiles } from "./fakeCliProfiles.js";
 
 // The flow with a stand-in terminal, a CLI lookup the test finishes, and throwaway files.
@@ -55,6 +56,7 @@ describe("SignInFlow", () => {
       changed: (_root, banner) => banners.push(banner),
       telemetry: () => {},
       profiles: cliProfiles,
+      nameEnding: () => "t3st",
     });
     signIn.bannerFor(bundle, "dev", "not_logged_in");
     return signIn;
@@ -110,7 +112,7 @@ describe("SignInFlow", () => {
 
   test("the banner names the profile the terminal then gets, and says where it comes from", async () => {
     const cases: Array<{ yaml: string; config?: string; profile: string; source: string }> = [
-      { yaml: `    workspace:\n      host: ${HOST}\n`, profile: "flow-unit", source: "new" },
+      { yaml: `    workspace:\n      host: ${HOST}\n`, profile: "flow-unit-t3st", source: "new" },
       { yaml: `    workspace:\n      host: ${HOST}\n`, config: `[mine]\nhost = ${HOST}\nauth_type = databricks-cli\n`, profile: "mine", source: "existing" },
       { yaml: `    workspace:\n      host: ${HOST}\n      profile: from-bundle\n`, profile: "from-bundle", source: "bundle" },
       { yaml: "    default: true\n", profile: "DEFAULT", source: "default" },
@@ -210,6 +212,7 @@ describe("SignInFlow: profiles come from the Databricks CLI, never the file (#10
       changed: (_root, banner) => banners.push(banner),
       telemetry: (step) => steps.push(step),
       profiles: cliProfiles,
+      nameEnding: () => "t3st",
       pollMs: 5,
       ...deps,
     });
@@ -256,6 +259,19 @@ describe("SignInFlow: profiles come from the Databricks CLI, never the file (#10
     signIn.dispose();
   });
 
+  // The reviewer's case: a token profile with no host, named after the workspace, is invisible
+  // to the CLI's list. A made-up name has a random ending, so it is never that name (#1060).
+  test("a made-up name never lands on a hidden profile named after the workspace", async () => {
+    writeFileSync(path.join(bundle, "databricks.yml"), "bundle:\n  name: b\ntargets:\n  dev:\n    workspace:\n      host: https://collision.example.invalid\n");
+    writeFileSync(config, "[collision]\ntoken = fake-test-only\n");
+    const signIn = await start({ nameEnding: randomNameEnding });
+    const name = signIn.bannerOf(bundle)?.signsInAs?.profile ?? "";
+    expect(name).toMatch(/^collision-[a-z0-9]{4}$/);
+    await signIn.openTerminal(bundle, "dev", "graph");
+    expect(typed).toEqual([`databricks auth login --host "https://collision.example.invalid" --profile "${name}"`]);
+    signIn.dispose();
+  });
+
   test("a sign-in that adds the profile is noticed from the file's change time and a new list, then checking stops", async () => {
     let lists = 0;
     const signIn = await start({ profiles: async (file) => (lists++, cliProfiles(file)) });
@@ -264,7 +280,7 @@ describe("SignInFlow: profiles come from the Databricks CLI, never the file (#10
     const listedBefore = lists;
     await wait(40);
     expect(lists).toBe(listedBefore);
-    writeFileSync(config, `[flow-cli]\nhost = ${HOST}\nauth_type = databricks-cli\n`);
+    writeFileSync(config, `[flow-cli-t3st]\nhost = ${HOST}\nauth_type = databricks-cli\n`);
     writeFileSync(`${config}.bak`, "");
     await until(() => signIn.bannerOf(bundle)?.stage === "updated");
     expect(signIn.bannerOf(bundle)?.stage).toBe("updated");
@@ -309,7 +325,7 @@ describe("SignInFlow: profiles come from the Databricks CLI, never the file (#10
     });
     await signIn.openTerminal(bundle, "dev", "graph");
     fail = true;
-    writeFileSync(config, `[flow-cli]\nhost = ${HOST}\nauth_type = databricks-cli\n`);
+    writeFileSync(config, `[flow-cli-t3st]\nhost = ${HOST}\nauth_type = databricks-cli\n`);
     await until(() => signIn.bannerOf(bundle)?.stage === "updated");
     expect(failures).toBe(1);
     expect(signIn.bannerOf(bundle)?.stage).toBe("updated");
@@ -329,7 +345,7 @@ describe("SignInFlow: profiles come from the Databricks CLI, never the file (#10
     await wait(100);
     expect(calls).toBe(3);
     failing = false;
-    writeFileSync(config, `[flow-cli]\nhost = ${HOST}\nauth_type = databricks-cli\n`);
+    writeFileSync(config, `[flow-cli-t3st]\nhost = ${HOST}\nauth_type = databricks-cli\n`);
     await until(() => signIn.bannerOf(bundle)?.stage === "updated");
     expect(signIn.bannerOf(bundle)?.stage).toBe("updated");
     signIn.dispose();
@@ -405,6 +421,7 @@ describe("SignInFlow: leaving the terminal", () => {
       changed: (_root, banner) => banners.push(banner),
       telemetry: () => {},
       profiles: cliProfiles,
+      nameEnding: () => "t3st",
     });
     signIn.bannerFor(bundle, "dev", "not_logged_in");
     await signIn.openTerminal(bundle, "dev", "graph");
