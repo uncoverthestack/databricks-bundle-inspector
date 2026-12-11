@@ -98,7 +98,7 @@ type Value =
   /** `viaDBUtils`: made by calling `DBUtils(...)`, not the notebook's global `dbutils` (#1004). */
   | { kind: "dbutils"; viaDBUtils?: true }
   | { kind: "module"; module: DbutilsModule | "jobs"; viaDBUtils?: true }
-  | { kind: "method"; module: DbutilsModule; method: string; viaDBUtils?: true; currentBindings?: true }
+  | { kind: "method"; module: DbutilsModule; method: string; viaDBUtils?: true }
   /** `DBUtils`, `get_dbutils`: called, they return dbutils. */
   | { kind: "factory"; name: "DBUtils" | "get_dbutils" }
   | { kind: "clientClass" }
@@ -606,11 +606,12 @@ function readFacts(root: SyntaxNode): PythonFacts {
           return { kind: "method", module: owner.module, method: attribute, ...(owner.viaDBUtils ? { viaDBUtils: true as const } : {}) };
         }
         // `dbutils.notebook.entry_point.getCurrentBindings()` returns every parameter of the
-        // run, task and job ones alike, as `dbutils.widgets.getAll()` does (live, serverless,
-        // CLI v1.31.0, 2026-12-11, 2 runs each, #1003), so it is read as that.
+        // run, task and job ones alike, as `dbutils.widgets.getAll()` does, and `"x" in` it
+        // (or its `.keys()`) guards a read the same way (live, serverless, CLI v1.31.0,
+        // 2026-12-11, 2 runs each, #1003), so it is read as that.
         if (owner.kind === "method" && owner.module === "notebook" && owner.method === "entry_point") {
           return attribute === "getCurrentBindings"
-            ? { kind: "method", module: "widgets", method: "getAll", currentBindings: true, ...(owner.viaDBUtils ? { viaDBUtils: true as const } : {}) }
+            ? { kind: "method", module: "widgets", method: "getAll", ...(owner.viaDBUtils ? { viaDBUtils: true as const } : {}) }
             : UNKNOWN;
         }
         if (owner.kind === "client" && attribute === "secrets") return { kind: "sdkSecrets" };
@@ -655,8 +656,7 @@ function readFacts(root: SyntaxNode): PythonFacts {
       const callee = child(target, "function");
       if (!callee) return false;
       const value = resolve(callee);
-      // Not getCurrentBindings(): membership on it wasn't tested live (#1003).
-      if (value.kind === "method" && value.module === "widgets" && value.method === "getAll" && !value.currentBindings) return true;
+      if (value.kind === "method" && value.module === "widgets" && value.method === "getAll") return true;
       const unwrappedCallee = unwrapParens(callee);
       if (
         unwrappedCallee?.type === "attribute" &&

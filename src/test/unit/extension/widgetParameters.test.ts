@@ -250,10 +250,17 @@ describe("guarded widget reads, dead code, cross-language defaults, and paramete
     }
   });
 
-  test("a membership test on getCurrentBindings(), not tested live, doesn't guard a read", async () => {
-    const issues = await inspectTempNotebook(
-      'if "env" in dbutils.notebook.entry_point.getCurrentBindings():\n    env = dbutils.widgets.get("env")',
-    );
+  // Live, same runs: with "env" not passed, both forms were False, and the read under them
+  // was skipped; with it passed, both were True and the read returned it.
+  test("a membership test on getCurrentBindings() guards a read, as on getAll()", async () => {
+    for (const test of ['"env" in dbutils.notebook.entry_point.getCurrentBindings()', '"env" in dbutils.notebook.entry_point.getCurrentBindings().keys()']) {
+      const issues = await inspectTempNotebook(`if ${test}:\n    env = dbutils.widgets.get("env")\nelse:\n    env = "fallback"`);
+      expect([test, issues.map((issue) => issue.kind)]).toEqual([test, []]);
+    }
+  });
+
+  test("near miss (widget_not_set): a membership test on getCurrentBindings() for another name guards nothing", async () => {
+    const issues = await inspectTempNotebook('if "other" in dbutils.notebook.entry_point.getCurrentBindings():\n    env = dbutils.widgets.get("env")');
     expect(issues.map((issue) => issue.kind)).toEqual(["widget_not_set"]);
   });
 
