@@ -258,6 +258,51 @@ function someTargetSetsDependencies(options: JobStructureOptions, jobKey: string
     list(record(record(record(record(settings).resources).jobs)[jobKey]).tasks).some((task) => record(task).depends_on !== undefined));
 }
 
+const ORDERING_OPERATORS = new Set(["GREATER_THAN", "GREATER_THAN_OR_EQUAL", "LESS_THAN", "LESS_THAN_OR_EQUAL"]);
+
+/**
+ * The text Databricks reads as a number in a greater or less than condition: what Java reads
+ * as a double. Live, CLI v1.31.0, 2026-12-11 (#919): `NaN`, `Infinity`, `.5`, `5.`, `5d`, `5f`,
+ * `0x1p3` and spaces around it are accepted; `nan`, `inf`, `5L`, `0x10`, `1_000` and `1,000` are not.
+ */
+const JAVA_NUMBER =
+  /^[\u0000-\u0020]*[+-]?(?:NaN|Infinity|(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)[pP][+-]?\d+)[fFdD]?)[\u0000-\u0020]*$/;
+
+/** A condition operand that is one job parameter and nothing else. */
+const ONLY_JOB_PARAMETER = /^\{\{\s*job\.parameters\.([A-Za-z0-9_-]+)\s*\}\}$/;
+
+/** Whether the text is written out, with no `{{...}}` or `${...}` to fill in later. */
+const isLiteral = (text: string) => !text.includes("{{") && !text.includes("${");
+
+/** Whether a target sets a job's parameters: the structural preview doesn't apply them. */
+function someTargetSetsParameters(options: JobStructureOptions, jobKey: string): boolean {
+  return Object.values(options.targets ?? {}).some(
+    (settings) => record(record(record(record(settings).resources).jobs)[jobKey]).parameters !== undefined);
+}
+
+/**
+ * Why deploy can't use a `run_job_task.job_id` written as a reference to the bundle's resources
+ * (live, CLI v1.31.0, 2026-12-11, #938), or undefined when it can or that wasn't tested.
+ */
+function jobIdProblem(jobId: unknown, jobs: Record<string, unknown>, options: JobStructureOptions): { why: string; error: string } | undefined {
+  if (typeof jobId !== "string") return undefined;
+  const reference = /^\$\{resources\.([^.{}$]+)\.([^.{}$]+)\.([^.{}$]+)\}$/.exec(jobId.trim());
+  if (!reference) return undefined;
+  const [, type, key, field] = reference as unknown as [string, string, string, string];
+  const text = jobId.trim();
+  if (type === "pipelines") return { why: "is a pipeline, not a job", error: "cannot parse \"<pipeline id>\" as int64" };
+  const noSuchNode = `invalid dependency "${text}", no such node "resources.${type}.${key}"`;
+  if (type === "job") return { why: `should start with resources.jobs, not resources.job`, error: noSuchNode };
+  if (type !== "jobs") return undefined;
+  if (Object.hasOwn(jobs, key)) {
+    return field === "name" ? { why: "is the job's name, not its ID", error: "cannot parse \"<job name>\" as int64" } : undefined;
+  }
+  // The preview may lack a job that a target or Python code adds.
+  const addedElsewhere = options.pythonResources === true || (options.activeTarget === undefined &&
+    Object.values(options.targets ?? {}).some((settings) => Object.hasOwn(record(record(record(settings).resources).jobs), key)));
+  return addedElsewhere ? undefined : { why: `names no job in this bundle`, error: noSuchNode };
+}
+
 /** Names written in backticks, whose dotted form was not tested live: no dot finding for them. */
 function backtickedJobParameterReferences(text: string): Set<string> {
   return new Set([...text.matchAll(JOB_PARAMETER_REFERENCE)].flatMap((match) => (match[2] !== undefined ? [match[2]] : [])));
@@ -857,6 +902,59 @@ export function findJobSettingProblems(
       // A for-each's inner task runs after what the loop runs after.
       const upstream = dependenciesKnown ? upstreamTasks(taskKey, keyed, options) : undefined;
       for (const { prefix, fields, runJob, name: inTask } of checked) {
+        const badId = jobIdProblem(runJob.job_id, jobs, options);
+        if (badId) {
+          const written = String(runJob.job_id).trim();
+          const jobKey_ = /^\$\{resources\.[^.]+\.([^.]+)\./.exec(written)?.[1] ?? "";
+          const suggestion = suggestName(jobKey_, Object.keys(jobs));
+          findings.push({
+            kind: "run_job_unknown_job",
+            jobKey,
+            taskKey: graphKey,
+            subject: `${written}${prefix.length ? "#inner" : ""}`,
+            title: `job_id ${written} ${badId.why}, so deploy may fail.${suggestion && badId.why.startsWith("names no job") ? ` Did you mean "${suggestion}"?` : ""}`,
+            fixHint: `Write \${resources.jobs.<job key>.id} with the key of a job in this bundle. Deploy fails with "${badId.error}".`,
+            ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "run_job_task", "job_id"], options)),
+          });
+        }
+
+        // Greater and less than compare numbers (#919).
+        const condition = record((prefix.length ? inner : task).condition_task);
+        if (prefix.length === 0 && ORDERING_OPERATORS.has(String(condition.op))) {
+          for (const side of ["left", "right"] as const) {
+            const operand = condition[side];
+            if (typeof operand !== "string" && typeof operand !== "boolean") continue;
+            const text = String(operand);
+            const location = located(taskFieldLocation(files, locate, jobKey, taskKey, ["condition_task", side], options));
+            // An empty operand written out is refused for being empty, which is another rule.
+            if (text !== "" && isLiteral(text) && !JAVA_NUMBER.test(text)) {
+              findings.push({
+                kind: "condition_operand_not_number",
+                jobKey,
+                taskKey: graphKey,
+                subject: `${inTask}#${side}`,
+                title: `"${text}" is not a number, so deploy may fail: ${condition.op} compares numbers.`,
+                fixHint: `Deploy fails with "Numeric operand \"${side}\" is not a valid number. Actual value: ${text}". Write a number, or use EQUAL_TO or NOT_EQUAL to compare text.`,
+                ...location,
+              });
+              continue;
+            }
+            const name = ONLY_JOB_PARAMETER.exec(text)?.[1];
+            if (name === undefined || (options.activeTarget === undefined && someTargetSetsParameters(options, jobKey))) continue;
+            const value = list(settings.parameters).map(record).find((parameter) => parameter.name === name)?.default;
+            // An empty default is a placeholder for a value passed when the job is run.
+            if (typeof value !== "string" || value === "" || !isLiteral(value) || JAVA_NUMBER.test(value)) continue;
+            findings.push({
+              kind: "condition_default_not_number",
+              jobKey,
+              taskKey: graphKey,
+              subject: `${inTask}#${side}`,
+              title: `Job parameter "${name}" defaults to "${value}", which is not a number: the run may fail.`,
+              fixHint: `A run that keeps the default fails with "Numeric operand \"${side}\" is not a valid number. Actual value: ${value}". Give "${name}" a number as its default, or use EQUAL_TO or NOT_EQUAL to compare text.`,
+              ...location,
+            });
+          }
+        }
         // `{{job.parameter.x}}` (singular) deploys, then the run fails resolving it (#790).
         for (const [key, value] of Object.entries(record(runJob.job_parameters))) {
           const name = typeof value === "string" ? SINGULAR_JOB_PARAMETER.exec(value)?.[1] : undefined;

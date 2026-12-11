@@ -52,7 +52,10 @@ export interface JobStructureFinding {
     | "task_without_type"
     | "task_reference_not_upstream"
     | "input_outside_for_each"
-    | "condition_task_in_for_each";
+    | "condition_task_in_for_each"
+    | "run_job_unknown_job"
+    | "condition_operand_not_number"
+    | "condition_default_not_number";
   /** The job's resource key, e.g. `nightly` for `resources.jobs.nightly`. */
   jobKey: string;
   /** The task the finding belongs to; none for a job parameter. */
@@ -93,6 +96,8 @@ export interface JobStructureOptions {
   resolve?: (value: string, target: string | undefined) => string | undefined;
   /** The bundle's `targets` section, read in the structural preview for settings only targets add. */
   targets?: Record<string, unknown>;
+  /** The bundle also defines resources in Python, so the jobs read here may not be all of them. */
+  pythonResources?: boolean;
 }
 
 export const record = (value: unknown): Record<string, unknown> =>

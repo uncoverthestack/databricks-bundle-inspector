@@ -18,7 +18,7 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 
 - [Files and paths](#files-and-paths): `missing_file`, `notebook_missing_extension`, `missing_pipeline_source`, `unsupported_pipeline_file`, `missing_library`, `not_a_notebook`, `file_is_a_notebook`, `notebook_byte_order_mark`, `path_is_a_folder`, `excluded_from_sync`, `path_not_checked`, `same_workspace_path`, `file_scan_failed`, `check_incomplete`
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`
-- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `unknown_task_reference`, `task_reference_needs_quotes`, `environment_on_legacy_compute`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `task_without_type`, `task_reference_not_upstream`, `input_outside_for_each`, `condition_task_in_for_each`, `outcome_without_condition`, `invalid_outcome`, `outcome_missing`, `depends_on_both_outcomes`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `for_each_run_job_concurrency`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `run_job_parameter_singular`, `run_job_parameter_reference_with_dot`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
+- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `unknown_task_reference`, `task_reference_needs_quotes`, `environment_on_legacy_compute`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `task_without_type`, `task_reference_not_upstream`, `input_outside_for_each`, `condition_task_in_for_each`, `run_job_unknown_job`, `condition_operand_not_number`, `condition_default_not_number`, `outcome_without_condition`, `invalid_outcome`, `outcome_missing`, `depends_on_both_outcomes`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `for_each_run_job_concurrency`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `run_job_parameter_singular`, `run_job_parameter_reference_with_dot`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
 - [Compute](#compute): `runtime_end_of_support`
 - [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameters_not_checked`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_from_other_branch`, `task_value_from_condition_task`, `task_value_from_disabled_task`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`
 - [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `inspector_check_failed`
@@ -448,6 +448,36 @@ An if/else task is a for-each task's inner task.
 - **Example:** `for_each_task.task.condition_task`. Validate passes; deploy fails with `A task nested in a For each task cannot be an If/else condition task.`
 - **Fix:** move the condition before or after the loop, or test inside the loop's notebook.
 - **Checked:** CLI v1.31.0, 2026-12-11, two deploys.
+
+### `run_job_unknown_job`
+
+A Run Job task's `job_id` is a reference that isn't a job in the bundle.
+
+- **Severity:** error.
+- **Example:** `${resources.jobs.chld.id}` when the job is `child`. Validate passes; deploy fails with `invalid dependency "${resources.jobs.chld.id}", no such node "resources.jobs.chld"`. A pipeline's ID or a job's `name` fails because it is not a number.
+- **Fix:** write `${resources.jobs.<job key>.id}`.
+- **Checked:** CLI v1.31.0, 2026-12-11, twice each: a missing job (also in a loop's inner task), `resources.job`, a pipeline and a job's `name` fail; `.id` and `.job_id` of a real job deploy.
+- **Limits:** literal numeric IDs are not checked. Other resource types and job fields weren't tested and get no finding. A bundle that defines resources in Python, and in the structural preview a job only a target defines, are left alone.
+
+### `condition_operand_not_number`
+
+A greater or less than condition has a value written out that is not a number.
+
+- **Severity:** error.
+- **Example:** `op: GREATER_THAN` with `left: "1,000"`. Validate passes; deploy fails with `Numeric operand "left" is not a valid number. Actual value: 1,000`.
+- **Fix:** write a number, or compare text with `EQUAL_TO` or `NOT_EQUAL`.
+- **Checked:** CLI v1.31.0, 2026-12-11, twice each. Databricks reads numbers as Java does: `NaN`, `Infinity`, `.5`, `5.`, `5d`, `5f` and `0x1p3` deploy; `nan`, `inf`, `5L`, `0x10`, `1_000`, `1,000` and `true` fail.
+- **Limits:** an empty value and a value holding a reference are not judged. A condition inside a loop is `condition_task_in_for_each`'s.
+
+### `condition_default_not_number`
+
+A greater or less than condition reads a job parameter whose default is not a number.
+
+- **Severity:** warning.
+- **Example:** `left: "{{job.parameters.limit}}"` and `limit` defaults to `abc`. Validate and deploy pass; a run with the default fails with `Numeric operand "left" is not a valid number. Actual value: abc`.
+- **Fix:** give the parameter a number as its default.
+- **Checked:** CLI v1.31.0, 2026-12-11, two runs each: `abc`, `1,000`, `1_000` and an empty default fail; `5` and `5d` run.
+- **Limits:** an empty default is not reported, as a value is usually passed when the job runs. Only an operand that is one job parameter and nothing else is followed.
 
 ### `outcome_without_condition`
 

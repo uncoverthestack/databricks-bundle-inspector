@@ -1077,3 +1077,60 @@ describe("task_reference_not_upstream, input_outside_for_each and condition_task
     expect(check(job("        - task_key: gate\n          condition_task: { op: EQUAL_TO, left: a, right: a }\n", loop(inner("x"))))).toEqual([]);
   });
 });
+
+// Live, CLI v1.31.0, 2026-12-11, twice each (#938).
+describe("run_job_unknown_job", () => {
+  const job = (id: string) => `resources:\n  jobs:\n    j:\n      tasks:\n        - task_key: call\n          run_job_task: { job_id: "${id}" }\n    child:\n      name: c\n`;
+
+  test.each([
+    ["${resources.jobs.chld.id}", 'names no job in this bundle, so deploy may fail. Did you mean "child"?'],
+    ["${resources.pipelines.pl.id}", "is a pipeline, not a job, so deploy may fail."],
+    ["${resources.jobs.child.name}", "is the job's name, not its ID, so deploy may fail."],
+    ["${resources.job.child.id}", "should start with resources.jobs, not resources.job, so deploy may fail."],
+  ])("%s", (id, why) => {
+    expect(summary(check(job(id)))).toEqual([`run_job_unknown_job @6: job_id ${id} ${why}`]);
+  });
+
+  test.each(["${resources.jobs.child.id}", "${resources.jobs.child.job_id}", "123", "${var.child_id}"])(
+    "near miss (run_job_unknown_job): %s is not reported", (id) => {
+      expect(check(job(id))).toEqual([]);
+    });
+
+  test("near miss (run_job_unknown_job): a job a target or Python may add is not reported", () => {
+    const targets = { dev: { resources: { jobs: { extra: { name: "e" } } } } };
+    expect(check(job("${resources.jobs.extra.id}"), { targets })).toEqual([]);
+    expect(check(job("${resources.jobs.extra.id}"), { pythonResources: true })).toEqual([]);
+  });
+});
+
+// Live, CLI v1.31.0, 2026-12-11, twice each (#919).
+describe("conditions comparing numbers", () => {
+  const job = (left: string, op = "GREATER_THAN", fallback?: string) =>
+    `resources:\n  jobs:\n    j:\n${fallback === undefined ? "" : `      parameters: [{ name: limit, default: ${JSON.stringify(fallback)} }]\n`}      tasks:\n        - task_key: gate\n          condition_task: { op: ${op}, left: ${JSON.stringify(left)}, right: "1" }\n`;
+  const LIMIT = "{{job.parameters.limit}}";
+
+  test.each(["abc", "1,000", "1_000", "0x10", "5L", "nan", "inf", "true", "1 000"])("%s written out fails deploy", (value) => {
+    expect(summary(check(job(value)))).toEqual([
+      `condition_operand_not_number @6: "${value}" is not a number, so deploy may fail: GREATER_THAN compares numbers.`,
+    ]);
+  });
+
+  test.each(["5", "-3.5", " 5 ", "\t5", "1e3", "+5", ".5", "5.", "007", "NaN", "Infinity", "-Infinity", "5d", "5f", "0x1p3", "", "{{job.id}}", "{{job.id}}x", "${var.limit}"])(
+    "near miss (condition_operand_not_number): %j is not reported", (value) => {
+      expect(check(job(value))).toEqual([]);
+    });
+
+  test("near miss (condition_operand_not_number): EQUAL_TO compares text", () => {
+    expect(check(job("abc", "EQUAL_TO"))).toEqual([]);
+  });
+
+  test("a default that is not a number", () => {
+    expect(summary(check(job(LIMIT, "LESS_THAN", "abc")))).toEqual([
+      'condition_default_not_number @7: Job parameter "limit" defaults to "abc", which is not a number: the run may fail.',
+    ]);
+  });
+
+  test.each(["5", "5d", "", "{{job.id}}"])("near miss (condition_default_not_number): default %j is not reported", (fallback) => {
+    expect(check(job(LIMIT, "LESS_THAN", fallback))).toEqual([]);
+  });
+});

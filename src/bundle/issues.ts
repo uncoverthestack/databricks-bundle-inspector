@@ -1399,7 +1399,9 @@ function jobStructureIssues(graph: BundleGraph): InspectorIssue[] {
               finding.kind === "cluster_setting_dropped" ||
               // It deploys and the run succeeds, but the task never runs (#918).
               finding.kind === "depends_on_both_outcomes" ||
-              finding.kind === "multiple_trigger_types"
+              finding.kind === "multiple_trigger_types" ||
+              // A value passed when the job is run replaces the default (#919).
+              finding.kind === "condition_default_not_number"
             ? "warning"
             : "error",
       kind: finding.kind,
