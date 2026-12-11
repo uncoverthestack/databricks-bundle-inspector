@@ -1,9 +1,9 @@
 import { describe, expect, test } from "@jest/globals";
+import { sectionsOf } from "./fakeCliProfiles.js";
 import {
   isSafeHost,
   newProfileName,
   otherProfileSignedIn,
-  parseConfigSections,
   planSignIn,
   profileUpdated,
   signInCommand,
@@ -33,51 +33,7 @@ const CONFIG = [
   "auth_type = databricks-cli",
 ].join("\r\n");
 
-const parse = (text: string): ConfigSections => {
-  const sections = parseConfigSections(text);
-  if (!sections) throw new Error("the test config should parse");
-  return sections;
-};
-
-describe("parseConfigSections", () => {
-  test("reads every section, a profile with no host too, without quotes or inline comments", () => {
-    const sections = parse(CONFIG);
-    expect([...sections.keys()]).toEqual(["DEFAULT", "web", "tok", "nohost", "ADB-9"]);
-    expect(sections.get("tok")).toEqual({ host: "https://adb-1234.azuredatabricks.net", token: "dapi-fake" });
-    expect(sections.get("ADB-9")?.host).toBe("https://adb-9.azuredatabricks.net");
-  });
-
-  // As `databricks auth profiles` listed this file on CLI 0.299.0 and 1.21.0.
-  test("reads names and keys as the CLI does", () => {
-    const sections = parse(
-      [
-        "host = https://top.example.invalid",
-        "token = fake-top",
-        "[protected] # keep this token",
-        "host = https://p.example.invalid",
-        "token = fake",
-        "[semi] ; note",
-        "[bracket] # see [other]",
-        "[colon]",
-        "host: https://colon.example.invalid",
-        "auth_type: databricks-cli",
-        "[ spaced ]",
-      ].join("\n"),
-    );
-    expect([...sections.keys()]).toEqual(["DEFAULT", "protected", "semi", "bracket] # see [other", "colon", " spaced "]);
-    expect(sections.get("DEFAULT")).toEqual({ host: "https://top.example.invalid", token: "fake-top" });
-    expect(sections.get("protected")?.token).toBe("fake");
-    expect(sections.get("colon")).toEqual({ host: "https://colon.example.invalid", auth_type: "databricks-cli" });
-  });
-
-  test("nothing when a line is one the CLI refuses the file for", () => {
-    expect(parseConfigSections("[ok]\nhost = https://x.example.invalid\nnot a key value line")).toBeUndefined();
-    expect(parseConfigSections("[unclosed\nhost = x")).toBeUndefined();
-    expect(parseConfigSections("[]\nhost = x")).toBeUndefined();
-    expect(parseConfigSections("= no key")).toBeUndefined();
-    expect(parseConfigSections("")).toEqual(new Map());
-  });
-});
+const parse = (text: string): ConfigSections => sectionsOf(text);
 
 describe("isSafeHost and signInCommand", () => {
   test.each([

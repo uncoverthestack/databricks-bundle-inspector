@@ -1,6 +1,7 @@
 import path from "node:path";
 import { isScalar, parseDocument } from "yaml";
 import { anchorsOf, entries } from "../bundle/variableSources.js";
+import type { ProfileSection, ProfileSections } from "./profiles.js";
 
 /**
  * Signing in for a target: the extension types `databricks auth login` into a terminal and
@@ -15,49 +16,11 @@ import { anchorsOf, entries } from "../bundle/variableSources.js";
  * - The CLI rewrites the whole config file and keeps a `.bak` copy beside it.
  */
 
-/** One `[section]` of the config file, keys lower-cased. */
-export type ConfigSection = Record<string, string>;
+/** One profile: its `host` and `auth_type`, as the Databricks CLI reports them (see profiles.ts). */
+export type ConfigSection = ProfileSection;
 
-/** Every section of a `.databrickscfg` file, by name as written. */
-export type ConfigSections = Map<string, ConfigSection>;
-
-/**
- * The sections of a `.databrickscfg` file, or undefined when a line isn't one the CLI reads,
- * as then nobody can say which profiles it holds. Read from the file, not `databricks auth
- * profiles`, which leaves out a profile with no host (checked on CLI 0.299.0 and 1.21.0),
- * though signing in under its name would still replace it. Read as `auth profiles` reads it
- * on CLI 0.299.0 and 1.21.0: keys before the first `[section]` are the DEFAULT profile, a
- * section name ends at the line's last `]` (so `[a] # note` is `a`) and keeps its spaces,
- * `:` works as `=`, and a line with neither makes the CLI refuse the whole file.
- */
-export function parseConfigSections(text: string): ConfigSections | undefined {
-  const sections: ConfigSections = new Map();
-  let current: ConfigSection | undefined;
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith(";") || line.startsWith("#")) continue;
-    if (line.startsWith("[")) {
-      const close = line.lastIndexOf("]");
-      if (close <= 1) return undefined;
-      const name = line.slice(1, close);
-      current = sections.get(name) ?? {};
-      sections.set(name, current);
-      continue;
-    }
-    const delimiter = line.search(/[=:]/);
-    if (delimiter <= 0) return undefined;
-    if (!current) {
-      current = sections.get("DEFAULT") ?? {};
-      sections.set("DEFAULT", current);
-    }
-    const key = line.slice(0, delimiter).trim().toLowerCase();
-    // An inline comment starts with a space then ; or #, as the CLI's ini reader reads it.
-    let value = line.slice(delimiter + 1).replace(/\s[;#].*$/, "").trim();
-    if (value.length >= 2 && (value[0] === '"' || value[0] === "'") && value.endsWith(value[0]!)) value = value.slice(1, -1);
-    current[key] = value;
-  }
-  return sections;
-}
+/** Every profile of the config file, by name as written. */
+export type ConfigSections = ProfileSections;
 
 /** A section that signs in through the browser: what `auth login` writes. */
 export function isBrowserSignIn(section: ConfigSection | undefined): boolean {

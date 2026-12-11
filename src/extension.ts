@@ -32,7 +32,9 @@ import {
   type CliProblem,
 } from "./databricksCli/validateDatabricksCli.js";
 import {
+  describeHiddenProfile,
   listProfiles,
+  readProfileSections,
   parseAmbiguousProfiles,
   profilesForHost,
   type DatabricksProfile,
@@ -922,6 +924,16 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       refreshSidebar?.();
     },
     telemetry: (step, from) => telemetry?.logUsage("sign_in", { step, ...(from ? { from } : {}) }),
+    // The Databricks CLI reads the config file; the extension never opens it (#1060).
+    profiles: async (configFile) => {
+      const cli = await resolveDatabricksCli(currentConfiguredCliPath());
+      if (!cli.ok) return { reason: "the Databricks CLI can't be run to list the sign-in profiles" };
+      return readProfileSections(cli.candidate, configFile);
+    },
+    hiddenProfile: async (configFile, name) => {
+      const cli = await resolveDatabricksCli(currentConfiguredCliPath());
+      return cli.ok ? describeHiddenProfile(cli.candidate, configFile, name) : "unreadable";
+    },
   });
   extensionContext.subscriptions.push(signInFlow);
   // The latest user navigation owns the panel, even if an older CLI finishes later.
@@ -1035,8 +1047,13 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     if (panel && shown) void send(panel.webview, { type: "bundleData", ...shown.data });
   }
 
+  /** The banner's plan may have finished since the data was built (#1060): the latest banner. */
+  function withLatestSignIn(data: BundleData): BundleData {
+    return data.signIn ? { ...data, signIn: signInFlow.bannerOf(data.bundleRoot) ?? data.signIn } : data;
+  }
+
   function postBundleData(data: BundleData): void {
-    displayedInspection.publish(data, new Date());
+    displayedInspection.publish(withLatestSignIn(data), new Date());
     sendDisplayedBundleData();
   }
 
@@ -1659,7 +1676,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
 
         // Kept even if the panel closes while its page loads (a quick close, or a close
         // still under way from before): the next panel then gets it on "webviewReady".
-        displayedInspection.publish(bundleMessageData, new Date());
+        displayedInspection.publish(withLatestSignIn(bundleMessageData), new Date());
         try {
           created.webview.html = await getWebviewContent(
             created.webview,
@@ -1722,15 +1739,19 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         "databricksBundleInspector.test.selectTarget",
         async (target?: string) => {
           await selectTarget(target);
+          await signInFlow.planned();
           return displayedInspection.current?.data;
         },
       ),
       // The sign-in banner of the bundle in the graph, and its Check again as the graph sends it.
-      vscode.commands.registerCommand("databricksBundleInspector.test.signIn", () =>
-        panelNavigation.current.bundleRoot ? (signInFlow.bannerOf(panelNavigation.current.bundleRoot) ?? null) : null,
-      ),
+      // Both wait for the banner's plan: the Databricks CLI lists the profiles after the check (#1060).
+      vscode.commands.registerCommand("databricksBundleInspector.test.signIn", async () => {
+        await signInFlow.planned();
+        return panelNavigation.current.bundleRoot ? (signInFlow.bannerOf(panelNavigation.current.bundleRoot) ?? null) : null;
+      }),
       vscode.commands.registerCommand("databricksBundleInspector.test.checkTargetAgain", async (target: string) => {
         if (panelNavigation.current.bundleRoot) await checkTargetAgain(panelNavigation.current.bundleRoot, target);
+        await signInFlow.planned();
         return displayedInspection.current?.data;
       }),
       vscode.commands.registerCommand(

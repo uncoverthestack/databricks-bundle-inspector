@@ -430,7 +430,7 @@ export function targetsSuite() {
         await writeFile(config, "[ok]\nhost = https://ok.example.invalid\nnot a key value line\n");
         await openTerminal();
         assert.equal(typed.length, 0);
-        assert.match((await banner())?.blockedReason ?? "", /has a line the Databricks CLI can't read/);
+        assert.match((await banner())?.blockedReason ?? "", /the Databricks CLI can't read/);
         if (process.platform === "win32") return;
         await writeFile(config, "");
         await vscode.commands.executeCommand("databricksBundleInspector.test.checkTargetAgain", "dev");
@@ -439,7 +439,7 @@ export function targetsSuite() {
         try {
           await openTerminal();
           assert.equal(typed.length, 0);
-          assert.match((await banner())?.blockedReason ?? "", /can't be read/);
+          assert.match((await banner())?.blockedReason ?? "", /can't read/);
         } finally {
           await chmod(config, 0o600);
         }

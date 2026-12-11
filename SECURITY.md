@@ -35,5 +35,14 @@ Only the latest release on the VS Code Marketplace and Open VSX receives fixes.
   system temp folder instead. A test checks that the bundle folder is unchanged after a check.
   Where other users share the temp folder (`/tmp` on Linux), that folder is created for your
   user only, and one another user made or a link is never used: a new private folder is.
+- It never opens your Databricks config file (`~/.databrickscfg`, or the file
+  `DATABRICKS_CONFIG_FILE` names), which holds tokens and secrets. To offer a sign-in it asks
+  the Databricks CLI which profiles there are (`databricks auth profiles`, and for a name that
+  list leaves out, `databricks auth describe`, which shows secrets as `********`), and keeps
+  only each profile's name, host and sign-in type. While the sign-in terminal is open it
+  checks when that file last changed, never what it holds, for up to 10 minutes.
+- The Databricks CLI gets VS Code's environment, so a sign-in set with variables such as
+  `DATABRICKS_HOST` or `DATABRICKS_TOKEN` keeps working. The extension doesn't read or send
+  those values; the profile listing above gets none of them.
 - Usage telemetry never includes paths, names or file contents, and can be turned off.
   See the [README](README.md#telemetry).
