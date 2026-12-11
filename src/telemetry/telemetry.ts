@@ -74,11 +74,11 @@ async function showNotice(
   onAcknowledged: () => void,
 ): Promise<void> {
   const choice = await vscode.window.showInformationMessage(
-    "Databricks Bundle Inspector collects usage data (features used, never paths, names or file contents) to guide development. Nothing is sent from this window. Sending starts in another VS Code window or after a restart, so you have time to turn it off.",
+    "Databricks Bundle Inspector collects anonymous usage data, never paths, names or file contents. You can turn it off any time.",
     "Learn More",
-    "Disable",
+    "Turn Off",
   );
-  if (choice === "Disable") {
+  if (choice === "Turn Off") {
     await vscode.workspace
       .getConfiguration(SETTING_SECTION)
       .update(SETTING_KEY, false, vscode.ConfigurationTarget.Global);

@@ -8,7 +8,7 @@ import { createTelemetry } from "../../../telemetry/telemetry.js";
 // The promise in docs/telemetry.md: nothing is sent until the user has closed or
 // answered the notice, and nothing from the start of VS Code in which they did.
 
-type Choice = "Learn More" | "Disable" | undefined;
+type Choice = "Learn More" | "Turn Off" | undefined;
 
 const mock = vscode as unknown as {
   window: { showInformationMessage: (...args: unknown[]) => Promise<Choice> };
@@ -216,7 +216,7 @@ describe("telemetry consent", () => {
     const { start, state } = await install();
     const first = start();
     first.logUsage("extension_activated");
-    await notices[0]!.answer("Disable");
+    await notices[0]!.answer("Turn Off");
     await first.shutdown();
 
     const second = start();

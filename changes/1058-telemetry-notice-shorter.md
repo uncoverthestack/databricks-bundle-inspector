@@ -1,0 +1,3 @@
+Changed
+
+- **The telemetry notice is one short sentence pair and says how to turn telemetry off** ([#1058](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/1058)). It read like a warning and never said how to stop the data; the button said "Disable", which could be read as disabling the extension. It now reads "Databricks Bundle Inspector collects anonymous usage data, never paths, names or file contents. You can turn it off any time." with **Learn More** and **Turn Off**. The timing of when sending starts stays in the [telemetry docs](docs/telemetry.md). When the notice shows, and that nothing is sent until it is closed or answered, are unchanged.
