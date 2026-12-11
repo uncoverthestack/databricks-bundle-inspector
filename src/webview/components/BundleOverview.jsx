@@ -352,7 +352,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
       {!pipeline && linkList("Used by", usedBy, "from")}
       {item.source === "bundle" && !item.hasChecks && (
         <div className="rounded-lg border border-dashed border-line px-3 py-2 text-xs leading-5 text-muted">
-          Not checked yet. The inspector shows this resource but has no checks for its type.
+          Not checked yet. The inspector shows this resource but has no checks for its type yet.
         </div>
       )}
     </aside>
