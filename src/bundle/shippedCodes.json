@@ -83,5 +83,21 @@
   "dollar_job_parameter_reference": "0.11.0",
   "alert_column_not_found": "0.11.0",
   "parameters_not_checked": "0.11.0",
-  "parameter_name_case": "0.11.0"
+  "parameter_name_case": "0.11.0",
+  "task_without_type": "0.12.0",
+  "task_reference_not_upstream": "0.12.0",
+  "input_outside_for_each": "0.12.0",
+  "condition_task_in_for_each": "0.12.0",
+  "run_job_unknown_job": "0.12.0",
+  "condition_operand_not_number": "0.12.0",
+  "condition_default_not_number": "0.12.0",
+  "outcome_missing": "0.12.0",
+  "depends_on_both_outcomes": "0.12.0",
+  "for_each_run_job_concurrency": "0.12.0",
+  "run_job_parameter_singular": "0.12.0",
+  "run_job_parameter_reference_with_dot": "0.12.0",
+  "task_value_from_other_branch": "0.12.0",
+  "task_value_from_condition_task": "0.12.0",
+  "task_value_from_disabled_task": "0.12.0",
+  "warehouse_notebook_not_sql": "0.12.0"
 }
