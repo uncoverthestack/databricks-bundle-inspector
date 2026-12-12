@@ -42,6 +42,14 @@ function isInside(folder: string, parent: string, platform: NodeJS.Platform): bo
 }
 
 /**
+ * The folders the npm tool treats as the project it was run in: the run folder, unless that is
+ * the home folder or above it. Skipping those would skip a CLI the user installed.
+ */
+export function projectFolders(cwd: string, home: string, platform: NodeJS.Platform = process.platform): string[] {
+  return isInside(home, cwd, platform) ? [] : [cwd];
+}
+
+/**
  * The folders in a PATH value: trimmed, unquoted, without empty or repeated entries. Only
  * full paths: an empty entry, `.` or any other relative one means the folder the CLI runs
  * in, which is the bundle folder (#459). Folders inside `skipInside` (the open workspace
