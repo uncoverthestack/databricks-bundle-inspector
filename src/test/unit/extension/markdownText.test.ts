@@ -75,3 +75,10 @@ describe("withoutAutolinks: addresses GitHub would link stay text", () => {
     expect(markdownCode("https://example.com")).toBe("`https://example.com`");
   });
 });
+
+describe("a lone carriage return never starts a new line", () => {
+  test("escapeMarkdown and markdownCode flatten \\r", () => {
+    expect(escapeMarkdown("a\rb")).not.toMatch(/\r/);
+    expect(markdownCode("a\rb")).not.toMatch(/\r/);
+  });
+});

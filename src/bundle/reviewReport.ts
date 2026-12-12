@@ -450,7 +450,7 @@ function short(text: string, limit: number): string {
 
 /** One line, at most 1,000 characters. */
 function oneLine(text: string): string {
-  const flat = text.replace(/\r?\n/g, " ");
+  const flat = text.replace(/\r\n?|\n/g, " ");
   return flat.length > 1_000 ? `${flat.slice(0, 999)}…` : flat;
 }
 
@@ -474,5 +474,5 @@ function code(text: string): string {
 
 /** Text inside a quoted Mermaid label: quotes and angle brackets as entity codes. */
 function mermaidText(text: string): string {
-  return withoutDevUser(text).replace(/\r?\n/g, " ").replace(/"/g, "#quot;").replace(/</g, "#lt;").replace(/>/g, "#gt;");
+  return withoutDevUser(text).replace(/\r\n?|\n/g, " ").replace(/"/g, "#quot;").replace(/</g, "#lt;").replace(/>/g, "#gt;");
 }

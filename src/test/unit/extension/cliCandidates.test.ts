@@ -9,6 +9,7 @@ import {
   moreCliCandidates,
   parseRegQueryPath,
   pathEntries,
+  projectFolders,
   storedWindowsPath,
   WINDOWS_PATH_KEYS,
   type CliLookupEnvironment,
@@ -222,6 +223,37 @@ describe("fileRunByName", () => {
       expect(fileRunByName([plain, runnable], "linux")).toBe(runnable);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("PATH folders that come with a project are never searched", () => {
+  test("node_modules/.bin folders, here and in any parent, are left out", () => {
+    // npm exec and npx put <folder>/node_modules/.bin for the current folder and every parent on PATH.
+    expect(
+      pathEntries("/repo/sub/node_modules/.bin:/repo/node_modules/.bin:/usr/local/bin", "linux"),
+    ).toEqual(["/usr/local/bin"]);
+    expect(pathEntries("C:\\repo\\NODE_MODULES\\.bin;C:\\tools", "win32")).toEqual(["C:\\tools"]);
+  });
+
+  test("a folder only named like node_modules is kept", () => {
+    expect(pathEntries("/opt/node_modules_tools/bin", "linux")).toEqual(["/opt/node_modules_tools/bin"]);
+  });
+});
+
+describe("projectFolders", () => {
+  test("skips the folder the tool is run from", () => {
+    expect(projectFolders("/home/ana/repo", "/home/ana", "linux")).toEqual(["/home/ana/repo"]);
+    expect(projectFolders("/builds/repo", "/home/ana", "linux")).toEqual(["/builds/repo"]);
+    expect(projectFolders("C:\\Users\\ana\\repo", "C:\\Users\\ana", "win32")).toEqual(["C:\\Users\\ana\\repo"]);
+  });
+
+  test("skips nothing when run from the home folder or above it", () => {
+    for (const cwd of ["/home/ana", "/home/ana/", "/home", "/"]) {
+      expect(projectFolders(cwd, "/home/ana", "linux")).toEqual([]);
+    }
+    for (const cwd of ["C:\\Users\\Ana", "C:\\Users", "C:\\"]) {
+      expect(projectFolders(cwd, "C:\\Users\\ana", "win32")).toEqual([]);
     }
   });
 });

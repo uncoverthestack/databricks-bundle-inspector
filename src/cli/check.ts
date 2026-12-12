@@ -3,6 +3,7 @@
  * steps as the Problems panel (src/bundle/inspectBundle.ts), so both find the same things.
  */
 
+import { homedir } from "node:os";
 import path from "node:path";
 import { firstLine, targetFallback } from "../bundle/fallbackReason.js";
 import { cliDiagnosticsOf, inspectorFindings, inspectorFindingsAt, targetResolutionOf } from "../bundle/inspectBundle.js";
@@ -13,6 +14,7 @@ import { notCheckedIn, type NotChecked, type NotCheckedReason } from "../bundle/
 import type { BundleGraph } from "../bundle/graph/bundleGraph.js";
 import type { BundleSettings } from "../bundle/bundleSettings.js";
 import type { TargetOnlyJob } from "../bundle/targetOnlyJobs.js";
+import { configureCliLookup, projectFolders } from "../databricksCli/cliCandidates.js";
 import { isOlderThanSupported, legacyCliVersion, MIN_SUPPORTED_CLI_VERSION } from "../databricksCli/parsing.js";
 import { databricksCliInstallUrl, resolveDatabricksCli, verifyCliPath } from "../databricksCli/validateDatabricksCli.js";
 import { displayPath } from "./discover.js";
@@ -94,6 +96,8 @@ export async function findDatabricksCli(
     if (!verified.ok) return { ok: false, message: `--databricks-cli ${given} is not a working Databricks CLI.` };
     return checkVersion(verified.candidate, verified.versionOutput);
   }
+  // As in the extension: a PATH folder inside the folder being checked came with the repo.
+  configureCliLookup({ extraCandidates: () => [], readStoredPath: true, workspaceFolders: () => projectFolders(cwd, homedir()) });
   const found = await resolveDatabricksCli();
   if (found.ok) return checkVersion(found.candidate, found.versionOutput);
   if (found.problem === "not_databricks_cli") {
