@@ -8,7 +8,7 @@ import { cp, mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import net from "node:net";
-import { readOptions } from "./options.js";
+import { readOptions, versionToRun } from "./options.js";
 import { runTests } from "@vscode/test-electron";
 import { folderIgnoresCase, swapLetterCase } from "../../bundle/pathCase.js";
 
@@ -75,10 +75,10 @@ async function main() {
     folder = copy;
   }
   await runTests({
-    ...(options.vscodeVersion ? { version: options.vscodeVersion } : {}),
     // The version in .github/vscode-version, so a new VS Code release can't fail the merge
-    // queue (#966, #968). E2E_VSCODE_VERSION picks another, such as "stable" or "1.149.1".
-    version: process.env.E2E_VSCODE_VERSION || readFileSync(path.join(root, ".github/vscode-version"), "utf8").trim(),
+    // queue (#966, #968). --vscode-version or E2E_VSCODE_VERSION picks another, such as
+    // "stable" or "1.149.1".
+    version: versionToRun(options.vscodeVersion, readFileSync(path.join(root, ".github/vscode-version"), "utf8")),
     extensionDevelopmentPath: root,
     extensionTestsPath: path.join(root, "out/e2e/suite/index.cjs"),
     // `npm run test:e2e:watch` sets this so each popup stays on screen long enough to read.
