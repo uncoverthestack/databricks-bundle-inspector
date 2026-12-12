@@ -1,4 +1,4 @@
-import Mocha from "mocha";
+import MochaImport from "mocha";
 import { requireSuite } from "../options.js";
 import { cliNotFoundSuite } from "./cliNotFound.test.js";
 import { includeMistakesSuite } from "./includeMistakes.test.js";
@@ -17,6 +17,10 @@ import { runtimeSecretsSuite } from "./runtimeSecrets.test.js";
 import { themesSuite } from "./themes.test.js";
 import { sidebarSuite } from "./sidebar.test.js";
 import { workspaceChangesSuite } from "./workspaceChanges.test.js";
+
+// The Node 22 in VS Code 1.119 gives require("mocha") as a namespace, with the class as its
+// default; the Node 24 in newer releases gives the class itself (#1062).
+const Mocha = (MochaImport as unknown as { default?: typeof MochaImport }).default ?? MochaImport;
 
 /** Entry point VS Code calls from the extension host. */
 export function run(): Promise<void> {
