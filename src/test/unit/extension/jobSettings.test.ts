@@ -543,6 +543,8 @@ describe("for_each_run_job_concurrency", () => {
     ["a development target", { targets: { dev: { mode: "development" } } }],
     ["a target preset", { targets: { dev: { presets: { jobs_max_concurrent_runs: 2 } } } }],
     ["a top-level preset", { presets: { jobs_max_concurrent_runs: 2 } }],
+    ["a top-level bundle.mode", { bundleMode: "development" }],
+    ["a target's bundle.mode", { targets: { dev: { bundle: { mode: "development" } } } }],
   ])("near miss (for_each_run_job_concurrency): structural preview, %s may set the child's limit (#1068)", (_case, options) => {
     expect(check(bundle("2", NO_LIMIT), options)).toEqual([]);
   });

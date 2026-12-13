@@ -96,6 +96,8 @@ export interface JobStructureOptions {
   resolve?: (value: string, target: string | undefined) => string | undefined;
   /** The bundle's `targets` section, read in the structural preview for settings only targets add. */
   targets?: Record<string, unknown>;
+  /** The bundle's top-level `bundle.mode`, which the structural preview doesn't apply to jobs. */
+  bundleMode?: string;
   /** The bundle's top-level `presets`, which the structural preview doesn't apply to jobs. */
   presets?: Record<string, unknown>;
   /** The bundle also defines resources in Python, so the jobs read here may not be all of them. */

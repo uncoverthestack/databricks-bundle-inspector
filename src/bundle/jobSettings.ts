@@ -299,13 +299,17 @@ function previewMissesTargetJobs(options: JobStructureOptions, jobKeys: readonly
 /**
  * Whether this is the structural preview and a preset may set the limit of a job that sets none:
  * development mode makes it 4, and `presets.jobs_max_concurrent_runs` its value, at the top level
- * or in a target (CLI v1.31.0). The preview applies neither, so it would judge the wrong limit (#1068).
+ * or in a target (CLI v1.31.0). Mode may be written as `mode` in a target, or as `bundle.mode` at
+ * the top level or in a target. The preview applies none of them, so it would judge the wrong
+ * limit (#1068).
  */
 function previewMissesConcurrentRunsPreset(options: JobStructureOptions): boolean {
   if (options.activeTarget !== undefined) return false;
-  if (record(options.presets).jobs_max_concurrent_runs !== undefined) return true;
+  if (options.bundleMode === "development" || record(options.presets).jobs_max_concurrent_runs !== undefined) return true;
   return Object.values(options.targets ?? {}).some((settings) =>
-    record(settings).mode === "development" || record(record(settings).presets).jobs_max_concurrent_runs !== undefined);
+    record(settings).mode === "development" ||
+    record(record(settings).bundle).mode === "development" ||
+    record(record(settings).presets).jobs_max_concurrent_runs !== undefined);
 }
 
 /** Whether a target sets a job's parameters: the structural preview doesn't apply them. */
