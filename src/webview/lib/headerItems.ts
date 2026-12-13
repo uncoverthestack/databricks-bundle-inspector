@@ -55,10 +55,10 @@ export interface PanelItem {
 }
 
 /** A task's problems as its box on the graph shows them, so search and the Tasks panel agree with it. */
-function taskProblemsFor(tasks: readonly TaskNode[], parsedBundle: Bundle, targetName: Target, inspectorIssues: readonly TaskIssue[]) {
+function taskProblemsFor(tasks: readonly TaskNode[], inspectorIssues: readonly TaskIssue[]) {
   const issues = inspectorIssues as readonly TaskProblemIssue[];
   const problemsByTask = taskProblemCounts(issues);
-  return new Map(tasks.map((task) => [task.id, taskBoxProblems(task, parsedBundle, targetName, issues, problemsByTask)]));
+  return new Map(tasks.map((task) => [task.id, taskBoxProblems(task, problemsByTask)]));
 }
 
 const SEVERITY_OF_TONE: Record<TaskProblemTone, PanelItem["severity"]> = { error: "error", warning: "warning", none: undefined };
@@ -86,7 +86,7 @@ export function buildStatPanelItems(
   inspectorIssues: readonly TaskIssue[] | undefined,
 ): Record<"tasks" | "files" | "pipelines" | "variables" | "secrets" | "compute", PanelItem[]> & { issues: IssueItem[] } {
   const tasks = getCurrentJobTaskNodes(graph, jobNode);
-  const problems = taskProblemsFor(tasks, parsedBundle, targetName, inspectorIssues ?? []);
+  const problems = taskProblemsFor(tasks, inspectorIssues ?? []);
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
   const taskIds = new Set(tasks.map((task) => task.id));
   const taskById = new Map(tasks.map((task) => [task.id, task]));
@@ -277,7 +277,7 @@ export function buildSearchItems(
   inspectorIssues: readonly TaskIssue[] = [],
 ): SearchItem[] {
   const tasks = getCurrentJobTaskNodes(graph, jobNode);
-  const problems = taskProblemsFor(tasks, parsedBundle, targetName, inspectorIssues);
+  const problems = taskProblemsFor(tasks, inspectorIssues);
   return tasks.map((task) => {
     const { issueCounts, problemTone } = problems.get(task.id)!;
     return {
