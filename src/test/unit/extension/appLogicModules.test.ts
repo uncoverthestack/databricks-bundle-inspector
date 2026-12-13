@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "@jest/globals";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parse } from "yaml";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
 import { buildInspectorIssues } from "../../../bundle/issues.js";
+import { isNotChecked } from "../../../bundle/notCheckedFindings.js";
 import { CONDITION_NODE_H, buildDagFlow, compactTaskName, dependencyOutcomeLabel, dependencyOutcomeTone, NODE_H, NODE_W } from "../../../webview/lib/dagFlow.js";
 import { buildSearchItems, buildStatPanelItems, displayResolvedValue, variableResolutionLabel } from "../../../webview/lib/headerItems.js";
 import { buildIssueItems } from "../../../webview/lib/issueItems.js";
@@ -355,5 +356,38 @@ describe("job graph layout (#392)", () => {
     // Issue 554: every line is grey. No ok green, no link blue.
     expect(dependencyOutcomeTone().stroke).toBe(UI_COLOR.muted);
     expect([UI_COLOR.ok, UI_COLOR.link, UI_COLOR.error, UI_COLOR.warning]).not.toContain(dependencyOutcomeTone().labelColor);
+  });
+});
+
+// A wheel built at deploy time (artifacts) does not exist before the build. The checks pass
+// the bundle, so nothing on screen may call the wheel an error (#1066). Read from the CLI's
+// recorded output of src/test/fixtures/deploy-built-wheel.
+describe("a bundle with no findings (#1066)", () => {
+  const FIXTURE = path.resolve(__dirname, "../../fixtures/deploy-built-wheel");
+  let cleanGraph: GraphLike;
+  let cleanBundle: ParsedBundleConfig;
+  let shown: Array<TaskIssue & TaskProblemIssue>;
+
+  beforeAll(async () => {
+    cleanBundle = JSON.parse(readFileSync(path.join(FIXTURE, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
+    const built = await enrichGraphWithFileContent(await extractBundleGraph(cleanBundle, FIXTURE));
+    cleanGraph = JSON.parse(JSON.stringify(built)) as GraphLike;
+    // What the panel shows: every finding but the "not checked" notes, as App.jsx filters them.
+    const all = JSON.parse(JSON.stringify(buildInspectorIssues(built, cleanBundle, [], FIXTURE))) as Array<TaskIssue & TaskProblemIssue>;
+    shown = all.filter((issue) => !isNotChecked(issue));
+  });
+
+  test("the checks find nothing, though the wheel is not built yet", () => {
+    expect(shown).toEqual([]);
+  });
+
+  test("the for-each box is plain, and search, Issues and the task's details agree", () => {
+    const foreach = cleanGraph.nodes.find((node) => node.nodeType === "task" && node.displayName === "tables_foreach")!;
+    const box = buildDagFlow(cleanGraph, "bronze", cleanBundle, null, shown).flowNodes.find((node) => node.id === foreach.id)?.data;
+    expect(box).toMatchObject({ issueCounts: { errors: 0, warnings: 0, infos: 0, total: 0 }, problemTone: "none" });
+    const jobNode = cleanGraph.nodes.find((node) => node.nodeType === "job")!;
+    expect(buildSearchItems(cleanGraph, jobNode, cleanBundle, null, shown).find((item) => item.label === "tables_foreach")).toMatchObject({ issueCount: 0, problemTone: "none" });
+    expect(buildIssueItems(cleanGraph, jobNode, cleanBundle, null, [], shown)).toEqual([]);
+    expect(summarizeTaskIssues(foreach, cleanBundle, null, shown)).toEqual([]);
   });
 });

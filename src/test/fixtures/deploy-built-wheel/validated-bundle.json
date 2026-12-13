@@ -1,0 +1,59 @@
+{
+  "artifacts": {
+    "default": {
+      "build": "uv build",
+      "path": ".",
+      "type": "whl"
+    }
+  },
+  "bundle": {
+    "name": "deploy-built-wheel"
+  },
+  "resources": {
+    "clusters": {
+      "etl": {
+        "cluster_name": "etl",
+        "node_type_id": "Standard_DS3_v2",
+        "num_workers": 1,
+        "spark_version": "17.3.x-scala2.13"
+      }
+    },
+    "jobs": {
+      "bronze": {
+        "name": "bronze",
+        "tasks": [
+          {
+            "for_each_task": {
+              "inputs": "${var.tables}",
+              "task": {
+                "existing_cluster_id": "${resources.clusters.etl.id}",
+                "libraries": [
+                  {
+                    "whl": "./dist/app-*.whl"
+                  }
+                ],
+                "python_wheel_task": {
+                  "entry_point": "main",
+                  "package_name": "app",
+                  "parameters": [
+                    "--table={{input}}"
+                  ]
+                },
+                "task_key": "table_iteration"
+              }
+            },
+            "task_key": "tables_foreach"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "default": {}
+  },
+  "variables": {
+    "tables": {
+      "default": "[\"a\", \"b\"]"
+    }
+  }
+}

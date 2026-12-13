@@ -1,0 +1,39 @@
+# A for-each task whose wheel is built at deploy time (#1066): dist/ does not exist before the
+# build, and the inspector finds nothing, so nothing on screen may call the wheel an error.
+bundle:
+  name: deploy-built-wheel
+
+artifacts:
+  default:
+    type: whl
+    build: uv build
+    path: .
+
+variables:
+  tables:
+    default: '["a", "b"]'
+
+resources:
+  clusters:
+    etl:
+      cluster_name: etl
+      spark_version: 17.3.x-scala2.13
+      node_type_id: Standard_DS3_v2
+      num_workers: 1
+
+  jobs:
+    bronze:
+      name: bronze
+      tasks:
+        - task_key: tables_foreach
+          for_each_task:
+            inputs: ${var.tables}
+            task:
+              task_key: table_iteration
+              existing_cluster_id: ${resources.clusters.etl.id}
+              libraries:
+                - whl: ./dist/app-*.whl
+              python_wheel_task:
+                package_name: app
+                entry_point: main
+                parameters: ["--table={{input}}"]
