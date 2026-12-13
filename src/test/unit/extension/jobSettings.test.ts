@@ -1166,6 +1166,14 @@ describe("conditions comparing numbers", () => {
     expect(check(job(left, "LESS_THAN", "5"))).toEqual([]);
   });
 
+  // Live (#1070): a dotted name deploys in backticks and the run fails; in brackets deploy fails,
+  // which job_parameter_reference_with_dot reports, so no run warning on top.
+  test("dotted names: backticks get the run warning, brackets only the deploy one (#1070)", () => {
+    const dotted = (left: string) => `resources:\n  jobs:\n    j:\n      parameters: [{ name: a.bad, default: "abc" }]\n      tasks:\n        - task_key: gate\n          condition_task: { op: LESS_THAN, left: ${JSON.stringify(left)}, right: "1" }\n`;
+    expect(kinds(check(dotted("{{job.parameters.`a.bad`}}")))).toEqual(["condition_default_not_number"]);
+    expect(kinds(check(dotted("{{job.parameters.[a.bad]}}")))).toEqual(["job_parameter_reference_with_dot"]);
+  });
+
   test("near miss (condition_default_not_number): a bracketed name the job doesn't have (#1070)", () => {
     expect(kinds(check(job("{{job.parameters.[other]}}", "LESS_THAN", "abc"))).filter((kind) => kind === "condition_default_not_number")).toEqual([]);
   });

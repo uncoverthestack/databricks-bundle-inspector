@@ -271,11 +271,15 @@ const JAVA_NUMBER =
 /**
  * A condition operand that is one job parameter and nothing else, bare, in brackets or in
  * backticks: live, all three read the parameter and fail the same way (CLI v1.31.0, #1070).
+ * A dotted name in brackets fails deploy first, which job_parameter_reference_with_dot reports;
+ * in backticks it deploys and the run fails like the others (live, #1070).
  */
 const ONLY_JOB_PARAMETER = /^\{\{\s*job\.parameters\.(?:\[([^\]]*)\]|`([^`]*)`|([A-Za-z0-9_-]+))\s*\}\}$/;
 const onlyJobParameterName = (text: string): string | undefined => {
   const match = ONLY_JOB_PARAMETER.exec(text);
-  return match ? (match[1] ?? match[2] ?? match[3]) : undefined;
+  if (!match) return undefined;
+  if (match[1]?.includes(".")) return undefined;
+  return match[1] ?? match[2] ?? match[3];
 };
 
 /** Whether the text is written out, with no `{{...}}` or `${...}` to fill in later. */

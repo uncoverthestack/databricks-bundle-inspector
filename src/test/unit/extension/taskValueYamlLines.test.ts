@@ -199,7 +199,7 @@ describe("task value reads written in YAML: where they are reported", () => {
     expect((await taskValueFindings(disabledJob(disabled))).filter((f) => f.startsWith("task_value_from_disabled_task"))).toEqual([]);
   });
 
-  const disabledLoop = (disabled: string) => `resources:
+  const disabledLoop = (disabled: string, runIf = "run_if: ALL_DONE") => `resources:
   jobs:
     j:
       name: j
@@ -214,16 +214,16 @@ describe("task value reads written in YAML: where they are reported", () => {
                 notebook_path: ../src/nb.py
         - task_key: reader
           depends_on: [{task_key: producer}]
-          run_if: ALL_DONE
+          ${runIf}
           notebook_task:
             notebook_path: ../src/nb.py
             base_parameters:
               got: "{{tasks.inner.values.ready}}"
 `;
 
-  // Live (CLI v1.31.0, #1069): the reader runs and gets [] instead of the value.
-  test("a value read from the inner task of a disabled for-each task is flagged (#1069)", async () => {
-    const yaml = disabledLoop("disabled: true");
+  // Live (CLI v1.31.0, #1069): with ALL_DONE or the default run_if, the reader runs and gets [].
+  test.each(["run_if: ALL_DONE", "run_if: ALL_SUCCESS"])("a value read from the inner task of a disabled for-each task is flagged, %s (#1069)", async (runIf) => {
+    const yaml = disabledLoop("disabled: true", runIf);
     expect(yaml.split("\n")[19]).toContain("{{tasks.inner.values.ready}}");
     expect(await taskValueFindings(yaml)).toEqual(["task_value_from_disabled_task job.yml:20:20"]);
   });

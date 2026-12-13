@@ -211,13 +211,13 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             continue;
           }
           // A disabled loop runs no iterations. Live (CLI v1.31.0, #1069), a reader written in
-          // the YAML with run_if ALL_DONE still runs, and gets an empty list, not the value.
+          // the YAML still runs, with the default run_if or ALL_DONE, and gets an empty list.
           if (read.yamlPath && !read.file && loopForInner.data?.disabled === true) {
             issues.push({
               ...base,
               kind: "task_value_from_disabled_task",
               title: `Task value ${valueName} is read from task "${read.taskKey}", inside for-each task "${loopKey}", which is disabled, so it may never be set.`,
-              fixHint: `A disabled for-each task runs no iterations and sets no values. With run_if ALL_DONE, this task still runs and gets an empty list [] instead of the value. Enable "${loopKey}", or stop reading the value.`,
+              fixHint: `A disabled for-each task runs no iterations and sets no values. This task still runs, and gets an empty list [] instead of the value. Enable "${loopKey}", or stop reading the value.`,
             });
             continue;
           }
