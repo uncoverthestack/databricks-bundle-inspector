@@ -4,6 +4,15 @@ All notable changes to the **Databricks Bundle Inspector** extension are documen
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-13
+
+### Fixed
+
+- **The check for a condition whose job parameter default is not a number now reads `{{job.parameters.[name]}}` and backtick spellings** ([#1070](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/1070)). They read the parameter like `{{job.parameters.name}}`, and a run fails the same way.
+- **A value read from the inner task of a disabled for-each task is now flagged** ([#1069](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/1069)). A disabled loop runs no iterations, so it sets no values. A task that reads it still runs, and gets an empty list instead of the value.
+- **The structural preview no longer warns about a for-each loop's child job limit when a target changes that job** ([#1068](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/1068)). A target can raise the child job's `max_concurrent_runs`, and so can development mode (to 4) or `presets.jobs_max_concurrent_runs` when the child sets no limit. The preview leaves the warning to checking a target, which reads the merged settings.
+- **A bundle with no findings no longer shows errors on the job graph** ([#1066](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/1066)). When the inspector found nothing, task boxes, search, the Tasks panel, the Issues list and a task's details fell back to a simple recount of files, libraries and variables, and called each one an error. A wheel built at deploy time, such as `./dist/*.whl`, could turn a box red on a clean bundle. They now all show the inspector's findings, and nothing when there are none.
+
 ## [0.12.0] - 2026-12-13
 
 ### Added
@@ -779,6 +788,7 @@ Initial public release. The extension is a read-only inspector for Declarative A
 - Node 22 (development).
 - Databricks CLI `v0.270.1` or newer.
 
+[0.12.1]: https://github.com/uncoverthestack/databricks-bundle-inspector/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/uncoverthestack/databricks-bundle-inspector/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/uncoverthestack/databricks-bundle-inspector/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/uncoverthestack/databricks-bundle-inspector/compare/v0.9.0...v0.10.0
