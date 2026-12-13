@@ -160,16 +160,21 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         }
       }
 
-      const reported = new Set<string>();
       // Each key is reported once: check reads without a default first, so a later
-      // read that can fail still gets its warning (#586).
+      // read that can fail still gets its warning (#586). A read is used up only when it
+      // gets a finding: a code read that some checks skip leaves the YAML read its own (#1069).
       reads.sort((a, b) => Number(Boolean(a.hasDefault)) - Number(Boolean(b.hasDefault)));
+      const reportedIds = new Set<string>();
+      let seen = issues.length;
+      const reported = (id: string) => {
+        for (; seen < issues.length; seen++) reportedIds.add(issues[seen]!.id);
+        return reportedIds.has(id);
+      };
       for (const read of reads) {
         const id = `task-value:${reader.id}:${read.taskKey}:${read.key ?? ""}`;
-        if (reported.has(id)) continue;
+        if (reported(id)) continue;
         // A loop's code reading by its own loop or inner key: not confirmed live, left alone.
         if (reader.taskData?.nestedTask && (read.taskKey === readerKey || read.taskKey === innerTaskKey(reader))) continue;
-        reported.add(id);
         const location = read.file
           ? issueLocation(read.file, read.line)
           : read.yamlLine
@@ -207,6 +212,17 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
               kind: "task_value_not_upstream",
               title: `Add "${loopKey}" to this task's depends_on: reading values of its inner task "${read.taskKey}" doesn't make this task wait, so they may not be set yet.`,
               fixHint: `Add the for-each task "${loopKey}" to this task's depends_on, directly or through another dependency, so it runs first.`,
+            });
+            continue;
+          }
+          // A disabled loop runs no iterations. Live (CLI v1.31.0, #1069), a reader written in
+          // the YAML still runs, with the default run_if or ALL_DONE, and gets an empty list.
+          if (read.yamlPath && !read.file && loopForInner.data?.disabled === true) {
+            issues.push({
+              ...base,
+              kind: "task_value_from_disabled_task",
+              title: `Task value ${valueName} is read from task "${read.taskKey}", inside for-each task "${loopKey}", which is disabled, so it may never be set.`,
+              fixHint: `A disabled for-each task runs no iterations and sets no values. This task still runs, and gets an empty list [] instead of the value. Enable "${loopKey}", or stop reading the value.`,
             });
             continue;
           }

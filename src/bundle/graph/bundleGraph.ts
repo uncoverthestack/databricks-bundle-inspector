@@ -1759,6 +1759,8 @@ async function buildBundleGraph(
     ...(activeTarget ? { activeTarget } : {}),
     ...(cliOutput.python || toRecord(toRecord(cliOutput)?.experimental)?.python ? { pythonResources: true } : {}),
     ...(parsedBundle.targets ? { targets: parsedBundle.targets as Record<string, unknown> } : {}),
+    ...(toRecord(parsedBundle).presets ? { presets: toRecord(toRecord(parsedBundle).presets) } : {}),
+    ...(typeof toRecord(toRecord(parsedBundle).bundle).mode === "string" ? { bundleMode: toRecord(toRecord(parsedBundle).bundle).mode as string } : {}),
     resolve: (value: string, target: string | undefined) =>
       setOutsideFiles(value) || (!target && hasUnescapedVar(value, /\$\{var\.([^}]+)\}/g, (match) => defaultUnusedByTargets(parsedBundle, match[1]!)))
         ? undefined : resolveExpressionForTarget(value, parsedBundle, target).value,

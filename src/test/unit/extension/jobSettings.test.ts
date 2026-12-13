@@ -521,6 +521,52 @@ describe("for_each_run_job_concurrency", () => {
     expect(found.filter((kind) => kind !== "unknown_task_reference")).toEqual(["for_each_run_job_concurrency"]);
   });
 
+  // The structural preview doesn't apply targets: a target that changes the child or the
+  // parent may give the child enough room, so the preview leaves it to the target check (#1068).
+  test.each([
+    ["the child", "  targets:\n    dev:\n      resources:\n        jobs:\n          child:\n            max_concurrent_runs: 2\n"],
+    ["the parent", "  targets:\n    dev:\n      resources:\n        jobs:\n          parent:\n            name: p\n"],
+  ])("near miss (for_each_run_job_concurrency): structural preview, a target changes %s (#1068)", (_case, targetYaml) => {
+    const targets = (parse(targetYaml) as { targets: Record<string, unknown> }).targets;
+    expect(kinds(check(bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: false"), { targets }))).toEqual([]);
+  });
+
+  test("a target that changes another job keeps the preview finding (#1068)", () => {
+    const targets = { dev: { resources: { jobs: { other: { name: "o" } } } } };
+    expect(kinds(check(bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: false"), { targets }))).toEqual(["for_each_run_job_concurrency"]);
+  });
+
+  // Development mode makes a job's limit 4, and presets.jobs_max_concurrent_runs its value,
+  // for a job that sets none (CLI v1.31.0). The preview applies neither (#1068).
+  const NO_LIMIT = "      queue:\n        enabled: false";
+  test.each([
+    ["a development target", { targets: { dev: { mode: "development" } } }],
+    ["a target preset", { targets: { dev: { presets: { jobs_max_concurrent_runs: 2 } } } }],
+    ["a top-level preset", { presets: { jobs_max_concurrent_runs: 2 } }],
+    ["a top-level bundle.mode", { bundleMode: "development" }],
+    ["a target's bundle.mode", { targets: { dev: { bundle: { mode: "development" } } } }],
+  ])("near miss (for_each_run_job_concurrency): structural preview, %s may set the child's limit (#1068)", (_case, options) => {
+    expect(check(bundle("2", NO_LIMIT), options)).toEqual([]);
+  });
+
+  test("a child's own limit beats a preset, so the preview still judges it (#1068)", () => {
+    const options = { targets: { dev: { mode: "development" } }, presets: { jobs_max_concurrent_runs: 4 } };
+    expect(kinds(check(bundle("2", "      max_concurrent_runs: 1\n" + NO_LIMIT), options))).toEqual(["for_each_run_job_concurrency"]);
+  });
+
+  test("a production target with no preset keeps the preview finding (#1068)", () => {
+    expect(kinds(check(bundle("2", NO_LIMIT), { targets: { prod: { mode: "production" } } }))).toEqual(["for_each_run_job_concurrency"]);
+  });
+
+  test("checking a target judges its merged settings (#1068)", () => {
+    const targets = { dev: { resources: { jobs: { child: { max_concurrent_runs: 2 } } } } };
+    const text = bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: false");
+    const jobs = (parse(text) as { resources: { jobs: Record<string, any> } }).resources.jobs;
+    expect(kinds(check(text, { targets, activeTarget: "dev" }, jobs))).toEqual(["for_each_run_job_concurrency"]);
+    jobs.child.max_concurrent_runs = 2;
+    expect(check(text, { targets, activeTarget: "dev" }, jobs)).toEqual([]);
+  });
+
   test("skips unresolved variable in concurrency or max_concurrent_runs", () => {
     expect(check(bundle("${var.c}", "      max_concurrent_runs: 1\n      queue:\n        enabled: false"))).toEqual([]);
     expect(check(bundle("2", "      max_concurrent_runs: ${var.m}\n      queue:\n        enabled: false"))).toEqual([]);
@@ -1132,5 +1178,25 @@ describe("conditions comparing numbers", () => {
 
   test.each(["5", "5d", "", "{{job.id}}"])("near miss (condition_default_not_number): default %j is not reported", (fallback) => {
     expect(check(job(LIMIT, "LESS_THAN", fallback))).toEqual([]);
+  });
+  // Live (CLI v1.31.0, #1070): brackets and backticks read the parameter and fail the same way.
+  test.each(["{{job.parameters.[limit]}}", "{{job.parameters.`limit`}}", "{{ job.parameters.[limit] }}"])("a default that is not a number, read as %s (#1070)", (left) => {
+    expect(kinds(check(job(left, "LESS_THAN", "abc")))).toEqual(["condition_default_not_number"]);
+  });
+
+  test.each(["{{job.parameters.[limit]}}", "{{job.parameters.`limit`}}"])("near miss (condition_default_not_number): %s with a number default (#1070)", (left) => {
+    expect(check(job(left, "LESS_THAN", "5"))).toEqual([]);
+  });
+
+  // Live (#1070): a dotted name deploys in backticks and the run fails; in brackets deploy fails,
+  // which job_parameter_reference_with_dot reports, so no run warning on top.
+  test("dotted names: backticks get the run warning, brackets only the deploy one (#1070)", () => {
+    const dotted = (left: string) => `resources:\n  jobs:\n    j:\n      parameters: [{ name: a.bad, default: "abc" }]\n      tasks:\n        - task_key: gate\n          condition_task: { op: LESS_THAN, left: ${JSON.stringify(left)}, right: "1" }\n`;
+    expect(kinds(check(dotted("{{job.parameters.`a.bad`}}")))).toEqual(["condition_default_not_number"]);
+    expect(kinds(check(dotted("{{job.parameters.[a.bad]}}")))).toEqual(["job_parameter_reference_with_dot"]);
+  });
+
+  test("near miss (condition_default_not_number): a bracketed name the job doesn't have (#1070)", () => {
+    expect(kinds(check(job("{{job.parameters.[other]}}", "LESS_THAN", "abc"))).filter((kind) => kind === "condition_default_not_number")).toEqual([]);
   });
 });
