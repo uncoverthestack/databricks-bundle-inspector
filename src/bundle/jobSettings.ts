@@ -268,11 +268,29 @@ const ORDERING_OPERATORS = new Set(["GREATER_THAN", "GREATER_THAN_OR_EQUAL", "LE
 const JAVA_NUMBER =
   /^[\u0000-\u0020]*[+-]?(?:NaN|Infinity|(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)[pP][+-]?\d+)[fFdD]?)[\u0000-\u0020]*$/;
 
-/** A condition operand that is one job parameter and nothing else. */
-const ONLY_JOB_PARAMETER = /^\{\{\s*job\.parameters\.([A-Za-z0-9_-]+)\s*\}\}$/;
+/**
+ * A condition operand that is one job parameter and nothing else, bare, in brackets or in
+ * backticks: live, all three read the parameter and fail the same way (CLI v1.31.0, #1070).
+ */
+const ONLY_JOB_PARAMETER = /^\{\{\s*job\.parameters\.(?:\[([^\]]*)\]|`([^`]*)`|([A-Za-z0-9_-]+))\s*\}\}$/;
+const onlyJobParameterName = (text: string): string | undefined => {
+  const match = ONLY_JOB_PARAMETER.exec(text);
+  return match ? (match[1] ?? match[2] ?? match[3]) : undefined;
+};
 
 /** Whether the text is written out, with no `{{...}}` or `${...}` to fill in later. */
 const isLiteral = (text: string) => !text.includes("{{") && !text.includes("${");
+
+/**
+ * Whether this is the structural preview and a target changes one of these jobs: the preview
+ * doesn't apply target settings, so a check that reads them would judge the wrong values (#1068).
+ */
+function previewMissesTargetJobs(options: JobStructureOptions, jobKeys: readonly string[]): boolean {
+  return options.activeTarget === undefined && Object.values(options.targets ?? {}).some((settings) => {
+    const jobs = record(record(record(settings).resources).jobs);
+    return jobKeys.some((key) => Object.hasOwn(jobs, key));
+  });
+}
 
 /** Whether a target sets a job's parameters: the structural preview doesn't apply them. */
 function someTargetSetsParameters(options: JobStructureOptions, jobKey: string): boolean {
@@ -857,7 +875,8 @@ export function findJobSettingProblems(
       const childJobRef = typeof record(inner.run_job_task).job_id === "string"
         ? BUNDLE_JOB_ID_REF.exec(String(record(inner.run_job_task).job_id).trim())?.[1]
         : undefined;
-      if (concurrency !== undefined && concurrency >= 1 && parallelCalls !== undefined && parallelCalls > 0 && childJobRef !== undefined && childJobRef in jobs) {
+      if (concurrency !== undefined && concurrency >= 1 && parallelCalls !== undefined && parallelCalls > 0 && childJobRef !== undefined && childJobRef in jobs &&
+        !previewMissesTargetJobs(options, [jobKey, childJobRef])) {
         const child = record(jobs[childJobRef]);
         if (record(child.queue).enabled === false) {
           const maxRuns = child.max_concurrent_runs === undefined ? 1 : nonnegativeInt(child.max_concurrent_runs);
@@ -939,7 +958,7 @@ export function findJobSettingProblems(
               });
               continue;
             }
-            const name = ONLY_JOB_PARAMETER.exec(text)?.[1];
+            const name = onlyJobParameterName(text);
             if (name === undefined || (options.activeTarget === undefined && someTargetSetsParameters(options, jobKey))) continue;
             const value = list(settings.parameters).map(record).find((parameter) => parameter.name === name)?.default;
             // An empty default is a placeholder for a value passed when the job is run.

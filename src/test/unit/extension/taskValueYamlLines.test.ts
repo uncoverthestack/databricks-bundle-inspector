@@ -198,6 +198,42 @@ describe("task value reads written in YAML: where they are reported", () => {
     // The test notebook sets no values, so task_value_key_not_set is expected; not this check.
     expect((await taskValueFindings(disabledJob(disabled))).filter((f) => f.startsWith("task_value_from_disabled_task"))).toEqual([]);
   });
+
+  const disabledLoop = (disabled: string) => `resources:
+  jobs:
+    j:
+      name: j
+      tasks:
+        - task_key: producer
+          ${disabled}
+          for_each_task:
+            inputs: '["a"]'
+            task:
+              task_key: inner
+              notebook_task:
+                notebook_path: ../src/nb.py
+        - task_key: reader
+          depends_on: [{task_key: producer}]
+          run_if: ALL_DONE
+          notebook_task:
+            notebook_path: ../src/nb.py
+            base_parameters:
+              got: "{{tasks.inner.values.ready}}"
+`;
+
+  // Live (CLI v1.31.0, #1069): the reader runs and gets [] instead of the value.
+  test("a value read from the inner task of a disabled for-each task is flagged (#1069)", async () => {
+    const yaml = disabledLoop("disabled: true");
+    expect(yaml.split("\n")[19]).toContain("{{tasks.inner.values.ready}}");
+    expect(await taskValueFindings(yaml)).toEqual(["task_value_from_disabled_task job.yml:20:20"]);
+  });
+
+  test.each([
+    ["an enabled for-each task", "disabled: false"],
+    ["no disabled setting", ""],
+  ])("near miss (task_value_from_disabled_task): a read from the inner task of %s (#1069)", async (_case, disabled) => {
+    expect((await taskValueFindings(disabledLoop(disabled))).filter((f) => f.startsWith("task_value_from_disabled_task"))).toEqual([]);
+  });
   const branchJob = (producerOutcome: string) => `resources:
   jobs:
     j:

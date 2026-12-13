@@ -521,6 +521,30 @@ describe("for_each_run_job_concurrency", () => {
     expect(found.filter((kind) => kind !== "unknown_task_reference")).toEqual(["for_each_run_job_concurrency"]);
   });
 
+  // The structural preview doesn't apply targets: a target that changes the child or the
+  // parent may give the child enough room, so the preview leaves it to the target check (#1068).
+  test.each([
+    ["the child", "  targets:\n    dev:\n      resources:\n        jobs:\n          child:\n            max_concurrent_runs: 2\n"],
+    ["the parent", "  targets:\n    dev:\n      resources:\n        jobs:\n          parent:\n            name: p\n"],
+  ])("near miss (for_each_run_job_concurrency): structural preview, a target changes %s (#1068)", (_case, targetYaml) => {
+    const targets = (parse(targetYaml) as { targets: Record<string, unknown> }).targets;
+    expect(kinds(check(bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: false"), { targets }))).toEqual([]);
+  });
+
+  test("a target that changes another job keeps the preview finding (#1068)", () => {
+    const targets = { dev: { resources: { jobs: { other: { name: "o" } } } } };
+    expect(kinds(check(bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: false"), { targets }))).toEqual(["for_each_run_job_concurrency"]);
+  });
+
+  test("checking a target judges its merged settings (#1068)", () => {
+    const targets = { dev: { resources: { jobs: { child: { max_concurrent_runs: 2 } } } } };
+    const text = bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: false");
+    const jobs = (parse(text) as { resources: { jobs: Record<string, any> } }).resources.jobs;
+    expect(kinds(check(text, { targets, activeTarget: "dev" }, jobs))).toEqual(["for_each_run_job_concurrency"]);
+    jobs.child.max_concurrent_runs = 2;
+    expect(check(text, { targets, activeTarget: "dev" }, jobs)).toEqual([]);
+  });
+
   test("skips unresolved variable in concurrency or max_concurrent_runs", () => {
     expect(check(bundle("${var.c}", "      max_concurrent_runs: 1\n      queue:\n        enabled: false"))).toEqual([]);
     expect(check(bundle("2", "      max_concurrent_runs: ${var.m}\n      queue:\n        enabled: false"))).toEqual([]);
@@ -1132,5 +1156,17 @@ describe("conditions comparing numbers", () => {
 
   test.each(["5", "5d", "", "{{job.id}}"])("near miss (condition_default_not_number): default %j is not reported", (fallback) => {
     expect(check(job(LIMIT, "LESS_THAN", fallback))).toEqual([]);
+  });
+  // Live (CLI v1.31.0, #1070): brackets and backticks read the parameter and fail the same way.
+  test.each(["{{job.parameters.[limit]}}", "{{job.parameters.`limit`}}", "{{ job.parameters.[limit] }}"])("a default that is not a number, read as %s (#1070)", (left) => {
+    expect(kinds(check(job(left, "LESS_THAN", "abc")))).toEqual(["condition_default_not_number"]);
+  });
+
+  test.each(["{{job.parameters.[limit]}}", "{{job.parameters.`limit`}}"])("near miss (condition_default_not_number): %s with a number default (#1070)", (left) => {
+    expect(check(job(left, "LESS_THAN", "5"))).toEqual([]);
+  });
+
+  test("near miss (condition_default_not_number): a bracketed name the job doesn't have (#1070)", () => {
+    expect(kinds(check(job("{{job.parameters.[other]}}", "LESS_THAN", "abc"))).filter((kind) => kind === "condition_default_not_number")).toEqual([]);
   });
 });
