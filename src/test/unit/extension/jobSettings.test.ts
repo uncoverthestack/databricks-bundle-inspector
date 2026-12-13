@@ -536,6 +536,26 @@ describe("for_each_run_job_concurrency", () => {
     expect(kinds(check(bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: false"), { targets }))).toEqual(["for_each_run_job_concurrency"]);
   });
 
+  // Development mode makes a job's limit 4, and presets.jobs_max_concurrent_runs its value,
+  // for a job that sets none (CLI v1.31.0). The preview applies neither (#1068).
+  const NO_LIMIT = "      queue:\n        enabled: false";
+  test.each([
+    ["a development target", { targets: { dev: { mode: "development" } } }],
+    ["a target preset", { targets: { dev: { presets: { jobs_max_concurrent_runs: 2 } } } }],
+    ["a top-level preset", { presets: { jobs_max_concurrent_runs: 2 } }],
+  ])("near miss (for_each_run_job_concurrency): structural preview, %s may set the child's limit (#1068)", (_case, options) => {
+    expect(check(bundle("2", NO_LIMIT), options)).toEqual([]);
+  });
+
+  test("a child's own limit beats a preset, so the preview still judges it (#1068)", () => {
+    const options = { targets: { dev: { mode: "development" } }, presets: { jobs_max_concurrent_runs: 4 } };
+    expect(kinds(check(bundle("2", "      max_concurrent_runs: 1\n" + NO_LIMIT), options))).toEqual(["for_each_run_job_concurrency"]);
+  });
+
+  test("a production target with no preset keeps the preview finding (#1068)", () => {
+    expect(kinds(check(bundle("2", NO_LIMIT), { targets: { prod: { mode: "production" } } }))).toEqual(["for_each_run_job_concurrency"]);
+  });
+
   test("checking a target judges its merged settings (#1068)", () => {
     const targets = { dev: { resources: { jobs: { child: { max_concurrent_runs: 2 } } } } };
     const text = bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: false");

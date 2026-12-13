@@ -160,16 +160,21 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         }
       }
 
-      const reported = new Set<string>();
       // Each key is reported once: check reads without a default first, so a later
-      // read that can fail still gets its warning (#586).
+      // read that can fail still gets its warning (#586). A read is used up only when it
+      // gets a finding: a code read that some checks skip leaves the YAML read its own (#1069).
       reads.sort((a, b) => Number(Boolean(a.hasDefault)) - Number(Boolean(b.hasDefault)));
+      const reportedIds = new Set<string>();
+      let seen = issues.length;
+      const reported = (id: string) => {
+        for (; seen < issues.length; seen++) reportedIds.add(issues[seen]!.id);
+        return reportedIds.has(id);
+      };
       for (const read of reads) {
         const id = `task-value:${reader.id}:${read.taskKey}:${read.key ?? ""}`;
-        if (reported.has(id)) continue;
+        if (reported(id)) continue;
         // A loop's code reading by its own loop or inner key: not confirmed live, left alone.
         if (reader.taskData?.nestedTask && (read.taskKey === readerKey || read.taskKey === innerTaskKey(reader))) continue;
-        reported.add(id);
         const location = read.file
           ? issueLocation(read.file, read.line)
           : read.yamlLine

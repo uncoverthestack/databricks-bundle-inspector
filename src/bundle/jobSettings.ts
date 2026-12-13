@@ -296,6 +296,18 @@ function previewMissesTargetJobs(options: JobStructureOptions, jobKeys: readonly
   });
 }
 
+/**
+ * Whether this is the structural preview and a preset may set the limit of a job that sets none:
+ * development mode makes it 4, and `presets.jobs_max_concurrent_runs` its value, at the top level
+ * or in a target (CLI v1.31.0). The preview applies neither, so it would judge the wrong limit (#1068).
+ */
+function previewMissesConcurrentRunsPreset(options: JobStructureOptions): boolean {
+  if (options.activeTarget !== undefined) return false;
+  if (record(options.presets).jobs_max_concurrent_runs !== undefined) return true;
+  return Object.values(options.targets ?? {}).some((settings) =>
+    record(settings).mode === "development" || record(record(settings).presets).jobs_max_concurrent_runs !== undefined);
+}
+
 /** Whether a target sets a job's parameters: the structural preview doesn't apply them. */
 function someTargetSetsParameters(options: JobStructureOptions, jobKey: string): boolean {
   return Object.values(options.targets ?? {}).some(
@@ -880,7 +892,8 @@ export function findJobSettingProblems(
         ? BUNDLE_JOB_ID_REF.exec(String(record(inner.run_job_task).job_id).trim())?.[1]
         : undefined;
       if (concurrency !== undefined && concurrency >= 1 && parallelCalls !== undefined && parallelCalls > 0 && childJobRef !== undefined && childJobRef in jobs &&
-        !previewMissesTargetJobs(options, [jobKey, childJobRef])) {
+        !previewMissesTargetJobs(options, [jobKey, childJobRef]) &&
+        !(record(jobs[childJobRef]).max_concurrent_runs === undefined && previewMissesConcurrentRunsPreset(options))) {
         const child = record(jobs[childJobRef]);
         if (record(child.queue).enabled === false) {
           const maxRuns = child.max_concurrent_runs === undefined ? 1 : nonnegativeInt(child.max_concurrent_runs);

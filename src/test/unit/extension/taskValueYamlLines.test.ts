@@ -11,12 +11,13 @@ import { buildInspectorIssues } from "../../../bundle/issues.js";
 const roots: string[] = [];
 afterAll(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
 
-async function taskValueFindings(jobYaml: string, withoutLocatedReads = false, kinds = (kind: string) => kind.startsWith("task_value")) {
+async function taskValueFindings(jobYaml: string, withoutLocatedReads = false, kinds = (kind: string) => kind.startsWith("task_value"), files: Record<string, string> = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "dbi-tv-lines-"));
   roots.push(root);
   mkdirSync(path.join(root, "resources"));
   mkdirSync(path.join(root, "src"));
   writeFileSync(path.join(root, "src", "nb.py"), "# Databricks notebook source\nx = 1\n");
+  for (const [name, text] of Object.entries(files)) writeFileSync(path.join(root, "src", name), text);
   writeFileSync(path.join(root, "databricks.yml"), "bundle:\n  name: tv\ninclude:\n  - resources/*.yml\n");
   writeFileSync(path.join(root, "resources", "job.yml"), jobYaml);
   const config = {
@@ -226,6 +227,19 @@ describe("task value reads written in YAML: where they are reported", () => {
     const yaml = disabledLoop("disabled: true", runIf);
     expect(yaml.split("\n")[19]).toContain("{{tasks.inner.values.ready}}");
     expect(await taskValueFindings(yaml)).toEqual(["task_value_from_disabled_task job.yml:20:20"]);
+  });
+
+  // The reader's notebook reads the same value: its code read must not use up the YAML read.
+  test("a notebook read of the same value keeps the YAML read's finding (#1069)", async () => {
+    const yaml = disabledLoop("disabled: true")
+      .replace("notebook_path: ../src/nb.py\n            base_parameters:", "notebook_path: ../src/reader.py\n            base_parameters:")
+      .replace("notebook_path: ../src/nb.py", "notebook_path: ../src/setter.py");
+    expect([yaml.includes("../src/reader.py"), yaml.includes("../src/setter.py")]).toEqual([true, true]);
+    const files = {
+      "setter.py": '# Databricks notebook source\ndbutils.jobs.taskValues.set(key="ready", value=1)\n',
+      "reader.py": '# Databricks notebook source\nv = dbutils.jobs.taskValues.get(taskKey="inner", key="ready")\n',
+    };
+    expect(await taskValueFindings(yaml, false, undefined, files)).toEqual(["task_value_from_disabled_task job.yml:20:20"]);
   });
 
   test.each([
