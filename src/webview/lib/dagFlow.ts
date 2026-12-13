@@ -215,7 +215,7 @@ export function buildDagFlow(
           subtitle: isCondition && task.subtitle ? splitOperator(task.subtitle, conditionOp(task)).comparison : task.subtitle,
           ...(splitEntry.has(task.id) ? { splitEntry: true } : {}),
           ...(isCondition ? { branchExits: { other: needsOtherExit.has(task.id), otherIsError: exitsInError.has(task.id) } } : {}),
-          ...taskBoxProblems(task, parsedBundle, targetName, inspectorIssues, problemsByTask),
+          ...taskBoxProblems(task, problemsByTask),
         } satisfies TaskBoxData,
       });
     });

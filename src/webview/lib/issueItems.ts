@@ -4,8 +4,7 @@
 import { issueGroupName } from "../../bundle/issueLabels.js";
 import { issueMessage } from "../../bundle/issueMessage.js";
 import type { ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
-import { isVariableResolvedForTarget } from "../../bundle/targetResolution.js";
-import { getCurrentJobTaskNodes, getFileStatus, type GraphLike, type TaskIssue } from "./taskIssues.js";
+import { getCurrentJobTaskNodes, type GraphLike, type TaskIssue } from "./taskIssues.js";
 
 export interface ValidationIssue {
   message?: string;
@@ -75,47 +74,9 @@ export function buildIssueItems(
     );
   }
 
-  const tasks = getCurrentJobTaskNodes(graph, jobNode);
+  // No finding from the inspector: the bundle is clean, so no recount of files, libraries
+  // or variables, which the checks may have ruled fine (#1066).
   const items: IssueItem[] = [];
-
-  for (const task of tasks) {
-    for (const ref of task.taskData?.fileReferences ?? []) {
-      const status = getFileStatus(ref);
-      if (status.key !== "missing") continue;
-      items.push({
-        id: `missing-file:${task.id}:${ref.yamlPath}:${ref.path}`,
-        group: "Missing Files",
-        title: ref.path,
-        subtitle: task.displayName,
-        taskId: task.id,
-        severity: "error",
-      });
-    }
-
-    for (const ref of task.taskData?.libraryReferences ?? []) {
-      if (!ref.isLocal || ref.exists !== false) continue;
-      items.push({
-        id: `missing-library:${task.id}:${ref.yamlPath}:${ref.identifier}`,
-        group: "Missing Libraries",
-        title: ref.identifier,
-        subtitle: task.displayName,
-        taskId: task.id,
-        severity: "error",
-      });
-    }
-
-    for (const ref of task.taskData?.variableReferences ?? []) {
-      if (isVariableResolvedForTarget(parsedBundle, ref.variableName, targetName)) continue;
-      items.push({
-        id: `unresolved-var:${task.id}:${ref.yamlPath}:${ref.variableName}`,
-        group: "Unresolved Variables",
-        title: ref.variableName,
-        subtitle: task.displayName,
-        taskId: task.id,
-        severity: "error",
-      });
-    }
-  }
 
   for (const [issueIndex, issue] of (validationIssues ?? []).entries()) {
     for (const [diagnosticIndex, diagnostic] of (issue.diagnostics ?? []).entries()) {

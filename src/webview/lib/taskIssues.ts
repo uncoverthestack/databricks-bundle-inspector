@@ -7,8 +7,7 @@ import { fileStatusKey, type FileStatusKey } from "../../bundle/fileStatus.js";
 import { issueKindLabel } from "../../bundle/issueLabels.js";
 import { getCurrentJobTaskNodes as jobTaskNodes } from "../../bundle/jobTasks.js";
 import type { ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
-import { isVariableResolvedForTarget } from "../../bundle/targetResolution.js";
-import { countsFor, problemTone, type TaskProblemCounts, type TaskProblemIssue } from "./taskProblems.js";
+import { countsFor, problemTone, type TaskProblemCounts } from "./taskProblems.js";
 import { UI_COLOR } from "./vscodeTheme.js";
 
 type Bundle = ParsedBundleConfig | null | undefined;
@@ -126,50 +125,11 @@ export function getDefinedVariableNames(parsedBundle: Bundle): Set<string> {
 }
 
 /**
- * A task's own recount of missing files, missing local libraries and unresolved variables,
- * for when there is no problem list from the inspector (an old or partial result).
+ * A task box's problem count and border colour, from the inspector's problem list, as
+ * Issues does. An empty list means the bundle is clean, so the box shows nothing (#1066).
  */
-export function getTaskIssueCounts(taskNode: TaskNode, parsedBundle: Bundle, targetName: Target) {
-  // Include a for_each task's inner task, as buildInspectorIssues does.
-  const checked = [taskNode.taskData, taskNode.taskData?.nestedTask].filter((data): data is TaskData => Boolean(data));
-  const fileReferences = checked.flatMap((data) => data.fileReferences ?? []);
-  const variableReferences = checked.flatMap((data) => data.variableReferences ?? []);
-  const libraryReferences = checked.flatMap((data) => data.libraryReferences ?? []);
-
-  const missingFiles = fileReferences.filter((ref) => getFileStatus(ref).key === "missing").length;
-  const missingLibraries = libraryReferences.filter((ref) => ref.isLocal && ref.exists === false).length;
-  const unresolvedVariables = new Set(
-    variableReferences
-      .map((ref) => ref.variableName)
-      .filter((name) => !isVariableResolvedForTarget(parsedBundle, name, targetName)),
-  ).size;
-
-  return {
-    missingFiles,
-    missingLibraries,
-    unresolvedVariables,
-    total: missingFiles + missingLibraries + unresolvedVariables,
-  };
-}
-
-/**
- * A task box's problem count and border colour. From the inspector's problem list when
- * there is one, as Issues does; without it (an old or partial result), the box's own
- * recount of missing files, libraries and variables, which are all errors.
- */
-export function taskBoxProblems(
-  task: TaskNode,
-  parsedBundle: Bundle,
-  targetName: Target,
-  inspectorIssues: readonly TaskProblemIssue[],
-  problemsByTask: Map<string, TaskProblemCounts>,
-) {
-  if (inspectorIssues.length > 0) {
-    const counts = countsFor(problemsByTask, task.id);
-    return { issueCounts: counts, problemTone: problemTone(counts) };
-  }
-  const recount = getTaskIssueCounts(task, parsedBundle, targetName);
-  const counts = { errors: recount.total, warnings: 0, infos: 0, total: recount.total };
+export function taskBoxProblems(task: TaskNode, problemsByTask: Map<string, TaskProblemCounts>) {
+  const counts = countsFor(problemsByTask, task.id);
   return { issueCounts: counts, problemTone: problemTone(counts) };
 }
 
@@ -217,9 +177,10 @@ export function summarizeTaskIssues(
   targetName: Target,
   inspectorIssues: readonly TaskIssue[] = [],
 ): TaskIssueSummary[] {
-  const taskInspectorIssues = inspectorIssues.filter((issue) => issue.taskId === taskNode.id);
-  if (taskInspectorIssues.length > 0) {
-    return taskInspectorIssues.map((issue) => ({
+  // The inspector's list only: an empty one means the task is clean, never a recount (#1066).
+  return inspectorIssues
+    .filter((issue) => issue.taskId === taskNode.id)
+    .map((issue) => ({
       id: issue.id,
       title: issue.detail ?? issue.title ?? issueKindLabel(issue.kind),
       detail: issue.detail && issue.title && issue.detail !== issue.title ? issue.title : undefined,
@@ -230,57 +191,6 @@ export function summarizeTaskIssues(
       location: formatSourceLocation(issue.file, issue.line),
       severity: issue.severity,
     }));
-  }
-
-  const sourceFile = taskNode.taskData?.sourceFile;
-  const items: TaskIssueSummary[] = [];
-  for (const ref of taskNode.taskData?.fileReferences ?? []) {
-    const status = getFileStatus(ref);
-    if (status.key !== "missing") continue;
-    items.push({
-      id: `missing-file:${ref.yamlPath}:${ref.path}`,
-      title: fileReferenceIssueLabel(ref),
-      detail: ref.path,
-      file: ref.sourceFile || sourceFile,
-      line: ref.sourceLine,
-      column: ref.sourceColumn,
-      location: formatSourceLocation(ref.sourceFile || sourceFile, ref.sourceLine),
-      severity: "error",
-    });
-  }
-
-  for (const ref of taskNode.taskData?.libraryReferences ?? []) {
-    if (!ref.isLocal || ref.exists !== false) continue;
-    items.push({
-      id: `missing-library:${ref.yamlPath}:${ref.identifier}`,
-      title: "Missing local library",
-      detail: ref.identifier,
-      file: ref.sourceFile || sourceFile,
-      line: ref.sourceLine,
-      column: ref.sourceColumn,
-      location: formatSourceLocation(ref.sourceFile || sourceFile, ref.sourceLine),
-      severity: "error",
-    });
-  }
-
-  const unresolvedVariables = new Map<string, VariableReference>();
-  for (const ref of taskNode.taskData?.variableReferences ?? []) {
-    if (isVariableResolvedForTarget(parsedBundle, ref.variableName, targetName)) continue;
-    if (unresolvedVariables.has(ref.variableName)) continue;
-    unresolvedVariables.set(ref.variableName, ref);
-    items.push({
-      id: `unresolved-var:${ref.yamlPath}:${ref.variableName}`,
-      title: `Unresolved variable ${ref.variableName}`,
-      detail: ref.expression,
-      file: ref.sourceFile || sourceFile,
-      line: ref.sourceLine,
-      column: ref.sourceColumn,
-      location: formatSourceLocation(ref.sourceFile || sourceFile, ref.sourceLine),
-      severity: "error",
-    });
-  }
-
-  return items;
 }
 
 /** The breadcrumb for a task: its job's name, then its own. */

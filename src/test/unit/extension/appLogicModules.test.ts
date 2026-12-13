@@ -16,7 +16,6 @@ import {
   formatSourceLocation,
   getCurrentJobTaskNodes,
   getFileStatus,
-  getTaskIssueCounts,
   getTaskPath,
   summarizeTaskIssues,
   type GraphLike,
@@ -106,22 +105,16 @@ describe("task problems (#392)", () => {
     expect(getFileStatus({})).toEqual({ key: "unknown", label: "UNKNOWN", color: UI_COLOR.muted });
   });
 
-  test("a task's own recount: missing file, missing library, and a variable the bundle doesn't define", () => {
-    expect(getTaskIssueCounts(task("load"), bundle, null)).toEqual({ missingFiles: 1, missingLibraries: 1, unresolvedVariables: 1, total: 3 });
-    expect(getTaskIssueCounts(task("load"), bundle, "dev")).toEqual({ missingFiles: 1, missingLibraries: 1, unresolvedVariables: 1, total: 3 });
-    expect(getTaskIssueCounts(task("skip"), bundle, null).total).toBe(0);
-  });
-
   test("with the inspector's problems, a task's details list those", () => {
     const summary = summarizeTaskIssues(task("load"), bundle, null, issues);
     expect(summary.length).toBe(issues.filter((issue) => issue.taskId === task("load").id).length);
     expect(summary.every((item) => item.location === null || /databricks\.yml(:\d+)?$/.test(item.location))).toBe(true);
   });
 
-  test("without them, the task's own recount, one line per unresolved variable", () => {
-    const summary = summarizeTaskIssues(task("load"), bundle, null, []);
-    expect(summary.map((item) => item.title)).toEqual(["Missing notebook file", "Missing local library", "Unresolved variable not_defined"]);
-    expect(summary.every((item) => item.severity === "error")).toBe(true);
+  test("without them, the task's details list nothing, never a recount of its files (#1066)", () => {
+    expect(summarizeTaskIssues(task("load"), bundle, null, [])).toEqual([]);
+    const elsewhere = issues.filter((issue) => issue.taskId !== task("load").id);
+    expect(summarizeTaskIssues(task("load"), bundle, null, elsewhere)).toEqual([]);
   });
 
   test("small helpers", () => {
@@ -172,18 +165,16 @@ describe("Issues list (#392)", () => {
     expect(buildIssueItems(graph, job(), bundle, null, [], [wide], { withBundleWide: true })).toHaveLength(1);
   });
 
-  test("without the inspector's problems, the recount and the CLI's diagnostics", () => {
+  test("without the inspector's problems, only the CLI's diagnostics, never a recount of files (#1066)", () => {
     const validation = [{ message: "m", diagnostics: [{ message: "d", path: "databricks.yml", line: 4, severity: "error" }, {}] }];
     const items = buildIssueItems(graph, job(), bundle, null, validation, []);
     expect(items.map((item) => [item.group, item.title])).toEqual([
-      ["Missing Files", "./missing_notebook.py"],
-      ["Missing Libraries", "./dist/missing.whl"],
-      ["Unresolved Variables", "not_defined"],
       ["Validation Diagnostics", "d"],
       ["Validation Diagnostics", "m"],
     ]);
-    expect(items[3]).toMatchObject({ subtitle: "databricks.yml:4", severity: "error" });
-    expect(items[4]).toMatchObject({ subtitle: "m", severity: "warning" });
+    expect(items[0]).toMatchObject({ subtitle: "databricks.yml:4", severity: "error" });
+    expect(items[1]).toMatchObject({ subtitle: "m", severity: "warning" });
+    expect(buildIssueItems(graph, job(), bundle, null, [], [])).toEqual([]);
   });
 });
 
@@ -219,8 +210,11 @@ describe("header panels and search (#392)", () => {
   });
 
   test("search lists the job's tasks with their own problem counts", () => {
-    const items = buildSearchItems(graph, job(), bundle, null);
-    expect(items.find((item) => item.label === "load")).toMatchObject({ issueCount: 3, taskId: task("load").id });
+    const items = buildSearchItems(graph, job(), bundle, null, issues);
+    const loadIssues = issues.filter((issue) => issue.taskId === task("load").id).length;
+    expect(items.find((item) => item.label === "load")).toMatchObject({ issueCount: loadIssues, taskId: task("load").id });
+    // No problems listed: the bundle is clean, so no box or search entry counts any (#1066).
+    expect(buildSearchItems(graph, job(), bundle, null).find((item) => item.label === "load")).toMatchObject({ issueCount: 0, problemTone: "none" });
     expect(buildSearchItems(graph, null, bundle, null)).toEqual([]);
   });
 
@@ -334,11 +328,11 @@ describe("job graph layout (#392)", () => {
     expect(toSkip(flow).find((edge) => edge.sourceHandle === "other")?.label).toBe('Invalid: "False"');
   });
 
-  test("a box's problems: the inspector's list when there is one, else its own recount", () => {
+  test("a box's problems come from the inspector's list; an empty list leaves it plain (#1066)", () => {
     const withIssues = buildDagFlow(graph, "nightly", bundle, null, issues).flowNodes.find((node) => node.id === task("load").id)?.data;
-    const recount = buildDagFlow(graph, "nightly", bundle, null, []).flowNodes.find((node) => node.id === task("load").id)?.data;
+    const clean = buildDagFlow(graph, "nightly", bundle, null, []).flowNodes.find((node) => node.id === task("load").id)?.data;
     expect(withIssues).toMatchObject({ problemTone: "error" });
-    expect(recount).toMatchObject({ issueCounts: { errors: 3, warnings: 0, infos: 0, total: 3 }, problemTone: "error" });
+    expect(clean).toMatchObject({ issueCounts: { errors: 0, warnings: 0, infos: 0, total: 0 }, problemTone: "none" });
   });
 
   test("an unknown job is empty; no job key picks the first job", () => {
