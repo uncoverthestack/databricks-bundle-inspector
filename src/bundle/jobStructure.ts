@@ -1,7 +1,7 @@
 import { isAlias, isMap, isNode, isScalar, isSeq, LineCounter, parseDocument, visit } from "yaml";
 import { parse as parseToml } from "smol-toml";
 import type { Document, Node } from "yaml";
-import { closestName } from "./closestName.js";
+import { suggestName } from "./nameSuggestion.js";
 import type { YamlLocation, YamlLocationMap } from "./sourceLocations.js";
 import { requirementsFile } from "./localLibraries.js";
 
@@ -33,23 +33,37 @@ export interface JobStructureFinding {
     | "invalid_task_key"
     | "outcome_without_condition"
     | "invalid_outcome"
+    | "outcome_missing"
+    | "depends_on_both_outcomes"
     | "for_each_inputs_not_array"
     | "for_each_inputs_too_long"
+    | "for_each_run_job_concurrency"
     | "unknown_job_parameter"
     | "run_job_parameter_not_declared"
+    | "run_job_parameter_singular"
+    | "run_job_parameter_reference_with_dot"
     | "job_parameter_reference_with_dot"
     | "job_parameter_in_default"
     | "dollar_job_parameter_reference"
     | "multiple_task_types"
     | "serverless_task_libraries"
     | "cluster_setting_dropped"
-    | "task_key_case_mismatch";
+    | "task_key_case_mismatch"
+    | "task_without_type"
+    | "task_reference_not_upstream"
+    | "input_outside_for_each"
+    | "condition_task_in_for_each"
+    | "run_job_unknown_job"
+    | "condition_operand_not_number"
+    | "condition_default_not_number";
   /** The job's resource key, e.g. `nightly` for `resources.jobs.nightly`. */
   jobKey: string;
   /** The task the finding belongs to; none for a job parameter. */
   taskKey?: string;
   /** What tells two findings on one line apart: the missing key, the loop edge, the repeated name. */
   subject: string;
+  /** The one dependency a finding rejects, as written, so the graph can mark that line alone (#977). */
+  dependency?: { taskKey: string; outcome?: string };
   title: string;
   fixHint: string;
   location?: YamlLocation;
@@ -82,6 +96,12 @@ export interface JobStructureOptions {
   resolve?: (value: string, target: string | undefined) => string | undefined;
   /** The bundle's `targets` section, read in the structural preview for settings only targets add. */
   targets?: Record<string, unknown>;
+  /** The bundle's top-level `bundle.mode`, which the structural preview doesn't apply to jobs. */
+  bundleMode?: string;
+  /** The bundle's top-level `presets`, which the structural preview doesn't apply to jobs. */
+  presets?: Record<string, unknown>;
+  /** The bundle also defines resources in Python, so the jobs read here may not be all of them. */
+  pythonResources?: boolean;
 }
 
 export const record = (value: unknown): Record<string, unknown> =>
@@ -358,7 +378,7 @@ export function findDependencyProblems(
         if (reported.has(`${taskKey}\u0000${missing}`)) continue;
         reported.add(`${taskKey}\u0000${missing}`);
         const owner = [...taskKeysByJob].find(([other, otherKeys]) => other !== jobKey && otherKeys.includes(missing))?.[0];
-        const suggestion = owner ? undefined : closestName(missing, keys.filter((key) => key !== taskKey));
+        const suggestion = owner ? undefined : suggestName(missing, keys.filter((key) => key !== taskKey));
         findings.push({
           kind: "unknown_task_dependency",
           jobKey,
@@ -825,7 +845,7 @@ export function findEnvironmentProblems(
       const used = keyOf(task.environment_key, target, options);
       if (used === undefined || known.includes(used) || reported.has(`${taskKey}\u0000${inner}`)) return;
       reported.add(`${taskKey}\u0000${inner}`);
-      const suggestion = closestName(used, known);
+      const suggestion = suggestName(used, known);
       findings.push({
         kind: "unknown_environment_key",
         jobKey,

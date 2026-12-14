@@ -1,0 +1,19 @@
+bundle:
+  name: p959
+targets:
+  dev:
+    default: true
+variables:
+  scope_name:
+    default: app
+resources:
+  secret_scopes:
+    app:
+      name: ${var.scope_name}
+  jobs:
+    j:
+      name: j
+      tasks:
+        - task_key: t
+          notebook_task:
+            notebook_path: ./src/nb.py

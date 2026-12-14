@@ -2,7 +2,7 @@
   "name": "databricks-bundle-inspector",
   "displayName": "Databricks Bundle Inspector",
   "description": "Find Databricks bundle problems before you deploy, including ones bundle validate misses. See them in your code and explore how your jobs and tasks connect.",
-  "version": "0.11.0",
+  "version": "0.12.1",
   "publisher": "UncoverTheStack",
   "icon": "resources/icon.png",
   "license": "Apache-2.0",
@@ -34,7 +34,7 @@
     "visualization"
   ],
   "engines": {
-    "vscode": "^1.125.0",
+    "vscode": "^1.119.0",
     "node": "24.x"
   },
   "homepage": "https://github.com/uncoverthestack/databricks-bundle-inspector",
@@ -58,6 +58,52 @@
     }
   },
   "contributes": {
+    "walkthroughs": [
+      {
+        "id": "getStarted",
+        "title": "Get started with Databricks Bundle Inspector",
+        "description": "Open the graph, see problems, and check a target.",
+        "featuredFor": [
+          "**/databricks.yml",
+          "**/databricks.yaml"
+        ],
+        "steps": [
+          {
+            "id": "openGraph",
+            "title": "Open the graph",
+            "description": "See everything the bundle defines, and each job's tasks and what they depend on.\n[Open graph](command:databricksBundleInspector.inspectBundle)",
+            "media": {
+              "markdown": "walkthrough/graph.md"
+            },
+            "completionEvents": [
+              "onContext:databricksBundleInspector.graphOpened"
+            ]
+          },
+          {
+            "id": "seeProblems",
+            "title": "See problems",
+            "description": "Findings are listed in the Problems panel, each on the line it is about.\n[Open problems](command:workbench.actions.view.problems)",
+            "media": {
+              "markdown": "walkthrough/problems.md"
+            },
+            "completionEvents": [
+              "onCommand:workbench.actions.view.problems"
+            ]
+          },
+          {
+            "id": "checkTarget",
+            "title": "Check against a target",
+            "description": "Pick a target in the graph's dropdown to check it as the Databricks CLI would deploy it.\n[Open graph](command:databricksBundleInspector.inspectBundle)",
+            "media": {
+              "markdown": "walkthrough/target.md"
+            },
+            "completionEvents": [
+              "onContext:databricksBundleInspector.targetChecked"
+            ]
+          }
+        ]
+      }
+    ],
     "commands": [
       {
         "command": "databricksBundleInspector.inspectBundle",
@@ -359,14 +405,14 @@
     "typecheck:webview": "tsc -p tsconfig.webview.json",
     "compile": "npm run build:ext",
     "test": "npm run test:unit && npm run test:semantic",
-    "test:unit": "jest --testPathIgnorePatterns semanticGraph.test.ts",
-    "test:unit:coverage": "jest --config jest.coverage.config.cjs --testPathIgnorePatterns semanticGraph.test.ts",
+    "test:unit": "node --experimental-vm-modules node_modules/jest/bin/jest.js --testPathIgnorePatterns semanticGraph.test.ts",
+    "test:unit:coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.coverage.config.cjs --testPathIgnorePatterns semanticGraph.test.ts",
     "test:widget-order": "node scripts/stress-widget-order.mjs",
     "test:semantic": "jest src/test/unit/extension/semanticGraph.test.ts",
     "test:semantic:cli": "jest --config jest.semantic-cli.config.cjs",
     "test:variables:cli": "jest --config jest.variables-cli.config.cjs",
     "test:semantic:cli:matrix": "node scripts/run-semantic-cli-matrix.mjs",
-    "test:runtime-dates": "jest --config jest.runtime-dates.config.cjs",
+    "test:runtime-dates": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.runtime-dates.config.cjs",
     "test:task-value-execution": "node scripts/stress-task-values.mjs",
     "test:schema-coverage": "jest --config jest.schema-coverage.config.cjs",
     "check:pipeline-sql-reference": "node scripts/pipeline-sql-reference.mjs",
@@ -393,6 +439,7 @@
     "test:e2e": "npm run build:ext && npm run build:webview && npm run build:e2e && node out/e2e/runTest.cjs",
     "test:e2e:watch": "npm run test:e2e -- --pause-ms 15000",
     "test:e2e:include": "npm run test:e2e -- --suite includeMistakes --fixture src/test/fixtures/include-mistakes",
+    "test:e2e:job-issues": "npm run test:e2e -- --suite jobIssues --fixture src/test/e2e/fixtures/job-issues",
     "test:e2e:issue-codes": "npm run test:e2e -- --suite issueCodes --fixture src/test/e2e/fixtures/issue-codes",
     "test:e2e:resource-files": "npm run test:e2e -- --suite resourceFiles --fixture src/test/e2e/fixtures/resource-files",
     "test:e2e:graph-refresh": "npm run test:e2e -- --suite graphRefresh --fixture src/test/e2e/fixtures/resource-files",
@@ -415,7 +462,7 @@
   "dependencies": {
     "@xyflow/react": "^13.0.3",
     "ignore": "^7.0.17",
-    "lucide-react": "^1.81.0",
+    "lucide-react": "^1.87.0",
     "re2js": "2.10.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -434,16 +481,16 @@
     "@types/node": "^25.9.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@types/vscode": "1.125.0",
-    "@vitejs/plugin-react": "^6.3.0",
+    "@types/vscode": "1.118.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.0",
-    "eslint": "^10.15.0",
+    "eslint": "^10.16.0",
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.5.8",
-    "globals": "^17.14.0",
-    "htmlparser2": "^10.1.0",
+    "globals": "^17.15.0",
+    "htmlparser2": "^12.0.0",
     "husky": "^9.1.7",
     "jest": "^30.5.2",
     "mocha": "^12.0.3",
@@ -452,7 +499,7 @@
     "ts-jest": "^29.4.15",
     "typescript": "^6.0.2",
     "typescript-eslint": "^8.74.0",
-    "vite": "^8.4.0"
+    "vite": "^8.4.1"
   },
   "overrides": {
     "glob": "^14.0.6",

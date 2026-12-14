@@ -4,6 +4,22 @@
 bundle:
   name: overview_check
 
+presets:
+  name_prefix: overview_
+
+# A service principal's ID as a label: the bundle settings card keeps room for the level (#903).
+permissions:
+  - level: CAN_MANAGE
+    group_name: data-eng
+  - level: CAN_RUN
+    service_principal_name: 9f0c1c0e-1111-2222-3333-444455556666
+
+# A long artifact name: the card shows it whole on its own line, not cut after a few letters.
+artifacts:
+  overview_kitchen_sink_wheel:
+    type: whl
+    path: .
+
 resources:
   sql_warehouses:
     analytics:

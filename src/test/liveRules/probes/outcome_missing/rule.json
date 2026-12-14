@@ -1,0 +1,18 @@
+{
+  "check": "outcome_missing",
+  "issue": 945,
+  "note": "docs/checks.md#outcome_missing: Free Edition, Databricks CLI v1.30.0, 2026-12-08.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "does not specify an outcome"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "tasksRan": ["down"]
+    }
+  }
+}

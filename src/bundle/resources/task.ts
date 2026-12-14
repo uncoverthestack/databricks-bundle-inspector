@@ -46,20 +46,24 @@ export interface TaskValueReference {
   taskKey: string;
   key: string;
   yamlPath: string;
+  /** The task key is in backticks, as `{{tasks.`a-b`.values.k}}`. */
+  quotedTask?: true;
   /** The file it is written in, when not the job's own (a target's setting, #777). */
   sourceFile?: string;
   sourceLine?: number;
   sourceColumn?: number;
 }
 
-const TASK_VALUE_PATTERN = /\{\{\s*tasks\.(`[\w-]+`|[\w-]+)\.values\.([\w-]+)\s*\}\}/g;
+// A key in backticks reads the same value, as `{{tasks.a.values.`k`}}` (live, CLI v1.30.0, #871).
+const TASK_VALUE_PATTERN = /\{\{\s*tasks\.(`[\w-]+`|[\w-]+)\.values\.(`[\w-]+`|[\w-]+)\s*\}\}/g;
 
 function extractTaskValueRefs(value: string, yamlPath: string, resolveSourceLocation?: SourceLocationResolver): TaskValueReference[] {
   const location = resolveSourceLocation?.(yamlPath);
   return [...value.matchAll(TASK_VALUE_PATTERN)].map((match) => ({
     taskKey: match[1]!.replace(/^`|`$/g, ""),
-    key: match[2]!,
+    key: match[2]!.replace(/^`|`$/g, ""),
     yamlPath,
+    ...(match[1]!.startsWith("`") ? { quotedTask: true as const } : {}),
     ...(location ? { sourceLine: location.line, sourceColumn: location.column } : {}),
     ...(location?.file ? { sourceFile: location.file } : {}),
   }));
@@ -514,7 +518,9 @@ function scanForRefs(
     const path = prefix ? `${prefix}.${key}` : key;
     const segments = prefixSegments ? [...prefixSegments, key] : undefined;
     if (typeof value === "string") {
-      taskValueRefs.push(...extractTaskValueRefs(value, path, resolveSourceLocation));
+      // Databricks fills in no {{tasks...}} in a description: it is text for people, and a
+      // task named there may not exist (live, CLI v1.30.0, #925). ${var.x} still resolves.
+      if (key !== "description") taskValueRefs.push(...extractTaskValueRefs(value, path, resolveSourceLocation));
       varRefs.push(
         ...extractVarRefs(value, path, sourceFile, resolveSourceLocation, segments),
       );

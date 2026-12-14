@@ -1,0 +1,208 @@
+{
+  "bundle": {
+    "name": "run-job-parameter-singular"
+  },
+  "resources": {
+    "jobs": {
+      "child": {
+        "name": "child",
+        "parameters": [
+          {
+            "default": "child-default",
+            "name": "env"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./child.py"
+            },
+            "task_key": "inspect"
+          }
+        ]
+      },
+      "control": {
+        "name": "control",
+        "parameters": [
+          {
+            "default": "parent-sentinel",
+            "name": "source"
+          }
+        ],
+        "tasks": [
+          {
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{job.parameters.source}}"
+              }
+            },
+            "task_key": "call"
+          },
+          {
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "run-{{job.parameters.source}}"
+              }
+            },
+            "task_key": "call_embedded"
+          }
+        ]
+      },
+      "declared_name": {
+        "name": "declared_name",
+        "parameters": [
+          {
+            "default": "parent-sentinel",
+            "name": "source"
+          }
+        ],
+        "tasks": [
+          {
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{job.parameter.source}}"
+              }
+            },
+            "task_key": "call"
+          }
+        ]
+      },
+      "embedded": {
+        "name": "embedded",
+        "parameters": [
+          {
+            "default": "parent-sentinel",
+            "name": "source"
+          }
+        ],
+        "tasks": [
+          {
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "run-{{job.parameter.source}}"
+              }
+            },
+            "task_key": "call"
+          }
+        ]
+      },
+      "literal_braces": {
+        "name": "literal_braces",
+        "parameters": [
+          {
+            "default": "parent-sentinel",
+            "name": "source"
+          }
+        ],
+        "tasks": [
+          {
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{not_a_reference}}"
+              }
+            },
+            "task_key": "call"
+          }
+        ]
+      },
+      "loop": {
+        "name": "loop",
+        "parameters": [
+          {
+            "default": "parent-sentinel",
+            "name": "source"
+          }
+        ],
+        "tasks": [
+          {
+            "for_each_task": {
+              "concurrency": 1,
+              "inputs": "[\"a\"]",
+              "task": {
+                "run_job_task": {
+                  "job_id": "${resources.jobs.child.id}",
+                  "job_parameters": {
+                    "env": "{{job.parameter.source}}"
+                  }
+                },
+                "task_key": "call_inner"
+              }
+            },
+            "task_key": "loop"
+          }
+        ]
+      },
+      "notebook_field_untested": {
+        "name": "notebook_field_untested",
+        "parameters": [
+          {
+            "default": "parent-sentinel",
+            "name": "source"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "env": "{{job.parameter.source}}"
+              },
+              "notebook_path": "./child.py"
+            },
+            "task_key": "call"
+          }
+        ]
+      },
+      "spaced_untested": {
+        "name": "spaced_untested",
+        "parameters": [
+          {
+            "default": "parent-sentinel",
+            "name": "source"
+          }
+        ],
+        "tasks": [
+          {
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{ job.parameter.source }}"
+              }
+            },
+            "task_key": "call"
+          }
+        ]
+      },
+      "undeclared_name": {
+        "name": "undeclared_name",
+        "parameters": [
+          {
+            "default": "parent-sentinel",
+            "name": "source"
+          }
+        ],
+        "tasks": [
+          {
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "env": "{{job.parameter.typo}}"
+              }
+            },
+            "task_key": "call"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "probe": {
+      "default": true,
+      "mode": "development"
+    }
+  }
+}

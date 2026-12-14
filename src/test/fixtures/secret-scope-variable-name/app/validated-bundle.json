@@ -1,0 +1,35 @@
+{
+  "bundle": {
+    "name": "p959"
+  },
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "j",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/nb.py"
+            },
+            "task_key": "t"
+          }
+        ]
+      }
+    },
+    "secret_scopes": {
+      "app": {
+        "name": "${var.scope_name}"
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true
+    }
+  },
+  "variables": {
+    "scope_name": {
+      "default": "app"
+    }
+  }
+}

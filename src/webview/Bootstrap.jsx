@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import App from "./App";
 import { contextMenuContext } from "./lib/textSelection";
 import { PROFILE_SOURCES } from "./lib/signsInAs";
+import { nextInitialResource, panelResetKey, resourceForBundle } from "./lib/jobSelection";
 
 // acquireVsCodeApi is injected by VS Code into webview scripts at runtime.
 // It is declared as a global in eslint.config.js so the linter doesn't flag it.
@@ -48,7 +49,9 @@ export default function Bootstrap() {
   const [profileChoice, setProfileChoice] = useState(/** @type {{ host: string, names: string[] } | null} */ (null));
   const [signIn, setSignIn] = useState(/** @type {ReturnType<typeof validSignIn>} */ (null));
   const [focusIssuesNonce, setFocusIssuesNonce] = useState(/** @type {number | null} */ (null));
-  const [initialResource, setInitialResource] = useState(/** @type {(import("../bundle/resourceFiles").GraphResource & { nonce: number }) | null} */ (null));
+  // Which list a focus request opens: Issues, or what wasn't checked (issue 979).
+  const [focusList, setFocusList] = useState(/** @type {"notChecked" | null} */ (null));
+  const [initialResource, setInitialResource] = useState(/** @type {(import("../bundle/resourceFiles").GraphResource & { nonce: number, bundleRoot: string | undefined }) | null} */ (null));
 
   useEffect(() => {
     vscodeApi?.postMessage({ type: "webviewReady" });
@@ -118,24 +121,25 @@ export default function Bootstrap() {
         // Data refreshes keep the view; explicit Inspect or Issues requests can reset it.
         if (typeof data.focusIssuesNonce === "number") {
           setFocusIssuesNonce(data.focusIssuesNonce);
+          setFocusList(data.focusList === "notChecked" ? "notChecked" : null);
         } else if (!data.preserveView) {
           setFocusIssuesNonce(null);
         }
-        // Kept until the next one, so a target switch stays on what the user is viewing.
-        if (
+        const askedResource =
           data.initialResource &&
           (data.initialResource.group === "jobs" || data.initialResource.group === "pipelines") &&
           typeof data.initialResource.key === "string" &&
           typeof data.initialResource.nonce === "number"
-        ) {
-          setInitialResource(data.initialResource);
-        }
+            ? data.initialResource
+            : undefined;
+        setInitialResource((previous) => nextInitialResource(previous, askedResource, data.bundleRoot) ?? null);
       }
       // The sign-in banner moves on without new bundle data: terminal opened, profile saved, checking.
       if (data.type === "signIn") {
         setSignIn(validSignIn(data.signIn));
       }
       if (data.type === "focusIssues") {
+        setFocusList(data.focusList === "notChecked" ? "notChecked" : null);
         setFocusIssuesNonce(Date.now());
       }
     }
@@ -186,8 +190,9 @@ export default function Bootstrap() {
     });
   }
 
-  function handleChooseProfile() {
-    vscodeApi?.postMessage({ type: "chooseProfile" });
+  /** @param {string} [profile] One of the names the banner offers; none opens the picker. */
+  function handleChooseProfile(profile) {
+    vscodeApi?.postMessage({ type: "chooseProfile", ...(typeof profile === "string" ? { profile } : {}) });
   }
 
   /** @param {string} target */
@@ -235,9 +240,10 @@ export default function Bootstrap() {
     });
   }
 
+  const resourceHere = resourceForBundle(initialResource, bundleRoot);
   return (
     <App
-      key={`${focusIssuesNonce ?? "inspector"}:${initialResource?.nonce ?? ""}`}
+      key={panelResetKey(bundleRoot, focusIssuesNonce, resourceHere?.nonce)}
       parsedBundle={parsedBundle}
       bundleRoot={bundleRoot}
       resolutionBundle={resolutionBundle ?? parsedBundle}
@@ -257,7 +263,8 @@ export default function Bootstrap() {
       onCheckTargetAgain={handleCheckTargetAgain}
       onOpenSignInGuide={handleOpenSignInGuide}
       focusIssuesNonce={focusIssuesNonce}
-      initialResource={initialResource ? { group: initialResource.group, key: initialResource.key } : undefined}
+      focusList={focusList}
+      initialResource={resourceHere ? { group: resourceHere.group, key: resourceHere.key } : undefined}
       onSelectTarget={handleSelectTarget}
       onOpenFile={handleOpenFile}
       onCopyReviewSummary={handleCopyReviewSummary}

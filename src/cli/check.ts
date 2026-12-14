@@ -3,6 +3,7 @@
  * steps as the Problems panel (src/bundle/inspectBundle.ts), so both find the same things.
  */
 
+import { homedir } from "node:os";
 import path from "node:path";
 import { firstLine, targetFallback } from "../bundle/fallbackReason.js";
 import { cliDiagnosticsOf, inspectorFindings, inspectorFindingsAt, targetResolutionOf } from "../bundle/inspectBundle.js";
@@ -11,7 +12,9 @@ import { CHECK_WITH_TARGET_CLI, issueMessage, PICK_TARGET_IN_GRAPH, type Inspect
 import { validateBundle, type BundleResult } from "../bundle/validateBundle.js";
 import { notCheckedIn, type NotChecked, type NotCheckedReason } from "../bundle/notChecked.js";
 import type { BundleGraph } from "../bundle/graph/bundleGraph.js";
+import type { BundleSettings } from "../bundle/bundleSettings.js";
 import type { TargetOnlyJob } from "../bundle/targetOnlyJobs.js";
+import { configureCliLookup, projectFolders } from "../databricksCli/cliCandidates.js";
 import { isOlderThanSupported, legacyCliVersion, MIN_SUPPORTED_CLI_VERSION } from "../databricksCli/parsing.js";
 import { databricksCliInstallUrl, resolveDatabricksCli, verifyCliPath } from "../databricksCli/validateDatabricksCli.js";
 import { displayPath } from "./discover.js";
@@ -57,6 +60,8 @@ export interface BundleReport {
   findings: Finding[];
   /** What the checks couldn't look at. Empty when `bundle validate` failed, as nothing was checked then. */
   notChecked: NotCheckedEntry[];
+  /** Top-level bundle settings from the shared graph source, omitted when validation failed. */
+  settings?: BundleSettings;
 }
 
 export interface CheckReport {
@@ -91,6 +96,8 @@ export async function findDatabricksCli(
     if (!verified.ok) return { ok: false, message: `--databricks-cli ${given} is not a working Databricks CLI.` };
     return checkVersion(verified.candidate, verified.versionOutput);
   }
+  // As in the extension: a PATH folder inside the folder being checked came with the repo.
+  configureCliLookup({ extraCandidates: () => [], readStoredPath: true, workspaceFolders: () => projectFolders(cwd, homedir()) });
   const found = await resolveDatabricksCli();
   if (found.ok) return checkVersion(found.candidate, found.versionOutput);
   if (found.problem === "not_databricks_cli") {
@@ -127,6 +134,17 @@ function cliTitle(issue: InspectorIssue): string {
   return issue.kind === "path_not_checked" || issue.kind === "environments_not_checked"
     ? issue.title.replace(PICK_TARGET_IN_GRAPH, CHECK_WITH_TARGET_CLI)
     : issue.title;
+}
+
+function cliBundleSettings(settings: BundleSettings | undefined, cwd: string): BundleSettings | undefined {
+  if (!settings) return undefined;
+  return {
+    sections: settings.sections,
+    alsoSet: settings.alsoSet.map((field) =>
+      field.file ? { ...field, file: displayPath(field.file, cwd) } : field,
+    ),
+    ...(settings.file ? { file: displayPath(settings.file, cwd) } : {}),
+  };
 }
 
 function notCheckedEntries(graph: BundleGraph, cwd: string): NotCheckedEntry[] {
@@ -274,6 +292,7 @@ export async function checkBundles(
     }
     if (!target) {
       const { graph, issues } = await inspectorFindings(preview, root);
+      const settings = cliBundleSettings(graph.bundle?.settings, cwd);
       bundles.push({
         ...base,
         validated: true,
@@ -282,6 +301,7 @@ export async function checkBundles(
           ...targetOnlyJobFindings(graph.targetOnlyJobs, cwd, version),
         ],
         notChecked: [...pythonResourcesNotChecked(preview.data), ...notCheckedEntries(graph, cwd)],
+        ...(settings ? { settings } : {}),
       });
       continue;
     }
@@ -322,11 +342,13 @@ export async function checkBundles(
       preview.data,
     );
     const { graph, issues } = await inspectorFindingsAt(atTarget, root, resolutionBundle, target, preview.data);
+    const settings = cliBundleSettings(graph.bundle?.settings, cwd);
     bundles.push({
       ...base,
       validated: true,
       findings: issues.map((issue) => findingFromIssue(issue, cwd, version)),
       notChecked: [...pythonResourcesNotChecked(atTarget.data), ...notCheckedEntries(graph, cwd)],
+      ...(settings ? { settings } : {}),
     });
   }
   return { ok: true, report: { version, databricksCli: cli, ...(target ? { target } : {}), bundles } };

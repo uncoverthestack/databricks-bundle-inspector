@@ -53,7 +53,7 @@ const shown = async (name: string) => (await bundles()).find((bundle) => bundle.
 const sharedFindings = () =>
   vscode.languages
     .getDiagnostics(vscode.Uri.file(path.join(base(), "shared", "job.yml")))
-    .filter((diagnostic) => diagnostic.source?.startsWith("Databricks Bundle"));
+    .filter((diagnostic) => diagnostic.source?.startsWith("Bundle Inspector"));
 
 async function removeFolder(name: string): Promise<void> {
   const index = vscode.workspace.workspaceFolders!.findIndex((f) => f.uri.fsPath === folder(name));
@@ -103,7 +103,7 @@ export function workspaceChangesSuite(): void {
     it("a finding in a file three bundles load shows once, naming each, and counts for each", async () => {
       const findings = sharedFindings();
       assert.equal(findings.length, 1, JSON.stringify(findings.map((d) => d.source)));
-      assert.equal(findings[0]!.source, "Databricks Bundle Inspector (alpha, beta, gamma)");
+      assert.equal(findings[0]!.source, "Bundle Inspector (alpha, beta, gamma)");
       for (const name of ["alpha", "beta", "gamma"]) {
         assert.equal((await shown(name))?.problems.description, "1 · structural preview", name);
       }
@@ -115,7 +115,7 @@ export function workspaceChangesSuite(): void {
         await idle();
         const findings = sharedFindings();
         assert.equal(findings.length, 1);
-        assert.equal(findings[0]!.source, "Databricks Bundle Inspector (alpha, gamma)");
+        assert.equal(findings[0]!.source, "Bundle Inspector (alpha, gamma)");
         assert.equal((await shown("alpha"))?.problems.description, "1 · structural preview");
       } finally {
         await addFolder("beta");
@@ -279,7 +279,7 @@ export function workspaceChangesSuite(): void {
         await check;
         await idle();
         assert.equal(await shown("gamma"), undefined, "gamma stays gone");
-        assert.equal(sharedFindings()[0]?.source, "Databricks Bundle Inspector (alpha, beta)");
+        assert.equal(sharedFindings()[0]?.source, "Bundle Inspector (alpha, beta)");
       } finally {
         await rm(hold, { force: true });
         await check;

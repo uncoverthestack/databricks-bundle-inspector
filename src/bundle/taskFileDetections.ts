@@ -376,7 +376,8 @@ function factWidgets(
         raw: getLineText(document, call.start),
         // A read on something not traceable to dbutils isn't claimed as a named read,
         // but still marks the notebook as reading widgets the inspector can't check.
-        name: method === "getAll" || !call.known ? null : (argumentFact(call.args, "name", 0)?.value ?? null),
+        // A read whose call doesn't parse gives no name: what comes out of it is a guess (#1020).
+        name: method === "getAll" || !call.known || call.unreadable ? null : (argumentFact(call.args, "name", 0)?.value ?? null),
         method,
       };
       if (method === "getArgument") {
@@ -1200,6 +1201,8 @@ interface SqlAnalysisFrame {
   openedAliasAllowed: boolean;
   afterTableExpr: boolean;
   sawAsAfterTable: boolean;
+  /** The table just read after FROM/JOIN/USING, until an alias follows it or not. */
+  lastTable?: { name: string; aliased: boolean } | undefined;
 }
 
 function newSqlFrame(): SqlAnalysisFrame {
@@ -1217,9 +1220,14 @@ function newSqlFrame(): SqlAnalysisFrame {
   };
 }
 
-function analyzeSqlStatement(tokens: readonly SqlToken[]): { aliases: Set<string>; tablePositions: Set<number> } {
+function analyzeSqlStatement(tokens: readonly SqlToken[]): {
+  aliases: Set<string>;
+  tablePositions: Set<number>;
+  unaliasedTables: Set<string>;
+} {
   const aliases = new Set<string>();
   const tablePositions = new Set<number>();
+  const tableRefs: Array<{ name: string; aliased: boolean }> = [];
   const stack: SqlAnalysisFrame[] = [newSqlFrame()];
   const top = () => stack[stack.length - 1]!;
 
@@ -1245,6 +1253,8 @@ function analyzeSqlStatement(tokens: readonly SqlToken[]): { aliases: Set<string
       if (frame.expectingTable) {
         nextFrame.openedAsTableExpr = true;
         nextFrame.openedAliasAllowed = frame.aliasAllowed;
+        // A subquery in table position: its alias is not the previous table's.
+        frame.lastTable = undefined;
       } else if (frame.afterTableExpr) {
         nextFrame.openedAsTableExpr = true;
         nextFrame.openedAliasAllowed = true;
@@ -1331,6 +1341,7 @@ function analyzeSqlStatement(tokens: readonly SqlToken[]): { aliases: Set<string
         const upper = token.value.toUpperCase();
         if (token.kind === "quoted_identifier" || (!NON_ALIAS_SQL_KEYWORDS.has(upper) && upper !== "OF")) {
           aliases.add(token.value.toLowerCase());
+          if (frame.lastTable) frame.lastTable.aliased = true;
           continue;
         }
       }
@@ -1350,6 +1361,7 @@ function analyzeSqlStatement(tokens: readonly SqlToken[]): { aliases: Set<string
         }
         if (token.kind === "quoted_identifier" || !NON_ALIAS_SQL_KEYWORDS.has(upper)) {
           aliases.add(token.value.toLowerCase());
+          if (frame.lastTable) frame.lastTable.aliased = true;
           frame.afterTableExpr = false;
           continue;
         }
@@ -1371,6 +1383,12 @@ function analyzeSqlStatement(tokens: readonly SqlToken[]): { aliases: Set<string
         if (refEnd !== -1) {
           for (let k = i; k <= refEnd; k++) tablePositions.add(k);
           const allowAlias = frame.aliasAllowed;
+          const last = tokens[refEnd]!;
+          frame.lastTable = undefined;
+          if (allowAlias && (last.kind === "word" || last.kind === "quoted_identifier")) {
+            frame.lastTable = { name: last.value.toLowerCase(), aliased: false };
+            tableRefs.push(frame.lastTable);
+          }
           frame.expectingTable = false;
           frame.aliasAllowed = false;
           if (allowAlias) {
@@ -1454,7 +1472,8 @@ function analyzeSqlStatement(tokens: readonly SqlToken[]): { aliases: Set<string
     }
   }
 
-  return { aliases, tablePositions };
+  const unaliasedTables = new Set(tableRefs.filter((ref) => !ref.aliased).map((ref) => ref.name));
+  return { aliases, tablePositions, unaliasedTables };
 }
 
 function isWithCteStart(tokens: readonly SqlToken[], withIndex: number): boolean {
@@ -1513,7 +1532,7 @@ function collectSqlQualifiedNames(
 ): QualifiedName[] {
   const names: QualifiedName[] = [];
   for (const statement of splitSqlStatements(tokens)) {
-    const { aliases, tablePositions } = analyzeSqlStatement(statement);
+    const { aliases, tablePositions, unaliasedTables } = analyzeSqlStatement(statement);
     for (let i = 0; i < statement.length; i++) {
       const token = statement[i]!;
       if (token.kind === "string") {
@@ -1542,7 +1561,12 @@ function collectSqlQualifiedNames(
           !quoted.some(Boolean) &&
           parts[0]!.toLowerCase() === "www" &&
           DOMAIN_TLDS.has(parts[parts.length - 1]!.toLowerCase());
-        const isAliasedColumn = !tablePositions.has(i) && aliases.has(parts[0]!.toLowerCase());
+        // `sales.region` after `FROM other.schema.sales` with no alias: SQL reads `sales` as that table (#999).
+        // `sales.fn(x)` is still a function in schema `sales`: a column can't be called.
+        const first = parts[0]!.toLowerCase();
+        const isCall = nextTok?.value === "(" && nextTok.kind !== "string";
+        const isAliasedColumn = !tablePositions.has(i) &&
+          (aliases.has(first) || (parts.length === 2 && !isCall && unaliasedTables.has(first)));
         if (!hasAdjacentDelimiter && !isWwwDomain && !isAliasedColumn) {
           names.push({
             parts,
@@ -1560,6 +1584,100 @@ function collectSqlQualifiedNames(
  * Dotted names in SQL files and SQL notebook cells, for schema rename checks.
  * Python strings are outside this check's coverage, including SQL passed to spark.sql.
  */
+/**
+ * The parameters a file's SQL uses in a schema's place (#1000), from a closed list of forms:
+ * `IDENTIFIER(...)` whose `:name` or `{{name}}` lands in the schema part once its strings are
+ * joined (`IDENTIFIER(:s || '.orders')`, `IDENTIFIER('main.' || :s || '.orders')`), after
+ * `SCHEMA`/`DATABASE` or a bare `USE` (`USE SCHEMA IDENTIFIER(:s)`), and the same places for a
+ * legacy `${name}` written as part of a dotted name (`${s}.orders`). Python is not read.
+ */
+export function sqlSchemaParameters(tokens: readonly SqlToken[]): string[] {
+  const found = new Set<string>();
+  type Piece = { text: string } | { parameter: string };
+  // Which part is the schema, given how many parts the name has and what comes before it.
+  const schemaIndex = (count: number, at: number): number => {
+    // `CREATE SCHEMA IF NOT EXISTS x`, `DROP SCHEMA IF EXISTS x`: the word before the clause.
+    let back = at - 1;
+    while (tokens[back]?.kind === "word" && /^(IF|NOT|EXISTS)$/i.test(tokens[back]!.value)) back--;
+    const before = tokens[back];
+    const word = before?.kind === "word" ? before.value.toUpperCase() : "";
+    const schemaObject = word === "SCHEMA" || word === "DATABASE" || word === "USE";
+    if (schemaObject) return count === 1 ? 0 : count === 2 ? 1 : -1;
+    return count === 3 ? 1 : count === 2 ? 0 : -1;
+  };
+  const mark = (pieces: Piece[], at: number) => {
+    // Join the pieces, then split on dots: a part that is one parameter alone is that part.
+    const parts: Piece[][] = [[]];
+    for (const piece of pieces) {
+      if ("parameter" in piece) { parts[parts.length - 1]!.push(piece); continue; }
+      const chunks = piece.text.split(".");
+      chunks.forEach((chunk, k) => {
+        if (k > 0) parts.push([]);
+        if (chunk !== "") parts[parts.length - 1]!.push({ text: chunk });
+      });
+    }
+    const index = schemaIndex(parts.length, at);
+    const part = parts[index];
+    if (part?.length === 1 && "parameter" in part[0]!) found.add(part[0].parameter);
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if (token.kind === "word" && token.value.toUpperCase() === "IDENTIFIER" && tokens[i + 1]?.value === "(") {
+      const pieces: Piece[] = [];
+      let k = i + 2;
+      let ok = true;
+      // `IDENTIFIER(concat(a, b))` joins its arguments like `a || b`.
+      const concat = tokens[k]?.kind === "word" && tokens[k]!.value.toLowerCase() === "concat" && tokens[k + 1]?.value === "(";
+      if (concat) k += 2;
+      for (;;) {
+        const t = tokens[k];
+        if (t?.kind === "string") { pieces.push({ text: t.value }); k += 1; }
+        else if (t?.kind === "op" && t.value === ":" && tokens[k + 1]?.kind === "word" && tokens[k + 1]!.start === t.end) {
+          pieces.push({ parameter: tokens[k + 1]!.value }); k += 2;
+        } else if (t?.value === "{" && tokens[k + 1]?.value === "{" && tokens[k + 2]?.kind === "word" && tokens[k + 3]?.value === "}" && tokens[k + 4]?.value === "}") {
+          pieces.push({ parameter: tokens[k + 2]!.value }); k += 5;
+        } else { ok = false; break; }
+        if (tokens[k]?.value === ")") {
+          if (concat && tokens[k + 1]?.value !== ")") ok = false;
+          break;
+        }
+        if (concat && tokens[k]?.value === ",") { k += 1; continue; }
+        if (!concat && tokens[k]?.value === "|" && tokens[k + 1]?.value === "|" && tokens[k + 1]!.start === tokens[k]!.end) { k += 2; continue; }
+        ok = false;
+        break;
+      }
+      if (ok && pieces.length > 0) mark(pieces, i);
+      continue;
+    }
+    // `${s}.orders`, `main.${s}.orders`: a dotted name with a legacy reference in it.
+    if (token.kind === "legacy_reference" || token.kind === "word" || token.kind === "quoted_identifier") {
+      const previous = tokens[i - 1];
+      if (previous?.value === "." && previous.end === token.start) continue;
+      const pieces: Piece[] = [];
+      let k = i;
+      for (;;) {
+        const t = tokens[k]!;
+        pieces.push(t.kind === "legacy_reference" ? { parameter: t.value.trim() } : { text: t.value.replace(/\./g, "_") });
+        const dot = tokens[k + 1];
+        const next = tokens[k + 2];
+        if (dot?.value !== "." || dot.start !== t.end || !next || next.start !== dot.end ||
+          (next.kind !== "word" && next.kind !== "quoted_identifier" && next.kind !== "legacy_reference")) break;
+        pieces.push({ text: "." });
+        k += 2;
+      }
+      if (pieces.some((piece) => "parameter" in piece) && (pieces.length > 1 || schemaIndex(1, i) === 0)) mark(pieces, i);
+      i = k;
+    }
+  }
+  return [...found];
+}
+
+/** {@link sqlSchemaParameters} for a file's SQL. */
+export async function detectSchemaParametersInFile(filePath: string, fileTypeHint?: "sql" | "python" | "notebook"): Promise<string[]> {
+  const views = viewsFor(filePath, await fs.readFile(filePath, "utf8"), fileTypeHint);
+  return sqlSchemaParameters(tokenizeSql(views.sql));
+}
+
 export async function detectQualifiedNamesInFile(
   filePath: string,
   fileTypeHint?: "sql" | "python" | "notebook",
@@ -1727,6 +1845,11 @@ export interface WidgetUsage {
    */
   hasDynamicReads: boolean;
   /**
+   * The first widget read whose own line doesn't parse (#1020), here or in a notebook this
+   * one runs with `%run`. Its name can't be known, so parameters can't be matched to reads.
+   */
+  unreadableRead?: { file: string; line: number };
+  /**
    * A widget created by a name the inspector can't know, such as `dbutils.widgets.text(name, d)`
    * in a helper or a loop, here or in a notebook this one runs with `%run`. Any read may be of
    * that widget, so reads aren't reported as unset (#767).
@@ -1737,6 +1860,13 @@ export interface WidgetUsage {
    * one nested too deep. That notebook can define widgets the inspector does not see.
    */
   hasUnresolvedRuns: boolean;
+  /**
+   * Widget names read by literal name in the `.py` modules this file imports, at any depth
+   * (#956). See {@link importedModuleReads} for which imports are followed.
+   */
+  importedReadNames: string[];
+  /** The module files read for {@link importedReadNames}; watched like {@link runFiles}. */
+  importFiles?: string[];
   /** Widget names read by notebooks this one runs with `%run`. */
   runReadNames: string[];
   /**
@@ -1752,6 +1882,107 @@ export interface WidgetUsage {
    */
   runFiles: string[];
 }
+
+/**
+ * The widget names the local modules a notebook imports read by literal name (#956), and the
+ * files read. Checked live on serverless (Databricks CLI v1.30.0, 2026-12-09, two runs): only
+ * the notebook's own folder is searched, so `import a.b` runs `<folder>/a/__init__.py` and then
+ * `<folder>/a/b.py` or `<folder>/a/b/__init__.py`, also from inside a module (see `resolveFrom`).
+ * A relative import in the notebook fails the run ("no known parent package"), so it is
+ * followed only inside a package (a module
+ * that is not in the notebook's folder itself). A package at the bundle root fails from a
+ * notebook in a subfolder ("No module named"), and a file with the notebook header can't be
+ * imported, so neither is read. A module's read counts only when it imports `dbutils` from
+ * `databricks.sdk.runtime`, and never a bare `getArgument`. Imports are followed MAX_IMPORT_DEPTH deep.
+ */
+async function importedModuleReads(notebook: string, imports: readonly string[]): Promise<{ names: string[]; files: string[] }> {
+  const root = path.dirname(path.resolve(notebook));
+  const names = new Set<string>();
+  const files: string[] = [];
+  const seen = new Set<string>([path.resolve(notebook)]);
+  const isFile = (file: string) => fs.stat(file).then((stat) => stat.isFile(), () => false);
+  const isDir = (dir: string) => fs.stat(dir).then((stat) => stat.isDirectory(), () => false);
+  // The files Python runs for `import a.b.c`, in order: each package's `__init__.py` on the way,
+  // then the module. A folder with `__init__.py` wins over a same-named `a.py`; a folder without
+  // one is a namespace package that runs nothing; a plain `a.py` has no submodules, so the walk
+  // stops there ("'flat' is not a package"). Live on serverless, Databricks CLI v1.31.0,
+  // 2026-12-11, two runs, #1043.
+  const resolveFrom = async (from: string, module: string): Promise<string[]> => {
+    const dots = /^\.*/.exec(module)![0].length;
+    const parts = module.slice(dots).split(".").filter(Boolean);
+    if (parts.length === 0) return [];
+    let base = root;
+    if (dots > 0) {
+      // Relative: only inside a package, never from the notebook's own folder.
+      if (from === path.resolve(notebook) || path.dirname(from) === root) return [];
+      base = path.dirname(from);
+      for (let up = 1; up < dots; up++) base = path.dirname(base);
+      if (base !== root && !base.startsWith(root + path.sep)) return [];
+    }
+    const found: string[] = [];
+    for (const part of parts) {
+      const folder = path.join(base, part);
+      const init = path.join(folder, "__init__.py");
+      if (await isFile(init)) {
+        found.push(init);
+        base = folder;
+      } else if (await isFile(folder + ".py")) {
+        found.push(folder + ".py");
+        break;
+      } else if (await isDir(folder)) {
+        base = folder;
+      } else {
+        break;
+      }
+    }
+    return found;
+  };
+  let level: Array<{ from: string; modules: readonly string[] }> = [{ from: path.resolve(notebook), modules: imports }];
+  for (let depth = 0; depth < MAX_IMPORT_DEPTH && level.length > 0; depth++) {
+    const next: typeof level = [];
+    for (const { from, modules } of level) {
+      for (const module of modules) {
+        for (const file of await resolveFrom(from, module)) {
+          if (seen.has(file)) continue;
+          seen.add(file);
+          try {
+            const text = await fs.readFile(file, "utf8");
+            if (/^\s*# Databricks notebook source/.test(text)) continue;
+            files.push(file);
+            const views = viewsFor(file, text, "python");
+            const moduleFacts = await factsFor(file, views, "python");
+            if (!moduleFacts) continue;
+            // A module has no `dbutils` or `getArgument` of its own: without
+            // `from databricks.sdk.runtime import dbutils` the read fails the run with a NameError,
+            // and so does a bare `getArgument(...)` (live, same runs).
+            // `dbutils = DBUtils(spark)` after `from pyspark.dbutils import DBUtils` reads the task's
+            // parameters too (live, serverless, CLI v1.31.0, 2026-12-10, two runs, #1004). Only reads
+            // on a value made by that call count; a bare `dbutils` there is still a NameError.
+            const sdkRuntime = moduleFacts.imports?.includes("databricks.sdk.runtime.dbutils") === true;
+            const pysparkDbutils = moduleFacts.imports?.includes("pyspark.dbutils.DBUtils") === true;
+            if (sdkRuntime || pysparkDbutils) {
+              const offsets = new Map<WidgetDetection, number>();
+              const viaDBUtils = new Set(moduleFacts.calls.filter((call) => call.viaDBUtils).map((call) => call.start));
+              for (const read of factWidgets(moduleFacts, views.document, (offset) => sourceLineAt(views, offset), offsets)) {
+                const at = offsets.get(read) ?? -1;
+                const bare = views.document.startsWith("getArgument", at);
+                if (!sdkRuntime && !viaDBUtils.has(at)) continue;
+                if (read.name && read.method !== "getAll" && !bare) names.add(read.name);
+              }
+            }
+            if (moduleFacts.imports?.length) next.push({ from: file, modules: moduleFacts.imports });
+          } catch {
+            // An unreadable module is left out: its reads stay unknown, as before.
+          }
+        }
+      }
+    }
+    level = next;
+  }
+  return { names: [...names], files };
+}
+
+const MAX_IMPORT_DEPTH = 5;
 
 /** Notebooks the widget scan can read; R and Scala notebooks are not scanned. */
 const SCANNED_NOTEBOOK_EXTENSIONS = [".py", ".sql", ".ipynb"];
@@ -1770,6 +2001,8 @@ function resolveRunTarget(fromFile: string, target: string, rule: NotebookHeader
 
 function isDynamicWidgetCall(call: PythonFacts["calls"][number]): boolean {
   if (call.inFalseBranch || call.module !== "widgets" || !WIDGET_READ_METHODS.has(call.method)) return false;
+  // A read that doesn't parse isn't one by a runtime name: see `unreadableRead` (#1020).
+  if (call.unreadable) return false;
   if (call.literalMembershipOnly) return false;
   return call.method === "getAll" || !call.known || (argumentFact(call.args, "name", 0)?.value ?? null) === null;
 }
@@ -1870,6 +2103,7 @@ export async function detectWidgetUsageInFile(
   const hasOwnDynamicReads = facts
     ? facts.calls.some(isDynamicWidgetCall) || facts.passesWidgets
     : python.some((d) => d.name === null) || passesWidgetsObject(views.python);
+  const unreadableCall = facts?.calls.find((call) => call.unreadable && !call.inFalseBranch && call.module === "widgets");
   const usage: WidgetUsage = {
     reads: [...python.flatMap(withLanguage("python")), ...sql.reads.flatMap(withLanguage("sql"))].sort(
       (a, b) => a.line - b.line || (readOffsets.get(a) ?? 0) - (readOffsets.get(b) ?? 0),
@@ -1877,12 +2111,22 @@ export async function detectWidgetUsageInFile(
     defaults: [...pythonDefaults, ...sql.defaults],
     defaultLanguages,
     hasDynamicReads: hasOwnDynamicReads,
+    ...(unreadableCall ? { unreadableRead: { file: path.resolve(filePath), line: lineAt(unreadableCall.start) } } : {}),
     hasDynamicCreates: facts ? factCreatesDynamicWidget(facts) : scanCreatesDynamicWidget(views.python),
     hasUnresolvedRuns: false,
     runReadNames: [],
+    importedReadNames: [],
     unsetRunReads: [],
     runFiles: [],
   };
+
+  // Local modules this file imports (#956): their literal widget reads count as reads here.
+  // Only for the file the task runs, not for notebooks it runs with %run.
+  if (visited.size === 1 && facts?.imports?.length) {
+    const imported = await importedModuleReads(filePath, facts.imports);
+    usage.importedReadNames.push(...imported.names);
+    if (imported.files.length > 0) usage.importFiles = imported.files;
+  }
 
   const runCreates: Array<{ line: number; creates: ReadonlySet<string> }> = [];
   for (const run of views.runs) {
@@ -1906,6 +2150,7 @@ export async function detectWidgetUsageInFile(
     // Widgets the run notebook defines exist for this notebook too.
     usage.defaults.push(...child.defaults);
     usage.hasDynamicReads ||= child.hasDynamicReads;
+    if (!usage.unreadableRead && child.unreadableRead) usage.unreadableRead = child.unreadableRead;
     // A widget the run notebook creates by an unknown name exists for this notebook too.
     usage.hasDynamicCreates ||= child.hasDynamicCreates;
     usage.hasUnresolvedRuns ||= child.hasUnresolvedRuns;
@@ -2103,6 +2348,21 @@ export interface RunTarget {
   line: number;
   /** The notebook containing the call. */
   file: string;
+}
+
+/** The first cell a SQL warehouse can't run, in a Python, SQL or Jupyter notebook. */
+export interface NonSqlCellFound {
+  file: string;
+  line: number;
+  what: "Python" | "%sh" | "%pip";
+}
+
+export async function detectNonSqlCellInFile(filePath: string, fileTypeHint?: "sql" | "python" | "notebook"): Promise<NonSqlCellFound | undefined> {
+  // Other languages weren't tested, and an R notebook's header reads as a Python one.
+  if (![".py", ".sql", ".ipynb"].includes(path.extname(filePath).toLowerCase())) return undefined;
+  const views = viewsFor(filePath, await fs.readFile(filePath, "utf8"), fileTypeHint);
+  const cell = views.nonSqlCell;
+  return cell ? { file: path.resolve(filePath), line: sourceLine(views, cell.line), what: cell.what } : undefined;
 }
 
 /**

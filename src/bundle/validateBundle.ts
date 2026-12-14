@@ -330,8 +330,8 @@ export async function validateBundleWithDependencies(
   const versionField = cliVersion ? { cliVersion } : {};
   // Only the probe target's own "no such target" error is dropped. A real target that doesn't
   // exist is a real error, which the command-line tool's --target must report (#348).
-  const readDiagnostics = (stderr: string) =>
-    explainCodeNotRun(parseBundleDiagnostics(stderr, BUNDLE_PROBE_TARGET), resolvedBundleDir);
+  const readDiagnostics = (stderr: string, stdout?: string) =>
+    explainCodeNotRun(parseBundleDiagnostics(stderr, BUNDLE_PROBE_TARGET), resolvedBundleDir, stdout);
   const args = ["bundle", "validate", "--output", "json"];
   // // TODO: revisit as we are hardcoding target, instead check if target was needed and then pass dev
   if (target) {
@@ -373,7 +373,7 @@ export async function validateBundleWithDependencies(
       };
     }
 
-    const diagnostics = await readDiagnostics(stderr ?? "");
+    const diagnostics = await readDiagnostics(stderr ?? "", stdout);
     const targetOptions = parseAvailableTargets(stderr ?? "");
     const issues =
       diagnostics.length > 0
@@ -476,7 +476,7 @@ export async function validateBundleWithDependencies(
         const parsed = parseBundleConfig(JSON.parse(stdout));
         if (parsed.ok) {
           const diagnostics = (
-            await readDiagnostics(stderr ?? "")
+            await readDiagnostics(stderr ?? "", stdout)
           ).map((diagnostic) => ({
             ...diagnostic,
             severity: isAuthDiagnostic(diagnostic) ? "warning" as const : diagnostic.severity,
@@ -510,7 +510,7 @@ export async function validateBundleWithDependencies(
         const raw: unknown = JSON.parse(stdout);
         const parsed = parseBundleConfig(raw);
         if (parsed.ok && (!inspectsRealTarget || cliAppliedTarget(raw))) {
-          const diagnostics = await readDiagnostics(stderr ?? "");
+          const diagnostics = await readDiagnostics(stderr ?? "", stdout);
           // Code the inspector didn't let the CLI run (a bundle's Python or scripts) is the
           // reason the CLI stopped, though it is shown as a warning: the target is still shown.
           const explained =
@@ -542,7 +542,7 @@ export async function validateBundleWithDependencies(
       }
     }
 
-    const diagnostics = await readDiagnostics(stderr ?? "");
+    const diagnostics = await readDiagnostics(stderr ?? "", stdout);
     const targetOptions = parseAvailableTargets(stderr ?? "");
     const filteredStderr = (stderr ?? "")
       .split("\n")

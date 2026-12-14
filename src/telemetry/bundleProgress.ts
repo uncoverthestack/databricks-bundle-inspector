@@ -25,7 +25,7 @@ export type CheckObservation =
   | { complete: false }
   | {
       complete: true;
-      /** Branch, extension and CLI version: checks under different ones are not compared. */
+      /** Branch, target, extension and CLI version: checks under different ones are not compared. */
       conditions: string;
       findings: readonly ProgressFinding[];
       /** The tasks, resources and files the check saw, so a finding gone with its source is not counted as resolved. */
@@ -264,6 +264,7 @@ export class BundleProgressTracker {
  * The errors and warnings to compare. Some ids move when nothing was fixed: a finding from
  * `bundle validate` is numbered by its place in the CLI's output, and a task graph finding
  * holds its line and its place in the task list. Those are matched by what they say instead.
+ * Any other id that ends with the finding's line (and a column) drops them (#1056).
  * Findings that say the same are counted, so two of them stay two.
  */
 export function progressFindings(issues: readonly InspectorIssue[]): ProgressFinding[] {
@@ -282,13 +283,39 @@ export function progressFindings(issues: readonly InspectorIssue[]): ProgressFin
               issue.title,
               issue.detail ?? "",
             ].join("\n")
-          : issue.id;
+          : withoutPosition(issue);
       const count = (seen.get(base) ?? 0) + 1;
       seen.set(base, count);
       const fingerprint = count === 1 ? base : `${base}\n#${count}`;
       const owner = issue.taskId ?? issue.resourceId ?? issue.file;
       return owner === undefined ? { fingerprint } : { fingerprint, owner };
     });
+}
+
+/**
+ * The conditions two checks must share to be compared. A change in any of them changes
+ * findings without a fix: another extension or CLI version, another branch, or another
+ * target (#1056).
+ */
+export function progressConditions(parts: {
+  extensionVersion: string;
+  cliVersion: string;
+  gitHead: string;
+  target: string;
+}): string {
+  return [parts.extensionVersion, parts.cliVersion, parts.gitHead, parts.target].join("\n");
+}
+
+/**
+ * An id without the line (and column) it ends with, when the line is where the issue is.
+ * Some checks of code put them in the id (#1056); an edit above would look like a fix.
+ * Two findings left alike are still told apart by their count.
+ */
+function withoutPosition(issue: InspectorIssue): string {
+  if (issue.line === undefined) return issue.id;
+  // The column in an id may differ from the highlight's, such as one that takes in quotes.
+  const position = new RegExp(`:${issue.line}(:\\d+)?$`).exec(issue.id);
+  return position ? issue.id.slice(0, position.index) : issue.id;
 }
 
 /** What a check saw: its graph's tasks and resources, the files it loaded, and the files its findings are in. */

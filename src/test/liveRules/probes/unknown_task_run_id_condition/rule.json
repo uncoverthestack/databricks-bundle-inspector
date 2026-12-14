@@ -1,0 +1,17 @@
+{
+  "check": "unknown_task_reference",
+  "issue": 926,
+  "note": "Databricks CLI v1.31.0, 2026-12-11, two runs per variant. DEFAULT serverless. run_id of an unknown task in a condition operand fails deploy; with the real task the condition takes the true branch. Temporary jobs and workspace folders removed.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Task 'injest' does not exist"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

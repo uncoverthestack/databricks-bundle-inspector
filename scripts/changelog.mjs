@@ -32,7 +32,35 @@ export function parseChange(text, name) {
   if (!body.split("\n").some((line) => line.startsWith("- "))) {
     throw new Error(`${name}: needs an entry starting with "- " after the ${section} line`);
   }
+  // Only the first line is read as the section: a second one would be copied into the first
+  // section's list as plain text, as "Added" was three times under 0.11.0's Fixed (#888).
+  const second = lines.findIndex((line, index) => index > first && SECTIONS.includes(line.trim().replace(/^###\s+/, "")));
+  if (second !== -1) {
+    throw new Error(
+      `${name}: line ${second + 1} starts a second section, "${lines[second].trim()}": one section per file, so put those entries in a file of their own`,
+    );
+  }
   return { section, body };
+}
+
+/**
+ * The same entry in two files, as when one commit lands twice under two file names: release
+ * would list it twice (#888).
+ */
+function refuseDuplicates(changes) {
+  const seen = new Map();
+  for (const change of changes) {
+    for (const line of change.body.split("\n")) {
+      if (!line.startsWith("- ")) continue;
+      const other = seen.get(line);
+      if (other && other !== change.name) {
+        // Files are read newest first, so `other` is the newer one: most likely the copy.
+        throw new Error(`${other}: has the same entry as ${change.name}: "${line.slice(0, 80)}"; keep it in one file`);
+      }
+      seen.set(line, change.name);
+    }
+  }
+  return changes;
 }
 
 /** Every change file, newest first: higher issue numbers first, as entries are listed now. */
@@ -43,10 +71,12 @@ export function readChanges(dir) {
   } catch {
     return [];
   }
-  return names
-    .filter((name) => name.endsWith(".md") && name !== "README.md")
-    .sort((a, b) => b.localeCompare(a, "en", { numeric: true }))
-    .map((name) => ({ name, ...parseChange(readFileSync(path.join(dir, name), "utf8"), name) }));
+  return refuseDuplicates(
+    names
+      .filter((name) => name.endsWith(".md") && name !== "README.md")
+      .sort((a, b) => b.localeCompare(a, "en", { numeric: true }))
+      .map((name) => ({ name, ...parseChange(readFileSync(path.join(dir, name), "utf8"), name) })),
+  );
 }
 
 /**

@@ -3,7 +3,9 @@ import { useState } from "react";
 import { Check } from "lucide-react";
 
 /**
- * All / Issues. With nothing to filter (`issueCount` 0 and `nothingToFilterNote` set),
+ * All / Issues. Issues counts errors and warnings; notes are counted beside them in the note
+ * colour, never as issues (issue 1008). With nothing to filter (no issue, no note, and
+ * `nothingToFilterNote` set),
  * Issues is dimmed and does nothing; pointing at it, or reaching it with Tab, says why.
  * It stays reachable by keyboard on purpose, so the note is not mouse-only (issue 390).
  *
@@ -11,19 +13,21 @@ import { Check } from "lucide-react";
  *   value: "all" | "issues",
  *   onChange: (value: "all" | "issues") => void,
  *   issueCount?: number | undefined,
+ *   noteCount?: number | undefined,
  *   nothingToFilterNote?: string | undefined,
  * }} props
  */
-export default function GraphModeToggle({ value, onChange, issueCount = 0, nothingToFilterNote }) {
+export default function GraphModeToggle({ value, onChange, issueCount = 0, noteCount = 0, nothingToFilterNote }) {
   const [noteShown, setNoteShown] = useState(false);
-  const issuesUnavailable = Boolean(nothingToFilterNote) && issueCount === 0;
-  /** @type {Array<{ value: "all" | "issues", label: string, count?: number | undefined }>} */
+  const issuesUnavailable = Boolean(nothingToFilterNote) && issueCount + noteCount === 0;
+  /** @type {Array<{ value: "all" | "issues", label: string, count?: number | undefined, notes?: number | undefined }>} */
   const options = [
     { value: "all", label: "All" },
     {
       value: "issues",
       label: "Issues",
       count: issueCount > 0 ? issueCount : undefined,
+      notes: noteCount > 0 ? noteCount : undefined,
     },
   ];
   return (
@@ -58,6 +62,7 @@ export default function GraphModeToggle({ value, onChange, issueCount = 0, nothi
             {option.label}
             {option.count !== undefined && (
               <span
+                data-issue-count
                 className={[
                   "ml-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none",
                   active
@@ -66,6 +71,17 @@ export default function GraphModeToggle({ value, onChange, issueCount = 0, nothi
                 ].join(" ")}
               >
                 {option.count}
+              </span>
+            )}
+            {option.notes !== undefined && (
+              <span
+                data-note-count
+                title={`${option.notes} ${option.notes === 1 ? "note" : "notes"}`}
+                className="ml-1 rounded-full bg-info/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-info"
+              >
+                {option.notes}
+                {/* The word drops on a narrow panel, as Copy review's does; the tooltip keeps it. */}
+                <span className="hidden lg:inline"> {option.notes === 1 ? "note" : "notes"}</span>
               </span>
             )}
           </button>

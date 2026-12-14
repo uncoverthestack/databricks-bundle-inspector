@@ -1,0 +1,17 @@
+{
+  "check": "unknown_job_parameter",
+  "issue": 926,
+  "note": "Databricks CLI v1.31.0, 2026-12-11, two runs per variant. DEFAULT serverless. An unknown job parameter in backticks in a notebook's base_parameters fails deploy; the defined one runs. Temporary jobs and workspace folders removed.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "undefined job parameter 'evn'"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

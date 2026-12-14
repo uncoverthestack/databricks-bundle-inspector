@@ -1,0 +1,19 @@
+{
+  "check": "task_value_from_disabled_task",
+  "issue": 920,
+  "note": "docs/checks.md#task_value_from_disabled_task: Free Edition, Databricks CLI v1.30.0, 2026-12-08. With run_if ALL_DONE the reader fails; with the default run_if it is disabled too and the run succeeds (checked by hand, 2 runs).",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "was not found"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "tasksRan": ["on_true"]
+    }
+  }
+}

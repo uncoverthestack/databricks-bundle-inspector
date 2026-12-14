@@ -1,0 +1,10 @@
+bundle:
+  name: unreadable-widget-reads
+
+include:
+  - resources/*.yml
+
+targets:
+  dev:
+    mode: development
+    default: true

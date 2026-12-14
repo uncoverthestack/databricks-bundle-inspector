@@ -18,5 +18,5 @@ Not run live, so only the cases above are trusted as facts. The rest follow from
 - `p_part.sql`: a passed parameter inside a longer string (`'%{{run_date}}%'`) fails (live, CLI v1.30.0, issue 831).
 - `not_checked.sql`: `{{ run_date }}` with spaces, and a reference such as `{{job.start_time}}`, stay as text when not passed (live, CLI v1.30.0, issue 831).
 - `u_twice.sql`: one warning per name and place, like `:name`.
-- Task `near_name` passes `run_dt`: the warning ends with "Did you mean".
+- Task `near_name` passes `run_dt`: the warning has no spelling suggestion because `run_date` differs by two letters (#948).
 - Job `sql_text_job_parameter` passes `run_date` as a job parameter to `p_value.sql`; job parameters fill `{{name}}` too (2026-11-11): no finding.

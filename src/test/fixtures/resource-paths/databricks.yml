@@ -1,0 +1,41 @@
+bundle:
+  name: resource_paths
+
+include:
+  - resources/*.yml
+
+variables:
+  dash_file:
+    default: ./src/sales.lvdash.json
+
+resources:
+  dashboards:
+    missing_dashboard:
+      display_name: Missing
+      file_path: ./src/nope.lvdash.json
+      warehouse_id: abc
+    present_dashboard:
+      display_name: Present
+      file_path: ./src/sales.lvdash.json
+      warehouse_id: abc
+    variable_dashboard:
+      display_name: Variable
+      file_path: ${var.dash_file}
+      warehouse_id: abc
+  alerts:
+    missing_alert:
+      display_name: Missing
+      file_path: ./src/nope.dbalert.json
+  apps:
+    missing_app:
+      name: missing-app
+      source_code_path: ./src/no_app
+    file_app:
+      name: file-app
+      source_code_path: ./src/app/app.py
+    present_app:
+      name: present-app
+      source_code_path: ./src/app
+    workspace_app:
+      name: workspace-app
+      source_code_path: /Workspace/Shared/app

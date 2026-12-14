@@ -1,6 +1,6 @@
 import { describe, expect, test } from "@jest/globals";
 import { parse } from "yaml";
-import { findJobSettingProblems, forEachInputsProblem, jobParameterReferences } from "../../../bundle/jobSettings.js";
+import { findJobSettingProblems, forEachInputsProblem, isReferenceFieldPath, jobParameterReferences } from "../../../bundle/jobSettings.js";
 import { parseYamlLocations } from "../../../bundle/sourceLocations.js";
 import type { JobStructureOptions } from "../../../bundle/jobStructure.js";
 
@@ -198,6 +198,86 @@ resources:
   });
 });
 
+describe("depends_on_both_outcomes (#918)", () => {
+  const job = (dependsOn: string, extra = "") => `
+resources:
+  jobs:
+    j:
+      tasks:
+        - task_key: gate
+          condition_task: { op: EQUAL_TO, left: x, right: x }
+        - task_key: other_gate
+          condition_task: { op: EQUAL_TO, left: x, right: y }
+        - task_key: on_true
+          depends_on: [{ task_key: gate, outcome: "true" }]
+          ${NB}
+        - task_key: on_false
+          depends_on: [{ task_key: gate, outcome: "false" }]
+          ${NB}
+        - task_key: down
+          depends_on:
+${dependsOn}
+          ${extra}
+          ${NB}
+`;
+
+  test("a task waiting on both outcomes of one condition is flagged, at the second outcome", () => {
+    const findings = check(job('            - { task_key: gate, outcome: "true" }\n            - { task_key: gate, outcome: "false" }'));
+    expect(summary(findings)).toEqual([
+      'depends_on_both_outcomes @19: Depend on one outcome of "gate" in task "down": waiting on both, it may never run.',
+    ]);
+    expect(findings[0]!.fixHint).toContain("Excluded because its conditional dependency on gate was not met");
+    expect(findings[0]!.fixHint).toContain("AT_LEAST_ONE_SUCCESS");
+  });
+
+  test("run_if does not help: it is still flagged with ALL_DONE", () => {
+    const findings = check(job('            - { task_key: gate, outcome: "false" }\n            - { task_key: gate, outcome: "true" }', "run_if: ALL_DONE"));
+    expect(kinds(findings)).toEqual(["depends_on_both_outcomes"]);
+  });
+
+  test.each([
+    ["one outcome twice", '            - { task_key: gate, outcome: "true" }\n            - { task_key: gate, outcome: "true" }'],
+    ["one outcome each of two conditions", '            - { task_key: gate, outcome: "true" }\n            - { task_key: other_gate, outcome: "false" }'],
+    ["a task from each branch (the fix)", "            - { task_key: on_true }\n            - { task_key: on_false }"],
+  ])("near miss (depends_on_both_outcomes): %s", (_case, dependsOn) => {
+    expect(kinds(check(job(dependsOn, "run_if: AT_LEAST_ONE_SUCCESS"))).filter((kind) => kind === "depends_on_both_outcomes")).toEqual([]);
+  });
+
+  test("a misspelled second outcome is invalid_outcome only", () => {
+    expect(kinds(check(job('            - { task_key: gate, outcome: "true" }\n            - { task_key: gate, outcome: "False" }')))).toEqual(["invalid_outcome"]);
+  });
+});
+
+describe("outcome_missing (#945)", () => {
+  const job = (dependency: string, upstream = "condition_task: { op: EQUAL_TO, left: x, right: x }") => `
+resources:
+  jobs:
+    j:
+      tasks:
+        - task_key: up
+          ${upstream}
+        - task_key: down
+          depends_on:
+            - ${dependency}
+          ${NB}
+`;
+
+  test("a dependency on a condition with no outcome fails deploy, at its task_key", () => {
+    const findings = check(job("task_key: up"));
+    expect(summary(findings)).toEqual([
+      'outcome_missing @10: Add outcome "true" or "false" to the dependency on "up": it is an if/else task, so deploy may fail without one.',
+    ]);
+    expect(findings[0]!.fixHint).toContain("does not specify an outcome");
+  });
+
+  test.each([
+    ["a dependency on a task that is not a condition", "task_key: up", NB],
+    ["a dependency on a condition with an outcome", 'task_key: up\n              outcome: "false"', undefined],
+  ])("near miss (outcome_missing): %s", (_case, dependency, upstream) => {
+    expect(kinds(check(upstream ? job(dependency, upstream) : job(dependency)))).toEqual([]);
+  });
+});
+
 describe("outcome_without_condition and invalid_outcome", () => {
   const job = (outcome: string, upstream = "condition_task: { op: EQUAL_TO, left: x, right: x }") => `
 resources:
@@ -264,7 +344,7 @@ targets:
       j: {
         tasks: [
           { task_key: "up", condition_task: {} },
-          { task_key: "down", depends_on: [{ task_key: "up", outcome: "true" }, { task_key: "up", outcome: "True" }] },
+          { task_key: "down", depends_on: [{ task_key: "up", outcome: "true" }, { task_key: "up", outcome: "True" }], notebook_task: { notebook_path: "./nb.py" } },
         ],
       },
     };
@@ -363,6 +443,133 @@ describe("for_each_inputs_too_long", () => {
 
   test("text that is long and not an array is reported once, as not an array", () => {
     expect(kinds(check(job("x".repeat(5001))))).toEqual(["for_each_inputs_not_array"]);
+  });
+});
+
+describe("for_each_run_job_concurrency", () => {
+  const bundle = (concurrency: string | undefined, childExtra: string, inputs = '["a", "b"]') =>
+    [
+      "resources:",
+      "  jobs:",
+      "    child:",
+      childExtra,
+      "      tasks:",
+      `        - task_key: work`,
+      `          ${NB}`,
+      "    parent:",
+      "      tasks:",
+      "        - task_key: loop",
+      "          for_each_task:",
+      `            inputs: '${inputs}'`,
+      concurrency === undefined ? "" : `            concurrency: ${concurrency}`,
+      "            task:",
+      "              task_key: call_child",
+      "              run_job_task:",
+      "                job_id: ${resources.jobs.child.id}",
+      "",
+    ]
+      .filter((line) => line !== "")
+      .join("\n") + "\n";
+
+  test("flags concurrency above child max_concurrent_runs when queueing is off", () => {
+    const findings = check(bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: false"));
+    expect(summary(findings)).toEqual([
+      'for_each_run_job_concurrency @15: Lower concurrency on task "loop" (2) or turn queueing on for job "child": iterations past 1 may be skipped and fail the loop.',
+    ]);
+    expect(findings[0]!.fixHint).toContain("MAXIMUM_CONCURRENT_RUNS_REACHED");
+  });
+
+  test("defaults child max_concurrent_runs to 1 when omitted", () => {
+    expect(kinds(check(bundle("2", "      queue:\n        enabled: false")))).toEqual(["for_each_run_job_concurrency"]);
+  });
+
+  test("near miss (for_each_run_job_concurrency): queueing on (default) waits and succeeds", () => {
+    expect(check(bundle("2", "      max_concurrent_runs: 1"))).toEqual([]);
+    expect(check(bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: true"))).toEqual([]);
+  });
+
+  test("near miss (for_each_run_job_concurrency): concurrency equal to max_concurrent_runs succeeds", () => {
+    expect(check(bundle("2", "      max_concurrent_runs: 2\n      queue:\n        enabled: false"))).toEqual([]);
+  });
+
+  test.each(["[]", '["a"]', '["a", "b"]'])("near miss (for_each_run_job_concurrency): input count fits the child limit: %s", (inputs) => {
+    expect(check(bundle("10", "      max_concurrent_runs: 2\n      queue:\n        enabled: false", inputs))).toEqual([]);
+  });
+
+  test("still flags enough inputs to exceed the child limit", () => {
+    expect(kinds(check(bundle("10", "      max_concurrent_runs: 2\n      queue:\n        enabled: false", '["a", "b", "c"]')))).toEqual(["for_each_run_job_concurrency"]);
+  });
+
+  test.each(["0", '"0"'])("zero child limit %s reports parallel, serial and default concurrency", (maxRuns) => {
+    for (const concurrency of ["2", "1", undefined]) {
+      const findings = check(bundle(concurrency, `      max_concurrent_runs: ${maxRuns}\n      queue:\n        enabled: false`));
+      expect(kinds(findings)).toEqual(["for_each_run_job_concurrency"]);
+      expect(findings[0]!.title).toContain("its limit is 0");
+      expect(findings[0]!.fixHint).toContain("Raise max_concurrent_runs");
+      expect(findings[0]!.fixHint).not.toContain("Set concurrency to 0");
+      expect(findings[0]!.location?.line).toBe(concurrency === undefined ? 14 : 15);
+    }
+  });
+
+  test("near miss (for_each_run_job_concurrency): an empty loop makes no calls even with a zero child limit", () => {
+    expect(check(bundle("2", "      max_concurrent_runs: 0\n      queue:\n        enabled: false", "[]"))).toEqual([]);
+  });
+
+  test.each(["{{tasks.up.values.items}}", "${var.items}"])("unknown input count retains the concurrency check: %s", (inputs) => {
+    // There is no task "up" in this job, which is unknown_task_reference's finding (#926).
+    const found = kinds(check(bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: false", inputs)));
+    expect(found.filter((kind) => kind !== "unknown_task_reference")).toEqual(["for_each_run_job_concurrency"]);
+  });
+
+  // The structural preview doesn't apply targets: a target that changes the child or the
+  // parent may give the child enough room, so the preview leaves it to the target check (#1068).
+  test.each([
+    ["the child", "  targets:\n    dev:\n      resources:\n        jobs:\n          child:\n            max_concurrent_runs: 2\n"],
+    ["the parent", "  targets:\n    dev:\n      resources:\n        jobs:\n          parent:\n            name: p\n"],
+  ])("near miss (for_each_run_job_concurrency): structural preview, a target changes %s (#1068)", (_case, targetYaml) => {
+    const targets = (parse(targetYaml) as { targets: Record<string, unknown> }).targets;
+    expect(kinds(check(bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: false"), { targets }))).toEqual([]);
+  });
+
+  test("a target that changes another job keeps the preview finding (#1068)", () => {
+    const targets = { dev: { resources: { jobs: { other: { name: "o" } } } } };
+    expect(kinds(check(bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: false"), { targets }))).toEqual(["for_each_run_job_concurrency"]);
+  });
+
+  // Development mode makes a job's limit 4, and presets.jobs_max_concurrent_runs its value,
+  // for a job that sets none (CLI v1.31.0). The preview applies neither (#1068).
+  const NO_LIMIT = "      queue:\n        enabled: false";
+  test.each([
+    ["a development target", { targets: { dev: { mode: "development" } } }],
+    ["a target preset", { targets: { dev: { presets: { jobs_max_concurrent_runs: 2 } } } }],
+    ["a top-level preset", { presets: { jobs_max_concurrent_runs: 2 } }],
+    ["a top-level bundle.mode", { bundleMode: "development" }],
+    ["a target's bundle.mode", { targets: { dev: { bundle: { mode: "development" } } } }],
+  ])("near miss (for_each_run_job_concurrency): structural preview, %s may set the child's limit (#1068)", (_case, options) => {
+    expect(check(bundle("2", NO_LIMIT), options)).toEqual([]);
+  });
+
+  test("a child's own limit beats a preset, so the preview still judges it (#1068)", () => {
+    const options = { targets: { dev: { mode: "development" } }, presets: { jobs_max_concurrent_runs: 4 } };
+    expect(kinds(check(bundle("2", "      max_concurrent_runs: 1\n" + NO_LIMIT), options))).toEqual(["for_each_run_job_concurrency"]);
+  });
+
+  test("a production target with no preset keeps the preview finding (#1068)", () => {
+    expect(kinds(check(bundle("2", NO_LIMIT), { targets: { prod: { mode: "production" } } }))).toEqual(["for_each_run_job_concurrency"]);
+  });
+
+  test("checking a target judges its merged settings (#1068)", () => {
+    const targets = { dev: { resources: { jobs: { child: { max_concurrent_runs: 2 } } } } };
+    const text = bundle("2", "      max_concurrent_runs: 1\n      queue:\n        enabled: false");
+    const jobs = (parse(text) as { resources: { jobs: Record<string, any> } }).resources.jobs;
+    expect(kinds(check(text, { targets, activeTarget: "dev" }, jobs))).toEqual(["for_each_run_job_concurrency"]);
+    jobs.child.max_concurrent_runs = 2;
+    expect(check(text, { targets, activeTarget: "dev" }, jobs)).toEqual([]);
+  });
+
+  test("skips unresolved variable in concurrency or max_concurrent_runs", () => {
+    expect(check(bundle("${var.c}", "      max_concurrent_runs: 1\n      queue:\n        enabled: false"))).toEqual([]);
+    expect(check(bundle("2", "      max_concurrent_runs: ${var.m}\n      queue:\n        enabled: false"))).toEqual([]);
   });
 });
 
@@ -507,6 +714,23 @@ describe("job parameter references", () => {
     expect(check(job(`          notebook_task: { notebook_path: ./nb.py, base_parameters: { p: "{{job.parameters.env}}" } }\n`))).toEqual([]);
   });
 
+  // Live, CLI v1.31.0, 2 runs each (#926): an unknown name in backticks fails deploy with
+  // "refers to an undefined job parameter"; a defined one deploys and runs.
+  test("a name in backticks is checked too", () => {
+    expect(summary(check(job("          notebook_task: { notebook_path: ./nb.py, base_parameters: { p: \"{{job.parameters.`evn`}}\" } }\n")))).toEqual([
+      'unknown_job_parameter @7: Job parameter "evn" may not exist. Did you mean "env"?',
+    ]);
+    expect(jobParameterReferences("{{ job.parameters.`a` }} and {{job.parameters.[b]}} and {{job.parameters.c}}")).toEqual(["a", "b", "c"]);
+  });
+
+  test("near miss (unknown_job_parameter): a defined name in backticks deploys", () => {
+    expect(check(job("          notebook_task: { notebook_path: ./nb.py, base_parameters: { p: \"{{job.parameters.`env`}}\" } }\n"))).toEqual([]);
+  });
+
+  test("a dotted name in backticks, not tested live, gets no finding", () => {
+    expect(check(job("          notebook_task: { notebook_path: ./nb.py, base_parameters: { p: \"{{job.parameters.`a.b`}}\" } }\n"))).toEqual([]);
+  });
+
   describe("job_parameter_reference_with_dot", () => {
     test("near miss (job_parameter_reference_with_dot): a name with no dot deploys", () => {
       const findings = check(
@@ -578,6 +802,67 @@ targets:
   test("near miss (multiple_task_types): a target that changes only the notebook path is not reported", () => {
     const resolved = merged({ notebook_task: { notebook_path: "./nb2.py" } });
     expect(kinds(check(swap(NB, "notebook_task: { notebook_path: ./nb2.py }"), { activeTarget: "prod" }, resolved))).toEqual([]);
+  });
+});
+
+describe("task_without_type", () => {
+  // Live on CLI v1.31.0, Free Edition, 2026-12-10, two runs each (#988): validate passes and
+  // deploy stops with "No task defined for load", for both shapes below. The control deploys and runs.
+  const JOB = (task: string, targets = "") => `resources:
+  jobs:
+    j:
+      tasks:
+        - task_key: load
+${task}${targets}`;
+  const TARGET = (task: string) => `targets:
+  prod:
+    resources:
+      jobs:
+        j:
+          tasks:
+            - task_key: load
+              ${task}
+`;
+
+  test.each([
+    ["only a task key", ""],
+    ["notebook_path beside an empty notebook_task", "          notebook_task:\n          notebook_path: ./nb.py\n"],
+    ["settings but no type", "          timeout_seconds: 60\n"],
+  ])("a task with %s is reported on its own line", (_case, task) => {
+    const findings = check(JOB(task));
+    expect(summary(findings)).toEqual(['task_without_type @5: Task "load" has no task type, so deploy may fail.']);
+    expect(findings[0]!.fixHint).toContain('Deploy fails with "No task defined for load".');
+  });
+
+  test.each([
+    ["a notebook task", `          ${NB}\n`],
+    ["a task type this list does not have yet", "          brand_new_task: { thing: 1 }\n"],
+    ["a task type the preview leaves as a variable", "          notebook_task: ${var.notebook}\n"],
+  ])("near miss (task_without_type): %s is not reported", (_case, task) => {
+    expect(kinds(check(JOB(task)))).toEqual([]);
+  });
+
+  test("near miss (task_without_type): a type written empty, which the CLI leaves out of its output, is not reported", () => {
+    // As in the Databricks CLI's own test bundle for required fields: `run_job_task: {}`.
+    const resolved = { j: { tasks: [{ task_key: "load" }] } };
+    expect(kinds(check(JOB("          run_job_task: {}\n"), {}, resolved))).toEqual([]);
+    // The same resolved task with nothing written is reported.
+    expect(kinds(check(JOB(""), {}, resolved))).toEqual(["task_without_type"]);
+  });
+
+  test("near miss (task_without_type): in the preview, a task a target gives a type is not reported", () => {
+    const text = JOB("", TARGET(NB));
+    const targets = (sourceFile(text).doc as any).targets;
+    expect(kinds(check(text, { targets }))).toEqual([]);
+  });
+
+  test("with that target picked, the CLI has merged the type in, so nothing is reported; with another target it is", () => {
+    const text = JOB("", TARGET(NB));
+    const targets = (sourceFile(text).doc as any).targets;
+    const merged = { j: { tasks: [{ task_key: "load", notebook_task: { notebook_path: "./nb.py" } }] } };
+    expect(kinds(check(text, { activeTarget: "prod", targets }, merged))).toEqual([]);
+    const unmerged = { j: { tasks: [{ task_key: "load" }] } };
+    expect(kinds(check(text, { activeTarget: "dev", targets }, unmerged))).toEqual(["task_without_type"]);
   });
 });
 
@@ -667,5 +952,251 @@ describe("cluster_setting_dropped on for_each_task inner task", () => {
     expect(summary(findings)).toEqual([
       'cluster_setting_dropped @12: Remove num_workers or autoscale from task "inner_task"\'s cluster: Databricks may keep only autoscale.',
     ]);
+  });
+});
+
+// Live, CLI v1.31.0, 2 runs each (#926): a task that doesn't exist in `run_id`, in a notebook's
+// parameters and in a condition, fails deploy with "Task 'injest' does not exist"; the same
+// reference to a real task deploys and runs.
+describe("unknown_task_reference beyond result_state and error_code (#926)", () => {
+  const tasks = (ref: string, where: "notebook" | "condition" = "notebook") => `resources:
+  jobs:
+    j:
+      tasks:
+        - task_key: ingest
+          ${NB}
+        - task_key: load
+          depends_on: [{ task_key: ingest }]
+${where === "notebook"
+    ? `          notebook_task: { notebook_path: ./nb.py, base_parameters: { p: "${ref}" } }`
+    : `          condition_task: { op: NOT_EQUAL, left: "${ref}", right: "0" }`}
+`;
+
+  test.each([
+    ["run_id in a notebook's parameters", "{{tasks.injest.run_id}}", "notebook"],
+    ["run_id in a condition", "{{tasks.injest.run_id}}", "condition"],
+    ["another task field", "{{tasks.injest.execution_count}}", "notebook"],
+    ["an output field", "{{tasks.injest.output.first_row.total}}", "notebook"],
+    ["a task key in backticks", "{{tasks.`injest`.notebook_path}}", "notebook"],
+  ] as const)("%s fails deploy", (_case, ref, where) => {
+    const findings = check(tasks(ref, where));
+    expect(summary(findings)).toEqual([
+      'unknown_task_reference @9: Task reference names "injest", which is not in this job, so deploy may fail. Did you mean "ingest"?',
+    ]);
+    expect(findings[0]!.fixHint).toContain("Task 'injest' does not exist");
+  });
+
+  test("near miss (unknown_task_reference): the same fields on a real task deploy", () => {
+    for (const ref of ["{{tasks.ingest.run_id}}", "{{tasks.ingest.output.first_row.total}}", "{{tasks.`ingest`.run_id}}"]) {
+      expect(check(tasks(ref))).toEqual([]);
+      expect(check(tasks(ref, "condition"))).toEqual([]);
+    }
+  });
+
+  // Live, CLI v1.31.0, 2 runs each: a task value of a task that doesn't exist fails deploy too,
+  // plain and with the key in backticks.
+  test.each([
+    ["a task value", "{{tasks.injest.values.ready}}"],
+    ["a task value with its key in backticks", "{{tasks.injest.values.`ready`}}"],
+  ])("%s fails deploy", (_case, ref) => {
+    expect(kinds(check(tasks(ref)))).toEqual(["unknown_task_reference"]);
+    expect(check(tasks(ref))[0]!.fixHint).toContain(`'tasks.injest.values.`);
+  });
+
+  test("a job with git_source is checked the same way", () => {
+    const text = tasks("{{tasks.injest.values.ready}}").replace("    j:\n", "    j:\n      git_source: { git_url: https://example.com/r.git, git_provider: gitHub, git_branch: main }\n");
+    expect(kinds(check(text))).toEqual(["unknown_task_reference"]);
+  });
+
+  test("near miss (unknown_task_reference): a task value of a real task deploys", () => {
+    expect(check(tasks("{{tasks.ingest.values.ready}}"))).toEqual([]);
+    expect(check(tasks("{{tasks.ingest.values.`ready`}}"))).toEqual([]);
+  });
+
+  test("a task's description is not read", () => {
+    const text = tasks("{{tasks.ingest.run_id}}").replace("        - task_key: load\n", "        - task_key: load\n          description: \"{{tasks.nope.run_id}}\"\n");
+    expect(check(text)).toEqual([]);
+  });
+});
+
+describe("isReferenceFieldPath (#926)", () => {
+  // Must name the fields referenceFields reads, so a task value of a missing task there is
+  // reported once, by unknown_task_reference, and elsewhere by task_value_unknown_task.
+  test.each([
+    "notebook_task.base_parameters.p",
+    "condition_task.left",
+    "condition_task.right",
+    "spark_python_task.parameters[0]",
+    "python_wheel_task.parameters[1]",
+    "python_wheel_task.named_parameters.p",
+    "sql_task.parameters.p",
+    "dbt_task.commands[0]",
+    "for_each_task.inputs",
+    "for_each_task.task.notebook_task.base_parameters.p",
+  ])("%s is read", (path) => expect(isReferenceFieldPath(path)).toBe(true));
+
+  test.each(["description", "notebook_task.notebook_path", "run_job_task.job_parameters.p", "for_each_task.task.for_each_task.inputs"])(
+    "%s is not",
+    (path) => expect(isReferenceFieldPath(path)).toBe(false),
+  );
+
+  test("each field it names gets unknown_task_reference for a missing task's value", () => {
+    const fields = [
+      "notebook_task: { notebook_path: ./nb.py, base_parameters: { p: R } }",
+      "condition_task: { op: EQUAL_TO, left: R, right: x }",
+      "spark_python_task: { python_file: ./a.py, parameters: [R] }",
+      "python_wheel_task: { package_name: p, entry_point: e, parameters: [R] }",
+      "python_wheel_task: { package_name: p, entry_point: e, named_parameters: { p: R } }",
+      "sql_task: { warehouse_id: w, file: { path: ./a.sql }, parameters: { p: R } }",
+      "dbt_task: { commands: [R] }",
+    ];
+    for (const field of fields) {
+      const text = `resources:\n  jobs:\n    j:\n      tasks:\n        - task_key: a\n          ${field.replace("R", '"{{tasks.nope.values.x}}"')}\n`;
+      expect([field, kinds(check(text))]).toEqual([field, ["unknown_task_reference"]]);
+    }
+  });
+});
+
+// Live, CLI v1.31.0, 2026-12-11, two deploys each (#927, #928).
+describe("task_reference_not_upstream, input_outside_for_each and condition_task_in_for_each", () => {
+  const job = (...tasks: string[]) => `resources:\n  jobs:\n    j:\n      tasks:\n${tasks.join("")}`;
+  const task = (key: string, value = "x", deps?: string) =>
+    `        - task_key: ${key}\n${deps ? `          depends_on: [{ task_key: ${deps} }]\n` : ""}          notebook_task: { notebook_path: ./nb.py, base_parameters: { v: "${value}" } }\n`;
+  const loop = (body: string, deps?: string, inputs = "a") =>
+    `        - task_key: loop\n${deps ? `          depends_on: [{ task_key: ${deps} }]\n` : ""}          for_each_task:\n            inputs: '["${inputs}"]'\n            task:\n              task_key: inner\n              ${body}\n`;
+  const inner = (value: string) => `notebook_task: { notebook_path: ./nb.py, base_parameters: { v: "${value}" } }`;
+  const STATE = "{{tasks.up.result_state}}";
+
+  test.each(["result_state", "error_code", "run_id"])("%s of a task it doesn't run after", (field) => {
+    expect(summary(check(job(task("up"), task("r", `{{tasks.up.${field}}}`))))).toEqual([
+      `task_reference_not_upstream @8: Add "up" to depends_on: task "r" reads its ${field} without running after it, so deploy may fail.`,
+    ]);
+  });
+
+  test("a task's own state, loop inputs and an inner task", () => {
+    expect(check(job(task("up", STATE)))[0]!.title).toBe('Task "up" reads its own result_state, so deploy may fail.');
+    // A reference inside the list also fails for its shape, which is for_each_inputs_not_array's.
+    expect(kinds(check(job(task("up"), loop(inner("x"), undefined, STATE))))).toContain("task_reference_not_upstream");
+    expect(kinds(check(job(task("up"), loop(inner(STATE)))))).toEqual(["task_reference_not_upstream"]);
+  });
+
+  test.each([
+    ["a direct dependency", job(task("up"), task("r", STATE, "up"))],
+    ["an indirect dependency", job(task("up"), task("mid", "x", "up"), task("r", STATE, "mid"))],
+    ["an inner task whose loop runs after it", job(task("up"), loop(inner(STATE), "up"))],
+    ["a field that wasn't tested", job(task("up"), task("r", "{{tasks.up.start_time}}"))],
+    ["a dependency from a variable", job(task("up"), task("r", STATE, '"${var.first}"'))],
+  ])("near miss (task_reference_not_upstream): %s is not reported", (_case, text) => {
+    expect(kinds(check(text)).filter((kind) => kind === "task_reference_not_upstream")).toEqual([]);
+  });
+
+  test("near miss (task_reference_not_upstream): the preview leaves a job whose target adds depends_on alone", () => {
+    const targets = { dev: { resources: { jobs: { j: { tasks: [{ task_key: "r", depends_on: [{ task_key: "up" }] }] } } } } };
+    expect(check(job(task("up"), task("r", STATE)), { targets })).toEqual([]);
+  });
+
+  test.each(["{{input}}", "{{input.day}}", "{{ input }}"])("%s outside a loop", (ref) => {
+    expect(summary(check(job(task("r", ref))))).toEqual([
+      `input_outside_for_each @6: Use ${ref} only inside a for-each task: deploy may fail on task "r".`,
+    ]);
+  });
+
+  test("{{input}} in the loop's own inputs", () => {
+    expect(kinds(check(job(loop(inner("x"), undefined, "{{input}}"))))).toContain("input_outside_for_each");
+  });
+
+  test.each([
+    ["an inner task", job(loop(inner("{{input.day}}")))],
+    ["a Run Job value, which deploys", job("        - task_key: r\n          run_job_task: { job_id: 1, job_parameters: { v: \"{{input}}\" } }\n")],
+    ["a job parameter named input", job(task("r", "{{job.parameters.input}}"))],
+  ])("near miss (input_outside_for_each): %s is not reported", (_case, text) => {
+    expect(kinds(check(text)).filter((kind) => kind === "input_outside_for_each")).toEqual([]);
+  });
+
+  test("an if/else task inside a loop", () => {
+    expect(summary(check(job(loop("condition_task: { op: EQUAL_TO, left: a, right: a }"))))).toEqual([
+      'condition_task_in_for_each @10: Move the if/else task "inner" out of the for-each task: deploy may fail.',
+    ]);
+  });
+
+  test("near miss (condition_task_in_for_each): an if/else task beside a loop is fine", () => {
+    expect(check(job("        - task_key: gate\n          condition_task: { op: EQUAL_TO, left: a, right: a }\n", loop(inner("x"))))).toEqual([]);
+  });
+});
+
+// Live, CLI v1.31.0, 2026-12-11, twice each (#938).
+describe("run_job_unknown_job", () => {
+  const job = (id: string) => `resources:\n  jobs:\n    j:\n      tasks:\n        - task_key: call\n          run_job_task: { job_id: "${id}" }\n    child:\n      name: c\n`;
+
+  test.each([
+    ["${resources.jobs.chld.id}", 'names no job in this bundle, so deploy may fail. Did you mean "child"?'],
+    ["${resources.pipelines.pl.id}", "is a pipeline, not a job, so deploy may fail."],
+    ["${resources.jobs.child.name}", "is the job's name, not its ID, so deploy may fail."],
+    ["${resources.job.child.id}", "should start with resources.jobs, not resources.job, so deploy may fail."],
+  ])("%s", (id, why) => {
+    expect(summary(check(job(id)))).toEqual([`run_job_unknown_job @6: job_id ${id} ${why}`]);
+  });
+
+  test.each(["${resources.jobs.child.id}", "${resources.jobs.child.job_id}", "123", "${var.child_id}"])(
+    "near miss (run_job_unknown_job): %s is not reported", (id) => {
+      expect(check(job(id))).toEqual([]);
+    });
+
+  test("near miss (run_job_unknown_job): a job a target or Python may add is not reported", () => {
+    const targets = { dev: { resources: { jobs: { extra: { name: "e" } } } } };
+    expect(check(job("${resources.jobs.extra.id}"), { targets })).toEqual([]);
+    expect(check(job("${resources.jobs.extra.id}"), { pythonResources: true })).toEqual([]);
+  });
+});
+
+// Live, CLI v1.31.0, 2026-12-11, twice each (#919).
+describe("conditions comparing numbers", () => {
+  const job = (left: string, op = "GREATER_THAN", fallback?: string) =>
+    `resources:\n  jobs:\n    j:\n${fallback === undefined ? "" : `      parameters: [{ name: limit, default: ${JSON.stringify(fallback)} }]\n`}      tasks:\n        - task_key: gate\n          condition_task: { op: ${op}, left: ${JSON.stringify(left)}, right: "1" }\n`;
+  const LIMIT = "{{job.parameters.limit}}";
+
+  test.each(["abc", "1,000", "1_000", "0x10", "5L", "nan", "inf", "true", "1 000"])("%s written out fails deploy", (value) => {
+    expect(summary(check(job(value)))).toEqual([
+      `condition_operand_not_number @6: "${value}" is not a number, so deploy may fail: GREATER_THAN compares numbers.`,
+    ]);
+  });
+
+  test.each(["5", "-3.5", " 5 ", "\t5", "1e3", "+5", ".5", "5.", "007", "NaN", "Infinity", "-Infinity", "5d", "5f", "0x1p3", "", "{{job.id}}", "{{job.id}}x", "${var.limit}"])(
+    "near miss (condition_operand_not_number): %j is not reported", (value) => {
+      expect(check(job(value))).toEqual([]);
+    });
+
+  test("near miss (condition_operand_not_number): EQUAL_TO compares text", () => {
+    expect(check(job("abc", "EQUAL_TO"))).toEqual([]);
+  });
+
+  test("a default that is not a number", () => {
+    expect(summary(check(job(LIMIT, "LESS_THAN", "abc")))).toEqual([
+      'condition_default_not_number @7: Job parameter "limit" defaults to "abc", which is not a number: the run may fail.',
+    ]);
+  });
+
+  test.each(["5", "5d", "", "{{job.id}}"])("near miss (condition_default_not_number): default %j is not reported", (fallback) => {
+    expect(check(job(LIMIT, "LESS_THAN", fallback))).toEqual([]);
+  });
+  // Live (CLI v1.31.0, #1070): brackets and backticks read the parameter and fail the same way.
+  test.each(["{{job.parameters.[limit]}}", "{{job.parameters.`limit`}}", "{{ job.parameters.[limit] }}"])("a default that is not a number, read as %s (#1070)", (left) => {
+    expect(kinds(check(job(left, "LESS_THAN", "abc")))).toEqual(["condition_default_not_number"]);
+  });
+
+  test.each(["{{job.parameters.[limit]}}", "{{job.parameters.`limit`}}"])("near miss (condition_default_not_number): %s with a number default (#1070)", (left) => {
+    expect(check(job(left, "LESS_THAN", "5"))).toEqual([]);
+  });
+
+  // Live (#1070): a dotted name deploys in backticks and the run fails; in brackets deploy fails,
+  // which job_parameter_reference_with_dot reports, so no run warning on top.
+  test("dotted names: backticks get the run warning, brackets only the deploy one (#1070)", () => {
+    const dotted = (left: string) => `resources:\n  jobs:\n    j:\n      parameters: [{ name: a.bad, default: "abc" }]\n      tasks:\n        - task_key: gate\n          condition_task: { op: LESS_THAN, left: ${JSON.stringify(left)}, right: "1" }\n`;
+    expect(kinds(check(dotted("{{job.parameters.`a.bad`}}")))).toEqual(["condition_default_not_number"]);
+    expect(kinds(check(dotted("{{job.parameters.[a.bad]}}")))).toEqual(["job_parameter_reference_with_dot"]);
+  });
+
+  test("near miss (condition_default_not_number): a bracketed name the job doesn't have (#1070)", () => {
+    expect(kinds(check(job("{{job.parameters.[other]}}", "LESS_THAN", "abc"))).filter((kind) => kind === "condition_default_not_number")).toEqual([]);
   });
 });

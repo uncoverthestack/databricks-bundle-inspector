@@ -103,6 +103,14 @@ describe("scripts/changelog.mjs", () => {
       ["Fixes\n\n- **Typo in the section.**\n", 'the first line must be one of Added, Changed, Deprecated, Removed, Fixed, Security, not "Fixes"'],
       ["Fixed\n\nNo list item.\n", 'needs an entry starting with "- " after the Fixed line'],
       ["", 'the first line must be one of Added, Changed, Deprecated, Removed, Fixed, Security, not ""'],
+      // 0.11.0 got three bare "Added" lines inside its Fixed list this way (#888).
+      [
+        "Fixed\n\n- **A fix.**\n\nAdded\n\n- **A new check.**\n",
+        'line 5 starts a second section, "Added": one section per file, so put those entries in a file of their own',
+      ],
+      ["Fixed\n\n- **A fix.**\n\n### Added\n\n- **A new check.**\n", 'line 5 starts a second section, "### Added"'],
+      // One commit landed twice under two names, and 0.11.0 listed its entry twice (#888).
+      ["Added\n\n- **Fine.**\n", 'has the same entry as 273-ok.md: "- **Fine.**"; keep it in one file'],
     ];
     for (const [text, message] of cases) {
       change("274-bad.md", text);

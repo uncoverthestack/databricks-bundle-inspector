@@ -40,10 +40,10 @@ const IN_DEV = 'reads "dbi_sales", but in dev, the bundle\'s "dbi_sales" schema 
 describe("schema names a target renames (issue 235)", () => {
   // See the fixture README for why each case is or isn't reported.
   test("reports written names in code and parameters, once per file or parameter", async () => {
+    // The bare `schema: dbi_sales` and job parameter `target_schema: dbi_sales` are read only in
+    // Python, so they may be labels and are not reported (#1000).
     expect((await findings(fixtureConfig(FIXTURE_TARGETS))).map(summary).sort()).toEqual([
-      `literal_parameter: Parameter "schema" ${IN_DEV} @ resources/schemas.yml:30`,
       `literal_parameter: Parameter "table" ${IN_DEV} @ resources/schemas.yml:31`,
-      `resources.jobs.uses_schema: Job parameter "target_schema" ${IN_DEV} @ resources/schemas.yml:10`,
       `sql_code: This code ${IN_DEV} @ src/reads_table.sql:2`,
     ]);
   });
@@ -106,7 +106,7 @@ describe("with a target picked (issue 603)", () => {
   test("reports the same places as the preview, with the name the target creates", async () => {
     const issues = await atTarget("dev", recordedPreview());
     expect(issues.map(summary).map((line) => line.split(": ")[0]).sort()).toEqual(
-      ["literal_parameter", "literal_parameter", "resources.jobs.uses_schema", "sql_code"],
+      ["literal_parameter", "sql_code"],
     );
     expect(issues.find((issue) => issue.taskName === "sql_code")?.title).toBe(
       'This code reads "dbi_sales", but in dev, the bundle\'s "dbi_sales" schema is created as "dev_me_dbi_sales".',
@@ -126,7 +126,7 @@ describe("with a target picked (issue 603)", () => {
     const preview = recordedPreview();
     targetsOf(preview).dev!.resources = { schemas: { sales: { name: "dbi_sales" } } };
     delete (preview.resources as Schemas).schemas;
-    expect(await atTarget("dev", preview)).toHaveLength(4);
+    expect(await atTarget("dev", preview)).toHaveLength(2);
   });
 
   test("says nothing without a preview, as the written names are unknown", async () => {
@@ -268,6 +268,26 @@ describe("different catalog and non-schema dotted strings (Items 1 and 2)", () =
       { catalog: undefined },
     );
     expect(omittedCatalog.map((i) => i.line)).toEqual([3]);
+  });
+
+  test("a bare parameter value counts only when the SQL uses it as a schema (#1000)", async () => {
+    const notebook = (sql: string) => `-- Databricks notebook source\n${sql}\n`;
+    const named = async (sql: string, opts: Parameters<typeof inspectNotebook>[2]) =>
+      (await inspectNotebook("nb.sql", notebook(sql), opts)).map((issue) => issue.title.split(" reads ")[0]);
+    // The issue's case: a label that only matches the schema's name.
+    expect(await named("SELECT * FROM main.landing.files WHERE layer = :layer", { taskParameters: { layer: "old_schema" } })).toEqual([]);
+    // Used in a schema's place: reported, for a task parameter and a job parameter default.
+    expect(await named("SELECT * FROM IDENTIFIER(:schema || '.orders')", { taskParameters: { schema: "old_schema" } }))
+      .toEqual(['Parameter "schema"']);
+    expect(await named("USE SCHEMA IDENTIFIER(:schema)", { jobParameters: [{ name: "schema", default: "old_schema" }] }))
+      .toEqual(['Job parameter "schema"']);
+    // A job parameter passed under another name.
+    expect(await named("SELECT * FROM IDENTIFIER('main.' || :s || '.orders')", {
+      taskParameters: { s: "{{job.parameters.src}}" },
+      jobParameters: [{ name: "src", default: "old_schema" }],
+    })).toEqual(['Job parameter "src"']);
+    // A dotted value is still reported however it is used.
+    expect(await named("SELECT 1", { taskParameters: { t: "old_schema.orders" } })).toEqual(['Parameter "t"']);
   });
 
   test("Item 1: checks catalog on YAML task and job parameters", async () => {

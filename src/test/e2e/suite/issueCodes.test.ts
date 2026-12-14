@@ -34,7 +34,7 @@ export function issueCodesSuite() {
     let resource: vscode.Uri;
 
     const diagnostics = () => vscode.languages.getDiagnostics().flatMap(([uri, items]) =>
-      items.filter(item => item.source?.startsWith("Databricks Bundle"))
+      items.filter(item => item.source?.startsWith("Bundle Inspector") || item.source?.startsWith("Databricks CLI"))
         .map(item => ({ uri, item })),
     );
     const finding = (uri: vscode.Uri, kind: string) => vscode.languages.getDiagnostics(uri)
@@ -201,6 +201,50 @@ export function issueCodesSuite() {
       }
     });
 
+    it("the same mistake in several tasks: Fix all changes every one, and only where two or more remain (#985)", async function () {
+      const document = await vscode.workspace.openTextDocument(resource);
+      const original = document.getText();
+      async function replaceDocument(text: string): Promise<void> {
+        const edit = new vscode.WorkspaceEdit();
+        edit.replace(resource, new vscode.Range(0, 0, document.lineCount, 0), text);
+        await vscode.workspace.applyEdit(edit);
+        await document.save();
+      }
+      const missing = () => vscode.languages.getDiagnostics(resource)
+        .filter(item => codeValue(item.code) === "notebook_missing_extension");
+      const titlesAt = async (diagnostic: vscode.Diagnostic) => (await vscode.commands.executeCommand<vscode.CodeAction[]>(
+        "vscode.executeCodeActionProvider", resource, diagnostic.range, vscode.CodeActionKind.QuickFix.value,
+      ));
+      try {
+        // Near miss: one finding only, so there is nothing more to fix at once.
+        assert.equal(missing().length, 1);
+        assert.deepEqual((await titlesAt(missing()[0]!)).map(action => action.title).filter(title => title.startsWith("Fix all")), []);
+
+        const tasks = Array.from({ length: 3 }, (_, index) =>
+          `        - task_key: extract_${index}\n          notebook_task:\n            notebook_path: ../src/etl`,
+        ).join("\n");
+        await replaceDocument(`resources:\n  jobs:\n    nightly:\n      name: issue_codes_nightly\n      tasks:\n${tasks}\n`);
+        await waitFor(() => missing().length === 3, "three findings");
+
+        // One line changed by hand and not saved: its fix no longer fits, so it is left out.
+        const first = missing().sort((left, right) => left.range.start.line - right.range.start.line)[0]!;
+        const byHand = new vscode.WorkspaceEdit();
+        byHand.insert(resource, new vscode.Position(first.range.start.line, document.lineAt(first.range.start.line).text.length), "_other");
+        await vscode.workspace.applyEdit(byHand);
+        const last = missing().sort((left, right) => left.range.start.line - right.range.start.line).at(-1)!;
+        const actions = await titlesAt(last);
+        const all = actions.find(action => action.title.startsWith("Fix all"));
+        assert.equal(all?.title, "Fix all 2 in this bundle", JSON.stringify(actions.map(action => action.title)));
+        assert.ok(all.edit);
+        assert.ok(await vscode.workspace.applyEdit(all.edit));
+        assert.equal(document.getText().split("notebook_path: ../src/etl.py").length - 1, 2);
+        assert.equal(document.getText().split("notebook_path: ../src/etl_other").length - 1, 1);
+      } finally {
+        await replaceDocument(original);
+        await waitFor(() => missing().length === 1, "original fixture restored");
+      }
+    });
+
     it("a missing notebook names the one that fits, opens it to the side, and changes the path to it", async function () {
       const document = await vscode.workspace.openTextDocument(resource);
       const original = document.getText();
@@ -331,13 +375,19 @@ export function issueCodesSuite() {
       }
     });
 
-    it("keeps 900 unchecked-path notes correct through repeated edits in a 1,000-task job", async function () {
+    it("keeps 900 unchecked paths out of Problems and in the sidebar, status bar and graph through repeated edits in a 1,000-task job", async function () {
       const document = await vscode.workspace.openTextDocument(resource);
       const original = document.getText();
       const notes = () => vscode.languages.getDiagnostics(resource).filter(item => codeValue(item.code) === "path_not_checked");
       const graph = () => vscode.commands.executeCommand<{
         inspectorIssues: Array<{ kind: string; file?: string; line?: number }>;
+        focusList?: string | null;
       }>("databricksBundleInspector.test.graphData");
+      const sidebarBundle = async () => (await vscode.commands.executeCommand<{
+        bundles: Array<{ root: string; notChecked?: { description: string } }>;
+      }>("databricksBundleInspector.test.sidebar"))?.bundles[0];
+      const statusBarText = async () => (await vscode.commands.executeCommand<{ view?: { text: string } }>(
+        "databricksBundleInspector.test.statusBar"))?.view?.text ?? "";
       try {
         for (const variablePaths of [true, false, true, false]) {
           const tasks = Array.from({ length: 1000 }, (_, index) =>
@@ -348,16 +398,22 @@ export function issueCodesSuite() {
           await vscode.workspace.applyEdit(edit);
           await document.save();
           const expected = variablePaths ? 900 : 0;
-          await waitFor(() => notes().length === expected, `${expected} unchecked paths after saving 1,000 tasks`);
           await waitFor(async () => {
             const data = await graph();
             return data?.inspectorIssues.filter(issue => issue.kind === "path_not_checked").length === expected;
-          }, "the graph matching the saved Problems entries");
-          for (const item of notes()) {
-            assert.equal(item.severity, vscode.DiagnosticSeverity.Information);
-            assert.equal(document.lineAt(item.range.start.line).text.trim(), "notebook_path: ${workspace.file_path}/src/etl.py");
-            assert.equal(typeof item.code, "object");
-            if (typeof item.code === "object") assert.ok(item.code.target.fragment === "path_not_checked");
+          }, `${expected} unchecked paths in the graph after saving 1,000 tasks`);
+          // What wasn't checked is not a problem: the sidebar and the status bar say it, the Problems panel doesn't (#979).
+          const line = expected ? `Pick a target to check ${expected} more` : undefined;
+          await waitFor(async () => (await sidebarBundle())?.notChecked?.description === line, `the sidebar saying "${line}"`);
+          await idle();
+          assert.equal(notes().length, 0, "no Problems row for a path that wasn't checked");
+          assert.equal((await statusBarText()).includes("Pick a target to check"), variablePaths);
+          if (line) {
+            assert.ok((await statusBarText()).endsWith(` · ${line}`));
+            // The sidebar's line opens the Not checked list in the graph.
+            const root = (await sidebarBundle())!.root;
+            await vscode.commands.executeCommand("databricksBundleInspector.sidebar.openNotChecked", { kind: "notChecked", root });
+            await waitFor(async () => (await graph())?.focusList === "notChecked", "the graph opened on the Not checked list");
           }
           assertLinkedAndUnique(3);
           assert.equal(vscode.languages.getDiagnostics(resource).filter(item => codeValue(item.code) === "missing_file").length, 0);

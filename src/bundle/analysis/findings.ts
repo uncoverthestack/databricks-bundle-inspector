@@ -45,12 +45,24 @@ export const INSPECTOR_ISSUE_KINDS = [
   "cluster_setting_dropped",
   "invalid_job_parameter_name",
   "invalid_task_key",
+  "task_without_type",
+  "task_reference_not_upstream",
+  "input_outside_for_each",
+  "condition_task_in_for_each",
+  "run_job_unknown_job",
+  "condition_operand_not_number",
+  "condition_default_not_number",
   "outcome_without_condition",
   "invalid_outcome",
+  "outcome_missing",
+  "depends_on_both_outcomes",
   "for_each_inputs_not_array",
   "for_each_inputs_too_long",
+  "for_each_run_job_concurrency",
   "unknown_job_parameter",
   "run_job_parameter_not_declared",
+  "run_job_parameter_singular",
+  "run_job_parameter_reference_with_dot",
   "job_parameter_reference_with_dot",
   "job_parameter_in_default",
   "dollar_job_parameter_reference",
@@ -68,9 +80,13 @@ export const INSPECTOR_ISSUE_KINDS = [
   "schema_renamed_in_target",
   "task_value_unknown_task",
   "task_value_not_upstream",
+  "task_value_from_other_branch",
+  "task_value_from_condition_task",
+  "task_value_from_disabled_task",
   "task_value_key_not_set",
   "secret_scope_name_mismatch",
   "run_target_not_found",
+  "warehouse_notebook_not_sql",
   "missing_bundle_name",
   "empty_bundle_name_in_root_path",
   "unresolved_variable",
@@ -132,4 +148,6 @@ export interface InspectorIssue {
   yamlPath?: string;
   fixHint?: string;
   fix?: IssueFix;
+  /** For a rejected `depends_on` entry: the task it names and the outcome written. */
+  dependency?: { taskKey: string; outcome?: string };
 }

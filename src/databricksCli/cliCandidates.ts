@@ -42,10 +42,19 @@ function isInside(folder: string, parent: string, platform: NodeJS.Platform): bo
 }
 
 /**
+ * The folders the npm tool treats as the project it was run in: the run folder, unless that is
+ * the home folder or above it. Skipping those would skip a CLI the user installed.
+ */
+export function projectFolders(cwd: string, home: string, platform: NodeJS.Platform = process.platform): string[] {
+  return isInside(home, cwd, platform) ? [] : [cwd];
+}
+
+/**
  * The folders in a PATH value: trimmed, unquoted, without empty or repeated entries. Only
  * full paths: an empty entry, `.` or any other relative one means the folder the CLI runs
  * in, which is the bundle folder (#459). Folders inside `skipInside` (the open workspace
- * folders) are left out too, as what is in them came with the repo.
+ * folders) are left out too, as what is in them came with the repo, and so is any folder
+ * inside a `node_modules`.
  */
 export function pathEntries(
   pathValue: string | undefined,
@@ -62,6 +71,9 @@ export function pathEntries(
     // `C:foo` is relative to the drive's current folder, and `\foo` to the current drive.
     if (platform === "win32" && !/^([a-zA-Z]:[\\/]|\\\\[^\\])/.test(entry)) continue;
     if (skipInside.some((folder) => isInside(entry, folder, platform))) continue;
+    // npm exec and npx add <folder>/node_modules/.bin for the folder they run in and every
+    // parent: what is there came with a project, so a `databricks` in it is never run.
+    if (entry.split(/[\\/]/).some((part) => part.toLowerCase() === "node_modules")) continue;
     const key = platform === "win32" ? entry.toLowerCase() : entry;
     if (seen.has(key)) continue;
     seen.add(key);

@@ -21,6 +21,10 @@ on:
         description: "Commit, branch or tag to test (the release's)."
         required: false
         type: string
+      vscode_version:
+        description: "VS Code version to run instead of .github/vscode-version (the daily check's)."
+        required: false
+        type: string
 
 # A newer push to a pull request cancels its older run, whose result no one reads.
 # Every other event (main, schedules, releases) gets a group of its own: never cancelled.
@@ -63,6 +67,9 @@ jobs:
             cli: darwin_arm64
             display: ""
 
+    env:
+      # Empty runs the version in .github/vscode-version (#968).
+      E2E_VSCODE_VERSION: ${{ inputs.vscode_version }}
     defaults:
       run:
         shell: bash
@@ -75,7 +82,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: ".nvmrc"
           cache: "npm"
@@ -154,6 +161,9 @@ jobs:
       - name: E2E, issue codes
         if: matrix.group == 1
         run: ${{ matrix.display }} node out/e2e/runTest.cjs --suite issueCodes --fixture src/test/e2e/fixtures/issue-codes
+      - name: E2E, job issues
+        if: matrix.group == 1
+        run: ${{ matrix.display }} node out/e2e/runTest.cjs --suite jobIssues --fixture src/test/e2e/fixtures/job-issues
       - name: E2E, always-on
         if: matrix.group == 2
         run: ${{ matrix.display }} node out/e2e/runTest.cjs --suite alwaysOn --fixture src/test/e2e/fixtures/always-on

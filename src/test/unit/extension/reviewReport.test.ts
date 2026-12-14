@@ -32,7 +32,6 @@ const issue = (jobId: string, task: string, severity: "error" | "warning", detai
   severity,
   kind: "missing_file",
   title: detail,
-  detail,
   taskId: `${jobId}.tasks.${task}`,
   taskName: task,
   file: "/repo/resources/nightly.job.yml",
@@ -57,6 +56,13 @@ const SALES_JOB = {
 };
 
 describe("jobReviewReport", () => {
+  test("a problem line says what is wrong, not only where (#1037)", async () => {
+    const markdown = await report(bundle(SALES_JOB), (jobId) => [
+      { ...issue(jobId, "extract", "error", "./src/extract.py"), title: "File not found", detail: "./src/extract.py" },
+    ]);
+    expect(markdown).toContain("**extract**: File not found: ./src/extract.py");
+  });
+
   test("long YAML metadata cannot exceed the report's hard character budget", async () => {
     const markdown = await report(bundle({ name: "name".repeat(20_000), tasks: [] }));
     expect(markdown.length).toBeLessThanOrEqual(REVIEW_REPORT_MAX_CHARACTERS);
@@ -271,5 +277,16 @@ describe("jobReviewReport", () => {
     expect(markdown).toContain("| Target | structural preview |");
     expect(markdown).toContain("| Databricks CLI | Unknown |");
     expect(markdown).toContain("- The workspace: this is the structural preview, read from the bundle's files only.");
+  });
+});
+
+describe("text with a lone carriage return stays on its line", () => {
+  test("a cron with \\r cannot add a link or new line to the report", async () => {
+    const markdown = await report(
+      bundle({ ...SALES_JOB, name: "Nightly\r[x](https://example.com)", schedule: { quartz_cron_expression: "0 0 2 * * ?\r[x](https://example.com)", timezone_id: "UTC" } }),
+    );
+    expect(markdown).not.toMatch(/\r/);
+    // Escaped, in a code span or in a quoted Mermaid label, it shows as text; a line of its own would render a link.
+    expect(markdown.split("\n").some((line) => line.trimStart().startsWith("[x]"))).toBe(false);
   });
 });

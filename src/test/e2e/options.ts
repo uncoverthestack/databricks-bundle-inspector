@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 
-export const suites = ["cliNotFound", "includeMistakes", "issueCodes", "resourceFiles", "graphRefresh", "inspectionRaces", "alwaysOn", "savedFile", "targets", "themes", "sidebar", "workspaceChanges", "overview", "pipelineFlow", "runtimeSecrets", "lakebaseBranches"] as const;
+export const suites = ["cliNotFound", "includeMistakes", "issueCodes", "resourceFiles", "graphRefresh", "inspectionRaces", "alwaysOn", "savedFile", "targets", "themes", "sidebar", "workspaceChanges", "overview", "pipelineFlow", "runtimeSecrets", "lakebaseBranches", "jobIssues"] as const;
 
 export function requireSuite(value: string): typeof suites[number] {
   const suite = suites.find(suite => suite === value);
@@ -17,6 +17,7 @@ export function readOptions(args: string[], env: NodeJS.ProcessEnv) {
       "folder-case": { type: "string" },
       "pause-ms": { type: "string" },
       profile: { type: "string" },
+      "vscode-version": { type: "string" },
     },
   });
   const suite = requireSuite(values.suite ?? env.E2E_SUITE ?? "cliNotFound");
@@ -34,5 +35,12 @@ export function readOptions(args: string[], env: NodeJS.ProcessEnv) {
     folderCase,
     pauseMs,
     profile: values.profile ?? env.INSPECTOR_TEST_PROFILE,
+    // A VS Code release such as "1.119.0"; empty means the one in .github/vscode-version.
+    vscodeVersion: values["vscode-version"] ?? env.E2E_VSCODE_VERSION,
   };
+}
+
+/** The VS Code to start: the one asked for, or else the pinned one. An empty ask counts as none. */
+export function versionToRun(asked: string | undefined, pinned: string): string {
+  return asked || pinned.trim();
 }

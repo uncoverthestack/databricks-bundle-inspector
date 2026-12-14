@@ -12,6 +12,7 @@ import {
 } from "@xyflow/react";
 import { Info, LocateFixed } from "lucide-react";
 import { openingViewport } from "./lib/graphFit";
+import ProfileChoiceBanner from "./components/ProfileChoiceBanner";
 import AppHeader from "./components/AppHeader";
 import BundleOverview from "./components/BundleOverview";
 import HeaderChipPanel from "./components/HeaderChipPanel";
@@ -36,10 +37,12 @@ import {
   pipelineReviewSummary,
   taskPipelineKey,
 } from "./lib/pipelineView";
-import { orderBySeverity, severityMeta } from "./lib/issueSeverity";
+import { issueAndNoteWords, orderBySeverity, severityMeta, splitNotes } from "./lib/issueSeverity";
 import { hasTextSelection } from "./lib/textSelection";
 import { signsInAsLine } from "./lib/signsInAs";
 import { targetOnlyJobNotes } from "./lib/targetOnlyJobNotes";
+import { isNotChecked } from "../bundle/notCheckedFindings";
+import { buildNotCheckedItems, taskNotChecked } from "./lib/notCheckedItems";
 import { buildBundleOverview } from "../bundle/bundleOverview";
 import { typeWords } from "./lib/overviewView";
 import { resourceSelectionProperties } from "./lib/resourceTelemetry";
@@ -51,9 +54,11 @@ import { variableSourceLocation } from "./lib/variableSource";
 import { basename, buildTaskAdjacency, collectReachable, formatSourceLocation, getFileStatus, getTaskPath, summarizeTaskIssues } from "./lib/taskIssues";
 import { buildIssueItems } from "./lib/issueItems";
 import { buildSearchItems, buildStatPanelItems, displayResolvedValue, variableResolutionLabel } from "./lib/headerItems";
+import { branchGroups, isRejectedDependency, splitOperator } from "./lib/branchGroups";
 import { NODE_H, NODE_W, buildDagFlow, compactTaskName, dependencyOutcomeLabel, dependencyOutcomeTone } from "./lib/dagFlow";
 import { missingJobsReason } from "./lib/missingJobsReason";
 import { problemTone } from "./lib/taskProblems";
+import { waitingTargetLabel } from "./lib/waitingTarget";
 import { UI_COLOR, colorModeForThemeKind, currentThemeKind } from "./lib/vscodeTheme";
 import "@xyflow/react/dist/style.css";
 
@@ -75,10 +80,10 @@ function edgeKindLabel(kind) {
 
 function TaskPill({ task, outcome, onSelectTask }) {
   const outcomeLabel =
-    typeof outcome === "string" && outcome.trim()
+    typeof outcome === "string" && outcome.length > 0
       ? dependencyOutcomeLabel({ data: { outcome } })
       : null;
-  const outcomeTone = dependencyOutcomeTone(outcomeLabel);
+  const outcomeTone = dependencyOutcomeTone();
 
   return (
     <button
@@ -358,14 +363,27 @@ function getTaskTargetRows(node, primaryFileRef, primaryFileStatus) {
   }
 
   if (subtitle && !fileBackedSubtitle) {
+    // A condition's subtitle ends with its operator in words, which gets a row of its own.
+    const { comparison: value, operator } =
+      node.taskData?.taskType === "condition" ? splitOperator(subtitle, node.data?.condition_task?.op) : { comparison: subtitle, operator: undefined };
     rows.push({
       key: "task-target",
       label: getTaskSubtitleLabel(node),
-      value: subtitle,
-      title: subtitle,
+      value,
+      title: value,
       tone: "default",
       resolvedPath: null,
     });
+    if (operator) {
+      rows.push({
+        key: "condition-operator",
+        label: "Operator",
+        value: operator,
+        title: operator,
+        tone: "default",
+        resolvedPath: null,
+      });
+    }
   }
 
   return rows;
@@ -501,7 +519,7 @@ function RefSection({ title, items, onOpenFile }) {
 
 const ISSUE_SUMMARY_LIMIT = 4;
 
-function IssueSummarySection({ items, onOpenFile }) {
+function IssueSummarySection({ items, onOpenFile, title = "Issue Summary", noun = "issues" }) {
   const itemsKey = items?.map((item) => item.id).join("|") ?? "";
   const [expandedKey, setExpandedKey] = useState(null);
   const expanded = expandedKey === itemsKey;
@@ -513,7 +531,7 @@ function IssueSummarySection({ items, onOpenFile }) {
   return (
     <section>
       <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">
-        Issue Summary · {items.length}
+        {title} · {items.length}
       </div>
       <div className="overflow-hidden rounded-xl border border-line">
         {visibleItems.map((item) => {
@@ -563,7 +581,7 @@ function IssueSummarySection({ items, onOpenFile }) {
                   </div>
                 )}
                 {item.fixHint && (
-                  <div className="mt-1 text-[11px] leading-snug text-fg-soft">
+                  <div className="mt-1 whitespace-pre-line text-[11px] leading-snug text-fg-soft">
                     {item.fixHint}
                   </div>
                 )}
@@ -587,9 +605,72 @@ function IssueSummarySection({ items, onOpenFile }) {
             onClick={() => setExpandedKey(expanded ? null : itemsKey)}
             className="w-full px-3 py-2 text-left text-[11px] font-medium text-link outline-none hover:bg-hover hover:text-link-active focus:bg-hover focus:ring-1 focus:ring-accent"
           >
-            {expanded ? "Show fewer" : `Show all ${items.length} issues`}
+            {expanded ? "Show fewer" : `Show all ${items.length} ${noun}`}
           </button>
         )}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * What the inspector couldn't check on this task (issue 979). Apart from the Issue Summary and
+ * grey, with no severity: it is about the inspector, not a fault in the task. Each row names
+ * what wasn't checked, so a task that was read never looks skipped as a whole.
+ */
+function NotCheckedSection({ items, onOpenFile }) {
+  if (!items?.length) return null;
+  return (
+    <section data-not-checked>
+      <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">
+        Not Checked · {items.length}
+      </div>
+      <div className="overflow-hidden rounded-xl border border-line">
+        {items.map((item) => {
+          const clickable = Boolean(item.file && onOpenFile);
+          const open = () => onOpenFile(item.file, item.line, item.column);
+          return (
+            <div
+              key={item.id}
+              role={clickable ? "button" : undefined}
+              tabIndex={clickable ? 0 : undefined}
+              onClick={clickable ? () => !hasTextSelection() && open() : undefined}
+              onKeyDown={clickable ? (event) => event.key === "Enter" && open() : undefined}
+              className={[
+                "flex items-start gap-2 border-b border-line px-3 py-2.5 last:border-0",
+                clickable
+                  ? "cursor-pointer outline-none hover:bg-hover focus:bg-hover focus:ring-1 focus:ring-accent"
+                  : "",
+              ].join(" ")}
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+                  {item.subject}
+                </div>
+                <div className="mt-0.5 break-words text-xs font-medium text-fg">{item.title}</div>
+                {item.fixHint && (
+                  <div className="mt-1 whitespace-pre-line text-[11px] leading-snug text-fg-soft">
+                    {item.fixHint}
+                  </div>
+                )}
+                {item.step && (
+                  <div className="mt-1 text-[11px] font-medium text-fg-soft" data-not-checked-step>
+                    {item.step}
+                  </div>
+                )}
+              </div>
+              {item.location && (
+                <span
+                  title={item.location}
+                  className="ml-2 max-w-28 shrink-0 truncate text-[10px] font-semibold text-fg-soft"
+                >
+                  {item.line ? `Ln ${item.line}` : item.location}
+                  {clickable && <span className="ml-1">↗</span>}
+                </span>
+              )}
+            </div>
+          );
+        })}
       </div>
     </section>
   );
@@ -859,6 +940,7 @@ function TaskImpactSection({
   upstreamCount,
   downstreamCount,
   dependents,
+  comparison,
   onSelectTask,
 }) {
   return (
@@ -890,16 +972,39 @@ function TaskImpactSection({
             <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">
               Direct Dependents
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {dependents.map((item) => (
-                <TaskPill
-                  key={item.task.id}
-                  task={item.task}
-                  outcome={item.outcome}
-                  onSelectTask={onSelectTask}
-                />
-              ))}
-            </div>
+            {comparison === null ? (
+              <div className="flex flex-wrap gap-1.5">
+                {dependents.map((item) => (
+                  <TaskPill key={item.edge.id} task={item.task} outcome={item.outcome} onSelectTask={onSelectTask} />
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-2 rounded-xl border border-line px-3 py-2.5">
+                {comparison && <div className="text-xs text-fg [overflow-wrap:anywhere]">{comparison}</div>}
+                {branchGroups(dependents).map((group) => (
+                  <div
+                    key={group.title}
+                    data-branch-group={group.title}
+                    className={`border-l-2 pl-2.5 ${group.broken ? "border-dashed border-error" : "border-line"}`}
+                  >
+                    <div className={`mb-1 text-[11px] font-semibold ${group.broken ? "text-error" : "text-fg"}`}>
+                      {group.title}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {group.items.map((item) => (
+                        <TaskPill
+                          key={item.edge.id}
+                          task={item.task}
+                          // The heading says True, False or none; another value is shown as written.
+                          outcome={group.title.endsWith("outcome") ? item.outcome : undefined}
+                          onSelectTask={onSelectTask}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -935,19 +1040,18 @@ const ISSUE_CHIP_CLASS = {
 const PLAIN_CHIP_CLASS = "border-line bg-widget text-fg-soft";
 
 function TaskStatusChips({ node, issueItems, computeItems, fileItems }) {
-  // Counts the same list as the Issue Summary, so the two never disagree.
-  const issueCount = issueItems.length;
-  const worst = orderBySeverity(issueItems)[0]?.severity;
-  const issueChip = {
-    label: issueCount > 0 ? `${issueCount} issue${issueCount === 1 ? "" : "s"}` : "No issues",
-    className:
-      issueCount > 0
-        ? ISSUE_CHIP_CLASS[worst] ?? ISSUE_CHIP_CLASS.warning
-        : "border-line bg-widget text-fg-soft",
-  };
+  // Counts the same lists as the Issue Summary and Notes, so they never disagree. A note is
+  // not an issue (issue 1008): it has its own chip, in the note colour.
+  const { issues, notes } = splitNotes(issueItems);
+  const worst = orderBySeverity(issues)[0]?.severity;
   const chips = [
     node.taskTypeLabel && { label: node.taskTypeLabel, className: PLAIN_CHIP_CLASS },
-    issueChip,
+    issues.length > 0 && {
+      label: issueAndNoteWords(issues.length, 0),
+      className: ISSUE_CHIP_CLASS[worst] ?? ISSUE_CHIP_CLASS.warning,
+    },
+    notes.length > 0 && { label: issueAndNoteWords(0, notes.length), className: ISSUE_CHIP_CLASS.info },
+    issueItems.length === 0 && { label: "No issues", className: PLAIN_CHIP_CLASS },
     computeItems[0]?.name && { label: computeItems[0].name, className: PLAIN_CHIP_CLASS },
     fileItems.length > 0 && {
       label: `${fileItems.length} file${fileItems.length === 1 ? "" : "s"}`,
@@ -994,6 +1098,7 @@ function DetailPanel({
   parsedBundle,
   targetName,
   inspectorIssues,
+  notChecked = [],
   onSelectTask,
   pipelineKeys = [],
   onSelectPipeline,
@@ -1034,6 +1139,7 @@ function DetailPanel({
       edge,
       task: nodeById.get(edge.target),
       outcome: edge.data?.outcome,
+      broken: isRejectedDependency(inspectorIssues, edge),
     }))
     .filter((item) => item.task?.nodeType === "task");
   const currentJobTaskIds = new Set(
@@ -1304,10 +1410,15 @@ function DetailPanel({
 
       {/* Body */}
       <div className="flex-1 space-y-5 overflow-auto p-5">
+        {/* Errors and warnings, then notes under their own heading: a note is not an issue (issue 1008). */}
+        <IssueSummarySection items={splitNotes(issueSummaryItems).issues} onOpenFile={onOpenFile} />
         <IssueSummarySection
-          items={issueSummaryItems}
+          items={splitNotes(issueSummaryItems).notes}
           onOpenFile={onOpenFile}
+          title="Notes"
+          noun="notes"
         />
+        <NotCheckedSection items={notChecked} onOpenFile={onOpenFile} />
 
         {/* Task Configuration */}
         <section>
@@ -1386,10 +1497,22 @@ function DetailPanel({
           </div>
         </section>
 
+        <RefSection
+          title="File References"
+          items={fileItems}
+          onOpenFile={onOpenFile}
+        />
+
         <TaskImpactSection
           upstreamCount={upstreamImpactCount}
           downstreamCount={downstreamImpactCount}
           dependents={dependentItems}
+          // Set for an If/else task only, which lists its dependents by branch.
+          comparison={
+            node.taskData?.taskType === "condition"
+              ? (targetRows.find((row) => row.key === "task-target")?.value ?? "")
+              : null
+          }
           onSelectTask={onSelectTask}
         />
 
@@ -1467,11 +1590,6 @@ function DetailPanel({
         <ComputeSection items={computeItems} />
         <VariablesSection items={variableItems} onOpenFile={onOpenFile} targetName={targetName} />
         <RefSection
-          title="File References"
-          items={fileItems}
-          onOpenFile={onOpenFile}
-        />
-        <RefSection
           title={artifactLabels.secrets}
           items={secretItems}
           onOpenFile={onOpenFile}
@@ -1513,6 +1631,10 @@ function RecenterJobControl() {
 
 function FocusViewportSync({ focusRequest, flowNodes }) {
   const { setCenter } = useReactFlow();
+  // Opening the task details narrows the graph after the click, so the task is centred
+  // again once the graph has its new size (issue 952).
+  const width = useViewportStore((state) => state.width);
+  const height = useViewportStore((state) => state.height);
 
   useEffect(() => {
     if (!focusRequest) return;
@@ -1522,7 +1644,7 @@ function FocusViewportSync({ focusRequest, flowNodes }) {
       zoom: 1,
       duration: 350,
     });
-  }, [focusRequest, flowNodes, setCenter]);
+  }, [focusRequest, flowNodes, setCenter, width, height]);
 
   return null;
 }
@@ -1694,6 +1816,7 @@ function SignInBanner({ signIn, fallbackMessage, onOpenTerminal, onCheckAgain, o
  *   onCheckTargetAgain: (target: string) => void,
  *   onOpenSignInGuide: () => void,
  *   focusIssuesNonce: number | null,
+ *   focusList?: "notChecked" | null,
  *   initialResource: import("../bundle/resourceFiles").GraphResource | undefined,
  *   onSelectTarget: (target: string | null | undefined) => void,
  *   onOpenFile: (filePath: string, line?: number | null, column?: number | null, resourceType?: string) => void,
@@ -1708,7 +1831,7 @@ export default function App({
   resolutionBundle,
   graph,
   validationIssues = [],
-  inspectorIssues = [],
+  inspectorIssues: allFindings = [],
   inspectedTarget,
   inspectedTargetMode,
   requestedTarget,
@@ -1722,6 +1845,7 @@ export default function App({
   onCheckTargetAgain,
   onOpenSignInGuide,
   focusIssuesNonce,
+  focusList,
   initialResource,
   onSelectTarget,
   onOpenFile,
@@ -1736,11 +1860,14 @@ export default function App({
   const [focusRequest, setFocusRequest] = useState(null);
   // Set when the user drags or zooms the job graph, so it is never refitted under them (issue 552).
   const graphMovedByUser = useRef(false);
+  // What the inspector couldn't check is not a problem in the bundle (issue 979): every count,
+  // box and list below reads `inspectorIssues`, which leaves it out.
+  const inspectorIssues = useMemo(() => allFindings.filter((issue) => !isNotChecked(issue)), [allFindings]);
   const [activeHeaderPanel, setActiveHeaderPanel] = useState(() =>
-    focusIssuesNonce ? "issues" : null,
+    focusIssuesNonce ? (focusList === "notChecked" ? "notChecked" : "issues") : null,
   );
   const [graphMode, setGraphMode] = useState(() =>
-    focusIssuesNonce ? "issues" : "all",
+    focusIssuesNonce && focusList !== "notChecked" ? "issues" : "all",
   );
 
   // Stable across renders: the graph hands its click handler to every task box, and a new
@@ -1917,11 +2044,32 @@ export default function App({
     [graph, jobNode, effectiveResolutionBundle, effectiveTargetName, inspectorIssues],
   );
 
-  // A job only a target writes is in no graph here, so its note goes to the Issues list
-  // only: not the report, the Problems panel or the bundle overview.
-  const issueListIssues = useMemo(
-    () => [...inspectorIssues, ...targetOnlyJobNotes(graph?.targetOnlyJobs)],
-    [inspectorIssues, graph],
+  // What wasn't checked, with a job only a target writes: that job is in no graph here, so
+  // its note is in this list only, not the Problems panel or the bundle overview.
+  const notCheckedFindings = useMemo(
+    () => [...allFindings.filter((issue) => isNotChecked(issue)), ...targetOnlyJobNotes(graph?.targetOnlyJobs)],
+    [allFindings, graph],
+  );
+  const targetPicked = inspectedTargetMode === "target";
+  const notCheckedItems = useMemo(
+    () => (graph ? buildNotCheckedItems(graph, jobNode ?? null, notCheckedFindings, targetPicked) : []),
+    [graph, jobNode, notCheckedFindings, targetPicked],
+  );
+  // The copied review keeps every finding, as before: nothing goes silent there.
+  const reviewIssueItems = useMemo(
+    () =>
+      graph
+        ? buildIssueItems(
+            graph,
+            jobNode ?? null,
+            effectiveResolutionBundle,
+            effectiveTargetName,
+            validationIssues,
+            [...allFindings, ...targetOnlyJobNotes(graph.targetOnlyJobs)],
+            { withBundleWide: true },
+          )
+        : [],
+    [graph, jobNode, effectiveResolutionBundle, effectiveTargetName, validationIssues, allFindings],
   );
 
   const headerPanelItems = useMemo(
@@ -1933,7 +2081,7 @@ export default function App({
             effectiveResolutionBundle,
             effectiveTargetName,
             validationIssues,
-            issueListIssues,
+            inspectorIssues,
           )
         : {
             tasks: [],
@@ -1950,7 +2098,7 @@ export default function App({
                   effectiveResolutionBundle,
                   effectiveTargetName,
                   validationIssues,
-                  issueListIssues,
+                  inspectorIssues,
                 )
               : [],
           },
@@ -1960,13 +2108,16 @@ export default function App({
       effectiveResolutionBundle,
       effectiveTargetName,
       validationIssues,
-      issueListIssues,
+      inspectorIssues,
     ],
   );
 
-  const activeHeaderPanelItems = activeHeaderPanel
-    ? (headerPanelItems[activeHeaderPanel] ?? [])
-    : [];
+  const activeHeaderPanelItems =
+    activeHeaderPanel === "notChecked"
+      ? notCheckedItems
+      : activeHeaderPanel
+        ? (headerPanelItems[activeHeaderPanel] ?? [])
+        : [];
   const activeHeaderPanelTitle =
     {
       tasks: "Tasks",
@@ -1976,13 +2127,17 @@ export default function App({
       secrets: "Secret Scopes",
       compute: "Compute",
       issues: selectedJobKey ? "Issues in This Job" : "Bundle Issues",
+      notChecked: "Not Checked",
     }[activeHeaderPanel] ?? "";
-  const selectedJobIssueCount = headerPanelItems.issues?.length ?? 0;
+  // Issues are errors and warnings; notes are counted beside them, never as issues (issue 1008).
+  const selectedJobFindings = splitNotes(headerPanelItems.issues ?? []);
+  const selectedJobIssueCount = selectedJobFindings.issues.length;
+  const selectedJobNoteCount = selectedJobFindings.notes.length;
   // With no problem in view, Issues has nothing to filter: it is dimmed and says why, and a
   // panel that opened on Issues (from the status bar) shows All instead. A save that adds a
   // problem makes Issues available again without switching to it (issue 390).
   const nothingToFilterNote =
-    graph && selectedJobIssueCount === 0
+    graph && selectedJobIssueCount + selectedJobNoteCount === 0
       ? selectedJobKey
         ? "No problems found in this job."
         : "No problems found in this bundle."
@@ -1993,6 +2148,8 @@ export default function App({
     if (graphMode === "issues") setGraphMode("all");
     if (activeHeaderPanel === "issues") setActiveHeaderPanel(null);
   }
+  // The Not checked list closes when the job in view has nothing unchecked.
+  if (graph && activeHeaderPanel === "notChecked" && notCheckedItems.length === 0) setActiveHeaderPanel(null);
   const parameterFlowsForJob = useMemo(
     () => buildParameterFlowsForJob(graph, jobNode),
     [graph, jobNode],
@@ -2140,7 +2297,7 @@ export default function App({
   };
 
   function selectPanelItem(item) {
-    onTelemetry?.("issue_item_selected");
+    if (item.kind !== "notChecked") onTelemetry?.("issue_item_selected");
     if (item.taskId) {
       // From the overview, a task's problem opens the task's job first.
       const jobId = graph.nodes.find((node) => node.id === item.taskId)?.parentId;
@@ -2242,7 +2399,8 @@ export default function App({
     if (!onCopyReviewSummary) return;
     if (pipelineView) {
       onCopyReviewSummary(
-        pipelineReviewSummary(pipelineView, {
+        // The copied review keeps what wasn't checked on the pipeline, as before.
+        pipelineReviewSummary(buildPipelineView(graph, parsedBundle, pipelineView.key, allFindings) ?? pipelineView, {
           bundleName: parsedBundle?.bundle?.name ?? "Unknown bundle",
           targetLabel,
           bundleRoot,
@@ -2258,7 +2416,7 @@ export default function App({
         graph,
         jobNode,
         targetLabel,
-        headerPanelItems,
+        headerPanelItems: { ...headerPanelItems, issues: reviewIssueItems },
         parameterFlows: parameterFlowsForJob,
         notChecked: graph ? notCheckedIn(graph) : [],
       }),
@@ -2281,6 +2439,7 @@ export default function App({
         targetOptions={targetOptions}
         // What is shown, not what was asked for: a target that fell back shows the preview.
         selectedTarget={inspectedTargetMode === "target" ? requestedTarget : undefined}
+        waitingTarget={waitingTargetLabel({ inspectedTargetMode, requestedTarget, signIn, fallbackMessage: targetFallbackMessage, profileChoice })}
         onTargetChange={onSelectTarget}
         pickerGroups={pickerGroups}
         selectedValue={selection ? selectionValue(selection) : atOverview ? OVERVIEW_VALUE : ""}
@@ -2298,7 +2457,11 @@ export default function App({
         graphMode={graphMode}
         onGraphModeChange={handleGraphModeChange}
         issueCount={selectedJobIssueCount}
+        noteCount={selectedJobNoteCount}
         nothingToFilterNote={nothingToFilterNote}
+        notCheckedCount={notCheckedItems.length}
+        notCheckedOpen={activeHeaderPanel === "notChecked"}
+        onToggleNotChecked={() => setActiveHeaderPanel((panel) => (panel === "notChecked" ? null : "notChecked"))}
         onCopyReviewSummary={
           onCopyReviewSummary && !lakebaseProject ? handleCopyReviewSummary : undefined
         }
@@ -2334,25 +2497,7 @@ export default function App({
         />
       )}
 
-      {profileChoice && (
-        <div
-          role="status"
-          className="flex shrink-0 flex-wrap items-center gap-3 border-b border-warning/40 bg-warning/10 px-4 py-2 text-xs text-fg"
-        >
-          <span>
-            Several Databricks sign-in profiles match this workspace
-            {profileChoice.names.length > 0 ? ` (${profileChoice.names.join(", ")})` : ""}.
-            Choose the one to use for this target.
-          </span>
-          <button
-            type="button"
-            onClick={onChooseProfile}
-            className="rounded-md border border-warning/60 px-2 py-0.5 font-medium text-fg hover:bg-warning/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            Choose profile
-          </button>
-        </div>
-      )}
+      {profileChoice && <ProfileChoiceBanner names={profileChoice.names} onChooseProfile={onChooseProfile} />}
 
       {!pipelineView && !lakebaseProject && !atOverview && (
         <UsesRow
@@ -2402,6 +2547,7 @@ export default function App({
               onSelect={handleOverviewSelect}
               onOpen={openFromOverview}
               onOpenFile={onOpenFile}
+              hasTarget={Boolean(effectiveTargetName)}
               find={searchValue}
               problemsOnly={graphMode === "issues"}
               onShowAll={() => handleGraphModeChange("all")}
@@ -2523,6 +2669,7 @@ export default function App({
             parsedBundle={effectiveResolutionBundle}
             targetName={effectiveTargetName}
             inspectorIssues={inspectorIssues}
+            notChecked={taskNotChecked(selectedNodeId, notCheckedFindings, targetPicked)}
             onSelectTask={selectTaskNode}
             pipelineKeys={pipelineKeys}
             onSelectPipeline={bundleOverview ? showPipelineOnOverview : undefined}

@@ -51,8 +51,15 @@ export interface PythonCallFact {
   executedAt?: number;
   /** The call is in the body of an if or elif with a literal False condition. */
   inFalseBranch?: true;
+  /** The receiver was made by `DBUtils(...)` (from `pyspark.dbutils`), not the global `dbutils` (#1004). */
+  viaDBUtils?: true;
   /** A widget read guarded by a `try/except` fallback or `"<name>" in dbutils.widgets.getAll()`. */
   guarded?: true;
+  /**
+   * A widget read whose own call doesn't parse, such as `get("name)` with the quote never
+   * closed (#1020). Tree-sitter's `hasError` on the call node; any name in it is a guess.
+   */
+  unreadable?: true;
   /** A `getAll()` call used only on the right side of `"<literal>" in ...` or `"<literal>" not in ...`. */
   literalMembershipOnly?: true;
 }
@@ -69,6 +76,13 @@ export interface PythonFacts {
   passesTaskValues?: true;
   /** Offset in the Python view of the first expression counted by `passesWidgets`. */
   passesWidgetsOffset?: number;
+  /**
+   * Modules the file imports, as dotted names, each a module it may load (#956): `import a.b`
+   * gives `a.b`; `from a import b` gives `a` and `a.b`, as `b` may be a submodule. A relative
+   * import keeps its leading dots: `from .x import y` gives `.x` and `.x.y`. An import under
+   * `if False:` is left out, as it never runs.
+   */
+  imports?: string[];
 }
 
 /** The argument called `keyword`, or else the positional one at `position`. After a `*args`, positions aren't known. */
@@ -82,11 +96,12 @@ export function argumentFact(args: readonly PythonArgumentFact[], keyword: strin
 }
 
 type Value =
-  | { kind: "dbutils" }
-  | { kind: "module"; module: DbutilsModule | "jobs" }
-  | { kind: "method"; module: DbutilsModule; method: string }
+  /** `viaDBUtils`: made by calling `DBUtils(...)`, not the notebook's global `dbutils` (#1004). */
+  | { kind: "dbutils"; viaDBUtils?: true }
+  | { kind: "module"; module: DbutilsModule | "jobs"; viaDBUtils?: true }
+  | { kind: "method"; module: DbutilsModule; method: string; viaDBUtils?: true }
   /** `DBUtils`, `get_dbutils`: called, they return dbutils. */
-  | { kind: "factory" }
+  | { kind: "factory"; name: "DBUtils" | "get_dbutils" }
   | { kind: "clientClass" }
   | { kind: "client" }
   | { kind: "sdkSecrets" }
@@ -103,7 +118,7 @@ const DBUTILS: Value = { kind: "dbutils" };
  */
 function builtin(name: string): Value {
   if (name === "dbutils") return DBUTILS;
-  if (name === "DBUtils" || name === "get_dbutils") return { kind: "factory" };
+  if (name === "DBUtils" || name === "get_dbutils") return { kind: "factory", name };
   if (name === "WorkspaceClient") return { kind: "clientClass" };
   return UNKNOWN;
 }
@@ -345,6 +360,11 @@ function catchesMissingWidget(clause: SyntaxNode, block: SyntaxNode, bindings: R
   const caught = match[1]!.replace(/\s+as\s+\w+\s*$/, "").trim();
   if (caught === "") return true;
   const names = caught.replace(/^\(|\)$/g, "").split(",").map((name) => name.trim()).filter(Boolean);
+  return namesCatchMissingWidget(names, bindings);
+}
+
+/** Whether any of these written exception names catches a missing widget. */
+function namesCatchMissingWidget(names: readonly string[], bindings: ReadonlyMap<string, Binding[]>): boolean {
   return names.some((written) => {
     if (!/^[A-Za-z_][\w.]*$/.test(written)) return false;
     const name = written.split(".").at(-1)!;
@@ -369,11 +389,85 @@ function alwaysRaises(block: SyntaxNode | null | undefined): boolean {
   });
 }
 
-/** Inside a `try` body with an `except` that catches a missing widget and doesn't always re-raise. */
-function inTryFallback(node: SyntaxNode, bindings: ReadonlyMap<string, Binding[]>): boolean {
+/**
+ * The names that mean `contextlib.suppress` in this file: `contextlib.suppress` after
+ * `import contextlib` (or its alias), and `suppress` (or its alias) after `from contextlib import suppress`.
+ */
+function suppressNames(root: SyntaxNode): Set<string> {
+  const names = new Set<string>();
+  const visit = (node: SyntaxNode): void => {
+    if (node.type === "import_statement") {
+      for (const name of node.childrenForFieldName("name")) {
+        if (!name) continue;
+        if (name.type === "aliased_import" && child(name, "name")?.text === "contextlib") {
+          const alias = child(name, "alias");
+          if (alias) names.add(`${alias.text}.suppress`);
+        } else if (name.text === "contextlib") {
+          names.add("contextlib.suppress");
+        }
+      }
+    } else if (node.type === "import_from_statement" && child(node, "module_name")?.text === "contextlib") {
+      for (const name of node.childrenForFieldName("name")) {
+        if (!name) continue;
+        if (name.type === "aliased_import") {
+          const alias = child(name, "alias");
+          if (child(name, "name")?.text === "suppress" && alias) names.add(alias.text);
+        } else if (name.text === "suppress") {
+          names.add("suppress");
+        }
+      }
+    }
+    for (const c of namedChildren(node)) visit(c);
+  };
+  visit(root);
+  return names;
+}
+
+/** A `with` whose items include `contextlib.suppress(...)` naming an exception that catches a missing widget. */
+function suppressesMissingWidget(statement: SyntaxNode, bindings: ReadonlyMap<string, Binding[]>, suppress: ReadonlySet<string>): boolean {
+  const items = namedChildren(statement).filter((c) => c.type === "with_clause").flatMap((clause) => namedChildren(clause));
+  return items.some((item) => {
+    let value = item.type === "with_item" ? child(item, "value") : null;
+    // `with suppress(E) as s:` and `with (suppress(E)):` wrap the call.
+    while (value?.type === "as_pattern" || value?.type === "parenthesized_expression") {
+      value = namedChildren(value).filter((c) => c.type !== "comment")[0] ?? null;
+    }
+    if (value?.type !== "call") return false;
+    const callee = child(value, "function")?.text.replace(/\s+/g, "");
+    if (!callee || !suppress.has(callee)) return false;
+    // Only a name bound once in the file, by its contextlib import, is trusted: a later
+    // import or `def` of the same name may replace it.
+    if ((bindings.get(callee.split(".")[0]!) ?? []).length !== 1) return false;
+    // `suppress((A, B))` is a tuple of exceptions, which suppress also accepts.
+    const args = namedChildren(child(value, "arguments") ?? value)
+      .filter((c) => c.type !== "comment")
+      .flatMap((arg) => (arg.type === "tuple" ? namedChildren(arg).filter((c) => c.type !== "comment") : [arg]));
+    if (args.some((arg) => arg.type !== "identifier" && arg.type !== "attribute")) return false;
+    return namesCatchMissingWidget(args.map((arg) => arg.text.replace(/\s+/g, "")), bindings);
+  });
+}
+
+/**
+ * Inside a `try` body with an `except` that catches a missing widget and doesn't always re-raise,
+ * or inside a `with contextlib.suppress(...)` body that suppresses such an exception.
+ */
+function inTryFallback(
+  node: SyntaxNode,
+  bindings: ReadonlyMap<string, Binding[]>,
+  suppress: ReadonlySet<string>,
+  root: SyntaxNode,
+  seen: ReadonlySet<number> = new Set(),
+): boolean {
   for (let part = node, parent = node.parent; parent; part = parent, parent = parent.parent) {
-    if (parent.type === "function_definition" || parent.type === "class_definition" || parent.type === "lambda") {
+    if (parent.type === "function_definition") {
+      return everyCallGuarded(parent, bindings, suppress, root, seen);
+    }
+    if (parent.type === "class_definition" || parent.type === "lambda") {
       return false;
+    }
+    if (parent.type === "with_statement" && child(parent, "body")?.id === part.id && suppress.size > 0 &&
+      suppressesMissingWidget(parent, bindings, suppress)) {
+      return true;
     }
     if (parent.type !== "try_statement") continue;
     if (child(parent, "body")?.id !== part.id) continue;
@@ -387,9 +481,74 @@ function inTryFallback(node: SyntaxNode, bindings: ReadonlyMap<string, Binding[]
   return false;
 }
 
+/** A `yield` in this function's own body, not in a nested def, class or lambda. */
+function containsOwnYield(definition: SyntaxNode): boolean {
+  const visit = (node: SyntaxNode): boolean => {
+    if (node.type === "yield") return true;
+    if (node.id !== definition.id && (node.type === "function_definition" || node.type === "class_definition" || node.type === "lambda")) return false;
+    return namedChildren(node).some(visit);
+  };
+  return visit(definition);
+}
+
+const IDENTIFIER_USES = new WeakMap<SyntaxNode, Map<string, SyntaxNode[]>>();
+
+/** Every identifier in the file by its text, read once per tree. */
+function identifierUses(root: SyntaxNode): Map<string, SyntaxNode[]> {
+  let uses = IDENTIFIER_USES.get(root);
+  if (uses) return uses;
+  const found = new Map<string, SyntaxNode[]>();
+  const visit = (node: SyntaxNode): void => {
+    if (node.type === "identifier") {
+      const list = found.get(node.text) ?? [];
+      list.push(node);
+      found.set(node.text, list);
+    }
+    for (const c of namedChildren(node)) visit(c);
+  };
+  visit(root);
+  uses = found;
+  IDENTIFIER_USES.set(root, uses);
+  return uses;
+}
+
+/**
+ * A function whose every use in this file is a call inside a guarded spot (#1002). Only a plain,
+ * undecorated `def` outside a class whose name is bound once in the file is followed, and it
+ * must be called at least once. Any other use of the name (passed, stored, a keyword or an
+ * attribute of the same spelling) keeps the read unguarded. Calls from other files can't be
+ * seen: a notebook that `%run`s this one may still call it unguarded.
+ */
+function everyCallGuarded(
+  definition: SyntaxNode,
+  bindings: ReadonlyMap<string, Binding[]>,
+  suppress: ReadonlySet<string>,
+  root: SyntaxNode,
+  seen: ReadonlySet<number>,
+): boolean {
+  if (seen.has(definition.id) || seen.size >= 8) return false;
+  if (definition.parent?.type === "decorated_definition") return false;
+  // An async def or a generator runs its body later, when awaited or iterated, maybe outside the try.
+  if (definition.children.some((c) => c?.type === "async") || containsOwnYield(definition)) return false;
+  for (let up = definition.parent; up; up = up.parent) if (up.type === "class_definition") return false;
+  const nameNode = child(definition, "name");
+  if (!nameNode) return false;
+  const name = nameNode.text;
+  if ((bindings.get(name) ?? []).length !== 1) return false;
+  const uses = identifierUses(root).get(name)?.filter((use) => use.id !== nameNode.id) ?? [];
+  if (uses.length === 0) return false;
+  const next = new Set(seen).add(definition.id);
+  return uses.every((use) => {
+    const call = use.parent;
+    if (call?.type !== "call" || child(call, "function")?.id !== use.id) return false;
+    return inTryFallback(call, bindings, suppress, root, next);
+  });
+}
+
 /** Reads the facts of one Python view. Synchronous: it runs while the tree exists. */
 function readFacts(root: SyntaxNode): PythonFacts {
   const bindings = collectBindings(root);
+  const suppress = suppressNames(root);
   const memo = new Map<string, Value>();
   const keyOf = (node: SyntaxNode) => `${node.startIndex}:${node.endIndex}:${node.type}`;
 
@@ -429,7 +588,7 @@ function readFacts(root: SyntaxNode): PythonFacts {
       case "call": {
         const callee = child(node, "function");
         const value = callee ? resolve(callee, depth + 1) : UNKNOWN;
-        if (value.kind === "factory") return DBUTILS;
+        if (value.kind === "factory") return value.name === "DBUtils" ? { kind: "dbutils", viaDBUtils: true } : DBUTILS;
         if (value.kind === "clientClass") return { kind: "client" };
         return UNKNOWN;
       }
@@ -440,11 +599,21 @@ function readFacts(root: SyntaxNode): PythonFacts {
         const object = child(node, "object");
         const owner = object ? resolve(object, depth + 1) : UNKNOWN;
         if (owner.kind === "dbutils") {
-          return DBUTILS_MODULES.has(attribute) ? { kind: "module", module: attribute as DbutilsModule | "jobs" } : UNKNOWN;
+          if (!DBUTILS_MODULES.has(attribute)) return UNKNOWN;
+          return { kind: "module", module: attribute as DbutilsModule | "jobs", ...(owner.viaDBUtils ? { viaDBUtils: true as const } : {}) };
         }
         if (owner.kind === "module") {
           if (owner.module === "jobs") return attribute === "taskValues" ? { kind: "module", module: "jobs.taskValues" } : UNKNOWN;
-          return { kind: "method", module: owner.module, method: attribute };
+          return { kind: "method", module: owner.module, method: attribute, ...(owner.viaDBUtils ? { viaDBUtils: true as const } : {}) };
+        }
+        // `dbutils.notebook.entry_point.getCurrentBindings()` returns every parameter of the
+        // run, task and job ones alike, as `dbutils.widgets.getAll()` does, and `"x" in` it
+        // (or its `.keys()`) guards a read the same way (live, serverless, CLI v1.31.0,
+        // 2026-12-11, 2 runs each, #1003), so it is read as that.
+        if (owner.kind === "method" && owner.module === "notebook" && owner.method === "entry_point") {
+          return attribute === "getCurrentBindings"
+            ? { kind: "method", module: "widgets", method: "getAll", ...(owner.viaDBUtils ? { viaDBUtils: true as const } : {}) }
+            : UNKNOWN;
         }
         if (owner.kind === "client" && attribute === "secrets") return { kind: "sdkSecrets" };
         if (owner.kind === "sdkSecrets") return { kind: "sdkMethod", method: attribute };
@@ -630,7 +799,7 @@ function readFacts(root: SyntaxNode): PythonFacts {
     }
 
     const widgetName = isWidgetRead ? (argumentFact(args, "name", 0)?.value ?? null) : null;
-    const guarded = isWidgetRead && (inTryFallback(node, bindings) || (widgetName !== null && isGuardedByGetAll(node, widgetName)));
+    const guarded = isWidgetRead && (inTryFallback(node, bindings, suppress, root) || (widgetName !== null && isGuardedByGetAll(node, widgetName)));
     const literalMembershipOnly =
       fact.known && fact.module === "widgets" && fact.method === "getAll" && isLiteralMembershipOnly(node);
     calls.push({
@@ -640,6 +809,8 @@ function readFacts(root: SyntaxNode): PythonFacts {
       ...(inFalseBranch(node) ? { inFalseBranch: true } : {}),
       ...(guarded ? { guarded: true } : {}),
       ...(literalMembershipOnly ? { literalMembershipOnly: true } : {}),
+      ...(isWidgetRead && node.hasError ? { unreadable: true } : {}),
+      ...(value.kind === "method" && value.viaDBUtils ? { viaDBUtils: true } : {}),
     });
   }
 
@@ -672,7 +843,38 @@ function readFacts(root: SyntaxNode): PythonFacts {
     passesWidgets: widgetPassOffset !== undefined,
     ...(taskValuePassOffset !== undefined ? { passesTaskValues: true as const } : {}),
     ...(widgetPassOffset !== undefined ? { passesWidgetsOffset: widgetPassOffset } : {}),
+    ...importsOf(root),
   };
+}
+
+/** See {@link PythonFacts.imports}. */
+function importsOf(root: SyntaxNode): Pick<PythonFacts, "imports"> {
+  const modules = new Set<string>();
+  const visit = (node: SyntaxNode): void => {
+    // `if False: import helper` never runs, so it loads nothing (live, serverless, CLI v1.31.0,
+    // 2026-12-11, two runs, #1043).
+    if ((node.type === "import_statement" || node.type === "import_from_statement") && inFalseBranch(node)) return;
+    if (node.type === "import_statement") {
+      for (const name of node.childrenForFieldName("name")) {
+        const dotted = name?.type === "aliased_import" ? child(name, "name") : name;
+        if (dotted) modules.add(dotted.text);
+      }
+      return;
+    }
+    if (node.type === "import_from_statement") {
+      const from = child(node, "module_name")?.text.replace(/\s+/g, "");
+      if (!from) return;
+      modules.add(from);
+      for (const name of node.childrenForFieldName("name")) {
+        const imported = name?.type === "aliased_import" ? child(name, "name") : name;
+        if (imported) modules.add(from.endsWith(".") ? `${from}${imported.text}` : `${from}.${imported.text}`);
+      }
+      return;
+    }
+    for (const c of namedChildren(node)) visit(c);
+  };
+  visit(root);
+  return modules.size > 0 ? { imports: [...modules] } : {};
 }
 
 /** Where a value goes when its parent is one of these: into other code. */
@@ -696,10 +898,10 @@ function passesWidgetsOffset(root: SyntaxNode, resolve: (node: SyntaxNode) => Va
 }
 
 /**
- * The last views read, by text. Each file's checks start together (see enrichGraph), so the
+ * The last views read, by text. Each file's checks start together (see collectFileFacts), so the
  * read is kept while it runs: the other checks wait for it instead of each parsing the whole
  * file again (#716). Never fewer than CACHE_MIN, which is larger than the number of files
- * checked at once (FILE_SCAN_LIMIT), so a read still running is never dropped. Up to
+ * checked at once (FILE_FACT_SCAN_LIMIT), so a read still running is never dropped. Up to
  * CACHE_CHARACTERS of text, so the check after a save reads a bundle's unchanged files from
  * here instead of parsing them all again (#858).
  */

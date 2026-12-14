@@ -1,0 +1,59 @@
+{
+  "bundle": {
+    "name": "plain-schemas"
+  },
+  "resources": {
+    "pipelines": {
+      "legacy": {
+        "catalog": "${var.catalog}",
+        "name": "legacy",
+        "target": "sales"
+      },
+      "other_case": {
+        "catalog": "main",
+        "name": "other_case",
+        "schema": "Bronze"
+      },
+      "outside": {
+        "catalog": "main",
+        "name": "outside",
+        "schema": "gold"
+      },
+      "p": {
+        "catalog": "main",
+        "name": "p",
+        "schema": "bronze"
+      }
+    },
+    "schemas": {
+      "bronze": {
+        "catalog_name": "main",
+        "name": "bronze"
+      },
+      "sales": {
+        "catalog_name": "${var.catalog}",
+        "name": "sales"
+      }
+    },
+    "volumes": {
+      "other_catalog": {
+        "catalog_name": "hive",
+        "name": "x",
+        "schema_name": "sales"
+      },
+      "raw": {
+        "catalog_name": "main",
+        "name": "raw",
+        "schema_name": "sales"
+      }
+    }
+  },
+  "targets": {
+    "default": {}
+  },
+  "variables": {
+    "catalog": {
+      "default": "main"
+    }
+  }
+}

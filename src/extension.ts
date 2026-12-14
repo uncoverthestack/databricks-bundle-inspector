@@ -33,6 +33,7 @@ import {
 } from "./databricksCli/validateDatabricksCli.js";
 import {
   listProfiles,
+  readProfileSections,
   parseAmbiguousProfiles,
   profilesForHost,
   type DatabricksProfile,
@@ -63,6 +64,7 @@ import {
   BundleProgressTracker,
   checkOwners,
   gitHead,
+  progressConditions,
   progressFindings,
   type CheckObservation,
 } from "./telemetry/bundleProgress.js";
@@ -106,6 +108,7 @@ import {
   bundleSummary,
   checkingView,
   orderForPicking,
+  statusBarList,
   statusBarView,
   type StatusBarView,
 } from "./extension/statusBar.js";
@@ -118,6 +121,7 @@ import {
   graphRow,
   pathHints,
   problemsRow,
+  notCheckedRow,
   profileRow,
   targetLine,
   targetsRow,
@@ -131,6 +135,7 @@ import {
   BundlesTreeProvider,
   CHOOSE_CLI_COMMAND,
   OPEN_PROBLEMS_COMMAND,
+  OPEN_NOT_CHECKED_COMMAND,
   OPEN_TARGET_COMMAND,
   SETTINGS_VIEW,
   SIGN_IN_COMMAND,
@@ -430,6 +435,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     const issues = result.ok && graph ? completeCheckFindings(bundleRoot) : undefined;
     const nodeIds = graph?.nodes.map((node) => node.id) ?? [];
     const loadedFiles = [...(bundleLoadedFiles().get(bundleRoot) ?? [])];
+    // Another target finds other things: its checks are not compared (#1056).
+    const target = result.ok ? (result.data.bundle?.target ?? "") : "";
     // One at a time, so two checks never read and write the stored state at once.
     progressUpdates = progressUpdates
       .then(async () => {
@@ -443,7 +450,12 @@ export function activate(extensionContext: vscode.ExtensionContext) {
           const cli = await resolveDatabricksCli(currentConfiguredCliPath());
           observation = {
             complete: true,
-            conditions: [extensionVersion, cli.ok ? (cli.versionOutput ?? "") : "", gitHead(bundleRoot)].join("\n"),
+            conditions: progressConditions({
+              extensionVersion,
+              cliVersion: cli.ok ? (cli.versionOutput ?? "") : "",
+              gitHead: gitHead(bundleRoot),
+              target,
+            }),
             findings: progressFindings(issues),
             owners: checkOwners(nodeIds, loadedFiles, issues),
           };
@@ -919,6 +931,12 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       refreshSidebar?.();
     },
     telemetry: (step, from) => telemetry?.logUsage("sign_in", { step, ...(from ? { from } : {}) }),
+    // The Databricks CLI reads the config file; the extension never opens it (#1060).
+    profiles: async (configFile) => {
+      const cli = await resolveDatabricksCli(currentConfiguredCliPath());
+      if (!cli.ok) return { reason: "the Databricks CLI can't be run to list the sign-in profiles" };
+      return readProfileSections(cli.candidate, configFile);
+    },
   });
   extensionContext.subscriptions.push(signInFlow);
   // The latest user navigation owns the panel, even if an older CLI finishes later.
@@ -1032,8 +1050,13 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     if (panel && shown) void send(panel.webview, { type: "bundleData", ...shown.data });
   }
 
+  /** The banner's plan may have finished since the data was built (#1060): the latest banner. */
+  function withLatestSignIn(data: BundleData): BundleData {
+    return data.signIn ? { ...data, signIn: signInFlow.bannerOf(data.bundleRoot) ?? data.signIn } : data;
+  }
+
   function postBundleData(data: BundleData): void {
-    displayedInspection.publish(data, new Date());
+    displayedInspection.publish(withLatestSignIn(data), new Date());
     sendDisplayedBundleData();
   }
 
@@ -1041,7 +1064,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     root: string,
     inspection: Awaited<ReturnType<typeof inspectBundleAtTarget>>,
     requestedTarget?: string,
-    options?: { focusIssues?: boolean; initialResource?: GraphResource | undefined; preserveView?: boolean },
+    options?: { focusIssues?: boolean | "notChecked"; initialResource?: GraphResource | undefined; preserveView?: boolean },
   ): BundleData | undefined {
     const { result } = inspection;
     if (!result.ok) return undefined;
@@ -1079,6 +1102,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       signIn: signIn ?? null,
       profileChoice: requestedTarget ? ambiguousProfilesOf(inspection) ?? null : null,
       focusIssuesNonce: options?.focusIssues ? Date.now() : null,
+      focusList: options?.focusIssues === "notChecked" ? "notChecked" : null,
       preserveView: options?.preserveView === true,
       // The job or pipeline a resource file defines, so the graph opens on it. A nonce, as
       // the same one may be asked for again after the user picked another.
@@ -1342,7 +1366,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
 
   async function inspectBundle(
     requestedTarget?: string,
-    options?: { focusIssues?: boolean; trigger?: InspectTrigger },
+    options?: { focusIssues?: boolean | "notChecked"; trigger?: InspectTrigger },
     bundleDirOverride?: string,
   ) {
     const startedAt = Date.now();
@@ -1371,7 +1395,14 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       const openPanel = livePanel();
       if (options?.focusIssues && openPanel && displayedInspection.current) {
         openPanel.reveal(vscode.ViewColumn.One);
-        void send(openPanel.webview, { type: "focusIssues" });
+        void send(openPanel.webview, options.focusIssues === "notChecked" ? { type: "focusIssues", focusList: "notChecked" } : { type: "focusIssues" });
+        return;
+      }
+      // No bundle file in front, as from the Get Started page (#982): the bundle the
+      // extension found, or the one picked when there are several.
+      if (!bundleDirOverride && foundBundles.size > 0) {
+        const found = foundBundles.size === 1 ? [...foundBundles][0] : await pickFoundBundle(statusBarBundle());
+        if (found) await inspectBundle(requestedTarget, options, found);
         return;
       }
       logInspect("no_bundle_file");
@@ -1509,6 +1540,12 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       );
       if (!bundleMessageData) return;
 
+      // Ticks the Get Started steps (#982), however the graph was opened.
+      void vscode.commands.executeCommand("setContext", "databricksBundleInspector.graphOpened", true);
+      if (requestedTarget && !showsPreview) {
+        void vscode.commands.executeCommand("setContext", "databricksBundleInspector.targetChecked", true);
+      }
+
       // Create or show webview panel
       const shown = livePanel();
       if (shown) {
@@ -1544,7 +1581,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
               sendDisplayedBundleData(created);
             },
             selectTarget: (m) => void selectTarget(m.target ?? undefined),
-            chooseProfile: () => void chooseProfileFromGraph(),
+            chooseProfile: (message) => void chooseProfileFromGraph(message.profile),
             // The sign-in banner. The target is the one the banner names, checked against the flow.
             openSignInTerminal: (m) => {
               if (panelNavigation.current.bundleRoot) void signInFlow.openTerminal(panelNavigation.current.bundleRoot, m.target, "graph");
@@ -1642,7 +1679,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
 
         // Kept even if the panel closes while its page loads (a quick close, or a close
         // still under way from before): the next panel then gets it on "webviewReady".
-        displayedInspection.publish(bundleMessageData, new Date());
+        displayedInspection.publish(withLatestSignIn(bundleMessageData), new Date());
         try {
           created.webview.html = await getWebviewContent(
             created.webview,
@@ -1682,8 +1719,17 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   }
 
   /** The graph's "Choose profile" button: pick one of the matching profiles, then check the target again. */
-  async function chooseProfileFromGraph(): Promise<void> {
+  async function chooseProfileFromGraph(profile?: string): Promise<void> {
     const match = displayedInspection.current?.data.profileChoice;
+    if (profile !== undefined) {
+      // A "Use <profile>" button (#983): only a name the banner on screen offers is saved.
+      if (!match?.names.includes(profile)) return;
+      if (getConfiguredProfile(getConfiguration()) !== profile) {
+        await getConfiguration().update("profile", profile, vscode.ConfigurationTarget.Global);
+      }
+      await selectTarget(panelNavigation.current.requestedTarget);
+      return;
+    }
     if (await chooseProfile(match ?? undefined)) await selectTarget(panelNavigation.current.requestedTarget);
   }
 
@@ -1696,15 +1742,19 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         "databricksBundleInspector.test.selectTarget",
         async (target?: string) => {
           await selectTarget(target);
+          await signInFlow.planned();
           return displayedInspection.current?.data;
         },
       ),
       // The sign-in banner of the bundle in the graph, and its Check again as the graph sends it.
-      vscode.commands.registerCommand("databricksBundleInspector.test.signIn", () =>
-        panelNavigation.current.bundleRoot ? (signInFlow.bannerOf(panelNavigation.current.bundleRoot) ?? null) : null,
-      ),
+      // Both wait for the banner's plan: the Databricks CLI lists the profiles after the check (#1060).
+      vscode.commands.registerCommand("databricksBundleInspector.test.signIn", async () => {
+        await signInFlow.planned();
+        return panelNavigation.current.bundleRoot ? (signInFlow.bannerOf(panelNavigation.current.bundleRoot) ?? null) : null;
+      }),
       vscode.commands.registerCommand("databricksBundleInspector.test.checkTargetAgain", async (target: string) => {
         if (panelNavigation.current.bundleRoot) await checkTargetAgain(panelNavigation.current.bundleRoot, target);
+        await signInFlow.planned();
         return displayedInspection.current?.data;
       }),
       vscode.commands.registerCommand(
@@ -1727,6 +1777,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
             ...bundleRow(bundle),
             graph: graphRow(bundle),
             problems: problemsRow(bundle),
+            notChecked: notCheckedRow(bundle),
             targets: targetsRow(bundle),
           })),
           settings: { cli: cliRow(sidebarCli), profile: profileRow(getConfiguredProfile(getConfiguration())) },
@@ -1739,8 +1790,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       })),
       vscode.commands.registerCommand(
         "databricksBundleInspector.test.chooseProfileFromGraph",
-        async () => {
-          await chooseProfileFromGraph();
+        async (profile?: string) => {
+          await chooseProfileFromGraph(profile);
           return displayedInspection.current?.data;
         },
       ),
@@ -1902,7 +1953,11 @@ export function activate(extensionContext: vscode.ExtensionContext) {
    * list shows each one in the editor. Problems with no line in a file are in the graph.
    */
   async function openBundleProblems(root: string): Promise<void> {
-    const { inFiles, graphOnly } = bundleProblems(root);
+    const problems = bundleProblems(root);
+    // A bundle with nothing worse than notes lists its notes (#957).
+    const notesOnly = problems.inFiles.length === 0 && problems.graphOnly === 0;
+    const { inFiles, graphOnly } = notesOnly ? bundleProblems(root, "notes") : problems;
+    const word = notesOnly ? "note" : "problem";
     if (inFiles.length === 1 && graphOnly === 0) return openProblem(inFiles[0]!);
     if (inFiles.length === 0) {
       if (graphOnly > 0) await openGraph(root);
@@ -1925,7 +1980,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         });
       }
       // The task first: several tasks often share one message, such as the same missing file.
-      const icon = problem.severity === vscode.DiagnosticSeverity.Error ? "$(error)" : "$(warning)";
+      const icon = problem.severity === vscode.DiagnosticSeverity.Error ? "$(error)" : notesOnly ? "$(info)" : "$(warning)";
       items.push({
         label: `${icon} ${problem.owner ? `${problem.owner} · ` : ""}${problem.message}`,
         description: `Ln ${problem.range.start.line + 1}`,
@@ -1936,7 +1991,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       items.push(
         { label: "Only in the graph", kind: vscode.QuickPickItemKind.Separator },
         {
-          label: `$(type-hierarchy) ${graphOnly === 1 ? "1 problem has" : `${graphOnly} problems have`} no line in a file`,
+          label: `$(type-hierarchy) ${graphOnly === 1 ? `1 ${word} has` : `${graphOnly} ${word}s have`} no line in a file`,
           description: "opens the graph",
           graph: true,
         },
@@ -1944,8 +1999,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     }
     const total = inFiles.length + graphOnly;
     const picked = await vscode.window.showQuickPick(items, {
-      title: `${path.basename(root)}: ${total} problems · structural preview`,
-      placeHolder: "Go to a problem…",
+      title: `${path.basename(root)}: ${total} ${word}s · structural preview`,
+      placeHolder: `Go to a ${word}…`,
       matchOnDescription: true,
       onDidSelectItem: (item) => {
         const problem = (item as Item).problem;
@@ -2087,6 +2142,10 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       logSidebarAction("open_problems");
       return openBundleProblems(element.root);
     }),
+    vscode.commands.registerCommand(OPEN_NOT_CHECKED_COMMAND, (element?: BundlesElement) => {
+      if (!element) return undefined;
+      return inspectBundle(undefined, { focusIssues: "notChecked", trigger: "sidebar" }, element.root);
+    }),
     vscode.commands.registerCommand("databricksBundleInspector.openGuide", () =>
       vscode.env.openExternal(vscode.Uri.parse(usageDocsUrl(extensionVersion))),
     ),
@@ -2153,29 +2212,36 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     }),
   );
 
+  /** Asks which of the found bundles to open in the graph; undefined when the pick is closed. */
+  async function pickFoundBundle(preferred: string | undefined): Promise<string | undefined> {
+    const picked = await vscode.window.showQuickPick(
+      orderForPicking([...foundBundles], preferred).map((root) => {
+        const check = bundleChecks.get(root);
+        return {
+          label: path.basename(root),
+          description: vscode.workspace.asRelativePath(root, true),
+          detail: bundleSummary(check?.state, bundleProblemCount(root), check?.cliIssue),
+          root,
+        };
+      }),
+      {
+        title: "Databricks Bundle Inspector",
+        placeHolder: "Which bundle do you want to open in the graph?",
+        matchOnDescription: true,
+      },
+    );
+    return picked?.root;
+  }
+
   const statusBarDisposable = vscode.commands.registerCommand(STATUS_BAR_COMMAND, async () => {
     let bundleRoot = statusBarBundle();
     if (foundBundles.size > 1) {
-      const picked = await vscode.window.showQuickPick(
-        orderForPicking([...foundBundles], bundleRoot).map((root) => {
-          const check = bundleChecks.get(root);
-          return {
-            label: path.basename(root),
-            description: vscode.workspace.asRelativePath(root, true),
-            detail: bundleSummary(check?.state, bundleProblemCount(root), check?.cliIssue),
-            root,
-          };
-        }),
-        {
-          title: "Databricks Bundle Inspector",
-          placeHolder: "Which bundle do you want to open in the graph?",
-          matchOnDescription: true,
-        },
-      );
-      if (!picked) return;
-      bundleRoot = picked.root;
+      bundleRoot = await pickFoundBundle(bundleRoot);
+      if (!bundleRoot) return;
     }
-    await inspectBundle(undefined, { focusIssues: true, trigger: "status_bar" }, bundleRoot);
+    // With nothing found and something a target would check, the item says so: open that list (#979).
+    const list = statusBarList(bundleRoot ? bundleProblemCount(bundleRoot) : undefined);
+    await inspectBundle(undefined, { focusIssues: list === "notChecked" ? "notChecked" : true, trigger: "status_bar" }, bundleRoot);
   });
   extensionContext.subscriptions.push(
     disposable,

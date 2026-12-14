@@ -10,6 +10,8 @@ import type { RuntimeSecretRead } from "../runtimeSecrets.js";
 import {
   detectDynamicWidgetReadLineInFile,
   detectQualifiedNamesInFile,
+  detectSchemaParametersInFile,
+  detectNonSqlCellInFile,
   detectRunTargetsInFile,
   detectSecretInNotebook,
   detectSqlParameterMarkersInFile,
@@ -79,7 +81,7 @@ export async function collectFileFacts(
       byFile.set(file, checks);
     };
 
-    const [secrets, widgets, widgetUsage, taskValueUsage, runTargets, sqlParameterMarkers, sqlTextParameters, qualifiedNames] = await Promise.all([
+    const [secrets, widgets, widgetUsage, taskValueUsage, runTargets, sqlParameterMarkers, sqlTextParameters, qualifiedNames, schemaParameters] = await Promise.all([
       detectSecretInNotebook(resolvedPath, fileTypeHint).catch(() => { failed(resolvedPath, "secrets"); return []; }),
       detectWidgetsInFile(resolvedPath, fileTypeHint).catch(() => { failed(resolvedPath, "widget definitions"); return []; }),
       referenceType === "notebook"
@@ -99,6 +101,9 @@ export async function collectFileFacts(
         : undefined,
       referenceType === "notebook" || referenceType === "python_script" || referenceType === "sql"
         ? detectQualifiedNamesInFile(resolvedPath, fileTypeHint).catch(() => { failed(resolvedPath, "schema references"); return undefined; })
+        : undefined,
+      referenceType === "notebook" || referenceType === "python_script" || referenceType === "sql"
+        ? detectSchemaParametersInFile(resolvedPath, fileTypeHint).catch(() => { failed(resolvedPath, "schema references"); return undefined; })
         : undefined,
     ]);
 
@@ -128,7 +133,16 @@ export async function collectFileFacts(
       }
     }
 
+    let nonSqlCell = referenceType === "notebook"
+      ? await detectNonSqlCellInFile(resolvedPath, fileTypeHint).catch(() => { failed(resolvedPath, "notebook cells"); return undefined; })
+      : undefined;
+    // A notebook run with %run is part of this one, so its cells count too (#934).
+    for (const { file } of includedSecrets) {
+      nonSqlCell ??= await detectNonSqlCellInFile(file).catch(() => { failed(file, "notebook cells"); return undefined; });
+    }
+
     const code: FileCodeFacts = {};
+    if (nonSqlCell) code.nonSqlCell = nonSqlCell;
     if (widgetUsage) code.widgetUsage = widgetUsage;
     if (dynamicWidgetReadLine !== undefined) code.dynamicWidgetReadLine = dynamicWidgetReadLine;
     if (taskValueUsage) code.taskValueUsage = taskValueUsage;
@@ -136,6 +150,7 @@ export async function collectFileFacts(
     if (sqlParameterMarkers?.length) code.sqlParameterMarkers = sqlParameterMarkers;
     if (sqlTextParameters?.length) code.sqlTextParameters = sqlTextParameters;
     if (qualifiedNames?.length) code.qualifiedNames = qualifiedNames;
+    if (schemaParameters?.length) code.schemaParameters = schemaParameters;
     if (runtimeSecrets.length) code.runtimeSecrets = runtimeSecrets;
 
     const failures: FileScanFailure[] = [...byFile.entries()].map(([file, checks]) => ({

@@ -1,0 +1,52 @@
+bundle:
+  name: run_job_widgets
+
+resources:
+  jobs:
+    child:
+      name: child
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ./src/load.py
+        - task_key: report
+          notebook_task:
+            notebook_path: ./src/report.sql
+
+    declares:
+      name: declares
+      parameters:
+        - name: other
+          default: x
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ./src/load.py
+
+    parent:
+      name: parent
+      tasks:
+        - task_key: p
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              env: prod
+        # Fails at run time: the called job declares parameters, so env doesn't arrive.
+        - task_key: legacy
+          run_job_task:
+            job_id: ${resources.jobs.declares.id}
+            notebook_params:
+              env: prod
+
+    second:
+      name: second
+      tasks:
+        - task_key: each
+          for_each_task:
+            inputs: '["a"]'
+            task:
+              task_key: inner
+              run_job_task:
+                job_id: ${resources.jobs.child.id}
+                notebook_params:
+                  region: eu

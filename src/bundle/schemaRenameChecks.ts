@@ -6,6 +6,7 @@ import type { InspectorIssue } from "./analysis/findings.js";
 import type { BundleGraph, BundleGraphNode, ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { issueLocation, sourceFileForTask } from "./issueParts.js";
 import { FILE_EXTENSIONS } from "./taskFileDetections.js";
+import { jobParameterReferences } from "./jobSettings.js";
 
 function parentJobHasGitSource(graph: BundleGraph, task: BundleGraphNode): boolean {
   const parentId = task.parentId ?? task.taskData?.parentJobId;
@@ -92,6 +93,11 @@ export function schemasRenamedByTarget(parsedBundle: ParsedBundleConfig, preview
   return { targets: [target], schemas };
 }
 
+/** A value with no dot outside `${...}` and `{{...}}`: a schema's name alone, or a label. */
+function isBare(value: string): boolean {
+  return !value.replace(/\$\{[^}]*\}|\{\{[^}]*\}\}/g, "_").includes(".");
+}
+
 const DOMAIN_TLDS = new Set(["com", "org", "net", "edu", "gov"]);
 const PYTHON_SDK_ROOTS = new Set([
   "spark",
@@ -165,6 +171,16 @@ export function schemaRenameIssues(
   for (const task of tasks) {
     const taskData = task.taskData;
     if (!taskData || parentJobHasGitSource(graph, task)) continue;
+    // A bare value such as `bronze` may be a label or a folder as much as a schema (#1000): it
+    // counts only when this task's SQL uses the parameter in a schema's place. A dotted value
+    // such as `bronze.orders` is in the shape of a schema reference and always counts.
+    const schemaParameters = new Set(
+      (taskData.nestedTask ? [taskData, taskData.nestedTask] : [taskData]).flatMap((data) => data.fileReferences)
+        .filter((ref) => ref.source !== "GIT" && ref.exists)
+        .flatMap((ref) => nodeWithId(graph, `file:${ref.resolvedPath ?? ref.path}`)?.codeFacts?.schemaParameters ?? []),
+    );
+    const parameterMatching = (name: string, value: string) =>
+      isBare(value) && !schemaParameters.has(name) ? undefined : matching(value, { nonSqlString: true });
     for (const data of taskData.nestedTask ? [taskData, taskData.nestedTask] : [taskData]) {
       for (const ref of data.fileReferences) {
         if (ref.source === "GIT" || !ref.exists) continue;
@@ -187,7 +203,7 @@ export function schemaRenameIssues(
         }
       }
       for (const parameter of data.taskParameterReferences) {
-        const schema = parameter.value ? matching(parameter.value, { nonSqlString: true }) : undefined;
+        const schema = parameter.value ? parameterMatching(parameter.name, parameter.value) : undefined;
         if (!schema) continue;
         add({
           id: `schema-renamed-parameter:${task.id}:${parameter.yamlPath}`,
@@ -203,7 +219,12 @@ export function schemaRenameIssues(
       }
     }
     for (const parameter of taskData.jobParameterReferences) {
-      const schema = parameter.default ? matching(parameter.default, { nonSqlString: true }) : undefined;
+      // The job parameter may reach the code under a task parameter's name: `schema: "{{job.parameters.src}}"`.
+      const passedAs = (taskData.nestedTask ? [taskData, taskData.nestedTask] : [taskData]).flatMap((data) => data.taskParameterReferences)
+        .filter((taskParameter) => jobParameterReferences(taskParameter.value ?? "").includes(parameter.name))
+        .map((taskParameter) => taskParameter.name);
+      const usedAs = [parameter.name, ...passedAs].find((name) => schemaParameters.has(name)) ?? parameter.name;
+      const schema = parameter.default ? parameterMatching(usedAs, parameter.default) : undefined;
       if (!schema) continue;
       add({
         id: `schema-renamed-job-parameter:${taskData.parentJobId}:${parameter.name}`,

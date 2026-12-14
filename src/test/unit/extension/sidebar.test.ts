@@ -10,6 +10,7 @@ import {
   compactContents,
   graphRow,
   graphRowOffersSignIn,
+  notCheckedRow,
   pathHints,
   problemsRow,
   profileRow,
@@ -171,9 +172,42 @@ describe("problemsRow", () => {
   });
 
   test("none found says its scope rather than claiming the bundle passed", () => {
-    const row = problemsRow(bundle({ count: { problems: 0, notes: 1 } }));
+    const row = problemsRow(bundle({ count: { problems: 0, notes: 0 }, contents: undefined }));
     expect(row).toMatchObject({ description: "none found · structural preview", status: "none", canOpen: false });
     expect(row.tooltip).toContain("A target can still have its own");
+  });
+
+  test("none found says what was checked: tasks and files (#981)", () => {
+    const contents = { jobs: 2, tasks: 21, pipelines: 1, files: 19 };
+    expect(problemsRow(bundle({ count: { problems: 0, notes: 0 }, contents })).description).toBe("none found · 21 tasks, 19 files");
+    // Pipelines stand in when there are no tasks; one of each is singular.
+    expect(problemsRow(bundle({ count: { problems: 0, notes: 0 }, contents: { jobs: 0, tasks: 0, pipelines: 1, files: 1 } })).description)
+      .toBe("none found · 1 pipeline, 1 file");
+    // Near miss: a bundle with nothing to count keeps the old text, not "none found · ".
+    expect(problemsRow(bundle({ count: { problems: 0, notes: 0 }, contents: { jobs: 0, tasks: 0, pipelines: 0, files: 0 } })).description)
+      .toBe("none found · structural preview");
+    // Near miss: with problems the row is unchanged.
+    expect(problemsRow(bundle({ contents })).description).toBe("2 · structural preview");
+  });
+
+  test("only notes: says how many, as the status bar does, and a click opens them (#957)", () => {
+    const one = problemsRow(bundle({ count: { problems: 0, notes: 1 } }));
+    expect(one).toMatchObject({ description: "1 note · structural preview", status: "notes", canOpen: true });
+    expect(one.tooltip).toContain("1 note, and no problems. Click to open it where it is.");
+    const several = problemsRow(bundle({ count: { problems: 0, notes: 12 } }));
+    expect(several.description).toBe("12 notes · structural preview");
+    expect(several.tooltip).toContain("Click to see all 12, by file, and pick one");
+  });
+
+  test("notes beside problems leave the row about the problems", () => {
+    expect(problemsRow(bundle({ count: { problems: 1, notes: 12 } }))).toMatchObject({
+      description: "1 · structural preview",
+      status: "problems",
+    });
+  });
+
+  test("a failed check with only notes is still not checked", () => {
+    expect(problemsRow(bundle({ state: "failed", count: { problems: 0, notes: 3 } })).description).toBe("not checked");
   });
 
   test("no result yet, or none possible, says what to do", () => {
@@ -434,5 +468,28 @@ describe("typedCliPath", () => {
     ] as const) {
       expect(typedCliPath(value, platform, home)).toBeUndefined();
     }
+  });
+});
+
+describe("notCheckedRow (#979)", () => {
+  const withNotChecked = (pickTarget: number, other: number, overrides: Partial<SidebarBundle> = {}) =>
+    bundle({ count: { problems: 0, notes: 0, notChecked: { pickTarget, other } }, ...overrides });
+
+  test("leads with the action when picking a target would help", () => {
+    expect(notCheckedRow(withNotChecked(2, 1))?.description).toBe("Pick a target to check 2 more");
+  });
+
+  test("says how many can't be checked here when nothing can be done", () => {
+    expect(notCheckedRow(withNotChecked(0, 1))?.description).toBe("1 can't be checked here");
+  });
+
+  test("a fully read bundle has no row", () => {
+    expect(notCheckedRow(bundle())).toBeUndefined();
+    expect(notCheckedRow(withNotChecked(0, 0))).toBeUndefined();
+  });
+
+  test("a bundle whose last check didn't finish has no row", () => {
+    expect(notCheckedRow(withNotChecked(2, 0, { state: "failed" }))).toBeUndefined();
+    expect(notCheckedRow(withNotChecked(2, 0, { state: "pending" }))).toBeUndefined();
   });
 });

@@ -6,7 +6,11 @@ These are the problems the inspector reports. Each one is listed in the Problems
 
 Severities: an **error** is likely to fail `bundle deploy` or the job run, a **warning** may fail or behave differently from what you expect, and a **note** is worth a look but often fine.
 
+**Not checked.** Six codes say what the inspector couldn't look at, not that something is wrong: `path_not_checked`, `environments_not_checked`, `parameters_not_checked`, `check_incomplete`, `unknown_task_type` and `job_only_in_target`. They are in no count of problems or notes and not in the Problems panel. The graph lists them under **Not checked**, apart from Issues, each with what you can do: **Pick a target**, **Fix this line** when a widget read's own code can't be read, or **Nothing to do** when only a run shows it or the inspector doesn't support it yet. A task's details name what wasn't checked (**Parameters not checked**, **File not checked**), so a task the inspector did read never looks skipped. The sidebar and the status bar say `Pick a target to check 2 more` when a target would check them. Copied reviews and the command-line tool list them as before.
+
 Most findings are worded as "may": the inspector reads your local files, while the Databricks CLI and the workspace decide at deploy and run time.
+
+Suggestions for parameter, widget, task and environment names ignore letter case, `_` and `-`, and allow one missing, extra, wrong or adjacent swapped letter. Names shorter than three characters after removing separators, digit-only differences (`step_1` / `step_2`), and whole words added or removed (`catalog` / `target_catalog`) get no suggestion. If more than one name qualifies, none is suggested. File, folder, table and column suggestions use their existing matching rules.
 
 **Codes never change.** Once a code has shipped, it is not renamed or removed, so you can rely on it in notes, searches or scripts.
 
@@ -14,16 +18,16 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 
 - [Files and paths](#files-and-paths): `missing_file`, `notebook_missing_extension`, `missing_pipeline_source`, `unsupported_pipeline_file`, `missing_library`, `not_a_notebook`, `file_is_a_notebook`, `notebook_byte_order_mark`, `path_is_a_folder`, `excluded_from_sync`, `path_not_checked`, `same_workspace_path`, `file_scan_failed`, `check_incomplete`
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`
-- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `unknown_task_reference`, `task_reference_needs_quotes`, `environment_on_legacy_compute`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `outcome_without_condition`, `invalid_outcome`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
+- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `unknown_task_reference`, `task_reference_needs_quotes`, `environment_on_legacy_compute`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `task_without_type`, `task_reference_not_upstream`, `input_outside_for_each`, `condition_task_in_for_each`, `run_job_unknown_job`, `condition_operand_not_number`, `condition_default_not_number`, `outcome_without_condition`, `invalid_outcome`, `outcome_missing`, `depends_on_both_outcomes`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `for_each_run_job_concurrency`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `run_job_parameter_singular`, `run_job_parameter_reference_with_dot`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
 - [Compute](#compute): `runtime_end_of_support`
-- [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameters_not_checked`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`
+- [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameters_not_checked`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_from_other_branch`, `task_value_from_condition_task`, `task_value_from_disabled_task`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`, `warehouse_notebook_not_sql`
 - [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `inspector_check_failed`
 
 ## Files and paths
 
 ### `missing_file`
 
-A task points at a local notebook or file that doesn't exist, including the inner task of a `for_each` task.
+A task points at a local notebook or file that doesn't exist, including the inner task of a `for_each` task. Also a dashboard's or alert's `file_path`, or an app's `source_code_path`, that doesn't exist, or an app's `source_code_path` that is a file, not a folder (#960): `bundle validate` with a target stops on these too, with "failed to read serialized dashboard from file_path", "failed to read .dbalert.json file" or "stat src/no_app: no such file or directory" (checked live, Databricks CLI v1.30.0). Workspace paths and paths from a variable aren't checked for these.
 
 - **Severity:** error.
 - **When it fails:** `bundle validate` with a target stops: "notebook missing.py not found" (checked by deploying, Databricks CLI v1.28.0). A path wrong only in letter case gets further on macOS and Windows: see **Letter case**.
@@ -139,7 +143,7 @@ A pipeline glob (`folder/**`) gets it too when every file in its folder is left 
 
 A task or pipeline path uses a variable, such as `${var.nb_dir}/load.py`, so the structural preview doesn't know which file it is, and none of the checks that read the file ran: missing file, notebook rules, widgets, secrets, task values and files `bundle deploy` would skip. This note says so, so that "not checked" never looks like "no problems".
 
-- **Severity:** note.
+- **Severity:** note. Listed under **Not checked** in the graph, the sidebar and the status bar, apart from problems; it is not in VS Code's Problems panel.
 - **Example:** `notebook_path: ${var.nb_dir}/load.py`.
 - **Fix:** pick a target in the graph. The Databricks CLI then resolves the variable, with its value from the target, overrides or environment, and the file is checked. Nothing needs to change in the bundle.
 - **Limits:** the inspector doesn't resolve variables itself, as their values can come from places the preview doesn't see (`BUNDLE_VAR_<name>`, `--var`, `.databricks/bundle/<target>/variable-overrides.json`). Remote paths (`/Workspace/...`, `dbfs:/`) and paths in a job with `git_source` get no note. With `workspace.sync_mode: immutable`, a target's paths point at the snapshot deploy will upload; they are read from the local files as for any other target.
@@ -168,7 +172,7 @@ The inspector could not finish one or more checks on a local source file. This r
 
 A check stopped before it could examine all its inputs. This is a note about coverage, not a mistake in the bundle. Pipeline glob upload checks stop after 2,000 files and report folders they cannot read. They do not infer that all files are uploaded or supported from a partial listing.
 
-- **Severity:** note.
+- **Severity:** note. Listed under **Not checked** in the graph, the sidebar and the status bar, apart from problems; it is not in VS Code's Problems panel.
 - **Fix:** narrow the pipeline glob or inspect its uploaded files separately. Make unreadable folders readable and check again.
 
 
@@ -271,7 +275,7 @@ A task's `environment_key` names an environment the job doesn't have.
 
 A job's `environments` list is a variable, such as `environments: ${var.envs}`, or one of its environment keys is, and no target is picked. The structural preview keeps the variable as text, so it doesn't know the job's environments, and `unknown_environment_key` didn't run on its tasks. This note says so, so that "not checked" never looks like "no problems".
 
-- **Severity:** note.
+- **Severity:** note. Listed under **Not checked** in the graph, the sidebar and the status bar, apart from problems; it is not in VS Code's Problems panel.
 - **Example:** `Not checked: job "nightly"'s environments use a variable, so they aren't known yet. Pick a target in the graph to check it.` The command-line tool says "Use --target to check it." instead.
 - **Fix:** pick a target in the graph. The Databricks CLI then fills in the variable and each task's `environment_key` is checked. Nothing needs to change in the bundle. Checked live on Databricks CLI v1.28.0: with a target, a misspelled key is found; a job like this with the right keys deploys and runs.
 - **Limits:** only for a job where a task or a for-each task's inner task sets `environment_key`. A list that is still a variable with a target picked gets no note.
@@ -331,12 +335,14 @@ A job writes multiple types inside `trigger`, such as `periodic` and `file_arriv
 
 ### `unknown_task_reference`
 
-A condition operand references an unknown task through `result_state` or `error_code`.
+A task refers to a task that isn't in its job, such as `{{tasks.injest.run_id}}` or `{{tasks.injest.result_state}}`.
 
 - **Severity:** error.
-- **Example:** `{{tasks.injest.result_state}}` when the job has only `ingest`. Validate passes; deploy rejects the reference.
+- **Example:** `{{tasks.injest.result_state}}` when the job has only `ingest`. Validate passes; deploy fails with `Invalid reference: 'tasks.injest.result_state'. Task 'injest' does not exist.` The finding suggests a close match.
 - **Fix:** use a task key from this job.
-- **Checked:** CLI v1.30.0, 2026-12-06, twice for each field, with controls using the existing task. Other fields are not covered by this check. Task value references keep their existing checks.
+- **Checked:** `result_state` and `error_code` in a condition on CLI v1.30.0, 2026-12-06; `run_id` in a condition and in a notebook's `base_parameters` on CLI v1.31.0, 2026-12-11 (#926). Twice each, with controls using the existing task that deploy and run. The same fields as `unknown_job_parameter` are read, and any task field counts (`run_id`, `execution_count`, `notebook_path`, `output...`): #926 saw each of these fail deploy.
+- **Task values:** `{{tasks.injest.values.ready}}` fails deploy the same way, plain and with the key in backticks (live, CLI v1.31.0, 2026-12-11, twice each, #926), also in a job with `git_source` (#926 on CLI v1.30.0). In code, a read of a missing task is `task_value_unknown_task`'s.
+- **Limits:** a key with an unquoted hyphen outside a condition wasn't tested and gets no finding. A task's `description` is not read.
 
 ### `task_reference_needs_quotes`
 
@@ -405,6 +411,74 @@ A `task_key` is empty, is longer than 100 characters, or has a character other t
 - **Fix:** rename the task, and the `depends_on` entries that name it.
 - **Limits:** a for-each task's inner task is checked too. A key from a variable is checked once it resolves.
 
+### `task_without_type`
+
+A task has no task type: none of `notebook_task`, `sql_task`, `spark_python_task` and the rest has settings under it.
+
+- **Severity:** error.
+- **Example:** `notebook_path` indented one level too little, so it sits beside an empty `notebook_task:` in place of under it. `bundle validate` passes, with a warning about an unknown field at most. `bundle deploy` fails with `No task defined for load`. A task with only a `task_key` fails the same way. Checked live on Databricks CLI v1.31.0 (2026-12-10, two runs each); the same job with the path indented under `notebook_task` deploys and runs.
+- **Fix:** give the task one task type, with its settings indented under it.
+- **Limits:** in the structural preview, a task that some target gives a type is not reported; pick the target to check it. A for-each task's inner task is not checked. A task type written with nothing under it (`run_job_task: {}`) counts as a type, and so does a `*_task` key the inspector does not know yet (see [`unknown_task_type`](#unknown_task_type)).
+
+### `task_reference_not_upstream`
+
+A task reads how another task ran, such as `{{tasks.ingest.result_state}}`, without running after it.
+
+- **Severity:** error.
+- **Example:** `load` reads `{{tasks.ingest.result_state}}` and has no `depends_on`. Validate passes; deploy fails with `Task 'ingest' must be a dependency of task 'load'.` A task reading its own state fails with `Reference can only be used in a task that depends on task 'load'.`
+- **Fix:** add the task to `depends_on`. An indirect dependency is enough.
+- **Checked:** CLI v1.31.0, 2026-12-11, twice each: `result_state` in `base_parameters`, a condition, loop inputs, Spark Python parameters and a loop's inner task; `error_code` and `run_id` in `base_parameters`. Direct and indirect dependencies, and an inner task whose loop depends on the task, deploy.
+- **Limits:** only `result_state`, `error_code` and `run_id`; task values are `task_value_not_upstream`'s. The same task fields as `unknown_job_parameter` are read. A reference to a loop's inner task, and an unquoted hyphenated key, get no finding. In the structural preview, a job whose targets set `depends_on` is left alone.
+
+### `input_outside_for_each`
+
+`{{input}}` or `{{input.<key>}}` in a task that isn't a for-each task's inner task.
+
+- **Severity:** error.
+- **Example:** a notebook task with `base_parameters: { day: "{{input}}" }` and no loop around it. Deploy fails with `{{input}} or {{input.<key>}} references are only allowed in nested task of a For each task.`
+- **Fix:** move the reference into the loop's inner task.
+- **Checked:** CLI v1.31.0, 2026-12-11, twice each: `base_parameters`, a condition operand, loop `inputs` and Spark Python parameters fail; an inner task deploys.
+- **Limits:** the same task fields as `unknown_job_parameter` are read. A Run Job task's `job_parameters` and a `description` deploy with it, so they get no finding.
+
+### `condition_task_in_for_each`
+
+An if/else task is a for-each task's inner task.
+
+- **Severity:** error.
+- **Example:** `for_each_task.task.condition_task`. Validate passes; deploy fails with `A task nested in a For each task cannot be an If/else condition task.`
+- **Fix:** move the condition before or after the loop, or test inside the loop's notebook.
+- **Checked:** CLI v1.31.0, 2026-12-11, two deploys.
+
+### `run_job_unknown_job`
+
+A Run Job task's `job_id` is a reference that isn't a job in the bundle.
+
+- **Severity:** error.
+- **Example:** `${resources.jobs.chld.id}` when the job is `child`. Validate passes; deploy fails with `invalid dependency "${resources.jobs.chld.id}", no such node "resources.jobs.chld"`. A pipeline's ID or a job's `name` fails because it is not a number.
+- **Fix:** write `${resources.jobs.<job key>.id}`.
+- **Checked:** CLI v1.31.0, 2026-12-11, twice each: a missing job (also in a loop's inner task), `resources.job`, a pipeline and a job's `name` fail; `.id` and `.job_id` of a real job deploy.
+- **Limits:** literal numeric IDs are not checked. Other resource types and job fields weren't tested and get no finding. A bundle that defines resources in Python, and in the structural preview a job only a target defines, are left alone.
+
+### `condition_operand_not_number`
+
+A greater or less than condition has a value written out that is not a number.
+
+- **Severity:** error.
+- **Example:** `op: GREATER_THAN` with `left: "1,000"`. Validate passes; deploy fails with `Numeric operand "left" is not a valid number. Actual value: 1,000`.
+- **Fix:** write a number, or compare text with `EQUAL_TO` or `NOT_EQUAL`.
+- **Checked:** CLI v1.31.0, 2026-12-11, twice each. Databricks reads numbers as Java does: `NaN`, `Infinity`, `.5`, `5.`, `5d`, `5f` and `0x1p3` deploy; `nan`, `inf`, `5L`, `0x10`, `1_000`, `1,000` and `true` fail.
+- **Limits:** an empty value and a value holding a reference are not judged. A condition inside a loop is `condition_task_in_for_each`'s.
+
+### `condition_default_not_number`
+
+A greater or less than condition reads a job parameter whose default is not a number.
+
+- **Severity:** warning.
+- **Example:** `left: "{{job.parameters.limit}}"` and `limit` defaults to `abc`. Validate and deploy pass; a run with the default fails with `Numeric operand "left" is not a valid number. Actual value: abc`.
+- **Fix:** give the parameter a number as its default.
+- **Checked:** CLI v1.31.0, 2026-12-11, two runs each: `abc`, `1,000`, `1_000` and an empty default fail; `5` and `5d` run.
+- **Limits:** an empty default is not reported, as a value is usually passed when the job runs. Only an operand that is one job parameter and nothing else is followed.
+
 ### `outcome_without_condition`
 
 A `depends_on` entry sets `outcome` on a task that is not an if/else condition task.
@@ -422,6 +496,23 @@ A dependency on an if/else condition task sets an `outcome` other than `"true"` 
 - **Example:** `outcome: "True"`. Deploy fails with `The dependency on task "check" specifies invalid outcome "True". Valid values are "true" and "false"`. Unquoted `outcome: true` deploys: the CLI reads it as `"true"`.
 - **Fix:** use `"true"` or `"false"`, in lower case.
 - **Limits:** a task that depends on the same task twice has each entry checked, at its own line.
+
+### `outcome_missing`
+
+A dependency on an if/else condition task has no `outcome`.
+
+- **Severity:** error.
+- **Example:** `depends_on: [{task_key: gate}]` where `gate` is a condition task. Deploy fails with `The dependency on an if/else condition "gate" does not specify an outcome. Please add "outcome": "true" or "outcome": "false" to the dependency.` Confirmed by the probe, Free Edition, Databricks CLI v1.30.0, 2026-12-08, 2 runs.
+- **Fix:** add `outcome: "true"` or `outcome: "false"`. To run the task either way, see `depends_on_both_outcomes`.
+
+### `depends_on_both_outcomes`
+
+A task depends on both the `"true"` and the `"false"` outcome of the same if/else condition task.
+
+- **Severity:** warning.
+- **What happens:** it deploys, and the task never runs. Each run takes one outcome, so Databricks skips the task with `Excluded because its conditional dependency on gate was not met`, and the run still succeeds. `run_if: ALL_DONE` doesn't change this. Confirmed by the probe, Free Edition, Databricks CLI v1.30.0, 2026-12-08, with the condition true and false.
+- **Fix:** to run a task whichever way the condition goes, make it depend on a task from each branch, with `run_if: AT_LEAST_ONE_SUCCESS` (`NONE_FAILED` and `ALL_DONE` also run it). With the default `run_if` that task is skipped too. A dependency on the condition with no `outcome` fails deploy.
+- **Limits:** only the condition's own outcomes are checked, not a task that waits on tasks from both branches with the default `run_if`.
 
 ### `for_each_inputs_not_array`
 
@@ -443,6 +534,16 @@ A `for_each_task`'s `inputs` is written in the bundle and is longer than 5,000 c
 - **Limits:** inputs that are not a JSON array are `for_each_inputs_not_array` instead. A whole-value dynamic reference or an unresolved bundle variable is filled in later and not judged.
 - **Each item, not checked:** one item in the list may be at most 3,000 bytes, counted in UTF-8 (an accented letter is 2 bytes), and an object item roughly as its JSON text. A longer item deploys, and the run fails with `Max length of a For each input parameter exceeds the limit of 3000 bytes`, also when the list comes from `{{job.parameters.…}}` (Databricks CLI v1.28.0, 2026-11-26, two runs each, #678). No real bundle tested comes close, so the inspector doesn't report it.
 
+### `for_each_run_job_concurrency`
+
+A `for_each_task` runs a `run_job_task` pointing to a job in the bundle with `concurrency` higher than the child job's `max_concurrent_runs`, and the child job has `queue.enabled: false`.
+
+- **Severity:** error.
+- **Example:** a `for_each_task` with `concurrency: 2` calling `${resources.jobs.child.id}`, where `child` has `max_concurrent_runs: 1` (or omitted, since 1 is the default) and `queue.enabled: false`. Deploy passes, then the second concurrent call is skipped with `MAXIMUM_CONCURRENT_RUNS_REACHED` and the loop fails with `Some iterations failed`. With queueing enabled (the default), iterations wait their turn and succeed.
+- **Fix:** lower `concurrency` to at most the child job's `max_concurrent_runs`, raise `max_concurrent_runs` on the child job, or enable queueing (`queue.enabled: true` or remove `queue.enabled: false`). If the child limit is `0`, raise it to at least `1`: zero skips all new runs, even with serial loop execution (including omitted `concurrency`, which defaults to `1`).
+- **Input count:** a literal JSON array caps parallel calls at its number of items. An empty list makes no calls; a list with at most the child limit does not trigger this check, even with a higher configured `concurrency`.
+- **Limits:** only checks a `run_job_task` inside a `for_each_task` whose `job_id` references a job in the bundle. Separate `run_job_task` tasks calling the same child job are not checked. Unresolved bundle variables in `concurrency` or `max_concurrent_runs` are not judged.
+
 ### `unknown_job_parameter`
 
 A task refers to `{{job.parameters.<name>}}`, and its job has no parameter with that name.
@@ -450,7 +551,7 @@ A task refers to `{{job.parameters.<name>}}`, and its job has no parameter with 
 - **Severity:** error.
 - **Example:** `base_parameters: {env: "{{job.parameters.evn}}"}` in a job whose parameter is `env`. Deploy fails with `Reference 'job.parameters.evn' in task 'load' refers to an undefined job parameter 'evn'. Please add this parameter to your job before referencing it in your tasks.` Letter case counts: `{{job.parameters.Env}}` fails the same way. A job with no parameters at all fails too.
 - **Fix:** use the name of one of the job's parameters, or add the parameter. The finding suggests a close match.
-- **Checked fields:** `notebook_task.base_parameters`, `condition_task.left` and `right`, `spark_python_task.parameters`, `python_wheel_task.parameters` and `named_parameters`, `sql_task.parameters`, `dbt_task.commands` and `for_each_task.inputs`, also in a for-each task's inner task. Each was deployed with an unknown name on Databricks CLI v1.28.0 on 2026-11-25 and failed. Spaces inside the braces (`{{ job.parameters.x }}`), brackets (`{{job.parameters.[x]}}`) and a reference inside other text count.
+- **Checked fields:** `notebook_task.base_parameters`, `condition_task.left` and `right`, `spark_python_task.parameters`, `python_wheel_task.parameters` and `named_parameters`, `sql_task.parameters`, `dbt_task.commands` and `for_each_task.inputs`, also in a for-each task's inner task. Each was deployed with an unknown name on Databricks CLI v1.28.0 on 2026-11-25 and failed. Spaces inside the braces (`{{ job.parameters.x }}`), brackets (`{{job.parameters.[x]}}`), backticks (``{{job.parameters.`x`}}``, live on CLI v1.31.0, #926) and a reference inside other text count. A dotted name in backticks wasn't tested and gets no finding.
 - **Limits:** a task's `description` deploys with any name, so it is not checked; nor are fields not tested. The job is checked as the CLI resolved it, so a parameter a target adds counts. When a parameter name can't be resolved offline, the job's references aren't judged. The older `${job.parameters.<name>}` form is not this check.
 - **Run Job tasks:** source references in `run_job_task.job_parameters` are informational instead: see `run_job_parameter_not_declared`. Callers can supply undeclared names at runtime.
 
@@ -462,8 +563,30 @@ A value in `run_job_task.job_parameters` refers to a source parameter not declar
 - **Example:** `env: "{{job.parameters.typo}}"` when the calling job has no declared parameter named `typo`. If it is still missing when the task runs, reference resolution fails. A caller supplying `typo` through `run-now` makes the same reference succeed.
 - **Fix:** check the spelling, declare the parameter, or ensure the caller supplies it when starting the job. A close declared name is suggested when available.
 - **Scope:** direct Run Job tasks and a for-each task's inner Run Job task; spaced, bracketed and embedded source references count. Names are checked against the calling job, including parameters resolved for a selected target. Each missing name is reported once per task. If declared names cannot be resolved offline, the finding is withheld.
-- **Limits:** extra destination keys are valid and are not reported. Runtime-supplied names can still produce this informational finding, because the inspector does not know the eventual invocation parameters. Other namespaces and malformed references are outside this check.
+- **Limits:** extra destination keys are valid and are not reported. Runtime-supplied names can still produce this informational finding, because the inspector does not know the eventual invocation parameters. Other namespaces and malformed references are outside this check; `{{job.parameter.<name>}}`, without the s, is `run_job_parameter_singular`.
 - **Checked:** Free Edition, CLI v1.30.0, 2026-12-04, twice per case. Validate and deploy accepted missing sources; runs failed without the value and succeeded when it was supplied at runtime, also inside loops. This check is classified as advice because the missing declaration alone does not establish a failure. See [the live matrix and evidence](testing.md#probe-run-job-parameter-passing).
+
+### `run_job_parameter_singular`
+
+A value in `run_job_task.job_parameters` refers to `{{job.parameter.<name>}}`, with `parameter` where `parameters` belongs.
+
+- **Severity:** error.
+- **Example:** `env: "{{job.parameter.source}}"`. Validate and deploy pass, then the task fails with `Unexpected error while resolving references`, even when the calling job declares `source`.
+- **Fix:** write `{{job.parameters.<name>}}`.
+- **Scope:** the reference as the whole value or inside other text (`run-{{job.parameter.source}}`), in a direct Run Job task or a for-each task's inner Run Job task. Each value is reported once.
+- **Limits:** only these forms failed live. A spaced (`{{ job.parameter.x }}`) or bracketed form, and the same text in other task fields such as `notebook_task.base_parameters`, were not tested and are not reported. Other unfamiliar brace text is not treated as a mistake: `{{not_a_reference}}` reaches the child job as literal text. Other malformed reference forms have not been tested.
+- **Checked:** Free Edition, Databricks CLI v1.30.0, 2026-12-07, two runs each: an undeclared name, a declared name, inside other text and in a loop's inner task all failed at run time; the same job written with `{{job.parameters.source}}` ran, and the child job received the resolved value. First seen in the #788 live matrix (2026-12-04, two runs).
+
+### `run_job_parameter_reference_with_dot`
+
+A value in `run_job_task.job_parameters` has a dot in a `{{job.parameters.…}}` name, such as `{{job.parameters.a.b}}`.
+
+- **Severity:** error.
+- **Example:** `env: "{{job.parameters.a.b}}"`. Validate and deploy pass, then the task fails with `Unexpected error while resolving references`, even when the calling job declares a parameter named `a.b`.
+- **Fix:** rename the parameter without a dot, for example `a_b`, and use that name in the reference.
+- **Scope:** the reference as the whole value or inside other text, in a direct Run Job task or a for-each task's inner Run Job task. In other task fields the same reference fails at deploy and is `job_parameter_reference_with_dot`. A dotted name is not also reported as `run_job_parameter_not_declared`.
+- **Limits:** only `{{job.parameters.a.b}}` with no spaces or brackets failed live. The spaced (`{{ job.parameters.a.b }}`) and bracketed (`{{job.parameters.[a.b]}}`) forms were not tested and are not reported here.
+- **Checked:** Free Edition, Databricks CLI v1.30.0, 2026-12-08, two runs, and again with the live probe on CLI v1.31.0, 2026-12-10, two runs. A reference to a name without a dot resolved, and the child job received the parent's value.
 
 ### `job_parameter_reference_with_dot`
 
@@ -505,7 +628,7 @@ A pipeline task refreshes a table or flow its pipeline doesn't create.
 
 A job is written only under a target, such as `targets.prod.resources.jobs.nightly`, and no target is picked. The structural preview leaves that job out, so it isn't in the graph and none of the job checks ran on it. This note says so, so that "not checked" never looks like "no problems".
 
-- **Severity:** note, in the panel's Issues list and the command-line tool's output. It is not in VS Code's Problems panel, the YAML file or the review report.
+- **Severity:** note, in the graph's **Not checked** list, the sidebar, the status bar and the command-line tool's output. It is not in VS Code's Problems panel, the YAML file or the review report.
 - **Example:** `Job "nightly" is only in target "prod": pick prod to check it.` A job written under several targets gets one note naming them all. The command-line tool says "check it with --target prod." instead.
 - **Fix:** pick the target in the graph, or pass `--target` to the command-line tool. The Databricks CLI then adds the job to the bundle and every check runs on it. Nothing needs to change in the bundle.
 - **Limits:** a job also written in the bundle's own `resources` gets no note, as it is checked already.
@@ -545,10 +668,11 @@ A notebook reads a widget that may have no value when it runs as a job: neither 
 
 - **Severity:** warning.
 - **Example:** `dbutils.widgets.get("run_date")`, with no `run_date` in `base_parameters` or the job's `parameters`. The run fails with "No input widget named run_date is defined". `getArgument("run_date")` and `dbutils.widgets.getArgument("run_date")` fail the same way.
-- **Not reported:** `getArgument("run_date", "2024-01-01")`, in either spelling, which returns its second argument when the widget isn't set (checked with job runs on Databricks CLI v1.28.0). A default given by keyword is still reported, as only the positional form was checked. Also not reported for Python reads guarded by an `except` fallback that catches the missing widget and doesn't always re-raise: a bare `except`, or one naming `Exception`, `BaseException`, `Py4JJavaError` or `Py4JError`, alone or in a tuple. On serverless job runs (CLI v1.30.0, 2026-12-06, two runs each) the read raised `py4j.protocol.Py4JJavaError`; `except AnalysisException` and `except ValueError` did not catch it, so those are still reported. A `raise` under a condition, such as `if "x" in str(e): raise`, still counts as a fallback; a `raise` that always runs, directly or under `if True:`, does not. Classic compute was not tested. Also not reported for reads guarded by `if "<name>" in dbutils.widgets.getAll()`, or code inside `if False:`. Membership evidence is invalidated by intervening dictionary mutations or widget removal and does not extend into a deferred function body.
+- **Not reported:** `getArgument("run_date", "2024-01-01")`, in either spelling, which returns its second argument when the widget isn't set (checked with job runs on Databricks CLI v1.28.0). A default given by keyword is still reported, as only the positional form was checked. Also not reported for Python reads guarded by an `except` fallback that catches the missing widget and doesn't always re-raise: a bare `except`, or one naming `Exception`, `BaseException`, `Py4JJavaError` or `Py4JError`, alone or in a tuple. On serverless job runs (CLI v1.30.0, 2026-12-06, two runs each) the read raised `py4j.protocol.Py4JJavaError`; `except AnalysisException` and `except ValueError` did not catch it, so those are still reported. A `raise` under a condition, such as `if "x" in str(e): raise`, still counts as a fallback; a `raise` that always runs, directly or under `if True:`, does not. Classic compute was not tested. `with contextlib.suppress(...)` naming one of those exceptions counts the same way. A read inside a function counts as guarded when every use of that function in the same file is a call in such a spot (#1002); a function that is passed around, decorated, a method, `async`, a generator, or defined twice is not followed, and calls from a notebook that runs this one with `%run` are not seen. Also not reported for reads guarded by `if "<name>" in dbutils.widgets.getAll()` or `in dbutils.notebook.entry_point.getCurrentBindings()` (each also with `.keys()`; the latter live, serverless, CLI v1.31.0, 2026-12-11, twice, #1003), or code inside `if False:`. Membership evidence is invalidated by intervening dictionary mutations or widget removal and does not extend into a deferred function body.
 - **Defaults:** only a widget created on `dbutils` (`dbutils.widgets.text("run_date", "")`, also through a variable or `self.dbutils`) or with `CREATE WIDGET` in SQL counts. Widgets created in one language's cell (such as Python) also count for reads in another language's cell (such as `%sql`) in the same notebook (checked with job runs on serverless and classic compute, CLI v1.30.0, 2026-12-06). One removed with `remove("run_date")` before it is read doesn't: the read fails with the same error (checked with job runs on Databricks CLI v1.28.0). `removeAll()` is treated the same way.
 - **Not checked:** a notebook that creates a widget by a name that isn't a string literal, such as `dbutils.widgets.text(name, default)` in a helper function or a loop, in that notebook or one it runs with `%run`. That widget may be any of the ones it reads, so none is reported, and the file is listed as not checked (#767).
 - **Fix:** pass it in the task's `base_parameters` or the job's `parameters`, or give the widget a default in the notebook. When the name is close to one that is passed, the warning suggests it.
+- **Passed by a Run Job task (#943):** when a Run Job task in the bundle passes the name to this job, the warning says the widget may come only from that job and shows the line that gives it a default. The value is still missing when the job runs on its own. `job_parameters` count; `notebook_params` count only when the called job declares no parameters and the task sets no `job_parameters`, as the run fails otherwise (checked with job runs on Databricks CLI v1.30.0, 2026-12-08). The `%run` warning and a read before the widget is created keep their usual text.
 
 The `%run` child shares widgets already created by its caller and parameters passed to the task. Caller creations below the `%run` do not count. Confirmed with CLI v1.30.0 serverless runs, 2026-12-06, two runs each for caller-created widgets, task base parameters and explicit `%run` arguments. SQL markers after `ELSEIF` also count as reads; two missing-binding runs failed with `UNBOUND_SQL_PARAMETER`, and bound controls succeeded. `VERSION AS OF :v` is recognized as a clause, while `of:field` remains JSON extraction. In two paired serverless runs a missing `v` failed with `UNBOUND_SQL_PARAMETER`; bound and literal-version controls passed. These probes supplied an unrelated parameter to exercise binding, since an empty-widget variant exposed an unreliable serverless parser error or timeout.
 
@@ -559,16 +683,19 @@ A task passes a parameter that its notebook never reads as a widget. Often harml
 - **Severity:** note.
 - **Example:** `base_parameters: { layer: raw }`, and the notebook reads no `layer` widget.
 - **Fix:** read it in the notebook, or remove it from `base_parameters`.
-- **Limits:** when the notebook reads widgets by names only known at runtime (a name from a variable, `dbutils.widgets.getAll()`, or `dbutils.widgets` passed to other code), the inspector reports [`parameters_not_checked`](#parameters_not_checked) instead.
+- **Suggestions:** a parameter already offered by a missing-widget warning is not reported again here. When no unique spelling is close enough, the unused-parameter note stays visible.
+- **Limits:** when the notebook reads widgets by names only known at runtime (a name from a variable, `dbutils.widgets.getAll()`, `dbutils.notebook.entry_point.getCurrentBindings()`, or `dbutils.widgets` passed to other code), the inspector reports [`parameters_not_checked`](#parameters_not_checked) instead.
+- **Helper modules (#956):** a parameter read by literal name in a `.py` module the notebook imports counts as read. Imports are followed as a job run finds them (checked live on serverless, Databricks CLI v1.30.0): modules and packages in the notebook's own folder (`import settings`, `from pkg.settings import x`, `from pkg import settings`), relative imports inside a package, and what those modules import, five levels deep. The module's read counts only when it imports `dbutils` from `databricks.sdk.runtime`, or imports `DBUtils` from `pyspark.dbutils` and reads on a value made by `DBUtils(...)`, such as `dbutils = DBUtils(spark)` (#1004; checked live on serverless, Databricks CLI v1.31.0, 2026-12-10, two runs: the module read the task's parameter); a bare `dbutils` or `getArgument` fails the run with a NameError. Not followed, because the run fails: a relative import in the notebook itself, a package at the bundle root from a notebook in a subfolder, and a file with the Databricks notebook header. Installed packages and wheels aren't read.
 
 ### `parameters_not_checked`
 
-A task passes parameters to a notebook, and the notebook reads widgets by names only known when it runs, such as `dbutils.widgets.get(name)`, `dbutils.widgets.getAll()`, or passing `dbutils.widgets` to other code. Because the inspector cannot match the task's parameters to runtime widget names, it reports this note instead of guessing that those parameters are unused.
+A task passes parameters to a notebook, and the notebook reads widgets by names only known when it runs, such as `dbutils.widgets.get(name)`, `dbutils.widgets.getAll()`, `dbutils.notebook.entry_point.getCurrentBindings()` (which returns the task's and the job's parameters, as `getAll()` does: live, serverless, CLI v1.31.0, 2026-12-11, twice, #1003), or passing `dbutils.widgets` to other code. Because the inspector cannot match the task's parameters to runtime widget names, it reports this note instead of guessing that those parameters are unused.
 
-- **Severity:** note.
+- **Severity:** note. Listed under **Not checked** in the graph, the sidebar and the status bar, apart from problems; it is not in VS Code's Problems panel.
 - **Example:** `base_parameters: { a: "1", c: "2" }` on a notebook that calls `dbutils.widgets.get(name)`: `Not checked whether the notebook uses "a", "c": it reads widgets by names only known at runtime.`
 - **Fix:** check the notebook's runtime widget code by hand to confirm the parameters are used, or read the widgets by literal name. Nothing needs to change if the notebook uses them at runtime.
 - **Limits:** parameters already matched by a literal widget read or default in the notebook are excluded from this note. When every task parameter is matched, no note is shown.
+- **A widget read that can't be read (#1020):** when the code of a widget read itself doesn't parse, such as `dbutils.widgets.get("catalog_name)` with the quote never closed, the note says so and names the line: `Not checked whether the notebook uses "table_name": line 28 can't be read.` Its step is **Fix this line to check it**. The name in such a read is a guess, so it gets no missing-widget warning and doesn't count as reading a parameter. Only the read's own call is looked at: a Python error elsewhere on the line or in the notebook leaves the read checked as usual. A missing closing `)` hides the call itself, and the read is not seen.
 
 ### `parameter_name_case`
 
@@ -578,7 +705,7 @@ A task's `base_parameters` or the job's `parameters` has a name that matches a P
 - **When it goes wrong:** silently, at run time. Checked with job runs (2 each, Databricks CLI v1.30.0, 2026-12-03): `base_parameters: { catalog: prod }` and a job parameter `catalog` with default `prod` both left `dbutils.widgets.text("CATALOG", "dev")` at `dev`. Spelled `CATALOG`, both set it to `prod`.
 - **Example:** `base_parameters: { catalog: prod }`, and the notebook has `dbutils.widgets.text("CATALOG", "dev")` and `dbutils.widgets.get("CATALOG")`.
 - **Fix:** rename the parameter to the widget's name, or the widget to the parameter's.
-- **Not reported:** when both spellings are passed, so the widget is set. A widget with no default gets [`widget_not_set`](#widget_not_set) instead, which already names the parameter.
+- **Not reported:** when both spellings are passed, so the widget is set. When [`widget_not_set`](#widget_not_set) already suggests the parameter, the case warning is suppressed. Short or ambiguous names can receive both warnings because no suggestion is offered.
 - **Limits:** only Python widgets are compared, as only those were checked live; SQL widgets (`CREATE WIDGET`, `:name`) aren't. Not reported when the notebook reads widgets by names only known at run time. A task parameter is shown at its line in the YAML, a job parameter at the widget's read in the notebook, once for each task that runs it.
 
 ### `sql_parameter_not_set`
@@ -624,21 +751,23 @@ A SQL file run by a SQL file task uses a `{{name}}` parameter where SQL needs a 
 Task code or a task's parameters write the name of a schema this bundle defines, and a target deploys that schema under another name. The CLI adds the target's name prefix to every bundle schema: development mode makes `sales` into `dev_<you>_sales`, and `presets.name_prefix` adds its own prefix. Only `${resources.schemas.<key>.name}` follows the rename, so a written name points at a schema that may not exist in that target: deploy succeeds and the run fails with `SCHEMA_NOT_FOUND`. Or it may be a different schema with the same name: when another target, such as production, has already deployed the unprefixed name, a development run reads and writes that schema instead of its own.
 
 - **Severity:** warning.
-- **Example:** `SELECT * FROM workspace.sales.orders` in a SQL file or `%sql` cell, or `base_parameters: { schema: sales }`, with `resources.schemas.x.name: sales` and a `mode: development` target.
+- **Example:** `SELECT * FROM workspace.sales.orders` in a SQL file or `%sql` cell, or `base_parameters: { schema: sales.orders }`, with `resources.schemas.x.name: sales` and a `mode: development` target.
 - **Fix:** pass `${resources.schemas.<key>.name}` to the task as a parameter and read it in the code, or use it in place of the written name in YAML.
 - **Limits:**
   - With a target picked, the written names come from the structural preview, and the finding shows the name that target creates. It is reported when the target adds something in front of the written name; a target that sets another name for the schema is not reported.
   - In code, a name counts when it sits in the schema's place of a dotted name: the middle of `workspace.sales.orders` (when the catalog matches the schema's catalog or is unknown), the first of `sales.orders`, or the second of `workspace.sales` when `workspace` is the schema's catalog (or the catalog is a variable). Names are read in SQL files and SQL notebook cells (including `%sql`), with SQL table aliases and CTEs skipped. Comments don't count, and neither does a name on its own. Python strings are not checked, including `spark.table(...)` arguments and SQL passed to `spark.sql(...)`; no warning does not establish that Python schema references follow the rename. Widget, secret, task value, and notebook-run checks on `dbutils` calls still apply.
-  - In YAML, task parameter values and job parameter defaults are read. Other places, such as a Python task's command-line `parameters`, are not.
+  - In YAML, task parameter values and job parameter defaults are read. Other places, such as a Python task's command-line `parameters`, are not. A dotted value such as `sales.orders` is always read. A bare value such as `sales` may be a label or a folder name, so it counts only when the task's SQL uses that parameter in a schema's place (#1000): `IDENTIFIER(:p || '.orders')`, `IDENTIFIER('main.' || :p || '.orders')` (also with `concat(...)` or `{{p}}`), `USE SCHEMA IDENTIFIER(:p)`, `USE IDENTIFIER(:p)`, `CREATE SCHEMA` or `DROP SCHEMA` with `IDENTIFIER(:p)`, or a legacy `${p}.orders`. A job parameter also counts when a task passes it on, as in `schema: "{{job.parameters.src}}"`. A bare value read only in Python, such as `spark.table(f"{schema}.orders")`, is not reported.
   - Not reported when `experimental.skip_name_prefix_for_schema` is set, or when the schema's name is a variable.
 
 ### `task_value_unknown_task`
 
-`dbutils.jobs.taskValues.get(...)` or `{{tasks.<task>.values.<key>}}` reads from a task that isn't in the job. Databricks reports this as an error when the job runs.
+`dbutils.jobs.taskValues.get(...)` or `{{tasks.<task>.values.<key>}}` reads from a task that isn't in the job. Databricks reports this as an error when the job runs. Written in a task field that `unknown_task_reference` reads, deploy fails instead, so that check reports it (#926).
 
 - **Severity:** warning.
 - **Example:** `taskValues.get(taskKey="ingets", key="rows")` in a job whose task is `ingest`.
 - **Fix:** use the `task_key` of a task in the same job. When the name is close to one, the warning suggests it.
+- **Git:** in a job with `git_source`, references written in the YAML are checked; the task's code comes from Git and is not read.
+- **Limits:** a `{{tasks...}}` in a task's `description` is not read: Databricks doesn't fill it in, and a task named there that doesn't exist deploys and runs (live, Databricks CLI v1.30.0, 2026-12-08).
 
 ### `task_value_not_upstream`
 
@@ -648,6 +777,33 @@ A task reads a value from a task that doesn't run before it, so the value may no
 - **Example:** `report` reads from `ingest`, and `ingest` is not in `report`'s `depends_on`, directly or through another task.
 - **Fix:** add the task to `depends_on`.
 - **For-each tasks:** a read by the inner task's key needs the for-each task in `depends_on`.
+
+### `task_value_from_other_branch`
+
+A `{{tasks.<task>.values.<key>}}` written in the YAML reads from a task that waits on one outcome of an if/else condition, while the reading task waits on the other outcome of the same condition. When the reading task runs, the other task was skipped and set no values.
+
+- **Severity:** warning.
+- **When it fails:** validate and deploy pass. With `run_if: ALL_DONE` the reading task fails: `Task value referenced by 'tasks.producer.values.ready' was not found`, and the run fails. Confirmed by the probe, Free Edition, Databricks CLI v1.30.0, 2026-12-08, 2 runs; with the producer on the same branch it runs.
+- **Fix:** read the value from a task that runs on the same branch, or before the condition.
+- **Limits:** only outcomes written directly in each task's `depends_on` are compared, not ones reached through other tasks. Reads in notebook or Python code are not checked.
+
+### `task_value_from_condition_task`
+
+A `{{tasks.<task>.values.<key>}}` written in the YAML reads from an if/else condition task. A condition task runs no code, so it sets no values.
+
+- **Severity:** warning.
+- **When it fails:** validate and deploy pass; the reading task fails when the job runs: `Failed to resolve references: Task value referenced by 'tasks.up.values.ready' was not found`. Confirmed by the probe, Free Edition, Databricks CLI v1.30.0, 2026-12-08, 2 runs.
+- **Fix:** read the value from the task that sets it. A condition's `{{tasks.<task>.result_state}}` can still be read.
+- **Limits:** reads in notebook or Python code (`dbutils.jobs.taskValues.get`) are not checked.
+
+### `task_value_from_disabled_task`
+
+A `{{tasks.<task>.values.<key>}}` written in the YAML reads from a task with `disabled: true`. A disabled task is skipped and sets no values.
+
+- **Severity:** warning.
+- **When it fails:** validate and deploy pass. With `run_if: ALL_DONE`, the reading task fails: `Failed to resolve references: Task value referenced by 'tasks.producer.values.ready' was not found`, and the run fails. With the default `run_if`, Databricks disables the reading task and everything after it, and the run succeeds. Confirmed by the probe and by hand, Free Edition, Databricks CLI v1.30.0, 2026-12-08, 2 runs each. The [docs](https://docs.databricks.com/aws/en/jobs/disabled-tasks) say the same for an if/else condition.
+- **Fix:** enable the task, or stop reading its value.
+- **Limits:** reads in notebook or Python code (`dbutils.jobs.taskValues.get`) are not checked: they weren't tested live.
 
 ### `task_value_key_not_set`
 
@@ -669,6 +825,7 @@ Code reads a secret using a secret scope's resource key from the bundle instead 
 - **Checked calls:** `dbutils.secrets.get`, `getBytes` and `list` in Python, the SDK's `secrets.get_secret`, `secret()` and `try_secret()` in SQL, and `{{secrets/<scope>/<key>}}` in cluster settings. Also a scope the code reads from a notebook parameter, by that parameter's value in the bundle: a job parameter's over the task's own.
 - **Fix:** use the scope's `name`.
 - **Limits:** a scope with that name that exists outside the bundle is fine.
+- **Name from a variable:** a scope's `name: ${var.scope_name}` is compared by its value for the target shown, as Databricks knows the scope (#959). When the value can't be filled in (no default, a lookup, or a value set only at deploy), the warning isn't given for that scope. A read that is right for one target and wrong for another isn't flagged.
 
 ### `run_target_not_found`
 
@@ -687,6 +844,16 @@ A notebook that exists but that `bundle deploy` doesn't upload, for example beca
 - **Example:** `%run ./shared/helpers`, with no `shared/helpers.py` (or `.sql`, `.scala`, `.r`, `.ipynb`) next to the notebook.
 - **Fix:** point it at a notebook in the bundle, with a relative path (`./name` or `../folder/name`).
 - **Limits:** only paths written out as relative paths are checked, with or without quotes (`%run "./helper"`). Absolute workspace paths (`/Workspace/...`), bare names, and paths built at run time (`dbutils.notebook.run(name, ...)`, f-strings) aren't. Neither are relative paths that leave the bundle folder (`%run ../../../env_config` from `src/helper/`): they lead to a notebook in the workspace that the bundle doesn't deploy, which the local files can't show (#768). Such a `%run` is listed under "Not checked" as one the widget check couldn't follow, unless a notebook is at that path on this computer; a `dbutils.notebook.run` isn't listed. With `sync.paths` reaching above the bundle folder, a missing notebook in those synced folders isn't reported either. Only the task's own notebook is checked, not notebooks it pulls in with `%run`, whose own paths may resolve from the calling notebook's folder. Jobs with a `git_source` aren't checked.
+
+### `warehouse_notebook_not_sql`
+
+A notebook task runs on a SQL warehouse (`warehouse_id`), and its notebook has a cell that isn't SQL.
+
+- **Severity:** error.
+- **Example:** a `.py` notebook with Python code and `notebook_task.warehouse_id`. Validate and deploy pass; the run fails with `Unsupported cell during execution. SQL warehouses only support executing SQL cells.`
+- **Fix:** rewrite the cell in SQL, or remove `warehouse_id`.
+- **Checked:** serverless SQL warehouse, CLI v1.31.0, 2026-12-11, two runs each. These fail: Python code, a cell holding only a comment or a string, `%python`, `%sh`, `%pip` (as `Workload failed`), a `%run` of a Python notebook, and `.ipynb`. These run: SQL, empty cells, titled `%sql` and `%md` cells, and (CLI v1.30.0, 2026-12-08) a Python notebook whose cells are all `%sql` or `%md`.
+- **Limits:** one finding per task, on the first such cell. Scala and R cells are not checked, nor notebooks from Git.
 
 ## Bundle configuration
 
@@ -861,7 +1028,7 @@ The CLI reports a field it doesn't know, or one that is deprecated, for your CLI
 
 A task type the inspector doesn't recognise. It does not mean the task is invalid: the graph shows it without type-specific details.
 
-- **Severity:** note.
+- **Severity:** note. Listed under **Not checked** in the graph, the sidebar and the status bar, apart from problems; it is not in VS Code's Problems panel.
 - **Fix:** nothing needed. If it is a newer task type, the inspector may not support it yet.
 
 ### `git_source_not_recommended`

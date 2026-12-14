@@ -201,10 +201,10 @@ describe("review findings", () => {
     expect(kinds(findings)).toEqual(["duplicate_task_key:1"]);
   });
 
-  test("the suggestion for a near miss doesn't depend on the order of the tasks", () => {
+  test("an ambiguous suggestion is omitted regardless of task order (#948)", () => {
     const suggest = (keys: string[]) => findDependencyProblems({ j: job(...keys.map((k) => task(k)), task("after", "LOAD")) }, [])[0]!.title;
-    expect(suggest(["load", "Load"])).toContain('Did you mean "Load"?');
-    expect(suggest(["Load", "load"])).toContain('Did you mean "Load"?');
+    expect(suggest(["load", "Load"])).not.toContain("Did you mean");
+    expect(suggest(["Load", "load"])).not.toContain("Did you mean");
   });
 
   test("keys differing in case or a trailing space are different tasks, as the CLI keeps them", () => {

@@ -1,0 +1,17 @@
+{
+  "check": "run_job_unknown_job",
+  "issue": 938,
+  "note": "docs/checks.md#run_job_unknown_job: Databricks CLI v1.31.0, 2026-12-11.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "no such node"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

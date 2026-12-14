@@ -242,6 +242,7 @@ describe("dbutils under other names", () => {
       hasDynamicCreates: false,
       hasUnresolvedRuns: false,
       runReadNames: [],
+      importedReadNames: [],
       unsetRunReads: [],
       runFiles: [],
     });

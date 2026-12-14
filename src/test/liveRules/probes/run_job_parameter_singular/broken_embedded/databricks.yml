@@ -1,0 +1,28 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    child:
+      name: __NAME__-child
+      parameters:
+        - name: env
+          default: child-default
+      tasks:
+        - task_key: inspect
+          notebook_task:
+            notebook_path: ./child.py
+    probe:
+      name: __NAME__
+      parameters:
+        - name: source
+          default: parent-sentinel
+      tasks:
+        - task_key: call
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              env: "run-{{job.parameter.source}}"

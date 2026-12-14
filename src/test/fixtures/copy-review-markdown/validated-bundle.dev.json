@@ -1,0 +1,128 @@
+{
+  "bundle": {
+    "deployment": {
+      "lock": {
+        "enabled": false
+      }
+    },
+    "environment": "dev",
+    "git": {
+      "actual_branch": "fix/1040-copy-review-markdown",
+      "branch": "fix/1040-copy-review-markdown",
+      "bundle_root_path": "src/test/fixtures/copy-review-markdown",
+      "commit": "39aa1338aaebdf42f9b97ba7c2c79ecb02dfcf68",
+      "origin_url": "https://github.com/uncoverthestack/databricks-bundle-inspector.git"
+    },
+    "mode": "development",
+    "name": "copy-review-markdown",
+    "target": "dev"
+  },
+  "presets": {
+    "jobs_max_concurrent_runs": 4,
+    "name_prefix": "[dev jane_doe] ",
+    "pipelines_development": true,
+    "tags": {
+      "dev": "jane_doe"
+    },
+    "trigger_pause_status": "PAUSED"
+  },
+  "resources": {
+    "jobs": {
+      "daily": {
+        "max_concurrent_runs": 4,
+        "name": "[dev jane_doe] Daily",
+        "queue": {
+          "enabled": true
+        },
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_expression": "0 0 2 * * ?",
+          "timezone_id": "America/New_York"
+        },
+        "tags": {
+          "dev": "jane_doe"
+        },
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "src/nb.py"
+            },
+            "task_key": "load"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              }
+            ],
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.silver.id}"
+            },
+            "task_key": "refresh"
+          }
+        ]
+      }
+    },
+    "pipelines": {
+      "silver": {
+        "catalog": "main",
+        "channel": "CURRENT",
+        "development": true,
+        "edition": "ADVANCED",
+        "libraries": [
+          {
+            "file": {
+              "path": "src/missing.py"
+            }
+          }
+        ],
+        "name": "[dev jane_doe] Silver",
+        "schema": "sales",
+        "tags": {
+          "dev": "jane_doe"
+        }
+      }
+    },
+    "quality_monitors": {
+      "first": {
+        "assets_dir": "/Workspace/Shared/monitors",
+        "output_schema_name": "main.sales",
+        "snapshot": {},
+        "table_name": "main.sales.first"
+      },
+      "second": {
+        "assets_dir": "/Workspace/Shared/monitors",
+        "output_schema_name": "main.sales",
+        "snapshot": {},
+        "table_name": "main.sales.second"
+      }
+    },
+    "registered_models": {
+      "model": {
+        "catalog_name": "main",
+        "name": "dev_jane_doe_model",
+        "schema_name": "sales"
+      }
+    }
+  },
+  "sync": {
+    "paths": [
+      "."
+    ]
+  },
+  "workspace": {
+    "artifact_path": "/Workspace/Users/jane.doe@example.com/.bundle/copy-review-markdown/dev/artifacts",
+    "current_user": {
+      "active": true,
+      "displayName": "Jane Doe",
+      "domain_friendly_name": "jane-doe",
+      "id": "1",
+      "short_name": "jane_doe",
+      "userName": "jane.doe@example.com"
+    },
+    "file_path": "/Workspace/Users/jane.doe@example.com/.bundle/copy-review-markdown/dev/files",
+    "resource_path": "/Workspace/Users/jane.doe@example.com/.bundle/copy-review-markdown/dev/resources",
+    "root_path": "/Workspace/Users/jane.doe@example.com/.bundle/copy-review-markdown/dev",
+    "state_path": "/Workspace/Users/jane.doe@example.com/.bundle/copy-review-markdown/dev/state"
+  }
+}

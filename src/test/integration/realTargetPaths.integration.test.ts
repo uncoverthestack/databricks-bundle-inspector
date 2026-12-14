@@ -202,7 +202,9 @@ describe(`a real target's workspace paths are read as local files (${cli})`, () 
     );
     expect(found).toEqual({ right: true, from_root: false });
     const issues = buildInspectorIssues(graph, result.data, result.issues ?? [], dir, "dev")
-      .filter((issue) => issue.kind !== "cli_diagnostic")
+      // A serverless workspace also reports task libraries as refused (serverless_task_libraries);
+      // this test is about where the files are read from.
+      .filter((issue) => issue.kind !== "cli_diagnostic" && issue.kind !== "serverless_task_libraries")
       .map((issue) => `${issue.taskName}: ${issue.kind}`);
     expect(issues).toEqual(["from_root: missing_library"]);
   });

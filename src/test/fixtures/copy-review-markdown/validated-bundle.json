@@ -1,0 +1,76 @@
+{
+  "bundle": {
+    "name": "copy-review-markdown"
+  },
+  "resources": {
+    "jobs": {
+      "daily": {
+        "name": "Daily",
+        "schedule": {
+          "quartz_cron_expression": "0 0 2 * * ?",
+          "timezone_id": "America/New_York"
+        },
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/nb.py"
+            },
+            "task_key": "load"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              }
+            ],
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.silver.id}"
+            },
+            "task_key": "refresh"
+          }
+        ]
+      }
+    },
+    "pipelines": {
+      "silver": {
+        "catalog": "main",
+        "libraries": [
+          {
+            "file": {
+              "path": "./src/missing.py"
+            }
+          }
+        ],
+        "name": "Silver",
+        "schema": "sales"
+      }
+    },
+    "quality_monitors": {
+      "first": {
+        "assets_dir": "/Workspace/Shared/monitors",
+        "output_schema_name": "main.sales",
+        "snapshot": {},
+        "table_name": "main.sales.first"
+      },
+      "second": {
+        "assets_dir": "/Workspace/Shared/monitors",
+        "output_schema_name": "main.sales",
+        "snapshot": {},
+        "table_name": "main.sales.second"
+      }
+    },
+    "registered_models": {
+      "model": {
+        "catalog_name": "main",
+        "name": "model",
+        "schema_name": "sales"
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "mode": "development"
+    }
+  }
+}

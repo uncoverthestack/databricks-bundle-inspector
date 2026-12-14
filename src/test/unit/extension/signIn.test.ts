@@ -1,9 +1,10 @@
 import { describe, expect, test } from "@jest/globals";
+import { sectionsOf } from "./fakeCliProfiles.js";
 import {
   isSafeHost,
   newProfileName,
+  randomNameEnding,
   otherProfileSignedIn,
-  parseConfigSections,
   planSignIn,
   profileUpdated,
   signInCommand,
@@ -33,51 +34,7 @@ const CONFIG = [
   "auth_type = databricks-cli",
 ].join("\r\n");
 
-const parse = (text: string): ConfigSections => {
-  const sections = parseConfigSections(text);
-  if (!sections) throw new Error("the test config should parse");
-  return sections;
-};
-
-describe("parseConfigSections", () => {
-  test("reads every section, a profile with no host too, without quotes or inline comments", () => {
-    const sections = parse(CONFIG);
-    expect([...sections.keys()]).toEqual(["DEFAULT", "web", "tok", "nohost", "ADB-9"]);
-    expect(sections.get("tok")).toEqual({ host: "https://adb-1234.azuredatabricks.net", token: "dapi-fake" });
-    expect(sections.get("ADB-9")?.host).toBe("https://adb-9.azuredatabricks.net");
-  });
-
-  // As `databricks auth profiles` listed this file on CLI 0.299.0 and 1.21.0.
-  test("reads names and keys as the CLI does", () => {
-    const sections = parse(
-      [
-        "host = https://top.example.invalid",
-        "token = fake-top",
-        "[protected] # keep this token",
-        "host = https://p.example.invalid",
-        "token = fake",
-        "[semi] ; note",
-        "[bracket] # see [other]",
-        "[colon]",
-        "host: https://colon.example.invalid",
-        "auth_type: databricks-cli",
-        "[ spaced ]",
-      ].join("\n"),
-    );
-    expect([...sections.keys()]).toEqual(["DEFAULT", "protected", "semi", "bracket] # see [other", "colon", " spaced "]);
-    expect(sections.get("DEFAULT")).toEqual({ host: "https://top.example.invalid", token: "fake-top" });
-    expect(sections.get("protected")?.token).toBe("fake");
-    expect(sections.get("colon")).toEqual({ host: "https://colon.example.invalid", auth_type: "databricks-cli" });
-  });
-
-  test("nothing when a line is one the CLI refuses the file for", () => {
-    expect(parseConfigSections("[ok]\nhost = https://x.example.invalid\nnot a key value line")).toBeUndefined();
-    expect(parseConfigSections("[unclosed\nhost = x")).toBeUndefined();
-    expect(parseConfigSections("[]\nhost = x")).toBeUndefined();
-    expect(parseConfigSections("= no key")).toBeUndefined();
-    expect(parseConfigSections("")).toEqual(new Map());
-  });
-});
+const parse = (text: string): ConfigSections => sectionsOf(text);
 
 describe("isSafeHost and signInCommand", () => {
   test.each([
@@ -137,12 +94,19 @@ describe("terminalCli: the terminal runs the CLI file the checks use", () => {
 });
 
 describe("newProfileName", () => {
-  test("the host's first label, unique in the file whatever the letter case", () => {
+  test("the host's first label and the ending, unique in the file whatever the letter case", () => {
     const sections = parse(CONFIG);
-    expect(newProfileName("https://dbc-a1b2.cloud.databricks.com", sections)).toBe("dbc-a1b2");
-    // "adb-9" is taken as ADB-9.
-    expect(newProfileName("https://adb-9.azuredatabricks.net", sections)).toBe("adb-9-2");
-    expect(newProfileName("https://default.example.com", sections)).toBe("default-2");
+    expect(newProfileName("https://dbc-a1b2.cloud.databricks.com", sections, "k7f2")).toBe("dbc-a1b2-k7f2");
+    expect(newProfileName("https://adb-9.azuredatabricks.net", new Map([["ADB-9-K7F2", {}]]), "k7f2")).toBe("adb-9-k7f2-2");
+    expect(newProfileName("not a url", sections, "k7f2")).toBe("databricks-k7f2");
+  });
+
+  // A hidden profile with no host could have any natural name; an ending nobody can guess
+  // makes a clash a matter of chance, never set up in advance (#1060).
+  test("the ending is 4 letters or digits, and differs between sign-ins", () => {
+    const endings = new Set(Array.from({ length: 50 }, () => randomNameEnding()));
+    for (const ending of endings) expect(ending).toMatch(/^[a-z0-9]{4}$/);
+    expect(endings.size).toBeGreaterThan(45);
   });
 });
 
@@ -194,10 +158,10 @@ describe("planSignIn: never a name that would be replaced", () => {
   });
 
   test("a new name when no browser profile has the workspace", () => {
-    expect(planSignIn({ host: "https://dbc-a1b2.cloud.databricks.com", profile: undefined, sections })).toEqual({
+    expect(planSignIn({ host: "https://dbc-a1b2.cloud.databricks.com", profile: undefined, sections, nameEnding: "k7f2" })).toEqual({
       kind: "ready",
       host: "https://dbc-a1b2.cloud.databricks.com",
-      profile: "dbc-a1b2",
+      profile: "dbc-a1b2-k7f2",
       reuses: false,
     });
   });
@@ -272,8 +236,8 @@ describe("signsInAs: the name a plan signs in as, and why", () => {
 
   test("a browser profile for the workspace is reused; otherwise a new name from the address", () => {
     expect(why({ host, profile: undefined, sections })).toEqual({ profile: "web", source: "existing" });
-    expect(why({ host: "https://dbc-a1b2.cloud.databricks.com", profile: undefined, sections })).toEqual({
-      profile: "dbc-a1b2",
+    expect(why({ host: "https://dbc-a1b2.cloud.databricks.com", profile: undefined, sections, nameEnding: "k7f2" })).toEqual({
+      profile: "dbc-a1b2-k7f2",
       source: "new",
     });
   });
@@ -329,28 +293,28 @@ describe("profileUpdated: only the profile being signed in", () => {
   const browser = { host, auth_type: "databricks-cli" };
   const other = { host: "https://other.example.com", auth_type: "databricks-cli" };
   const sections = (entries: Record<string, Record<string, string>>): ConfigSections => new Map(Object.entries(entries));
-  const updated = (before: ConfigSections, after: ConfigSections, backupChanged: boolean) =>
-    profileUpdated({ before, after, profile: "web", host, backupChanged });
+  const updated = (before: ConfigSections, after: ConfigSections) => profileUpdated({ before, after, profile: "web", host });
 
-  test("a new browser profile for the workspace", () => {
-    expect(updated(sections({}), sections({ web: browser }), false)).toBe(true);
+  test("a new browser profile for the workspace, or one whose host or sign-in type changed", () => {
+    expect(updated(sections({}), sections({ web: browser }))).toBe(true);
+    expect(updated(sections({ web: { host } }), sections({ web: browser }))).toBe(true);
   });
 
-  test("a profile that was already there counts once the CLI rewrote the file", () => {
-    expect(updated(sections({ web: browser }), sections({ web: { ...browser } }), false)).toBe(false);
-    expect(updated(sections({ web: browser }), sections({ web: { ...browser } }), true)).toBe(true);
-    expect(updated(sections({ web: browser }), sections({ web: { ...browser, workspace_id: "1234" } }), false)).toBe(true);
+  // The list shows only host and sign-in type: signing in again to the same profile, or a
+  // token changed in another, looks the same, so neither counts here (#1060).
+  test("not a profile that was already a browser one, whatever else changed in the file", () => {
+    expect(updated(sections({ web: browser }), sections({ web: { ...browser } }))).toBe(false);
+    expect(updated(sections({ web: browser, tok: { host } }), sections({ web: browser, tok: { host } }))).toBe(false);
   });
 
-  test("not a sign-in to another profile, which rewrites the file and its copy too", () => {
-    expect(updated(sections({ web: browser }), sections({ web: browser, other }), true)).toBe(false);
-    expect(updated(sections({ web: browser, other }), sections({ web: browser, other: { ...other, workspace_id: "9" } }), true)).toBe(false);
+  test("not a sign-in to another profile", () => {
+    expect(updated(sections({ web: browser }), sections({ web: browser, other }))).toBe(false);
   });
 
   test("not when the profile is missing, not a browser one, or for another workspace", () => {
-    expect(updated(sections({}), sections({}), true)).toBe(false);
-    expect(updated(sections({}), sections({ web: { host, token: "x" } }), true)).toBe(false);
-    expect(updated(sections({}), sections({ web: { ...browser, host: "https://other.example.com" } }), true)).toBe(false);
+    expect(updated(sections({}), sections({}))).toBe(false);
+    expect(updated(sections({}), sections({ web: { host } }))).toBe(false);
+    expect(updated(sections({}), sections({ web: { ...browser, host: "https://other.example.com" } }))).toBe(false);
   });
 });
 

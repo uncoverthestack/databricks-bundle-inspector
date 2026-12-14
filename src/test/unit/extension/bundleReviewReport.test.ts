@@ -279,3 +279,72 @@ resources:
     expect(markdown).toMatch(/r\d+ --> r\d+/);
   });
 });
+
+describe("bundle settings in review report (#901)", () => {
+  test("renders shared bundle settings before Inventory when set and omits section when absent", async () => {
+    const withoutSettings = await report();
+    expect(withoutSettings).not.toContain("### Bundle settings");
+
+    const parsed: ParsedBundleConfig = {
+      ...fixture(),
+      bundle: { name: "sales", cluster_id: "0123-shared" },
+      presets: { name_prefix: "dev_", tags: { env: "dev", team: "data" }, custom_opt: "on" },
+      run_as: { service_principal_name: "sp-sales" },
+      permissions: [{ group_name: "analysts", level: "CAN_VIEW" }],
+      artifacts: { whl: { type: "whl", path: "./pkg" } },
+      python: { venv_path: ".venv" },
+    };
+    const withSettings = await report(parsed);
+
+    expect(withSettings).toContain("### Bundle settings");
+    expect(withSettings.indexOf("### Bundle settings")).toBeLessThan(withSettings.indexOf("### Inventory"));
+    expect(withSettings).toContain("| Cluster | Cluster ID | 0123-shared |");
+    expect(withSettings).toContain("| Runs as | Service principal | sp-sales |");
+    expect(withSettings).toContain("| Permissions | analysts | Can view |");
+    expect(withSettings).toContain("| Presets | Tags | env: dev<br>team: data |");
+    expect(withSettings).toContain("| Artifact whl | Type | whl |");
+    expect(withSettings).toContain("| Python | Virtual environment | .venv |");
+    expect(withSettings).toContain("| Also set | presets.custom\\_opt | set |");
+  });
+
+  test("does not claim bundle settings were omitted on large bundles with no bundle settings", async () => {
+    const parsed = fixture();
+    parsed.resources!.jobs = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`j${i}`, { name: "a".repeat(2000), tasks: [] }]));
+    const markdown = await report(parsed, [problem()]);
+    expect(markdown.length).toBeLessThanOrEqual(REVIEW_REPORT_MAX_CHARACTERS);
+    expect(markdown).not.toContain("the bundle settings");
+  });
+
+  test("redacts emails, workspace hosts, outside variables, and escapes Markdown or HTML in bundle settings", async () => {
+    const parsed = fixture();
+    parsed.variables = {
+      secret_prefix: { default: "safe", value: "SECRET-OUTSIDE-PREFIX" },
+    };
+    parsed.workspace = { host: "https://private-workspace.example" };
+    parsed.run_as = { user_name: "alice@private.org" };
+    parsed.permissions = [{ user_name: "bob@private.org", level: "CAN_MANAGE" }];
+    parsed.presets = {
+      name_prefix: "SECRET-OUTSIDE-PREFIX-[click](https://evil) <script>alert(1)</script> | https://private-workspace.example",
+      tags: { mention: "@team" },
+    };
+
+    const markdown = await report(parsed, [], {
+      ...context,
+      structuralPreview: false,
+      targetName: "prod",
+      targetLabel: "prod",
+    });
+
+    const settingsSection = markdown.split("### Bundle settings")[1]!.split("### Inventory")[0]!;
+    expect(settingsSection).not.toContain("alice@private.org");
+    expect(settingsSection).not.toContain("bob@private.org");
+    expect(settingsSection).not.toContain("SECRET-OUTSIDE-PREFIX");
+    expect(settingsSection).not.toContain("private-workspace.example");
+    expect(settingsSection).toContain("\\[user omitted\\]");
+    expect(settingsSection).toContain("\\[omitted\\]");
+    expect(settingsSection).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(settingsSection).toContain("\\[click\\](https:\u200b//evil)");
+    expect(settingsSection).toContain("\\|");
+    expect(settingsSection).toContain("mention: \\[user omitted\\]");
+  });
+});

@@ -8,6 +8,7 @@ import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/gra
 import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
 import { normalizeSeverity, orderBySeverity, severityLabel, severityRank } from "../../../bundle/issueSeverity.js";
 import { getCurrentJobTaskNodes } from "../../../bundle/jobTasks.js";
+import { buildIssueItems } from "../../../webview/lib/issueItems.js";
 import {
   buildParameterFlowsForJob,
   buildParameterFlowsForTask,
@@ -219,6 +220,16 @@ describe("Copy review summary (#392)", () => {
     targetLabel: "Structural preview",
     headerPanelItems: { issues },
     parameterFlows: buildParameterFlowsForJob(graph, job()),
+  });
+
+  test("an issue line says what is wrong and in which task (#1037)", () => {
+    const issues = buildIssueItems(graph as unknown as Parameters<typeof buildIssueItems>[0], job(), null, null, [], [
+      { id: "a", severity: "error", kind: "missing_file", title: "File not found", detail: "./gone.py", taskId: `${job().id}.tasks.gone`, taskName: "gone" },
+      { id: "b", severity: "warning", kind: "missing_file", title: "Bundle-wide problem", detail: "databricks.yml" },
+    ], { withBundleWide: true });
+    const summary = buildBundleReviewSummary(input(issues));
+    expect(summary).toContain("- **Error** · gone: File not found: ./gone.py");
+    expect(summary).toContain("- **Warning** · Bundle-wide problem: databricks.yml");
   });
 
   test("the whole summary for a real job", () => {

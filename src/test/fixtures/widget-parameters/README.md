@@ -5,7 +5,7 @@ Notebook tasks pass `base_parameters`, and the job's `parameters`, to the notebo
 | Task | Notebook reads | Passed | Inspector |
 |---|---|---|---|
 | `python_notebook` | `catalog` | job parameter | No issue |
-| `python_notebook` | `schema` | only `schema_name` | Warning: may not pass `schema`. Did you mean `schema_name`? |
+| `python_notebook` | `schema` | only `schema_name` | Warning: may not pass `schema`; info: `schema_name` may not be used. An added word is not a spelling suggestion (#948) |
 | `python_notebook` | `env` | nothing, but `dbutils.widgets.text("env", "dev")` | No issue |
 | `python_notebook` | `run_date` | nothing | Warning: may not pass `run_date` |
 | `python_notebook` | (never reads `unused_flag`) | `unused_flag` | Info: may not be used |

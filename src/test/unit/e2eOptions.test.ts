@@ -1,5 +1,5 @@
 import { expect, test } from "@jest/globals";
-import { readOptions } from "../e2e/options.js";
+import { readOptions, versionToRun } from "../e2e/options.js";
 
 test("defaults only when no suite is supplied", () => {
   expect(readOptions([], {}).suite).toBe("cliNotFound");
@@ -26,4 +26,17 @@ test("legacy environment options still work", () => {
 
 test.each([["--suite"], ["--unknown", "targets"], ["--pause-ms", "NaN"], ["--pause-ms", "-1"], ["--folder-case", "typo"]])("rejects invalid arguments %j", (...args) => {
   expect(() => readOptions(args, {})).toThrow();
+});
+
+test("the VS Code version to test on: an argument, the legacy variable, or none", () => {
+  expect(readOptions(["--vscode-version", "1.119.0"], { E2E_VSCODE_VERSION: "1.130.0" }).vscodeVersion).toBe("1.119.0");
+  expect(readOptions([], { E2E_VSCODE_VERSION: "1.130.0" }).vscodeVersion).toBe("1.130.0");
+  expect(readOptions([], {}).vscodeVersion).toBeUndefined();
+});
+
+test("the version asked for wins over the pinned one", () => {
+  expect(versionToRun("1.119.0", "1.150.0\n")).toBe("1.119.0");
+  expect(versionToRun(undefined, "1.150.0\n")).toBe("1.150.0");
+  // e2e.yml sets E2E_VSCODE_VERSION to an empty string when no version is given.
+  expect(versionToRun("", "1.150.0\n")).toBe("1.150.0");
 });

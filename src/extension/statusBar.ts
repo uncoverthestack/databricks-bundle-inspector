@@ -1,3 +1,4 @@
+import { pickTargetLine, type NotCheckedCount } from "../bundle/notCheckedFindings.js";
 import { legacyCliVersion } from "../databricksCli/parsing.js";
 import type { CliProblem } from "../databricksCli/validateDatabricksCli.js";
 
@@ -70,9 +71,31 @@ export interface BundleCount {
   notes: number;
   /** How many of those have no file to point at, so they show in the graph only. */
   graphOnly?: number;
+  /** What the check couldn't look at: in neither count above (#979). */
+  notChecked?: NotCheckedCount | undefined;
+}
+
+/**
+ * The list a click on the item opens in the graph: Issues, or what wasn't checked when the
+ * check found nothing and the item says a target would check more (#979).
+ */
+export function statusBarList(count: BundleCount | undefined): "issues" | "notChecked" {
+  return count !== undefined && count.problems + count.notes === 0 && pickTargetLine(count.notChecked) ? "notChecked" : "issues";
+}
+
+/** ` · Pick a target to check 2 more`, in plain text, only when picking a target would help (#979). */
+function pickTargetLabel(count: BundleCount): string {
+  const line = pickTargetLine(count.notChecked);
+  return line ? ` · ${line}` : "";
 }
 
 const plural = (count: number, word: string) => (count === 1 ? `1 ${word}` : `${count} ${word}s`);
+
+/** "1 problem", or "1 problem, 12 notes" when there are notes too, so the count agrees with the Problems panel (#957). */
+function problemsAndNotes(count: BundleCount): string {
+  const problems = plural(count.problems, "problem");
+  return count.notes > 0 ? `${problems}, ${plural(count.notes, "note")}` : problems;
+}
 
 /**
  * One bundle's result in a few words, as the item and the bundle list show it.
@@ -85,7 +108,7 @@ export function bundleSummary(
 ): string {
   if (!state || state === "pending") return "not checked yet";
   if (state === "cli_missing") return cliIssueWords(cliIssue).text;
-  if (count.problems > 0) return plural(count.problems, "problem");
+  if (count.problems > 0) return problemsAndNotes(count);
   if (state === "failed") return "not checked";
   if (count.notes > 0) return plural(count.notes, "note");
   return "no problems";
@@ -124,6 +147,22 @@ export function describeContents(contents: BundleContents): string {
     contents.files > 0 ? plural(contents.files, "file") : undefined,
   ].filter((part): part is string => part !== undefined);
   return parts.length <= 1 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+}
+
+/**
+ * What a clean check covered, short enough for a sidebar row: `21 tasks, 19 files`.
+ * Tasks, or pipelines when there are no tasks, then files. Empty when it covered none.
+ */
+export function shortContents(contents: BundleContents | undefined): string {
+  if (!contents) return "";
+  return [
+    contents.tasks > 0
+      ? plural(contents.tasks, "task")
+      : contents.pipelines > 0
+        ? plural(contents.pipelines, "pipeline")
+        : undefined,
+    contents.files > 0 ? plural(contents.files, "file") : undefined,
+  ].filter((part): part is string => part !== undefined).join(", ");
 }
 
 /** The one number the item shows next to a clean result: tasks, or pipelines when there are no tasks. */
@@ -178,11 +217,24 @@ function sumCounts(bundles: readonly BundleStatus[]): BundleCount {
   return bundles.reduce<BundleCount>(
     (sum, bundle) => ({
       problems: sum.problems + bundle.count.problems,
+      errors: (sum.errors ?? 0) + (bundle.count.errors ?? 0),
       notes: sum.notes + bundle.count.notes,
       graphOnly: (sum.graphOnly ?? 0) + (bundle.count.graphOnly ?? 0),
+      notChecked: {
+        pickTarget: (sum.notChecked?.pickTarget ?? 0) + (bundle.count.notChecked?.pickTarget ?? 0),
+        other: (sum.notChecked?.other ?? 0) + (bundle.count.notChecked?.other ?? 0),
+      },
     }),
-    { problems: 0, notes: 0, graphOnly: 0 },
+    { problems: 0, errors: 0, notes: 0, graphOnly: 0 },
   );
+}
+
+/**
+ * The icon for a result with problems: the error icon once one of them is an error, as
+ * VS Code's own counter beside the item shows them (#957).
+ */
+function problemIcon(count: BundleCount): string {
+  return (count.errors ?? 0) > 0 ? "$(error)" : "$(warning)";
 }
 
 function cliMissingView(issue: CliIssue | undefined): StatusBarView {
@@ -212,10 +264,10 @@ function singleBundleView(bundle: BundleStatus): StatusBarView {
   }
 
   const covered = contents ? describeContents(contents) : "";
-  const icon = count.problems > 0 ? "$(warning)" : count.notes > 0 ? "$(info)" : "$(pass)";
+  const icon = count.problems > 0 ? problemIcon(count) : count.notes > 0 ? "$(info)" : "$(pass)";
   const label = count.problems > 0 ? "" : contentsLabel(contents);
   return {
-    text: `${icon} Bundle: ${summary}${label}`,
+    text: `${icon} Bundle: ${summary}${label}${pickTargetLabel(count)}`,
     tooltip: covered ? `Checked ${covered}.` : `Checked "${name}".`,
     warning: false,
   };
@@ -238,11 +290,23 @@ function folderView(bundles: readonly BundleStatus[], count: BundleCount): Statu
   const scope = checked === total ? `${total} bundles` : `${checked} of ${total} bundles checked`;
   const [icon, result] =
     count.problems > 0
-      ? ["$(warning)", plural(count.problems, "problem")]
+      ? [problemIcon(count), problemsAndNotes(count)]
       : count.notes > 0
         ? ["$(info)", plural(count.notes, "note")]
-        : ["$(pass)", "no problems"];
-  return { text: `${icon} ${scope}: ${result}`, ...tooltip, warning: false };
+        : ["$(pass)", `no problems${contentsLabel(totalContents(bundles))}`];
+  return { text: `${icon} ${scope}: ${result}${pickTargetLabel(count)}`, ...tooltip, warning: false };
+}
+
+/** What the checked bundles' checks covered, added up (#981). */
+function totalContents(bundles: readonly BundleStatus[]): BundleContents | undefined {
+  const counted = bundles.filter(wasChecked).flatMap((bundle) => (bundle.contents ? [bundle.contents] : []));
+  if (counted.length === 0) return undefined;
+  return counted.reduce((sum, contents) => ({
+    jobs: sum.jobs + contents.jobs,
+    tasks: sum.tasks + contents.tasks,
+    pipelines: sum.pipelines + contents.pipelines,
+    files: sum.files + contents.files,
+  }));
 }
 
 /** The first few bundles, those with problems first, then the rest in the order found. */

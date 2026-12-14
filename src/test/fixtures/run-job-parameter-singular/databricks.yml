@@ -1,0 +1,115 @@
+bundle:
+  name: run-job-parameter-singular
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    child:
+      name: child
+      parameters:
+        - name: env
+          default: child-default
+      tasks:
+        - task_key: inspect
+          notebook_task:
+            notebook_path: ./child.py
+    undeclared_name:
+      name: undeclared_name
+      parameters:
+        - name: source
+          default: parent-sentinel
+      tasks:
+        - task_key: call
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              env: "{{job.parameter.typo}}"
+    declared_name:
+      name: declared_name
+      parameters:
+        - name: source
+          default: parent-sentinel
+      tasks:
+        - task_key: call
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              env: "{{job.parameter.source}}"
+    embedded:
+      name: embedded
+      parameters:
+        - name: source
+          default: parent-sentinel
+      tasks:
+        - task_key: call
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              env: "run-{{job.parameter.source}}"
+    loop:
+      name: loop
+      parameters:
+        - name: source
+          default: parent-sentinel
+      tasks:
+        - task_key: loop
+          for_each_task:
+            inputs: '["a"]'
+            concurrency: 1
+            task:
+              task_key: call_inner
+              run_job_task:
+                job_id: ${resources.jobs.child.id}
+                job_parameters:
+                  env: "{{job.parameter.source}}"
+    control:
+      name: control
+      parameters:
+        - name: source
+          default: parent-sentinel
+      tasks:
+        - task_key: call
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              env: "{{job.parameters.source}}"
+        - task_key: call_embedded
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              env: "run-{{job.parameters.source}}"
+    literal_braces:
+      name: literal_braces
+      parameters:
+        - name: source
+          default: parent-sentinel
+      tasks:
+        - task_key: call
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              env: "{{not_a_reference}}"
+    spaced_untested:
+      name: spaced_untested
+      parameters:
+        - name: source
+          default: parent-sentinel
+      tasks:
+        - task_key: call
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              env: "{{ job.parameter.source }}"
+    notebook_field_untested:
+      name: notebook_field_untested
+      parameters:
+        - name: source
+          default: parent-sentinel
+      tasks:
+        - task_key: call
+          notebook_task:
+            notebook_path: ./child.py
+            base_parameters:
+              env: "{{job.parameter.source}}"

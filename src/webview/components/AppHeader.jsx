@@ -4,6 +4,7 @@ import { ArrowLeft, ChevronDown, ClipboardCopy } from "lucide-react";
 import GraphModeToggle from "./GraphModeToggle";
 import SearchBox from "./SearchBox";
 import { UI_COLOR } from "../lib/vscodeTheme";
+import { WAITING_VALUE } from "../lib/waitingTarget";
 
 /**
  * @param {{
@@ -13,6 +14,7 @@ import { UI_COLOR } from "../lib/vscodeTheme";
  *   targetMode: string | null,
  *   targetOptions?: string[],
  *   selectedTarget: string | null | undefined,
+ *   waitingTarget?: string | null,
  *   onTargetChange: (target: string | null | undefined) => void,
  *   pickerGroups?: Array<{ label: string, options: Array<{ value: string, key: string, label: string }> }>,
  *   selectedValue: string,
@@ -29,6 +31,10 @@ import { UI_COLOR } from "../lib/vscodeTheme";
  *   graphMode: "all" | "issues",
  *   onGraphModeChange: (mode: "all" | "issues") => void,
  *   issueCount?: number,
+ *   noteCount?: number,
+ *   notCheckedCount?: number,
+ *   notCheckedOpen?: boolean,
+ *   onToggleNotChecked?: () => void,
  *   nothingToFilterNote?: string,
  *   onCopyReviewSummary?: () => void,
  *   onCopyReviewReport?: () => void,
@@ -42,6 +48,8 @@ export default function AppHeader({
   targetMode,
   targetOptions = [],
   selectedTarget,
+  // Set while a target waits for a sign-in: an inert first entry names it, so the preview is a real choice (issue 969).
+  waitingTarget,
   onTargetChange,
   pickerGroups = [],
   selectedValue,
@@ -60,8 +68,13 @@ export default function AppHeader({
   graphMode,
   onGraphModeChange,
   issueCount,
+  noteCount,
   // Set when Issues has nothing to filter: it is dimmed, and this says why (issue 390).
   nothingToFilterNote,
+  // What the inspector couldn't check, apart from Issues; the button shows only when there is some (issue 979).
+  notCheckedCount = 0,
+  notCheckedOpen = false,
+  onToggleNotChecked,
   onCopyReviewSummary,
   onCopyReviewReport,
   copyReviewTitle,
@@ -97,7 +110,7 @@ export default function AppHeader({
           <select
             aria-label="Target"
             title={targetTitle}
-            value={selectedTarget ?? ""}
+            value={waitingTarget ? WAITING_VALUE : (selectedTarget ?? "")}
             onChange={(e) => onTargetChange?.(e.target.value || undefined)}
             className={[
               // The target is never cut: it says how far to trust what the panel shows (issue 553).
@@ -107,6 +120,11 @@ export default function AppHeader({
                 : "border-accent/40 bg-accent/10 text-link-active",
             ].join(" ")}
           >
+            {waitingTarget && (
+              <option value={WAITING_VALUE} disabled>
+                {waitingTarget}
+              </option>
+            )}
             <option value="">structural preview</option>
             {targetOptions.map((target) => (
               <option key={target} value={target}>
@@ -170,10 +188,27 @@ export default function AppHeader({
               value={graphMode}
               onChange={onGraphModeChange}
               issueCount={issueCount}
+              noteCount={noteCount}
               nothingToFilterNote={nothingToFilterNote}
             />
           </>
         ) : null}
+        {notCheckedCount > 0 && onToggleNotChecked && (
+          <button
+            type="button"
+            onClick={onToggleNotChecked}
+            aria-expanded={notCheckedOpen}
+            data-not-checked-button
+            title="What the inspector couldn't check. These are not problems in the bundle."
+            className={[
+              "inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-line px-2 text-[11px] outline-none focus:ring-1 focus:ring-accent",
+              notCheckedOpen ? "bg-hover text-fg" : "bg-input text-muted hover:bg-hover hover:text-fg-soft",
+            ].join(" ")}
+          >
+            Not checked
+            <span className="font-semibold">{notCheckedCount}</span>
+          </button>
+        )}
         {onCopyReviewSummary && onCopyReviewReport ? (
           <CopyReviewMenu onCopySummary={onCopyReviewSummary} onCopyReport={onCopyReviewReport} />
         ) : (

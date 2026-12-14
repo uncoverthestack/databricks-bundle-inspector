@@ -8,7 +8,7 @@ import { createTelemetry } from "../../../telemetry/telemetry.js";
 // The promise in docs/telemetry.md: nothing is sent until the user has closed or
 // answered the notice, and nothing from the start of VS Code in which they did.
 
-type Choice = "Learn More" | "Disable" | undefined;
+type Choice = "Learn More" | "Turn Off" | undefined;
 
 const mock = vscode as unknown as {
   window: { showInformationMessage: (...args: unknown[]) => Promise<Choice> };
@@ -16,7 +16,7 @@ const mock = vscode as unknown as {
     getConfiguration: () => unknown;
     onDidChangeConfiguration: (listener: (event: unknown) => void) => { dispose(): void };
   };
-  env: { sessionId: string; createTelemetryLogger: (sender: vscode.TelemetrySender) => unknown };
+  env: { sessionId: string; openExternal: (uri: unknown) => unknown; createTelemetryLogger: (sender: vscode.TelemetrySender) => unknown };
 };
 
 let settings: Map<string, unknown>;
@@ -186,6 +186,23 @@ describe("telemetry consent", () => {
     expect(sentEvents()).toEqual([]);
   });
 
+  it("opens the telemetry page when Learn More is chosen", async () => {
+    const opened: string[] = [];
+    mock.env.openExternal = (uri) => {
+      opened.push(String(uri));
+      return true;
+    };
+    const { start } = await install();
+    const first = start();
+    first.logUsage("extension_activated");
+    await notices[0]!.answer("Learn More");
+    await first.shutdown();
+
+    expect(opened).toEqual([
+      "https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/docs/telemetry.md",
+    ]);
+  });
+
   it("counts Learn More as an answer", async () => {
     const { start } = await install();
     const first = start();
@@ -216,7 +233,7 @@ describe("telemetry consent", () => {
     const { start, state } = await install();
     const first = start();
     first.logUsage("extension_activated");
-    await notices[0]!.answer("Disable");
+    await notices[0]!.answer("Turn Off");
     await first.shutdown();
 
     const second = start();

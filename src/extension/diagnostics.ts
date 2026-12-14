@@ -6,6 +6,7 @@ import { BUNDLE_FILE_NAMES } from "../bundle/includeFiles.js";
 import { validateBundle } from "../bundle/validateBundle.js";
 import type { BundleDiagnostic } from "../bundle/validateBundle.js";
 import { checkedGraphOf, cliDiagnosticsOf } from "../bundle/inspectBundle.js";
+import { countNotChecked, isNotChecked, type NotCheckedCount } from "../bundle/notCheckedFindings.js";
 import { buildInspectorIssues, issueHighlight, issueMessage, type InspectorIssue } from "../bundle/issues.js";
 import { getIncludedFiles, parseBundleIncludes } from "./bundleIncludes.js";
 import type { BundleGraph } from "../bundle/graph/bundleGraph.js";
@@ -13,6 +14,7 @@ import { forgetBundleFixes, setBundleFixes, type StoredFix } from "./quickFixes.
 import { issueDocsUrl } from "../bundle/issueDocs.js";
 import type { InspectorIssueKind } from "../bundle/issues.js";
 import { BundleRequestOwners, type RequestCheck } from "./requestOwnership.js";
+import { isNote, normalizeSeverity } from "../bundle/issueSeverity.js";
 
 // The installed version, so a code links to the docs of the behaviour the user has.
 let docsVersion: string | undefined;
@@ -25,26 +27,46 @@ function linkedCode(kind: InspectorIssueKind): { value: string; target: vscode.U
   return { value: kind, target: vscode.Uri.parse(issueDocsUrl(kind, docsVersion)) };
 }
 
+/**
+ * The source the Problems panel prints after each finding. Kept short: the panel gives
+ * the finding and its source one row, and a long source cuts the finding off (#954).
+ */
+export const INSPECTOR_SOURCE = "Bundle Inspector";
+/** The source of the Databricks CLI's own messages, so they can be told from the inspector's. */
+export const CLI_SOURCE = "Databricks CLI";
+
+/**
+ * A finding's source as shown. The bundle names are added only when the open folders
+ * hold several bundles: with one, they say nothing the reader doesn't know.
+ */
+export function shownSource(source: string, bundleNames: readonly string[], severalBundles: boolean): string {
+  return severalBundles ? `${source} (${bundleNames.join(", ")})` : source;
+}
+
+/**
+ * A finding's level as VS Code's. A note here is a note in the graph: both read {@link normalizeSeverity},
+ * so an unknown level is a warning in both places, never a note in one and an issue in the other (#1025).
+ */
+function diagnosticSeverity(severity: string | undefined): vscode.DiagnosticSeverity {
+  const level = normalizeSeverity(severity);
+  return level === "error" ? vscode.DiagnosticSeverity.Error
+    : level === "warning" ? vscode.DiagnosticSeverity.Warning
+    : vscode.DiagnosticSeverity.Information;
+}
+
 function toVsCodeDiagnostics(
   bundleDiagnostics: BundleDiagnostic[],
   bundleDir: string,
 ): Map<string, vscode.Diagnostic[]> {
   const map = new Map<string, vscode.Diagnostic[]>();
-  const bundleLabel = path.basename(bundleDir);
   for (const d of bundleDiagnostics) {
     if (!d.path) continue;
     const absPath = path.resolve(bundleDir, d.path);
     const line = Math.max(0, (d.line ?? 1) - 1);
     const col = Math.max(0, (d.column ?? 1) - 1);
     const range = new vscode.Range(line, col, line, Number.MAX_SAFE_INTEGER);
-    const severity =
-      d.severity === "error"
-        ? vscode.DiagnosticSeverity.Error
-        : d.severity === "warning"
-          ? vscode.DiagnosticSeverity.Warning
-          : vscode.DiagnosticSeverity.Information;
-    const diagnostic = new vscode.Diagnostic(range, d.message, severity);
-    diagnostic.source = `Databricks Bundle (${bundleLabel})`;
+    const diagnostic = new vscode.Diagnostic(range, d.message, diagnosticSeverity(d.severity));
+    diagnostic.source = CLI_SOURCE;
     diagnostic.code = linkedCode("cli_diagnostic");
     const existing = map.get(absPath) ?? [];
     existing.push(diagnostic);
@@ -65,24 +87,17 @@ function inspectorIssuesToVsCodeDiagnostics(
   owners: Map<vscode.Diagnostic, string>,
 ): Map<string, vscode.Diagnostic[]> {
   const map = new Map<string, vscode.Diagnostic[]>();
-  const bundleLabel = path.basename(bundleDir);
   for (const issue of issues) {
     if (!issue.file) continue;
     const line = Math.max(0, (issue.line ?? 1) - 1);
     const { start: column, end } = issueHighlight(issue);
     const range = new vscode.Range(line, column, line, end);
-    const severity =
-      issue.severity === "error"
-        ? vscode.DiagnosticSeverity.Error
-        : issue.severity === "warning"
-          ? vscode.DiagnosticSeverity.Warning
-          : vscode.DiagnosticSeverity.Information;
     const diagnostic = new vscode.Diagnostic(
       range,
       issueMessage(issue),
-      severity,
+      diagnosticSeverity(issue.severity),
     );
-    diagnostic.source = `Databricks Bundle Inspector (${bundleLabel})`;
+    diagnostic.source = INSPECTOR_SOURCE;
     diagnostic.code = linkedCode(issue.kind);
     const owner = findingOwner(issue);
     if (owner) owners.set(diagnostic, owner);
@@ -112,6 +127,8 @@ interface StoredDiagnostic {
 // what all of them found, so removing or fixing one bundle leaves the others' findings
 // (see publishFiles). Each bundle's counts come from its own findings here.
 const diagnosticsByBundle = new Map<string, Map<string, StoredDiagnostic[]>>();
+/** Whether the findings in the Problems panel currently name their bundles (see {@link shownSource}). */
+let sourcesNameBundles = false;
 
 export type BundleDiagnosticCheck = RequestCheck;
 const diagnosticRequests = new BundleRequestOwners();
@@ -126,11 +143,16 @@ function codeValue(code: vscode.Diagnostic["code"]): string {
 
 /**
  * Puts in the Problems panel what every bundle found in each of these files. A finding
- * that several bundles report is listed once, naming each bundle in its source; one
- * bundle's repeated findings (tasks sharing an anchor) all stay.
+ * that several bundles report is listed once; one bundle's repeated findings (tasks
+ * sharing an anchor) all stay. With several bundles checked, each source names its bundles.
  */
 function publishFiles(files: Iterable<string>, collection: vscode.DiagnosticCollection): void {
-  for (const file of new Set(files)) {
+  const several = diagnosticsByBundle.size > 1;
+  // Going from one bundle to several, or back, changes every finding's source: show them all again.
+  const republish = several !== sourcesNameBundles;
+  sourcesNameBundles = several;
+  const all = republish ? [...files, ...[...diagnosticsByBundle.values()].flatMap((byFile) => [...byFile.keys()])] : files;
+  for (const file of new Set(all)) {
     const shown = new Map<string, { diagnostic: vscode.Diagnostic; labels: string[] }>();
     for (const [root, byFile] of diagnosticsByBundle) {
       const seen = new Map<string, number>();
@@ -154,13 +176,13 @@ function publishFiles(files: Iterable<string>, collection: vscode.DiagnosticColl
     collection.set(
       uri,
       [...shown.values()].map(({ diagnostic, labels }) => {
-        if (labels.length === 1) return diagnostic;
-        const merged = new vscode.Diagnostic(diagnostic.range, diagnostic.message, diagnostic.severity);
-        if (diagnostic.code !== undefined) merged.code = diagnostic.code;
-        if (diagnostic.source) merged.source = diagnostic.source.replace(/\([^()]*\)$/, `(${labels.join(", ")})`);
-        if (diagnostic.tags) merged.tags = diagnostic.tags;
-        if (diagnostic.relatedInformation) merged.relatedInformation = diagnostic.relatedInformation;
-        return merged;
+        if (!several || !diagnostic.source) return diagnostic;
+        const named = new vscode.Diagnostic(diagnostic.range, diagnostic.message, diagnostic.severity);
+        if (diagnostic.code !== undefined) named.code = diagnostic.code;
+        named.source = shownSource(diagnostic.source, labels, several);
+        if (diagnostic.tags) named.tags = diagnostic.tags;
+        if (diagnostic.relatedInformation) named.relatedInformation = diagnostic.relatedInformation;
+        return named;
       }),
     );
   }
@@ -189,6 +211,16 @@ const graphOnlyByBundle = new Map<string, { problems: number; errors: number; no
 // so it is never taken for a bundle with no problems.
 const completeFindingsByBundle = new Map<string, InspectorIssue[]>();
 
+// What each bundle's last check couldn't look at (#979). Not problems, so they are in no
+// count above and not in the Problems panel; the sidebar, the status bar and the graph say them.
+const notCheckedByBundle = new Map<string, NotCheckedCount>();
+
+/** What a bundle's last check couldn't look at, or `undefined` when it checked everything. */
+export function bundleNotChecked(bundleRoot: string): NotCheckedCount | undefined {
+  const count = notCheckedByBundle.get(bundleRoot);
+  return count && count.pickTarget + count.other > 0 ? count : undefined;
+}
+
 /** The findings of a bundle's last check, or undefined when that check was not complete. */
 export function completeCheckFindings(bundleRoot: string): readonly InspectorIssue[] | undefined {
   return completeFindingsByBundle.get(bundleRoot);
@@ -201,13 +233,14 @@ export function completeCheckFindings(bundleRoot: string): readonly InspectorIss
  */
 export function bundleProblemCount(
   bundleRoot: string,
-): { problems: number; errors: number; notes: number; graphOnly: number } {
+): { problems: number; errors: number; notes: number; graphOnly: number; notChecked: NotCheckedCount | undefined } {
   const graphOnly = graphOnlyByBundle.get(bundleRoot) ?? { problems: 0, errors: 0, notes: 0 };
   const count = {
     problems: graphOnly.problems,
     errors: graphOnly.errors,
     notes: graphOnly.notes,
     graphOnly: graphOnly.problems + graphOnly.notes,
+    notChecked: bundleNotChecked(bundleRoot),
   };
   for (const stored of diagnosticsByBundle.get(bundleRoot)?.values() ?? []) {
     for (const { diagnostic } of stored) {
@@ -233,19 +266,24 @@ export interface BundleProblem {
  * The errors and warnings of a bundle's last check, by file then line, as the Problems
  * panel lists them, and how many more have no file to point at (the graph shows those).
  * Together they make up the count the sidebar and the status bar show.
+ *
+ * @param level `"notes"` lists the information-level entries instead, for a bundle that has nothing worse.
  */
-export function bundleProblems(bundleRoot: string): { inFiles: BundleProblem[]; graphOnly: number } {
+export function bundleProblems(
+  bundleRoot: string,
+  level: "problems" | "notes" = "problems",
+): { inFiles: BundleProblem[]; graphOnly: number } {
   const inFiles: BundleProblem[] = [];
   const byFile = diagnosticsByBundle.get(bundleRoot) ?? new Map<string, StoredDiagnostic[]>();
   for (const file of [...byFile.keys()].sort()) {
     const uri = vscode.Uri.file(file);
     const problems = (byFile.get(file) ?? [])
-      .filter(({ diagnostic }) => isProblem(diagnostic.severity))
+      .filter(({ diagnostic }) => isProblem(diagnostic.severity) === (level === "problems"))
       .map(({ diagnostic: { range, severity, message }, owner }) => ({ uri, range, severity, message, owner }))
       .sort((a, b) => a.range.start.compareTo(b.range.start));
     inFiles.push(...problems);
   }
-  return { inFiles, graphOnly: graphOnlyByBundle.get(bundleRoot)?.problems ?? 0 };
+  return { inFiles, graphOnly: graphOnlyByBundle.get(bundleRoot)?.[level] ?? 0 };
 }
 
 /** Clears what a bundle put in the Problems panel, for a bundle that is gone. */
@@ -260,6 +298,7 @@ export function forgetBundleDiagnostics(
   graphOnlyByBundle.delete(bundleRoot);
   loadedFilesByBundle.delete(bundleRoot);
   completeFindingsByBundle.delete(bundleRoot);
+  notCheckedByBundle.delete(bundleRoot);
   forgetBundleFixes(bundleRoot);
 }
 
@@ -271,18 +310,27 @@ export function forgetBundleDiagnostics(
 export function folderProblemCount(
   bundleRoots: Iterable<string>,
   collection: vscode.DiagnosticCollection,
-): { problems: number; notes: number; graphOnly: number } {
-  const count = { problems: 0, notes: 0, graphOnly: 0 };
+): { problems: number; errors: number; notes: number; graphOnly: number; notChecked: NotCheckedCount | undefined } {
+  const count: ReturnType<typeof folderProblemCount> = { problems: 0, errors: 0, notes: 0, graphOnly: 0, notChecked: undefined };
   const files = new Set<string>();
   for (const root of bundleRoots) {
-    const graphOnly = graphOnlyByBundle.get(root) ?? { problems: 0, notes: 0 };
+    const notChecked = bundleNotChecked(root);
+    if (notChecked) {
+      count.notChecked = {
+        pickTarget: (count.notChecked?.pickTarget ?? 0) + notChecked.pickTarget,
+        other: (count.notChecked?.other ?? 0) + notChecked.other,
+      };
+    }
+    const graphOnly = graphOnlyByBundle.get(root) ?? { problems: 0, errors: 0, notes: 0 };
     count.problems += graphOnly.problems;
+    count.errors += graphOnly.errors;
     count.notes += graphOnly.notes;
     count.graphOnly += graphOnly.problems + graphOnly.notes;
     for (const file of diagnosticsByBundle.get(root)?.keys() ?? []) files.add(file);
   }
   for (const file of files) {
     for (const diagnostic of collection.get(vscode.Uri.file(file)) ?? []) {
+      if (diagnostic.severity === vscode.DiagnosticSeverity.Error) count.errors++;
       if (
         diagnostic.severity === vscode.DiagnosticSeverity.Error ||
         diagnostic.severity === vscode.DiagnosticSeverity.Warning
@@ -323,14 +371,16 @@ export async function updateBundleDiagnostics(
   const fresh = toVsCodeDiagnostics(cliDiagnosticsOf(result), bundleRoot);
   let graph: BundleGraph | undefined;
   let inspectorIssues: InspectorIssue[] | undefined;
+  let notChecked: NotCheckedCount | undefined;
   let checkFailed = false;
   const fixes = new Map<string, StoredFix[]>();
   // When validation failed, what the CLI reported without a file is all there is.
   const cliGraphOnly = result.ok ? [] : cliDiagnosticsOf(result).filter((d) => !d.path);
+  // A CLI recommendation with no file is a note, as the graph counts it (#1025).
   const graphOnly = {
-    problems: cliGraphOnly.length,
+    problems: cliGraphOnly.filter((d) => !isNote(d.severity)).length,
     errors: cliGraphOnly.filter((d) => d.severity === "error").length,
-    notes: 0,
+    notes: cliGraphOnly.filter((d) => isNote(d.severity)).length,
   };
   const owners = new Map<vscode.Diagnostic, string>();
   if (result.ok) {
@@ -344,8 +394,13 @@ export async function updateBundleDiagnostics(
         result.issues ?? [],
         bundleRoot,
       );
+      // What wasn't checked is not a problem in the bundle: no row in the Problems panel (#979).
+      const problems = inspectorIssues.filter((issue) => !isNotChecked(issue));
+      // The structural preview: a job only a target writes is in no finding, as in the graph.
+      const targetOnly = (graph.targetOnlyJobs ?? []).map(() => ({ kind: "job_only_in_target" }));
+      notChecked = countNotChecked([...inspectorIssues, ...targetOnly], false);
       const inspectorDiagnostics = inspectorIssuesToVsCodeDiagnostics(
-        inspectorIssues,
+        problems,
         bundleRoot,
         fixes,
         owners,
@@ -356,11 +411,11 @@ export async function updateBundleDiagnostics(
       for (const [absPath, diagnostics] of inspectorDiagnostics) {
         fresh.set(absPath, diagnostics);
       }
-      for (const issue of inspectorIssues) {
+      for (const issue of problems) {
         if (issue.file) continue;
         if (issue.severity === "error") graphOnly.errors++;
-        if (issue.severity === "error" || issue.severity === "warning") graphOnly.problems++;
-        else graphOnly.notes++;
+        if (isNote(issue.severity)) graphOnly.notes++;
+        else graphOnly.problems++;
       }
     } catch (err) {
       checkFailed = true;
@@ -372,6 +427,9 @@ export async function updateBundleDiagnostics(
 
   if (!check.isCurrent()) return undefined;
   completeFindingsByBundle.delete(bundleRoot);
+  // A check that stopped part way keeps the last complete answer, as the counts do.
+  if (notChecked) notCheckedByBundle.set(bundleRoot, notChecked);
+  else if (!checkFailed) notCheckedByBundle.delete(bundleRoot);
   // Update the include map with CLI-resolved paths
   if (result.ok) {
     const loaded = new Set<string>();
@@ -426,7 +484,7 @@ export async function updateBundleDiagnostics(
     fixes.clear();
     const file = BUNDLE_FILE_NAMES.map((name) => path.join(bundleRoot, name)).find(existsSync) ?? path.join(bundleRoot, "databricks.yml");
     const diagnostic = new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), "The inspector could not finish checking this bundle. Earlier findings are out of date. Check the bundle again.", vscode.DiagnosticSeverity.Error);
-    diagnostic.source = "Databricks Bundle Inspector";
+    diagnostic.source = INSPECTOR_SOURCE;
     diagnostic.code = linkedCode("inspector_check_failed");
     fresh.set(file, [...(fresh.get(file) ?? []), diagnostic]);
     const previous = graphOnlyByBundle.get(bundleRoot);
@@ -434,11 +492,15 @@ export async function updateBundleDiagnostics(
   } else if (inspectorIssues) {
     completeFindingsByBundle.set(bundleRoot, inspectorIssues);
   }
-  if (!result.ok && graphOnly.errors === 0 && ![...fresh.values()].some((diagnostics) =>
+  // A Databricks CLI that can't be found or run is not a fault in the bundle's files: the
+  // status bar and the sidebar say it, so `databricks.yml` gets no error for it (#987).
+  const cliUnusable = !result.ok &&
+    (result.error.errorCode === "CLI_NOT_FOUND" || result.error.errorCode === "CLI_NOT_EXECUTABLE");
+  if (!result.ok && !cliUnusable && graphOnly.errors === 0 && ![...fresh.values()].some((diagnostics) =>
     diagnostics.some((diagnostic) => diagnostic.severity === vscode.DiagnosticSeverity.Error))) {
     const file = BUNDLE_FILE_NAMES.map((name) => path.join(bundleRoot, name)).find(existsSync) ?? path.join(bundleRoot, "databricks.yml");
     const diagnostic = new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), result.error.error, vscode.DiagnosticSeverity.Error);
-    diagnostic.source = "Databricks Bundle Inspector";
+    diagnostic.source = INSPECTOR_SOURCE;
     diagnostic.code = linkedCode("cli_diagnostic");
     fresh.set(file, [...(fresh.get(file) ?? []), diagnostic]);
   }

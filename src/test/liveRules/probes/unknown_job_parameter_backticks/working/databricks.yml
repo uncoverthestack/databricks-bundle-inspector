@@ -1,0 +1,27 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      timeout_seconds: 600
+      parameters:
+        - name: env
+          default: dev
+      tasks:
+        - task_key: ingest
+          notebook_task:
+            notebook_path: ./producer.py
+          timeout_seconds: 300
+        - task_key: load
+          depends_on:
+            - task_key: ingest
+          notebook_task:
+            notebook_path: ./consumer.py
+            base_parameters:
+              upstream: "{{job.parameters.`env`}}"
+          timeout_seconds: 300

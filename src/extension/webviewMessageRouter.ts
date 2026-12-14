@@ -33,7 +33,7 @@ export function routeWebviewMessage(raw: unknown, handlers: WebviewHandlers): vo
       if (typeof message.target === "string" || message.target === null) handlers.selectTarget({ type, target: message.target });
       return;
     case "chooseProfile":
-      handlers.chooseProfile({ type });
+      handlers.chooseProfile({ type, ...(typeof message.profile === "string" ? { profile: message.profile } : {}) });
       return;
     case "openSignInTerminal":
       if (typeof message.target === "string") handlers.openSignInTerminal({ type, target: message.target });

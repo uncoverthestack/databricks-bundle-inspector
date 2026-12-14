@@ -37,7 +37,7 @@ function task(key: string, fileReferences: FileReference[], extra: Partial<TaskN
 function fileNode(path: string, usage: Partial<WidgetUsage>): BundleGraphNode {
   const widgetUsage: WidgetUsage = {
     reads: [], defaults: [], defaultLanguages: {}, hasDynamicReads: false, hasDynamicCreates: false, hasUnresolvedRuns: false,
-    runReadNames: [], unsetRunReads: [], runFiles: [], ...usage,
+    runReadNames: [], importedReadNames: [], unsetRunReads: [], runFiles: [], ...usage,
   };
   return { id: `file:/b/${path}`, kind: "file", nodeType: "file", displayName: path, data: {}, codeFacts: { widgetUsage } };
 }

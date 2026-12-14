@@ -372,11 +372,23 @@ export function overviewSuite() {
         // A click on the search icon opens the box.
         await sizer.set({ width: 790, height: STANDARD_PANEL.height });
         await sleep(300);
-        await evaluate(`document.querySelector("header [data-search-open] input").focus()`);
-        await sleep(100);
-        focused = await measure();
-        await evaluate(`document.querySelector("header [data-search-open] input").blur()`);
+        // VS Code 1.150 can move focus back to the webview's page a moment after focus() (#966),
+        // and a window without focus sends no focus event: focus it again until the box opens (#1052).
+        await browser.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
+        const searchInput = `document.querySelector("header [data-search-open] input")`;
+        try {
+          await waitFor(async () => {
+            await evaluate(`(() => { const input = ${searchInput}; if (document.activeElement !== input) input.focus(); })()`);
+            await sleep(100);
+            focused = await measure();
+            return focused.searchOpen === true;
+          }, "the search box open after focus");
+        } catch {
+          // The assertion below reports what was measured.
+        }
+        await evaluate(`${searchInput}.blur()`);
       } finally {
+        await browser.call("Emulation.setFocusEmulationEnabled", { enabled: false }, sessionId).catch(() => undefined);
         await sizer.set(STANDARD_PANEL);
       }
       assert.deepEqual(
@@ -508,8 +520,13 @@ export function overviewSuite() {
         // Force a focus event even when a previous, unfocused frame kept this as its
         // active element. Calling focus() twice on the same element emits no event.
         await evaluate(`document.activeElement?.blur()`);
-        await evaluate(`document.querySelector('[data-overview-item="${VOLUME}"]').focus()`);
-        await waitFor(async () => (await fadedIds()).length > 0, "the focused volume lighting its links");
+        // VS Code 1.150 moves focus back to the webview's page a moment after the blur above,
+        // which can land after this focus() (#966). Focus the box again until it keeps it.
+        const focusVolume = `(() => { const box = document.querySelector('[data-overview-item="${VOLUME}"]'); if (document.activeElement !== box) box.focus(); })()`;
+        await waitFor(async () => {
+          await evaluate(focusVolume);
+          return (await fadedIds()).length > 0;
+        }, "the focused volume lighting its links");
         // Line by line, keeping the file's own line endings: Windows checks it out with \r\n.
         const eol = original.includes("\r\n") ? "\r\n" : "\n";
         const lines = original.split(/\r?\n/);
@@ -570,7 +587,7 @@ export function overviewSuite() {
           const link = document.querySelector("[data-overview-open-file]");
           link.textContent = "${"a".repeat(150)}.yml:12";
           // And a very long resource name in the Uses list, found by a random-action stress run.
-          const used = document.querySelector("[data-overview-details] button:not([data-overview-open-file]):not([aria-label]):not([data-overview-details-open]) span");
+          const used = document.querySelector("[data-overview-details] button:not([data-overview-open-file]):not([aria-label]):not([data-overview-details-open]):not([data-overview-back-to-bundle]) span");
           if (used) used.textContent = "${"n".repeat(150)}";
           const details = document.querySelector("[data-overview-details]");
           return { width: innerWidth, details: details.scrollWidth, room: details.clientWidth, page: document.scrollingElement.scrollWidth, usesRow: Boolean(used) };
@@ -581,6 +598,215 @@ export function overviewSuite() {
       }
       assert.equal(shown.usesRow, true, "the cluster's details list what it uses, or the long name went nowhere");
       assert.ok(shown.details <= shown.room + 1 && shown.page <= shown.width + 1, `no sideways scroll: ${JSON.stringify(shown)}`);
+    });
+
+    it("problem cards name what is missing, wrap a long task key, and open the rest in place (#1050)", async () => {
+      await showPanel();
+      const root = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
+      const file = vscode.Uri.file(path.join(root, "databricks.yml"));
+      const original = Buffer.from(await vscode.workspace.fs.readFile(file)).toString("utf8");
+      const eol = original.includes("\r\n") ? "\r\n" : "\n";
+      const JOB = "resources.jobs.long_names";
+      // A valid 100-character task key, and four missing notebooks: three cards, one left for Issues.
+      const longKey = `t${"k".repeat(99)}`;
+      const job = [
+        "  jobs:",
+        "    long_names:",
+        "      name: long_names",
+        "      tasks:",
+        ...[longKey, "second", "third", "fourth"].flatMap((key) => [
+          `        - task_key: ${key}`,
+          "          notebook_task:",
+          `            notebook_path: ./src/missing_${key === longKey ? "first" : key}`,
+        ]),
+      ];
+      const lines = original.split(/\r?\n/);
+      const at = lines.findIndex((line) => line === "resources:");
+      assert.ok(at >= 0, "the fixture has a resources block");
+      let shown: any;
+      try {
+        await vscode.workspace.fs.writeFile(file, Buffer.from([...lines.slice(0, at + 1), ...job, ...lines.slice(at + 1)].join(eol), "utf8"));
+        await waitFor(async () => (await read()).boxes.some((box) => box.id === JOB), "the job's box after the save");
+        await click(JOB);
+        await waitFor(async () => Number(await evaluate(`document.querySelectorAll("[data-overview-problem]").length`)) === 3, "three problem cards");
+        // Each card names its own missing notebook: the title alone is the same for all of them.
+        const cards = (await evaluate(`[...document.querySelectorAll("[data-overview-problem]")].map((el) => el.textContent)`)) as string[];
+        assert.deepEqual(cards.map((card) => /missing_(?:first|second|third|fourth)/.exec(card)?.[0]), ["missing_first", "missing_second", "missing_third"], `each card names its notebook: ${JSON.stringify(cards)}`);
+        await sizer.set({ width: 350, height: STANDARD_PANEL.height });
+        await sleep(300);
+        shown = await evaluate(`(() => {
+          const details = document.querySelector("[data-overview-details]");
+          return { width: innerWidth, details: details.scrollWidth, room: details.clientWidth, page: document.scrollingElement.scrollWidth, text: details.textContent };
+        })()`);
+        await screenshot("problem-cards-350");
+        await sizer.set(STANDARD_PANEL);
+        assert.ok(shown.text.includes(longKey), "the long task key is on a card");
+        assert.ok(shown.details <= shown.room + 1 && shown.page <= shown.width + 1, `no sideways scroll: ${JSON.stringify({ ...shown, text: undefined })}`);
+        // The fourth problem opens in the details, and the view stays on All with no list open.
+        const more = `document.querySelector("[data-overview-more-problems]")`;
+        const cardCount = async () => Number(await evaluate(`document.querySelectorAll("[data-overview-problem]").length`));
+        assert.equal(await evaluate(`${more}?.textContent`), "Show 1 more");
+        const boxesBefore = (await read()).boxes.length;
+        await evaluate(`${more}.click()`);
+        await waitFor(async () => (await cardCount()) === 4, "the fourth card");
+        assert.ok(String(await evaluate(`[...document.querySelectorAll("[data-overview-problem]")].at(-1).textContent`)).includes("missing_fourth"), "the fourth card names its notebook");
+        assert.equal(await evaluate(`${more}.textContent + "|" + ${more}.getAttribute("aria-expanded")`), "Show fewer|true");
+        await evaluate(`${more}.scrollIntoView()`);
+        await sleep(300);
+        await screenshot("problem-cards-all");
+        assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Bundle Issues"]'))`), false, "no Issues list opens");
+        assert.equal((await read()).boxes.length, boxesBefore, "the view stays on All: no box folds away");
+        await evaluate(`${more}.click()`);
+        await waitFor(async () => (await cardCount()) === 3, "back to three cards");
+      } finally {
+        await sizer.set(STANDARD_PANEL);
+        await vscode.workspace.fs.writeFile(file, Buffer.from(original, "utf8"));
+      }
+      // With no problem left, the panel goes back to All on its own.
+      await waitFor(async () => !(await read()).boxes.some((box) => box.id === JOB), "the job gone");
+      await waitFor(async () => (await read()).boxes.length === 6, "every resource's box back");
+      await evaluate(`document.querySelector("[data-overview-details] [aria-label='Close details']")?.click()`);
+    });
+
+    it("the bundle settings card shows when no box is selected, and a box's details link back to it (#903)", async () => {
+      await showPanel();
+      const card = "[data-bundle-settings-panel]";
+      const back = "[data-overview-back-to-bundle]";
+      const has = (selector: string) => evaluate(`Boolean(document.querySelector('${selector}'))`);
+      try {
+        // Wide enough for the card to sit beside the boxes, open; below 1024px it folds to a line.
+        await sizer.set({ width: 1280, height: STANDARD_PANEL.height });
+        await sleep(300);
+        await waitFor(async () => (await read()).details === null && (await has(card)), "the bundle settings card");
+        await screenshot("overview-bundle-card-wide");
+        const cardText = String(await evaluate(`document.querySelector('${card}')?.innerText ?? ""`));
+        assert.match(cardText, /overview_check/, "the card names the bundle");
+        assert.match(cardText, /Presets\s+overview_/i, "a one-row section shows its value on its line");
+        assert.match(cardText, /Pick a target to see its values\./, "the card says no target is picked");
+        assert.equal(await has("[data-overview-bundle]"), false, "no box stands for the bundle");
+
+        // A typed name (an artifact's) is shown whole, as written, on its own line.
+        const artifactName = await evaluate(`(() => { const el = document.querySelector('[data-bundle-section="Artifact overview_kitchen_sink_wheel"] [data-bundle-section-name]'); return el && { text: el.innerText, cut: el.scrollWidth > el.clientWidth }; })()`) as { text: string; cut: boolean } | null;
+        assert.deepEqual(artifactName, { text: "overview_kitchen_sink_wheel", cut: false }, "the artifact name is shown whole");
+
+        // A long label never squeezes its value to a letter per line.
+        await evaluate(`document.querySelector('[data-bundle-section="Permissions"] button').click()`);
+        await waitFor(async () => Boolean(await evaluate(`document.querySelector('[data-bundle-section="Permissions"] dd')`)), "the permissions opened");
+        const values = await evaluate(`[...document.querySelectorAll('[data-bundle-section="Permissions"] dd')].map((dd) => { const range = document.createRange(); range.selectNodeContents(dd); return { text: dd.textContent, width: Math.round(dd.getBoundingClientRect().width), lines: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size }; })`) as { text: string; width: number; lines: number }[];
+        assert.equal(values.length, 2, `both permissions listed: ${JSON.stringify(values)}`);
+        for (const value of values) assert.ok(value.width >= 60 && value.lines === 1, `"${value.text}" keeps one line: ${JSON.stringify(values)}`);
+        await evaluate(`document.querySelector('[data-bundle-section="Permissions"] button').click()`);
+
+        await click(CLUSTER);
+        await waitFor(async () => (await read()).details === CLUSTER && !(await has(card)), "the cluster's details in place of the card");
+        assert.match(String(await evaluate(`document.querySelector('${back}')?.textContent ?? ""`)), /overview_check/, "the back link names the bundle");
+        await evaluate(`document.querySelector('${back}').click()`);
+        await waitFor(async () => (await read()).details === null && (await has(card)), "the card again after going back");
+
+        // A click on the background goes back too; a click on a heading does not.
+        await click(CLUSTER);
+        await waitFor(async () => (await read()).details === CLUSTER, "the cluster selected again");
+        await evaluate(`document.querySelector("[data-overview-group] h3").click()`);
+        await sleep(200);
+        assert.equal((await read()).details, CLUSTER, "a click on a group heading keeps the selection");
+        await evaluate(`document.querySelector("[data-overview-canvas]").click()`);
+        await waitFor(async () => (await read()).details === null && (await has(card)), "the card after a click on the background");
+
+        await sizer.set({ width: 420, height: STANDARD_PANEL.height });
+        await sleep(300);
+        const narrow = () =>
+          evaluate(`(() => {
+            const panel = document.querySelector('${card}');
+            const body = panel.querySelector("[data-bundle-settings-body]");
+            const scroller = document.querySelector("[data-overview-scroller]").getBoundingClientRect();
+            return {
+              width: innerWidth,
+              page: document.scrollingElement.scrollWidth,
+              bodyShown: body.getBoundingClientRect().height > 0,
+              panelHeight: Math.round(panel.getBoundingClientRect().height),
+              panelScroll: panel.scrollWidth,
+              panelRoom: panel.clientWidth,
+              stacked: panel.getBoundingClientRect().top >= scroller.bottom - 1,
+            };
+          })()`);
+        const folded = await narrow();
+        assert.equal(folded.bodyShown, false, `the card is one line in a narrow panel: ${JSON.stringify(folded)}`);
+        assert.ok(folded.panelHeight <= 60, `one line high: ${JSON.stringify(folded)}`);
+        assert.equal(folded.stacked, true, `the card sits below the boxes: ${JSON.stringify(folded)}`);
+        await evaluate(`document.querySelector("[data-bundle-settings-toggle]").click()`);
+        await waitFor(async () => (await narrow()).bodyShown, "the card opened in a narrow panel");
+        await screenshot("overview-bundle-card-narrow");
+        const opened = await narrow();
+        assert.ok(opened.page <= opened.width + 1, `no sideways page scroll at 420px: ${JSON.stringify(opened)}`);
+        assert.ok(opened.panelScroll <= opened.panelRoom + 1, `the card does not scroll sideways at 420px: ${JSON.stringify(opened)}`);
+      } finally {
+        if (await has(back)) await evaluate(`document.querySelector('${back}').click()`);
+        await sizer.set(STANDARD_PANEL);
+      }
+    });
+
+    // Last, since it leaves the Get Started page over the panel.
+    it("the Get Started walkthrough shows its three steps, and its Open graph button opens the graph (#982)", async () => {
+      // With only the Get Started page open, no file says which bundle: the button must still find it.
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      const graphTabOpen = () => vscode.window.tabGroups.all.some((group) => group.tabs.some((tab) =>
+        tab.input instanceof vscode.TabInputWebview && tab.label === "Databricks Bundle Inspector"));
+      await waitFor(async () => !graphTabOpen(), "the graph closed");
+
+      // Opening the bundle file never brings up the walkthrough: only a person opens it.
+      const welcomeTabs = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs).filter((tab) => tab.label === "Welcome");
+      const root = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
+      await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(root, "databricks.yml"))));
+      await sleep(2000);
+      assert.deepEqual(welcomeTabs().map((tab) => tab.label), [], "no Welcome tab after opening databricks.yml");
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+
+      await vscode.commands.executeCommand("workbench.action.openWalkthrough", "UncoverTheStack.databricks-bundle-inspector#getStarted", false);
+      // The control for the check above: the same lookup finds the walkthrough once it is open.
+      await waitFor(async () => welcomeTabs().length === 1, "the walkthrough's Welcome tab");
+      const { targetInfos } = await browser.call("Target.getTargets");
+      const page = targetInfos.find((item: any) => item.type === "page" && item.url.includes("workbench"));
+      assert.ok(page, "the VS Code window");
+      const { sessionId: pageSession } = await browser.call("Target.attachToTarget", { targetId: page.targetId, flatten: true });
+      try {
+        const run = async (expression: string) => (await browser.call("Runtime.evaluate", { expression, returnByValue: true }, pageSession)).result?.value;
+        const text = async () => (await run(`document.querySelector(".gettingStartedContainer")?.innerText ?? ""`)) as string;
+        await waitFor(async () => (await text()).includes("Check against a target"), "the walkthrough's steps");
+        const shown = await text();
+        for (const expected of ["Get started with Databricks Bundle Inspector", "Open the graph", "See problems", "Check against a target", "Open graph"]) {
+          assert.ok(shown.includes(expected), `${expected} in: ${shown}`);
+        }
+        assert.equal(vscode.window.activeTextEditor, undefined, "no text editor in front of the button");
+
+        // One screenshot per step, without the chat pane or the test window's own notification.
+        await vscode.commands.executeCommand("workbench.action.closeAuxiliaryBar");
+        await vscode.commands.executeCommand("notifications.clearAll");
+        const openStep = async (title: string) => {
+          const opened = await run(`(() => {
+            const step = [...document.querySelectorAll(".getting-started-step")].find((element) => element.innerText.trim().startsWith(${JSON.stringify(title)}));
+            step?.click();
+            return Boolean(step);
+          })()`);
+          assert.equal(opened, true, `the step ${title}`);
+          await sleep(700);
+        };
+        for (const [title, name] of [["See problems", "walkthrough-problems"], ["Check against a target", "walkthrough-target"], ["Open the graph", "walkthrough"]] as const) {
+          await openStep(title);
+          await screenshot(name);
+        }
+
+        // The first step's button, as a person clicks it.
+        const clicked = await run(`(() => {
+          const button = [...document.querySelectorAll(".gettingStartedContainer button, .gettingStartedContainer a")]
+            .find((element) => element.textContent.trim() === "Open graph" && element.getClientRects().length > 0);
+          button?.click();
+          return Boolean(button);
+        })()`);
+        assert.equal(clicked, true, "the Open graph button on screen");
+      } finally {
+        await browser.call("Target.detachFromTarget", { sessionId: pageSession });
+      }
+      await waitFor(async () => graphTabOpen(), "the graph opened from the walkthrough's button");
     });
   });
 }

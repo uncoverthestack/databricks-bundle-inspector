@@ -7,6 +7,7 @@ import {
   checkStateOf,
   describeContents,
   orderForPicking,
+  statusBarList,
   statusBarView,
   TOOLTIP_BUNDLE_LIMIT,
   type BundleCheckState,
@@ -32,7 +33,7 @@ describe("bundleSummary", () => {
     expect(bundleSummary("pending", none)).toBe("not checked yet");
     expect(bundleSummary("cli_missing", none)).toBe("Databricks CLI not found");
     expect(bundleSummary("checked", none)).toBe("no problems");
-    expect(bundleSummary("checked", { problems: 1, notes: 9 })).toBe("1 problem");
+    expect(bundleSummary("checked", { problems: 1, notes: 9 })).toBe("1 problem, 9 notes");
     expect(bundleSummary("checked", { problems: 4, notes: 0 })).toBe("4 problems");
     expect(bundleSummary("checked", { problems: 0, notes: 1 })).toBe("1 note");
     expect(bundleSummary("checked", { problems: 0, notes: 67 })).toBe("67 notes");
@@ -99,8 +100,17 @@ describe("statusBarView, one bundle", () => {
     expect(one("checked", { problems: 0, notes: 1 })?.text).toBe("$(info) Bundle: 1 note");
   });
 
-  test("leads with the problems when there are notes too", () => {
-    expect(one("checked", { problems: 2, notes: 5 })?.text).toBe("$(warning) Bundle: 2 problems");
+  test("leads with the problems and counts the notes too, as the Problems panel does (#957)", () => {
+    expect(one("checked", { problems: 2, notes: 5 })?.text).toBe("$(warning) Bundle: 2 problems, 5 notes");
+    expect(one("checked", { problems: 1, notes: 12 })?.text).toBe("$(warning) Bundle: 1 problem, 12 notes");
+    expect(one("checked", { problems: 1, errors: 1, notes: 1 })?.text).toBe("$(error) Bundle: 1 problem, 1 note");
+  });
+
+  test("uses the error icon once one problem is an error, the warning icon for warnings only (#957)", () => {
+    expect(one("checked", { problems: 20, errors: 20, notes: 0 })?.text).toBe("$(error) Bundle: 20 problems");
+    expect(one("checked", { problems: 3, errors: 1, notes: 4 })?.text).toBe("$(error) Bundle: 3 problems, 4 notes");
+    expect(one("checked", { problems: 3, errors: 0, notes: 0 })?.text).toBe("$(warning) Bundle: 3 problems");
+    expect(one("failed", { problems: 1, errors: 1, notes: 0 })?.text).toBe("$(error) Bundle: 1 problem");
   });
 
   test("shows the errors of a check that failed", () => {
@@ -146,6 +156,19 @@ describe("statusBarView, several bundles", () => {
     count,
   });
 
+  test("a clean folder says how many tasks were checked, added up (#981)", () => {
+    const withTasks = (name: string, tasks: number, pipelines = 0): BundleStatus =>
+      ({ ...bundle(name, "checked"), contents: { jobs: 1, tasks, pipelines, files: 3 } });
+    expect(statusBarView([withTasks("sales", 21), withTasks("ops", 13)])?.text).toBe("$(pass) 2 bundles: no problems · 34 tasks");
+    expect(statusBarView([withTasks("sales", 0, 2), withTasks("ops", 0, 1)])?.text).toBe("$(pass) 2 bundles: no problems · 3 pipelines");
+    // A bundle that was not checked adds nothing.
+    expect(statusBarView([withTasks("sales", 21), { ...withTasks("ops", 13), state: "pending" }])?.text)
+      .toBe("$(pass) 1 of 2 bundles checked: no problems · 21 tasks");
+    // Near miss: with problems the text is unchanged.
+    expect(statusBarView([{ ...withTasks("sales", 21), count: { problems: 1, notes: 0 } }, withTasks("ops", 13)])?.text)
+      .toBe("$(warning) 2 bundles: 1 problem");
+  });
+
   test("covers the whole folder when every bundle is clean", () => {
     const view = statusBarView([bundle("sales", "checked"), bundle("marketing", "checked"), bundle("ops", "checked")]);
     expect(view).toMatchObject({ text: "$(pass) 3 bundles: no problems", warning: false });
@@ -158,6 +181,21 @@ describe("statusBarView, several bundles", () => {
     const view = statusBarView([bundle("sales", "checked"), bundle("marketing", "checked", { problems: 5, notes: 0 })]);
     expect(view?.text).toBe("$(warning) 2 bundles: 5 problems");
     expect(view?.tooltipList).toEqual(["marketing: 5 problems", "sales: no problems"]);
+  });
+
+  test("several bundles: notes are counted next to problems (#957)", () => {
+    const folder = statusBarView(
+      [bundle("sales", "checked", { problems: 1, notes: 12 }), bundle("ops", "checked")],
+    );
+    expect(folder?.text).toBe("$(warning) 2 bundles: 1 problem, 12 notes");
+    expect(folder?.tooltipList).toEqual(["sales: 1 problem, 12 notes", "ops: no problems"]);
+  });
+
+  test("several bundles: the error icon once any bundle has an error (#957)", () => {
+    const bundles = [bundle("sales", "checked", { problems: 2, errors: 0, notes: 0 }), bundle("ops", "checked", { problems: 1, errors: 1, notes: 0 })];
+    expect(statusBarView(bundles)?.text).toBe("$(error) 2 bundles: 3 problems");
+    expect(statusBarView(bundles, { problems: 3, errors: 1, notes: 0, graphOnly: 0 })?.text).toBe("$(error) 2 bundles: 3 problems");
+    expect(statusBarView(bundles, { problems: 3, errors: 0, notes: 0, graphOnly: 0 })?.text).toBe("$(warning) 2 bundles: 3 problems");
   });
 
   test("uses the folder count it is given, which counts a shared file once", () => {
@@ -307,5 +345,47 @@ describe("bundleForFile", () => {
 
   test("is undefined when no bundle is known", () => {
     expect(bundleForFile([], "/x.py", "/")).toBeUndefined();
+  });
+});
+
+describe("what wasn't checked, in the status bar (#979)", () => {
+  const clean = { problems: 0, notes: 0 };
+
+  test("says to pick a target, in plain text, after the result", () => {
+    const view = one("checked", { ...clean, notChecked: { pickTarget: 2, other: 1 } }, { contents: sales });
+    expect(view).toMatchObject({ text: "$(pass) Bundle: no problems · 12 tasks · Pick a target to check 2 more", warning: false });
+  });
+
+  test("keeps the problem count and icon when there are problems too", () => {
+    const view = one("checked", { problems: 1, errors: 1, notes: 0, notChecked: { pickTarget: 1, other: 0 } });
+    expect(view?.text).toBe("$(error) Bundle: 1 problem · Pick a target to check 1 more");
+  });
+
+  test("says nothing when picking a target would not help", () => {
+    expect(one("checked", { ...clean, notChecked: { pickTarget: 0, other: 3 } }, { contents: sales })?.text).toBe(
+      "$(pass) Bundle: no problems · 12 tasks",
+    );
+  });
+
+  test("several bundles: adds up what a target would check", () => {
+    const view = statusBarView([
+      { name: "a", state: "checked", count: { ...clean, notChecked: { pickTarget: 2, other: 0 } } },
+      { name: "b", state: "checked", count: { ...clean, notChecked: { pickTarget: 1, other: 4 } } },
+    ]);
+    expect(view?.text).toBe("$(pass) 2 bundles: no problems · Pick a target to check 3 more");
+  });
+});
+
+describe("the list a click on the item opens (#979)", () => {
+  test("Not checked when nothing was found and a target would check more", () => {
+    expect(statusBarList({ problems: 0, notes: 0, notChecked: { pickTarget: 2, other: 0 } })).toBe("notChecked");
+  });
+
+  test("Issues when there is a problem or a note, or nothing a target would check", () => {
+    expect(statusBarList({ problems: 1, notes: 0, notChecked: { pickTarget: 2, other: 0 } })).toBe("issues");
+    expect(statusBarList({ problems: 0, notes: 1, notChecked: { pickTarget: 2, other: 0 } })).toBe("issues");
+    expect(statusBarList({ problems: 0, notes: 0, notChecked: { pickTarget: 0, other: 2 } })).toBe("issues");
+    expect(statusBarList({ problems: 0, notes: 0 })).toBe("issues");
+    expect(statusBarList(undefined)).toBe("issues");
   });
 });

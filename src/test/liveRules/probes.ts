@@ -27,6 +27,26 @@ export interface VariantExpectation {
   /** Read back the deployed job: needed for silent drops that a manual run cannot expose. */
   jobSettingsPresent?: string[];
   jobSettingsAbsent?: string[];
+  /**
+   * Tasks the run must skip, or must run. For silent rules where the run succeeds but a task
+   * is skipped (#918); the runner reads each task's result from the run.
+   */
+  tasksSkipped?: string[];
+  tasksRan?: string[];
+}
+
+/** What went wrong with the tasks a variant names, given each task's result code from the run. */
+export function taskResultProblems(expected: VariantExpectation, codes: ReadonlyMap<string, string>): string[] {
+  const problems: string[] = [];
+  for (const task of expected.tasksSkipped ?? []) {
+    const code = codes.get(task);
+    if (code !== "SKIPPED") problems.push(`Task ${task} should be skipped, but was ${code ?? "missing"}.`);
+  }
+  for (const task of expected.tasksRan ?? []) {
+    const code = codes.get(task);
+    if (code !== "SUCCESS") problems.push(`Task ${task} should run, but was ${code ?? "missing"}.`);
+  }
+  return problems;
 }
 
 export function jobSettingsProblems(expected: VariantExpectation, job: unknown): string[] {

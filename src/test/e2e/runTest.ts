@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 /**
  * Runs the e2e suite inside a real VS Code with this extension loaded.
@@ -7,7 +8,7 @@ import { cp, mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import net from "node:net";
-import { readOptions } from "./options.js";
+import { readOptions, versionToRun } from "./options.js";
 import { runTests } from "@vscode/test-electron";
 import { folderIgnoresCase, swapLetterCase } from "../../bundle/pathCase.js";
 
@@ -38,7 +39,7 @@ async function main() {
   const suite = options.suite;
   // Only the suites that read the rendered graph need Chromium's loopback debugging interface.
   let debuggingPort: number | undefined;
-  if (suite === "graphRefresh" || suite === "targets" || suite === "themes" || suite === "overview" || suite === "pipelineFlow" || suite === "runtimeSecrets" || suite === "lakebaseBranches") {
+  if (suite === "graphRefresh" || suite === "targets" || suite === "themes" || suite === "overview" || suite === "pipelineFlow" || suite === "runtimeSecrets" || suite === "lakebaseBranches" || suite === "jobIssues") {
     const server = net.createServer();
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
@@ -67,12 +68,17 @@ async function main() {
   // These suites edit bundle and SQL files to exercise save refreshes. Run copies:
   // a debugger failure must not leave a tracked fixture changed for the next run.
   // runtimeSecrets and lakebaseBranches open unit-test fixtures, which must stay free of a .databricks folder.
-  if (suite === "pipelineFlow" || suite === "overview" || suite === "runtimeSecrets" || suite === "lakebaseBranches") {
+  // jobIssues rewrites its bundle so only a note is left (#1025).
+  if (suite === "pipelineFlow" || suite === "overview" || suite === "runtimeSecrets" || suite === "lakebaseBranches" || suite === "jobIssues") {
     const copy = path.join(await mkdtemp(path.join(os.tmpdir(), "dbi-fixture-")), suite);
     await cp(folder, copy, { recursive: true });
     folder = copy;
   }
   await runTests({
+    // The version in .github/vscode-version, so a new VS Code release can't fail the merge
+    // queue (#966, #968). --vscode-version or E2E_VSCODE_VERSION picks another, such as
+    // "stable" or "1.149.1".
+    version: versionToRun(options.vscodeVersion, readFileSync(path.join(root, ".github/vscode-version"), "utf8")),
     extensionDevelopmentPath: root,
     extensionTestsPath: path.join(root, "out/e2e/suite/index.cjs"),
     // `npm run test:e2e:watch` sets this so each popup stays on screen long enough to read.

@@ -1,5 +1,5 @@
 import type { YamlLocation } from "./sourceLocations.js";
-import { closestName } from "./closestName.js";
+import { suggestName } from "./nameSuggestion.js";
 import { TASK_PAYLOAD_KEYS } from "./resources/task.js";
 import {
   dependencyLocation,
@@ -194,14 +194,156 @@ export function forEachInputsProblem(inputs: string): string | undefined {
 }
 
 /**
- * `{{job.parameters.x}}` and `{{job.parameters.[x]}}`, spaces inside the braces allowed. The
- * name is what deploy looks up; a dot in it, even in brackets, is never found.
+ * `{{job.parameters.x}}`, `{{job.parameters.[x]}}` and ``{{job.parameters.`x`}}``, spaces
+ * inside the braces allowed. The name is what deploy looks up; a dot in it, even in brackets,
+ * is never found. An unknown name in backticks fails deploy too (live, CLI v1.31.0, #926).
  */
-const JOB_PARAMETER_REFERENCE = /\{\{\s*job\.parameters\.(?:\[([^\]]*)\]|([A-Za-z0-9_.-]+))\s*\}\}/g;
+const JOB_PARAMETER_REFERENCE = /\{\{\s*job\.parameters\.(?:\[([^\]]*)\]|`([^`]*)`|([A-Za-z0-9_.-]+))\s*\}\}/g;
+
+/**
+ * `{{job.parameters.a.b}}` with no spaces or brackets: the only dotted form whose Run Job
+ * failure was seen live (#939). Spaced and bracketed forms are left to the other checks.
+ */
+const PLAIN_DOTTED_JOB_PARAMETER = /\{\{job\.parameters\.([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+)\}\}/g;
+
+/**
+ * `{{job.parameter.x}}` in a Run Job value, "parameter" without the s, alone or inside other
+ * text, also in a loop's inner task. Deploy passes and the run fails "while resolving
+ * references", whether or not the job declares x (live, CLI v1.30.0, two runs each, #790).
+ * Spaced and bracketed forms weren't tested and aren't matched. Other unfamiliar brace text,
+ * such as `{{not_a_reference}}`, is passed on literally and is not reported.
+ */
+const SINGULAR_JOB_PARAMETER = /\{\{job\.parameter\.([A-Za-z0-9_-]+)\}\}/;
 
 /** The job parameter names a text refers to, in order. */
 export function jobParameterReferences(text: string): string[] {
-  return [...text.matchAll(JOB_PARAMETER_REFERENCE)].map((match) => match[1] ?? match[2]!);
+  return [...text.matchAll(JOB_PARAMETER_REFERENCE)].map((match) => match[1] ?? match[2] ?? match[3]!);
+}
+
+/**
+ * `{{tasks.<key>.<field>}}`, the key and each part of the field bare or in backticks: the
+ * field is `run_id`, `result_state`, `values.x`, `output.first_row.total` and so on.
+ */
+const TASK_REFERENCE = /\{\{\s*tasks\.(?:`([\w-]+)`|([\w-]+))\.((?:`[^`]*`|[\w-]+)(?:\.(?:`[^`]*`|[\w-]+))*)\s*\}\}/g;
+
+/** `{{input}}` and `{{input.<key>}}`, a for-each iteration's value (live, CLI v1.31.0, #928). */
+const INPUT_REFERENCE = /\{\{\s*input(?:\.[^{}]*?)?\s*\}\}/;
+
+/** The fields about how a task ran that deploy only allows downstream of it (live, #927). Task values have their own check. */
+const RUN_STATE_FIELDS = new Set(["result_state", "error_code", "run_id"]);
+
+/** Every task `taskKey` runs after, or undefined when a dependency's key can't be told offline. */
+function upstreamTasks(taskKey: string, keyed: Map<string, Record<string, unknown>>, options: JobStructureOptions): Set<string> | undefined {
+  const seen = new Set<string>();
+  const queue = [taskKey];
+  while (queue.length > 0) {
+    const task = keyed.get(queue.pop()!);
+    const dependsOn = task?.depends_on;
+    if (dependsOn !== undefined && dependsOn !== null && !Array.isArray(dependsOn)) return undefined;
+    for (const dependency of list(dependsOn)) {
+      const key = keyOf(record(dependency).task_key, options.activeTarget, options);
+      if (key === undefined) return undefined;
+      if (!seen.has(key)) {
+        seen.add(key);
+        queue.push(key);
+      }
+    }
+  }
+  return seen;
+}
+
+/** Whether a target adds dependencies to the job: the structural preview doesn't apply them. */
+function someTargetSetsDependencies(options: JobStructureOptions, jobKey: string): boolean {
+  return Object.values(options.targets ?? {}).some((settings) =>
+    list(record(record(record(record(settings).resources).jobs)[jobKey]).tasks).some((task) => record(task).depends_on !== undefined));
+}
+
+const ORDERING_OPERATORS = new Set(["GREATER_THAN", "GREATER_THAN_OR_EQUAL", "LESS_THAN", "LESS_THAN_OR_EQUAL"]);
+
+/**
+ * The text Databricks reads as a number in a greater or less than condition: what Java reads
+ * as a double. Live, CLI v1.31.0, 2026-12-11 (#919): `NaN`, `Infinity`, `.5`, `5.`, `5d`, `5f`,
+ * `0x1p3` and spaces around it are accepted; `nan`, `inf`, `5L`, `0x10`, `1_000` and `1,000` are not.
+ */
+const JAVA_NUMBER =
+  /^[\u0000-\u0020]*[+-]?(?:NaN|Infinity|(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)[pP][+-]?\d+)[fFdD]?)[\u0000-\u0020]*$/;
+
+/**
+ * A condition operand that is one job parameter and nothing else, bare, in brackets or in
+ * backticks: live, all three read the parameter and fail the same way (CLI v1.31.0, #1070).
+ * A dotted name in brackets fails deploy first, which job_parameter_reference_with_dot reports;
+ * in backticks it deploys and the run fails like the others (live, #1070).
+ */
+const ONLY_JOB_PARAMETER = /^\{\{\s*job\.parameters\.(?:\[([^\]]*)\]|`([^`]*)`|([A-Za-z0-9_-]+))\s*\}\}$/;
+const onlyJobParameterName = (text: string): string | undefined => {
+  const match = ONLY_JOB_PARAMETER.exec(text);
+  if (!match) return undefined;
+  if (match[1]?.includes(".")) return undefined;
+  return match[1] ?? match[2] ?? match[3];
+};
+
+/** Whether the text is written out, with no `{{...}}` or `${...}` to fill in later. */
+const isLiteral = (text: string) => !text.includes("{{") && !text.includes("${");
+
+/**
+ * Whether this is the structural preview and a target changes one of these jobs: the preview
+ * doesn't apply target settings, so a check that reads them would judge the wrong values (#1068).
+ */
+function previewMissesTargetJobs(options: JobStructureOptions, jobKeys: readonly string[]): boolean {
+  return options.activeTarget === undefined && Object.values(options.targets ?? {}).some((settings) => {
+    const jobs = record(record(record(settings).resources).jobs);
+    return jobKeys.some((key) => Object.hasOwn(jobs, key));
+  });
+}
+
+/**
+ * Whether this is the structural preview and a preset may set the limit of a job that sets none:
+ * development mode makes it 4, and `presets.jobs_max_concurrent_runs` its value, at the top level
+ * or in a target (CLI v1.31.0). Mode may be written as `mode` in a target, or as `bundle.mode` at
+ * the top level or in a target. The preview applies none of them, so it would judge the wrong
+ * limit (#1068).
+ */
+function previewMissesConcurrentRunsPreset(options: JobStructureOptions): boolean {
+  if (options.activeTarget !== undefined) return false;
+  if (options.bundleMode === "development" || record(options.presets).jobs_max_concurrent_runs !== undefined) return true;
+  return Object.values(options.targets ?? {}).some((settings) =>
+    record(settings).mode === "development" ||
+    record(record(settings).bundle).mode === "development" ||
+    record(record(settings).presets).jobs_max_concurrent_runs !== undefined);
+}
+
+/** Whether a target sets a job's parameters: the structural preview doesn't apply them. */
+function someTargetSetsParameters(options: JobStructureOptions, jobKey: string): boolean {
+  return Object.values(options.targets ?? {}).some(
+    (settings) => record(record(record(record(settings).resources).jobs)[jobKey]).parameters !== undefined);
+}
+
+/**
+ * Why deploy can't use a `run_job_task.job_id` written as a reference to the bundle's resources
+ * (live, CLI v1.31.0, 2026-12-11, #938), or undefined when it can or that wasn't tested.
+ */
+function jobIdProblem(jobId: unknown, jobs: Record<string, unknown>, options: JobStructureOptions): { why: string; error: string } | undefined {
+  if (typeof jobId !== "string") return undefined;
+  const reference = /^\$\{resources\.([^.{}$]+)\.([^.{}$]+)\.([^.{}$]+)\}$/.exec(jobId.trim());
+  if (!reference) return undefined;
+  const [, type, key, field] = reference as unknown as [string, string, string, string];
+  const text = jobId.trim();
+  if (type === "pipelines") return { why: "is a pipeline, not a job", error: "cannot parse \"<pipeline id>\" as int64" };
+  const noSuchNode = `invalid dependency "${text}", no such node "resources.${type}.${key}"`;
+  if (type === "job") return { why: `should start with resources.jobs, not resources.job`, error: noSuchNode };
+  if (type !== "jobs") return undefined;
+  if (Object.hasOwn(jobs, key)) {
+    return field === "name" ? { why: "is the job's name, not its ID", error: "cannot parse \"<job name>\" as int64" } : undefined;
+  }
+  // The preview may lack a job that a target or Python code adds.
+  const addedElsewhere = options.pythonResources === true || (options.activeTarget === undefined &&
+    Object.values(options.targets ?? {}).some((settings) => Object.hasOwn(record(record(record(settings).resources).jobs), key)));
+  return addedElsewhere ? undefined : { why: `names no job in this bundle`, error: noSuchNode };
+}
+
+/** Names written in backticks, whose dotted form was not tested live: no dot finding for them. */
+function backtickedJobParameterReferences(text: string): Set<string> {
+  return new Set([...text.matchAll(JOB_PARAMETER_REFERENCE)].flatMap((match) => (match[2] !== undefined ? [match[2]] : [])));
 }
 
 /**
@@ -229,6 +371,15 @@ function referenceFields(task: Record<string, unknown>): { path: (string | numbe
   listOf(["dbt_task", "commands"]);
   add(["for_each_task", "inputs"], record(task.for_each_task).inputs);
   return fields;
+}
+
+/**
+ * Whether a task value read at `path` (below `tasks.<key>.`, as `resources/task.ts` writes it)
+ * is in a field `referenceFields` reads: there an unknown task is `unknown_task_reference`'s,
+ * as deploy fails on it, so `task_value_unknown_task` leaves it alone (#926).
+ */
+export function isReferenceFieldPath(path: string): boolean {
+  return /^(?:for_each_task\.task\.)?(?:notebook_task\.base_parameters\.[^.]+|condition_task\.(?:left|right)|(?:spark_python_task|python_wheel_task)\.parameters\[\d+\]|python_wheel_task\.named_parameters\.[^.]+|sql_task\.parameters\.[^.]+|dbt_task\.commands\[\d+\])$|^for_each_task\.inputs$/.test(path);
 }
 
 /** A cluster that sets a worker count and autoscaling, of which Databricks keeps autoscale (#752). */
@@ -270,6 +421,14 @@ function jobValueLocation(
   return undefined;
 }
 
+const BUNDLE_JOB_ID_REF = /^\$\{resources\.jobs\.([^.}]+)\.id\}$/;
+
+function nonnegativeInt(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0) return value;
+  if (typeof value === "string" && /^(0|[1-9]\d*)$/.test(value.trim())) return Number(value.trim());
+  return undefined;
+}
+
 const quotedList = (names: string[]) => names.map((name) => `"${name}"`).join(", ");
 
 /** The fields that put a task on a cluster; with none, a task runs on serverless compute. */
@@ -289,6 +448,47 @@ function everyTargetSetsCluster(options: JobStructureOptions, jobKey: string, ta
       const body = inner ? record(record(task.for_each_task).task) : task;
       return TASK_CLUSTER_FIELDS.some((key) => body[key] !== undefined);
     }));
+}
+
+/**
+ * Whether a task has a task type: one of the known `*_task` keys with settings under it, a
+ * known one whose value the preview leaves as `${...}`, or a `*_task` key this list does not
+ * have yet (a newer type, which is `unknown_task_type`'s to report).
+ */
+function hasTaskType(task: Record<string, unknown>): boolean {
+  return Object.entries(task).some(([key, value]) =>
+    key.endsWith("_task") &&
+    (isMap(value) || typeof value === "string" || !(TASK_PAYLOAD_KEYS as readonly string[]).includes(key)));
+}
+
+/**
+ * Whether some target gives this task a type. The structural preview doesn't apply target
+ * settings, and the CLI merges a target's task into the base task by key.
+ */
+function someTargetSetsTaskType(options: JobStructureOptions, jobKey: string, taskKey: string): boolean {
+  return Object.entries(options.targets ?? {}).some(([target, settings]) =>
+    list(record(record(record(record(settings).resources).jobs)[jobKey]).tasks).some((written) => {
+      const task = record(written);
+      return keyOf(task.task_key, target, options) === taskKey && hasTaskType(task);
+    }));
+}
+
+/**
+ * Whether the YAML as written gives this task a type, in the job or in the picked target. The CLI
+ * leaves an empty one (`run_job_task: {}`) out of what it prints, so the resolved task alone
+ * can't tell "no type" from "a type with nothing set", which fails for other reasons.
+ */
+function writtenTaskHasType(files: SourceFile[], options: JobStructureOptions, jobKey: string, taskKey: string): boolean {
+  const tasksOf = (root: unknown) => list(record(record(record(record(root).resources).jobs)[jobKey]).tasks).map(record);
+  return files.some((file) => {
+    const doc = record(file.doc);
+    return [
+      ...tasksOf(doc).map((task) => [undefined, task] as const),
+      ...(options.activeTarget !== undefined
+        ? tasksOf(record(doc.targets)[options.activeTarget]).map((task) => [options.activeTarget, task] as const)
+        : []),
+    ].some(([name, task]) => keyOf(task.task_key, name, options) === taskKey && hasTaskType(task));
+  });
 }
 
 export function findJobSettingProblems(
@@ -431,6 +631,7 @@ export function findJobSettingProblems(
     ]);
     const taskNamesKnown = !knownTasks.includes(undefined);
     const knownTaskNames = new Set(knownTasks);
+    const dependenciesKnown = options.activeTarget !== undefined || !someTargetSetsDependencies(options, jobKey);
 
     for (const [taskKey, task] of keyed) {
       const graphKey = graphKeys.get(taskKey) ?? taskKey;
@@ -466,6 +667,26 @@ export function findJobSettingProblems(
           subject: field.length > 1 ? `${key}#inner` : key,
           ...wording,
           ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...field], options)),
+        });
+      }
+
+      // A task with no task type (#988): validate passes and deploy stops with "No task defined
+      // for <key>". Live on CLI v1.31.0, 2026-12-10, two runs each: a task with only a key, and
+      // one whose notebook_path sits beside an empty notebook_task. In the preview a target may
+      // still give it one, so then it is left alone, as is a type written with nothing under it.
+      if (
+        ownKey !== undefined && ownKey !== "" && !hasTaskType(task) &&
+        !(target === undefined && someTargetSetsTaskType(options, jobKey, taskKey)) &&
+        !writtenTaskHasType(files, options, jobKey, taskKey)
+      ) {
+        findings.push({
+          kind: "task_without_type",
+          jobKey,
+          taskKey: graphKey,
+          subject: ownKey,
+          title: `Task "${ownKey}" has no task type, so deploy may fail.`,
+          fixHint: `Deploy fails with "No task defined for ${ownKey}". Give the task one task type, such as notebook_task, with its settings indented under it.`,
+          ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["task_key"], options)),
         });
       }
 
@@ -551,11 +772,30 @@ export function findJobSettingProblems(
 
       // A task can depend on the same task twice; each entry is its own finding, at its own line.
       const seen = new Map<string, number>();
+      // Valid outcomes per condition task, to spot a task waiting on both (#918).
+      const outcomesByCondition = new Map<string, { outcomes: Set<string>; location: ReturnType<typeof dependencyLocation> }>();
       for (const dependency of list(task.depends_on).map(record)) {
         const upstream = keyOf(dependency.task_key, target, options);
         const occurrence = upstream === undefined ? 0 : (seen.get(upstream) ?? 0);
         if (upstream !== undefined) seen.set(upstream, occurrence + 1);
         const outcome = scalar(dependency.outcome);
+        // No outcome at all on a dependency on a condition: deploy rejects it (#945).
+        if (upstream !== undefined && dependency.outcome === undefined) {
+          const conditionTask = keyed.get(upstream);
+          if (conditionTask && conditionTask.condition_task !== undefined && conditionTask.condition_task !== null) {
+            findings.push({
+              kind: "outcome_missing",
+              dependency: { taskKey: String(dependency.task_key) },
+              jobKey,
+              taskKey: graphKey,
+              subject: occurrence > 0 ? `${upstream}#${occurrence}` : upstream,
+              title: `Add outcome "true" or "false" to the dependency on "${upstream}": it is an if/else task, so deploy may fail without one.`,
+              fixHint: `Deploy fails with "The dependency on an if/else condition "${upstream}" does not specify an outcome. Please add "outcome": "true" or "outcome": "false" to the dependency." To run the task either way, make it depend on a task from each branch, with run_if: AT_LEAST_ONE_SUCCESS.`,
+              ...located(dependencyLocation(files, locate, jobKey, taskKey, upstream, options, "task_key", occurrence)),
+            });
+          }
+          continue;
+        }
         if (upstream === undefined || outcome === undefined || outcome === "" || unresolved(outcome)) continue;
         const upstreamTask = keyed.get(upstream);
         // A dependency on a task the job doesn't have is unknown_task_dependency's finding.
@@ -574,9 +814,16 @@ export function findJobSettingProblems(
             fixHint: `Deploy fails with "The dependency on a non-if/else condition "${upstream}" specifies an outcome "${outcome}". Outcomes can only be specified for if/else condition dependencies."`,
             ...located(location),
           });
-        } else if (!OUTCOMES.includes(outcome)) {
+        } else if (OUTCOMES.includes(outcome)) {
+          const entry = outcomesByCondition.get(upstream) ?? { outcomes: new Set<string>(), location };
+          entry.outcomes.add(outcome);
+          // The second outcome written is where the mistake shows.
+          if (entry.outcomes.size === 2) entry.location = location;
+          outcomesByCondition.set(upstream, entry);
+        } else {
           findings.push({
             kind: "invalid_outcome",
+            dependency: { taskKey: String(dependency.task_key), outcome },
             jobKey,
             taskKey: graphKey,
             subject,
@@ -585,6 +832,19 @@ export function findJobSettingProblems(
             ...located(location),
           });
         }
+      }
+
+      for (const [upstream, { outcomes, location }] of outcomesByCondition) {
+        if (outcomes.size < 2) continue;
+        findings.push({
+          kind: "depends_on_both_outcomes",
+          jobKey,
+          taskKey: graphKey,
+          subject: upstream,
+          title: `Depend on one outcome of "${upstream}" in task "${taskKey}": waiting on both, it may never run.`,
+          fixHint: `Each run takes one outcome, so Databricks skips the task with "Excluded because its conditional dependency on ${upstream} was not met", and the run still succeeds. To run a task either way, make it depend on a task from each branch, with run_if: AT_LEAST_ONE_SUCCESS.`,
+          ...located(location),
+        });
       }
 
       const inputs = record(task.for_each_task).inputs;
@@ -620,6 +880,45 @@ export function findJobSettingProblems(
         }
       }
 
+      const forEach = record(task.for_each_task);
+      const concurrency = forEach.concurrency === undefined ? 1 : nonnegativeInt(forEach.concurrency);
+      let parallelCalls = concurrency;
+      // Concurrency is a ceiling: a literal list cannot start more calls than it has items.
+      if (typeof inputs === "string") {
+        try {
+          const items: unknown = JSON.parse(inputs);
+          if (Array.isArray(items) && concurrency !== undefined) parallelCalls = Math.min(concurrency, items.length);
+        } catch {
+          // Dynamic references have no known item count until the job runs.
+        }
+      }
+      const childJobRef = typeof record(inner.run_job_task).job_id === "string"
+        ? BUNDLE_JOB_ID_REF.exec(String(record(inner.run_job_task).job_id).trim())?.[1]
+        : undefined;
+      if (concurrency !== undefined && concurrency >= 1 && parallelCalls !== undefined && parallelCalls > 0 && childJobRef !== undefined && childJobRef in jobs &&
+        !previewMissesTargetJobs(options, [jobKey, childJobRef]) &&
+        !(record(jobs[childJobRef]).max_concurrent_runs === undefined && previewMissesConcurrentRunsPreset(options))) {
+        const child = record(jobs[childJobRef]);
+        if (record(child.queue).enabled === false) {
+          const maxRuns = child.max_concurrent_runs === undefined ? 1 : nonnegativeInt(child.max_concurrent_runs);
+          if (maxRuns !== undefined && parallelCalls > maxRuns) {
+            findings.push({
+              kind: "for_each_run_job_concurrency",
+              jobKey,
+              taskKey: graphKey,
+              subject: childJobRef,
+              title: maxRuns === 0
+                ? `Raise max_concurrent_runs on job "${childJobRef}": its limit is 0, so calls from task "${taskKey}" are skipped and fail the loop.`
+                : `Lower concurrency on task "${taskKey}" (${concurrency}) or turn queueing on for job "${childJobRef}": iterations past ${maxRuns} may be skipped and fail the loop.`,
+              fixHint: maxRuns === 0
+                ? `Job "${childJobRef}" has max_concurrent_runs: 0 and queue.enabled: false, so all new runs are skipped. Raise max_concurrent_runs on "${childJobRef}" to at least 1 and allow enough runs for the loop's parallel calls.`
+                : `Job "${childJobRef}" allows ${maxRuns} concurrent ${maxRuns === 1 ? "run" : "runs"} with queue.enabled: false, so parallel calls from "${taskKey}" are skipped with MAXIMUM_CONCURRENT_RUNS_REACHED and the loop fails with "Some iterations failed". Set concurrency to ${maxRuns} or less, raise max_concurrent_runs on "${childJobRef}", or enable queueing.`,
+              ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["for_each_task", forEach.concurrency === undefined ? "inputs" : "concurrency"], options)),
+            });
+          }
+        }
+      }
+
       // A for-each task's inner task is checked too; deploy names the inner task.
       const checked = [
         { prefix: [] as string[], fields: referenceFields(task), runJob: record(task.run_job_task), name: ownKey ?? taskKey },
@@ -628,18 +927,120 @@ export function findJobSettingProblems(
           : []),
       ];
       const reported = new Set<string>();
+      // An if/else task can't be a for-each task's inner task (#928).
+      if (isMap(inner.condition_task)) {
+        findings.push({
+          kind: "condition_task_in_for_each",
+          jobKey,
+          taskKey: graphKey,
+          subject: innerKey ?? taskKey,
+          title: `Move the if/else task "${innerKey ?? taskKey}" out of the for-each task: deploy may fail.`,
+          fixHint: `Deploy fails with "A task nested in a For each task cannot be an If/else condition task." Put the condition before or after the loop, or do the test inside the loop's notebook.`,
+          ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["for_each_task", "task", "condition_task"], options)),
+        });
+      }
+      // A for-each's inner task runs after what the loop runs after.
+      const upstream = dependenciesKnown ? upstreamTasks(taskKey, keyed, options) : undefined;
       for (const { prefix, fields, runJob, name: inTask } of checked) {
+        const badId = jobIdProblem(runJob.job_id, jobs, options);
+        if (badId) {
+          const written = String(runJob.job_id).trim();
+          const jobKey_ = /^\$\{resources\.[^.]+\.([^.]+)\./.exec(written)?.[1] ?? "";
+          const suggestion = suggestName(jobKey_, Object.keys(jobs));
+          findings.push({
+            kind: "run_job_unknown_job",
+            jobKey,
+            taskKey: graphKey,
+            subject: `${written}${prefix.length ? "#inner" : ""}`,
+            title: `job_id ${written} ${badId.why}, so deploy may fail.${suggestion && badId.why.startsWith("names no job") ? ` Did you mean "${suggestion}"?` : ""}`,
+            fixHint: `Write \${resources.jobs.<job key>.id} with the key of a job in this bundle. Deploy fails with "${badId.error}".`,
+            ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "run_job_task", "job_id"], options)),
+          });
+        }
+
+        // Greater and less than compare numbers (#919).
+        const condition = record((prefix.length ? inner : task).condition_task);
+        if (prefix.length === 0 && ORDERING_OPERATORS.has(String(condition.op))) {
+          for (const side of ["left", "right"] as const) {
+            const operand = condition[side];
+            if (typeof operand !== "string" && typeof operand !== "boolean") continue;
+            const text = String(operand);
+            const location = located(taskFieldLocation(files, locate, jobKey, taskKey, ["condition_task", side], options));
+            // An empty operand written out is refused for being empty, which is another rule.
+            if (text !== "" && isLiteral(text) && !JAVA_NUMBER.test(text)) {
+              findings.push({
+                kind: "condition_operand_not_number",
+                jobKey,
+                taskKey: graphKey,
+                subject: `${inTask}#${side}`,
+                title: `"${text}" is not a number, so deploy may fail: ${condition.op} compares numbers.`,
+                fixHint: `Deploy fails with "Numeric operand \"${side}\" is not a valid number. Actual value: ${text}". Write a number, or use EQUAL_TO or NOT_EQUAL to compare text.`,
+                ...location,
+              });
+              continue;
+            }
+            const name = onlyJobParameterName(text);
+            if (name === undefined || (options.activeTarget === undefined && someTargetSetsParameters(options, jobKey))) continue;
+            const value = list(settings.parameters).map(record).find((parameter) => parameter.name === name)?.default;
+            // An empty default is a placeholder for a value passed when the job is run.
+            if (typeof value !== "string" || value === "" || !isLiteral(value) || JAVA_NUMBER.test(value)) continue;
+            findings.push({
+              kind: "condition_default_not_number",
+              jobKey,
+              taskKey: graphKey,
+              subject: `${inTask}#${side}`,
+              title: `Job parameter "${name}" defaults to "${value}", which is not a number: the run may fail.`,
+              fixHint: `A run that keeps the default fails with "Numeric operand \"${side}\" is not a valid number. Actual value: ${value}". Give "${name}" a number as its default, or use EQUAL_TO or NOT_EQUAL to compare text.`,
+              ...location,
+            });
+          }
+        }
+        // `{{job.parameter.x}}` (singular) deploys, then the run fails resolving it (#790).
+        for (const [key, value] of Object.entries(record(runJob.job_parameters))) {
+          const name = typeof value === "string" ? SINGULAR_JOB_PARAMETER.exec(value)?.[1] : undefined;
+          if (name === undefined) continue;
+          findings.push({
+            kind: "run_job_parameter_singular",
+            jobKey,
+            taskKey: graphKey,
+            subject: `${key}${prefix.length ? "#inner" : ""}`,
+            title: `Change {{job.parameter.${name}}} to {{job.parameters.${name}}}: without the "s", the run of task "${inTask}" may fail.`,
+            fixHint: `Deploy passes, then the task fails with "Unexpected error while resolving references". A job parameter reference is written {{job.parameters.<name>}}.`,
+            ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "run_job_task", "job_parameters", key], options)),
+          });
+        }
+        // A dotted name passes deploy here, then the run fails, even when the caller declares it (#939).
+        const dottedNames = new Set<string>();
+        for (const [key, value] of Object.entries(record(runJob.job_parameters))) {
+          if (typeof value !== "string") continue;
+          for (const [, name] of value.matchAll(PLAIN_DOTTED_JOB_PARAMETER)) {
+            if (!name) continue;
+            dottedNames.add(name);
+            const identity = `run-job-dot\u0000${name}\u0000${prefix.length}`;
+            if (reported.has(identity)) continue;
+            reported.add(identity);
+            findings.push({
+              kind: "run_job_parameter_reference_with_dot",
+              jobKey,
+              taskKey: graphKey,
+              subject: `${name}${prefix.length ? "#inner" : ""}`,
+              title: `Use a job parameter name without a dot in {{job.parameters.${name}}}: the run of task "${inTask}" may fail.`,
+              fixHint: `Deploy passes, then the task fails with "Unexpected error while resolving references", even when a parameter named "${name}" exists. Rename the parameter, for example to "${name.replace(/\./g, "_")}".`,
+              ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "run_job_task", "job_parameters", key], options)),
+            });
+          }
+        }
         // These references resolve against the caller, whose run can add undeclared names.
         // Destination keys are unrestricted and are deliberately not checked.
         if (namesKnown) {
           for (const [key, value] of Object.entries(record(runJob.job_parameters))) {
             if (typeof value !== "string") continue;
             for (const name of jobParameterReferences(value)) {
-              if (known.includes(name)) continue;
+              if (known.includes(name) || dottedNames.has(name)) continue;
               const identity = `run-job\u0000${name}\u0000${prefix.length}`;
               if (reported.has(identity)) continue;
               reported.add(identity);
-              const suggestion = closestName(name, known);
+              const suggestion = suggestName(name, known);
               findings.push({
                 kind: "run_job_parameter_not_declared",
                 jobKey,
@@ -657,25 +1058,86 @@ export function findJobSettingProblems(
             for (const match of text.matchAll(/\{\{\s*tasks\.(?:`([\w-]+)`|([\w-]+))\.(result_state|error_code|values\.[\w-]+)\s*\}\}/g)) {
               const referenced = match[1] ?? match[2]!;
               const bareHyphen = match[2]?.includes("-") === true;
-              const unknown = taskNamesKnown && !knownTaskNames.has(referenced);
-              const kind = bareHyphen ? "task_reference_needs_quotes" : unknown && match[3] !== undefined && !match[3].startsWith("values.") ? "unknown_task_reference" : undefined;
-              if (!kind || reported.has(`${kind}:${referenced}:${prefix.length}`)) continue;
+              if (!bareHyphen) continue;
+              const kind = "task_reference_needs_quotes";
+              if (reported.has(`${kind}:${referenced}:${prefix.length}`)) continue;
               reported.add(`${kind}:${referenced}:${prefix.length}`);
               findings.push({
                 kind, jobKey, taskKey: graphKey, subject: `${referenced}${prefix.length ? "#inner" : ""}`,
-                title: bareHyphen
-                  ? `Quote task key "${referenced}" in this reference: deploy may reject the hyphen.`
-                  : `Task reference names "${referenced}", which is not in this job, so deploy may fail.`,
-                fixHint: bareHyphen
-                  ? `Use {{tasks.\`${referenced}\`.${match[3]}}}: task keys containing hyphens need backticks in condition references.`
-                  : "Use the task_key of a task in the same job. Deploy rejects an unknown task in result_state or error_code references.",
+                title: `Quote task key "${referenced}" in this reference: deploy may reject the hyphen.`,
+                fixHint: `Use {{tasks.\`${referenced}\`.${match[3]}}}: task keys containing hyphens need backticks in condition references.`,
                 ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
               });
             }
           }
 
+          const input = prefix.length === 0 ? INPUT_REFERENCE.exec(text)?.[0] : undefined;
+          if (input !== undefined && !reported.has("input_outside_for_each")) {
+            reported.add("input_outside_for_each");
+            findings.push({
+              kind: "input_outside_for_each",
+              jobKey,
+              taskKey: graphKey,
+              subject: inTask,
+              title: `Use ${input} only inside a for-each task: deploy may fail on task "${inTask}".`,
+              fixHint: `Deploy fails with "{{input}} or {{input.<key>}} references are only allowed in nested task of a For each task." Move the reference into the loop's inner task, or pass the value another way.`,
+              ...located(taskFieldLocation(files, locate, jobKey, taskKey, path, options)),
+            });
+          }
+
+          // How a task ran is only readable after it: deploy rejects the rest (#927).
+          if (upstream !== undefined) {
+            for (const match of text.matchAll(TASK_REFERENCE)) {
+              const referenced = match[1] ?? match[2]!;
+              const field = match[3]!;
+              // A for-each inner task as the one read, and an unquoted hyphen, weren't tested.
+              if (!RUN_STATE_FIELDS.has(field) || !keyed.has(referenced) || upstream.has(referenced)) continue;
+              if (match[2]?.includes("-") === true) continue;
+              if (reported.has(`task_reference_not_upstream:${referenced}:${prefix.length}`)) continue;
+              reported.add(`task_reference_not_upstream:${referenced}:${prefix.length}`);
+              const own = referenced === taskKey && prefix.length === 0;
+              findings.push({
+                kind: "task_reference_not_upstream",
+                jobKey,
+                taskKey: graphKey,
+                subject: `${referenced}${prefix.length ? "#inner" : ""}`,
+                title: own
+                  ? `Task "${inTask}" reads its own ${field}, so deploy may fail.`
+                  : `Add "${referenced}" to depends_on: task "${inTask}" reads its ${field} without running after it, so deploy may fail.`,
+                fixHint: own
+                  ? `Deploy fails with "Reference can only be used in a task that depends on task '${referenced}'." Read it from a task that runs after "${referenced}".`
+                  : `Deploy fails with "Task '${referenced}' must be a dependency of task '${inTask}'." Depending on a task that runs after "${referenced}" is enough.`,
+                ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
+              });
+            }
+          }
+
+          // Any field of a task that doesn't exist fails deploy, task values too, here and in
+          // a notebook's parameters (#871, #926). An unquoted hyphen outside a condition
+          // wasn't tested.
+          if (taskNamesKnown) {
+            for (const match of text.matchAll(TASK_REFERENCE)) {
+              const referenced = match[1] ?? match[2]!;
+              const field = match[3]!;
+              if (knownTaskNames.has(referenced)) continue;
+              if (match[2]?.includes("-") === true) continue;
+              const kind = "unknown_task_reference";
+              if (reported.has(`${kind}:${referenced}:${prefix.length}`)) continue;
+              reported.add(`${kind}:${referenced}:${prefix.length}`);
+              const suggestion = suggestName(referenced, [...knownTaskNames].filter((name): name is string => name !== undefined));
+              findings.push({
+                kind, jobKey, taskKey: graphKey, subject: `${referenced}${prefix.length ? "#inner" : ""}`,
+                title: `Task reference names "${referenced}", which is not in this job, so deploy may fail.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
+                fixHint: `Use the task_key of a task in the same job. Deploy fails with "Invalid reference: 'tasks.${referenced}.${field}'. Task '${referenced}' does not exist."`,
+                ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
+              });
+            }
+          }
+
+          const backticked = backtickedJobParameterReferences(text);
           for (const name of jobParameterReferences(text)) {
             const dotted = name.includes(".");
+            if (dotted && backticked.has(name)) continue;
             if (!dotted && (!namesKnown || known.includes(name))) continue;
             const kind = dotted ? "job_parameter_reference_with_dot" : "unknown_job_parameter";
             if (reported.has(`${kind}\u0000${name}\u0000${prefix.length}`)) continue;
@@ -693,7 +1155,7 @@ export function findJobSettingProblems(
               });
               continue;
             }
-            const suggestion = closestName(name, known);
+            const suggestion = suggestName(name, known);
             findings.push({
               kind,
               jobKey,

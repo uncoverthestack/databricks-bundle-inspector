@@ -59,6 +59,8 @@ export interface BundleData {
   profileChoice: { host: string; names: string[] } | null;
   /** Set when the panel should open on Issues; a new value each time. */
   focusIssuesNonce: number | null;
+  /** With `focusIssuesNonce`: open the Not checked list in place of Issues (#979). */
+  focusList?: "notChecked" | null;
   /** A refresh that keeps the panel's view. */
   preserveView: boolean;
   /** The job or pipeline to open on; the nonce makes asking again for the same one count. */
@@ -69,13 +71,14 @@ export interface BundleData {
 export type ExtensionMessage =
   | ({ type: "bundleData" } & BundleData)
   | { type: "signIn"; signIn: SignInBanner | null }
-  | { type: "focusIssues" };
+  | { type: "focusIssues"; focusList?: "notChecked" };
 
 /** Webview to extension. */
 export type WebviewMessage =
   | { type: "webviewReady" }
   | { type: "selectTarget"; target: string | null }
-  | { type: "chooseProfile" }
+  /** With `profile`: one of the names the banner offered, used without opening the picker. */
+  | { type: "chooseProfile"; profile?: string | undefined }
   | { type: "openSignInTerminal"; target: string }
   | { type: "checkTargetAgain"; target: string }
   | { type: "openSignInGuide" }

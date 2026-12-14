@@ -1,0 +1,17 @@
+{
+  "check": "input_outside_for_each",
+  "issue": 928,
+  "note": "docs/checks.md#input_outside_for_each: Databricks CLI v1.31.0, 2026-12-11.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "only allowed in nested task of a For each task"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

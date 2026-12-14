@@ -3,7 +3,8 @@ export type { FileCodeFacts } from "../analysis/fileFacts.js";
 import { jobTriggerWords, type JobTriggerWords } from "../jobTrigger.js";
 import { readFileSync, statSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { bundleSettings, type BundleSettings, type BundleSettingsSource } from "../bundleSettings.js";
 import { hasGlobCharacters } from "../goGlob.js";
 import { buildOutputs, isLocalDependency, localLibrary, mayBeBuilt, wheelBuildHint, withoutWheelExtras, type BuildOutputs } from "../localLibraries.js";
 import { parseBundleYaml } from "../bundleYaml.js";
@@ -37,7 +38,7 @@ import {
   type JobStructureFinding,
 } from "../jobStructure.js";
 import { findJobSettingProblems } from "../jobSettings.js";
-import { resolveExpressionForTarget, resolveParameterContainers, defaultUnusedByTargets } from "../targetResolution.js";
+import { resolveExpressionForPreview, resolveExpressionForTarget, resolveParameterContainers, defaultUnusedByTargets } from "../targetResolution.js";
 import { findRuntimeSupportProblems, type RuntimeSupportFinding } from "../runtimeSupport.js";
 import { BUNDLE_PROBE_TARGET } from "../validateBundle.js";
 import type { NotebookHeaderRule } from "../notebookFiles.js";
@@ -237,6 +238,8 @@ export interface Bundle {
   uuid?: string;
   mode?: string;
   target?: string;
+  cluster_id?: string;
+  [key: string]: unknown;
 }
 
 export interface Sync {
@@ -304,7 +307,16 @@ export interface ParsedBundleConfig {
   variables?: Variables;
   targets?: Record<string, TargetConfig>;
   resources?: Resources;
-  artifacts?: Record<string, unknown>;
+  artifacts?: Record<string, unknown> | string | null;
+  presets?: Record<string, unknown> | string | null;
+  run_as?: Record<string, unknown> | string | null;
+  permissions?: Array<Record<string, unknown>> | string | null;
+  python?: {
+    venv_path?: string;
+    resources?: unknown;
+    mutators?: unknown;
+    [key: string]: unknown;
+  } | string | null;
   include?: string[];
   workspace?: Record<string, unknown>;
 }
@@ -407,9 +419,17 @@ export interface BundleGraphNode {
 /** @deprecated use BundleEdge from edges.ts — kept for callers that destructure relationship */
 export interface BundleGraphEdge extends BundleEdge {}
 
+export interface BundleGraphBundle {
+  label: string;
+  source: BundleSettingsSource;
+  settings: BundleSettings;
+}
+
 export interface BundleGraph {
   nodes: BundleGraphNode[];
   edges: BundleEdge[];
+  /** Top-level bundle metadata, settings source, and precomputed settings. */
+  bundle?: BundleGraphBundle;
   /** Per variable name, the lines that set its value, for the task panel to open. */
   variableSources?: Record<string, VariableSources>;
   /** Task graph and duplicate key mistakes in jobs (#135), for the issue list. */
@@ -517,8 +537,9 @@ function resourceReference(value: string): {
 
 function normalizeDependencyOutcome(outcome: unknown): string | undefined {
   if (typeof outcome !== "string") return undefined;
-  const normalized = outcome.trim();
-  return normalized.length > 0 ? normalized : undefined;
+  // Kept as written, so a wrongly spelled outcome still looks wrong in the graph (#915).
+  // Spaces alone are kept too: deploy rejects them, and a missing label would hide that.
+  return outcome.length > 0 ? outcome : undefined;
 }
 
 const CONDITION_OPERATOR_LABELS: Record<
@@ -1682,7 +1703,10 @@ async function buildBundleGraph(
           ? normalizeDependencyOutcome(dependency.outcome)
           : undefined;
         addEdge({
-          id: `${jobId}.tasks.${dependency.task_key}->${taskId}`,
+          // The outcome is part of the ID so a task waiting on both branches keeps both lines (#914).
+          id: outcome
+            ? `${jobId}.tasks.${dependency.task_key}->${taskId}[${outcome}]`
+            : `${jobId}.tasks.${dependency.task_key}->${taskId}`,
           source: `${jobId}.tasks.${dependency.task_key}`,
           target: taskId,
           kind: "depends_on",
@@ -1704,6 +1728,10 @@ async function buildBundleGraph(
     });
   });
 
+  for (const node of nodeMap.values()) {
+    if (node.resourceGroup !== "secret_scopes" || !node.resourceKey) continue;
+    node.data = { ...node.data, scopeName: secretScopeName(node.data.name, node.resourceKey, parsedBundle) };
+  }
   addConfigSecretReferences(parsedBundle, sourceIndex, nodeMap, addNode, addEdge);
   addResourceReferences(parsedBundle, sourceIndex, addEdge);
   addNamedOutside(parsedBundle, sourceIndex, addNode, addEdge);
@@ -1729,7 +1757,10 @@ async function buildBundleGraph(
     hasUnescapedVar(value, /\$\{var\.([A-Za-z0-9_-]+)/g, (match) => process.env[`BUNDLE_VAR_${match[1]}`] !== undefined);
   const jobStructureOptions = {
     ...(activeTarget ? { activeTarget } : {}),
+    ...(cliOutput.python || toRecord(toRecord(cliOutput)?.experimental)?.python ? { pythonResources: true } : {}),
     ...(parsedBundle.targets ? { targets: parsedBundle.targets as Record<string, unknown> } : {}),
+    ...(toRecord(parsedBundle).presets ? { presets: toRecord(toRecord(parsedBundle).presets) } : {}),
+    ...(typeof toRecord(toRecord(parsedBundle).bundle).mode === "string" ? { bundleMode: toRecord(toRecord(parsedBundle).bundle).mode as string } : {}),
     resolve: (value: string, target: string | undefined) =>
       setOutsideFiles(value) || (!target && hasUnescapedVar(value, /\$\{var\.([^}]+)\}/g, (match) => defaultUnusedByTargets(parsedBundle, match[1]!)))
         ? undefined : resolveExpressionForTarget(value, parsedBundle, target).value,
@@ -1765,9 +1796,30 @@ async function buildBundleGraph(
     ? createSyncExclusion(bundleRoot, uploadRules.sync, undefined, { ...(syncPathFolders ? { syncPathFolders } : {}) }) : () => undefined;
   // Filled in while the environment checks below read their files.
   const environmentPaths: string[] = [];
+  const bundleLabel =
+    typeof cliOutput.bundle?.name === "string" && cliOutput.bundle.name.trim()
+      ? cliOutput.bundle.name
+      : bundleRoot
+        ? basename(resolve(bundleRoot))
+        : "Bundle";
+  const bundleFile = bundleRoot
+    ? ["databricks.yml", "databricks.yaml"]
+        .map((name) => join(bundleRoot, name))
+        .find((candidate) => sourceIndex.sourceTexts.has(candidate))
+    : undefined;
+  const bundleSource: BundleSettingsSource = {
+    ...(cliOutput.bundle ? { bundle: cliOutput.bundle } : {}),
+    ...(cliOutput.presets !== undefined ? { presets: cliOutput.presets } : {}),
+    ...(cliOutput.run_as !== undefined ? { run_as: cliOutput.run_as } : {}),
+    ...(cliOutput.permissions !== undefined ? { permissions: cliOutput.permissions } : {}),
+    ...(cliOutput.artifacts !== undefined ? { artifacts: cliOutput.artifacts } : {}),
+    ...(cliOutput.python !== undefined ? { python: cliOutput.python } : {}),
+  };
+  const settings = bundleSettings(bundleSource, { ...(bundleFile ? { file: bundleFile } : {}) });
   return {
     nodes: [...nodeMap.values()],
     edges,
+    bundle: { label: bundleLabel, source: bundleSource, settings },
     notebookRule,
     environmentPaths,
     effectiveSync: uploadRules.sync,
@@ -1851,10 +1903,24 @@ export function bundleSecretScopes(nodes: Iterable<BundleGraphNode>): BundleSecr
   const scopes: BundleSecretScope[] = [];
   for (const node of nodes) {
     if (node.resourceGroup !== "secret_scopes" || !node.resourceKey) continue;
-    const name = typeof node.data.name === "string" ? node.data.name : node.resourceKey;
+    const name = "scopeName" in node.data
+      ? node.data.scopeName as string | undefined
+      : typeof node.data.name === "string" ? node.data.name : node.resourceKey;
     scopes.push({ id: node.id, resourceKey: node.resourceKey, name });
   }
   return scopes;
+}
+
+/**
+ * A secret scope's name for the target shown (#959): the structural preview keeps `${var.x}` as
+ * written, while Databricks knows the scope by its value. Undefined when it can't be filled in.
+ */
+function secretScopeName(written: unknown, key: string, bundle: ParsedBundleConfig): string | undefined {
+  if (typeof written !== "string") return key;
+  if (!written.includes("${")) return written;
+  const target = typeof bundle.bundle?.target === "string" && bundle.bundle.target !== BUNDLE_PROBE_TARGET ? bundle.bundle.target : null;
+  const value = resolveExpressionForPreview(written, bundle, target);
+  return value.includes("${") ? undefined : value;
 }
 
 /**
@@ -2072,14 +2138,34 @@ function addNamedOutside(
     }
   }
 
-  // The bundle's own schemas by `catalog_name.name` as written, so a plain name that matches
-  // one is a line to that box, not a dashed box beside it.
+  // The bundle's own schemas by `catalog_name.name`, so a plain name that matches one is a line
+  // to that box, not a dashed box beside it. Both sides are compared with variables filled in
+  // for the target shown, as the CLI does (capture_uc_dependencies.go runs after variables, #961).
+  const previewTarget = typeof parsedBundle.bundle?.target === "string" && parsedBundle.bundle.target !== BUNDLE_PROBE_TARGET
+    ? parsedBundle.bundle.target : null;
+  const filled = (value: string) => resolveExpressionForPreview(value, parsedBundle, previewTarget);
   const bundleSchemas = new Map<string, string>();
   for (const [key, resource] of Object.entries(toRecord(resources.schemas) ?? {})) {
     const record = toRecord(resource);
     if (typeof record?.catalog_name === "string" && typeof record?.name === "string") {
-      bundleSchemas.set(`${record.catalog_name}.${record.name}`, `resources.schemas.${key}`);
+      const name = `${filled(record.catalog_name)}.${filled(record.name)}`;
+      if (!name.includes("${") && !bundleSchemas.has(name)) bundleSchemas.set(name, `resources.schemas.${key}`);
     }
+  }
+
+  // A pipeline's `catalog` with `schema` (or the older `target`) that names a bundle schema in
+  // plain text is deployed into that schema (#961). Only a match draws a line: a pipeline's
+  // schema outside the bundle had no box before, and gets none.
+  for (const [key, resource] of Object.entries(toRecord(resources.pipelines) ?? {})) {
+    const record = toRecord(resource);
+    const catalog = record?.catalog;
+    const field = named(record?.schema) ? "schema" : named(record?.target) ? "target" : undefined;
+    if (!named(catalog) || !field) continue;
+    const schema = record![field] as string;
+    const own = bundleSchemas.get(`${filled(catalog)}.${filled(schema)}`);
+    if (!own) continue;
+    const source = `resources.pipelines.${key}`;
+    addEdge({ id: `${source}->references->${own}`, source, target: own, kind: "references", data: edgeData("pipelines", key, field, `${catalog}.${schema}`) });
   }
 
   for (const group of SCHEMA_GROUPS) {
@@ -2090,7 +2176,7 @@ function addNamedOutside(
       if (!named(catalog) || !named(schema)) continue;
       const source = `resources.${group}.${key}`;
       const name = `${catalog}.${schema}`;
-      const own = bundleSchemas.get(name);
+      const own = bundleSchemas.get(`${filled(catalog)}.${filled(schema)}`);
       if (own) {
         addEdge({ id: `${source}->references->${own}`, source, target: own, kind: "references", data: edgeData(group, key, "schema_name", name) });
         continue;
@@ -2107,7 +2193,7 @@ function addNamedOutside(
     }
   }
 
-  addAppResources(resources, named, edgeData, addNode, addEdge);
+  addAppResources(parsedBundle, named, edgeData, addNode, addEdge);
 }
 
 /** `securable_type` of an app's `uc_securable` entry → the group its dashed box is shown in (CLI v1.27.0 schema). */
@@ -2127,12 +2213,13 @@ const UC_SECURABLE_GROUPS: Record<string, string> = {
  * written, as #444 does for schemas.
  */
 function addAppResources(
-  resources: Record<string, unknown>,
+  bundle: ParsedBundleConfig,
   named: (value: unknown) => value is string,
   edgeData: (group: string, key: string, field: string, expression: string) => Record<string, unknown>,
   addNode: (node: BundleGraphNode) => void,
   addEdge: (edge: BundleEdge) => void,
 ): void {
+  const resources = (bundle.resources ?? {}) as Record<string, unknown>;
   const apps = Object.entries(toRecord(resources.apps) ?? {});
   if (apps.length === 0) return;
 
@@ -2160,8 +2247,7 @@ function addAppResources(
     postgres_databases: byName("postgres_databases", (r) => joined(r.parent, "/databases/", r.database_id)),
   };
   const scopes: BundleSecretScope[] = Object.entries(toRecord(resources.secret_scopes) ?? {}).map(([key, resource]) => {
-    const name = toRecord(resource)?.name;
-    return { id: `resources.secret_scopes.${key}`, resourceKey: key, name: typeof name === "string" ? name : key };
+    return { id: `resources.secret_scopes.${key}`, resourceKey: key, name: secretScopeName(toRecord(resource)?.name, key, bundle) };
   });
 
   for (const [appKey, app] of apps) {

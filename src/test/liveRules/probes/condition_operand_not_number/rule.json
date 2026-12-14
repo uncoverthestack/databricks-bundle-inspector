@@ -1,0 +1,17 @@
+{
+  "check": "condition_operand_not_number",
+  "issue": 919,
+  "note": "docs/checks.md#condition_operand_not_number: Databricks CLI v1.31.0, 2026-12-11.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "is not a valid number"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

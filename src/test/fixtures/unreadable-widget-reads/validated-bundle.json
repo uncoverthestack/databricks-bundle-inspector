@@ -1,0 +1,74 @@
+{
+  "bundle": {
+    "name": "unreadable-widget-reads"
+  },
+  "include": [
+    "resources/jobs.yml"
+  ],
+  "resources": {
+    "jobs": {
+      "error_elsewhere": {
+        "name": "error_elsewhere",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "table_name": "x"
+              },
+              "notebook_path": "../src/error_elsewhere/nb.py"
+            },
+            "task_key": "t"
+          }
+        ]
+      },
+      "issue_case": {
+        "name": "issue_case",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "table_name": "x"
+              },
+              "notebook_path": "../src/issue_case/nb.py"
+            },
+            "task_key": "t"
+          }
+        ]
+      },
+      "run_child": {
+        "name": "run_child",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "table_name": "x"
+              },
+              "notebook_path": "../src/run_child/nb.py"
+            },
+            "task_key": "t"
+          }
+        ]
+      },
+      "runtime_name": {
+        "name": "runtime_name",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "table_name": "x"
+              },
+              "notebook_path": "../src/runtime_name/nb.py"
+            },
+            "task_key": "t"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "mode": "development"
+    }
+  }
+}

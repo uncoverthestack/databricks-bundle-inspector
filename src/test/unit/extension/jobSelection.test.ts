@@ -1,5 +1,8 @@
 import { describe, test, expect } from "@jest/globals";
 import {
+  nextInitialResource,
+  panelResetKey,
+  resourceForBundle,
   parseSelectionValue,
   resolveSelection,
   selectionValue,
@@ -59,5 +62,53 @@ describe("selectionValue", () => {
     expect(parseSelectionValue("ingest")).toBeUndefined();
     expect(parseSelectionValue("models:x")).toBeUndefined();
     expect(parseSelectionValue("")).toBeUndefined();
+  });
+});
+
+describe("panelResetKey", () => {
+  test("another bundle starts the panel fresh, even with the same job key (issue 891)", () => {
+    expect(panelResetKey("/repo/a", null, undefined)).not.toBe(panelResetKey("/repo/b", null, undefined));
+  });
+  test("a refresh of the same bundle keeps the open page", () => {
+    expect(panelResetKey("/repo/a", null, undefined)).toBe(panelResetKey("/repo/a", null, undefined));
+  });
+  test("show issues and an opened resource still start it fresh", () => {
+    expect(panelResetKey("/repo/a", 1, undefined)).not.toBe(panelResetKey("/repo/a", 2, undefined));
+    expect(panelResetKey("/repo/a", null, 1)).not.toBe(panelResetKey("/repo/a", null, 2));
+  });
+  test("a folder name with the separator cannot match another bundle", () => {
+    expect(panelResetKey("/a:1", null, undefined)).not.toBe(panelResetKey("/a", 1, undefined));
+  });
+});
+
+describe("resourceForBundle", () => {
+  const probeInA = { group: "jobs" as const, key: "probe", nonce: 1, bundleRoot: "/repo/a" };
+  test("keeps the resource while its bundle is shown, through refreshes and target switches", () => {
+    expect(resourceForBundle(probeInA, "/repo/a")).toBe(probeInA);
+  });
+  test("drops it when another bundle is shown, even one with the same job key (issue 894)", () => {
+    expect(resourceForBundle(probeInA, "/repo/b")).toBeUndefined();
+    expect(resolveSelection(["probe"], [], undefined, resourceForBundle(probeInA, "/repo/b"))).toBeUndefined();
+  });
+  test("no resource asked for", () => {
+    expect(resourceForBundle(null, "/repo/a")).toBeUndefined();
+  });
+});
+
+describe("nextInitialResource", () => {
+  const probe = { group: "jobs" as const, key: "probe", nonce: 1 };
+  test("a new request replaces it, tagged with its bundle", () => {
+    expect(nextInitialResource(undefined, probe, "/repo/a")).toEqual({ ...probe, bundleRoot: "/repo/a" });
+  });
+  test("a refresh or target switch of the same bundle keeps it", () => {
+    const kept = nextInitialResource(undefined, probe, "/repo/a");
+    expect(nextInitialResource(kept, undefined, "/repo/a")).toBe(kept);
+  });
+  test("A, then B, then A again opens A's overview, not the job asked for before (issue 894)", () => {
+    let remembered = nextInitialResource(undefined, probe, "/repo/a");
+    remembered = nextInitialResource(remembered, undefined, "/repo/b");
+    expect(remembered).toBeUndefined();
+    remembered = nextInitialResource(remembered, undefined, "/repo/a");
+    expect(resolveSelection(["probe"], [], undefined, resourceForBundle(remembered, "/repo/a"))).toBeUndefined();
   });
 });

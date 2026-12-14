@@ -1,4 +1,5 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync, readdirSync } from "node:fs";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "@jest/globals";
@@ -6,6 +7,7 @@ import {
   BundleProgressTracker,
   checkOwners,
   gitHead,
+  progressConditions,
   progressFindings,
   type CheckObservation,
   type ProgressFinding,
@@ -122,6 +124,15 @@ describe("BundleProgressTracker", () => {
   ])("does not compare checks across %s versions", (_name, conditions) => {
     tracker.observe(ROOT, check([finding("a")]));
     tracker.observe(ROOT, check([], { conditions }));
+    day(21);
+    expect(tracker.rollOverDay()).toEqual({ comparison: "not_comparable" });
+  });
+
+  it("does not count a target switch as fixes (#1056)", () => {
+    const on = (target: string) =>
+      progressConditions({ extensionVersion: "0.3.2", cliVersion: "cli 0.299.0", gitHead: "ref: refs/heads/main", target });
+    tracker.observe(ROOT, check([finding("dev-only")], { conditions: on("dev") }));
+    tracker.observe(ROOT, check([finding("prod-only")], { conditions: on("prod") }));
     day(21);
     expect(tracker.rollOverDay()).toEqual({ comparison: "not_comparable" });
   });
@@ -318,6 +329,15 @@ describe("progressFindings", () => {
     expect(progressFindings([duplicate(3, 20)])).toEqual(progressFindings([duplicate(4, 31)]));
   });
 
+  it("drops the line and column a code finding's id ends with, and keeps two such findings two (#1056)", () => {
+    const quoted = (line: number, idColumn: number) =>
+      issue({ id: `sql-parameter-quoted:resources.jobs.q.tasks.t:/b/q.sql:${line}:${idColumn}`, line, column: idColumn - 1 });
+    expect(progressFindings([quoted(1, 9)])).toEqual(progressFindings([quoted(3, 9)]));
+    expect(new Set(progressFindings([quoted(1, 9), quoted(2, 9)]).map((f) => f.fingerprint)).size).toBe(2);
+    // A number that is not the finding's line stays.
+    expect(progressFindings([issue({ id: "x:7", line: 3 })])[0]?.fingerprint).toBe("x:7");
+  });
+
   it("keeps two findings that say the same as two", () => {
     const same = issue({ id: "validation:0:0", kind: "cli_diagnostic", title: "unknown field: retries" });
     const findings = progressFindings([same, { ...same, id: "validation:0:1" }]);
@@ -352,6 +372,67 @@ describe("progressFindings", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  // Same as above for every fixture with saved CLI output, with lines moved in code files too (#1056).
+  const fixturesRoot = path.resolve("src/test/fixtures");
+  const savedOutputFixtures = (function find(folder: string): string[] {
+    const entries = readdirSync(folder, { withFileTypes: true });
+    const here = entries.some((entry) => entry.isFile() && entry.name === "validated-bundle.json") ? [folder] : [];
+    return [...here, ...entries.filter((entry) => entry.isDirectory()).flatMap((entry) => find(path.join(folder, entry.name)))];
+  })(fixturesRoot);
+
+  /** Adds two lines near the top of a file without changing what it means. */
+  const moveDown = (file: string, text: string): string | undefined => {
+    const comment = /\.ya?ml$|\.py$/.test(file) ? "#" : file.endsWith(".sql") ? "--" : undefined;
+    if (!comment) return undefined;
+    const lines = text.split("\n");
+    // In a notebook, a markdown cell of its own above the first, so no cell changes what it means.
+    if (/^(#|--) Databricks notebook source/.test(lines[0] ?? "")) {
+      lines.splice(1, 0, `${comment} MAGIC %md`, `${comment} MAGIC moved down`, "", `${comment} COMMAND ----------`, "");
+    } else {
+      lines.splice(/^#!/.test(lines[0] ?? "") ? 1 : 0, 0, `${comment} moved`, `${comment} down`);
+    }
+    return lines.join("\n");
+  };
+
+  async function filesUnder(folder: string): Promise<string[]> {
+    const entries = await readdir(folder, { withFileTypes: true });
+    const nested = await Promise.all(
+      entries.map((entry) => {
+        const full = path.join(folder, entry.name);
+        return entry.isDirectory() ? filesUnder(full) : Promise.resolve([full]);
+      }),
+    );
+    return nested.flat();
+  }
+
+  it("finds the fixtures with saved CLI output", () => {
+    expect(savedOutputFixtures.length).toBeGreaterThanOrEqual(50);
+    expect(savedOutputFixtures.every((folder) => existsSync(path.join(folder, "validated-bundle.json")))).toBe(true);
+  });
+
+  it.each(savedOutputFixtures.map((folder) => [path.relative(fixturesRoot, folder), folder]))(
+    "keeps every finding of %s the same when lines move in its YAML, Python and SQL files",
+    async (_name, folder) => {
+      const root = await mkdtemp(path.join(tmpdir(), "bundle-progress-lines-"));
+      try {
+        await cp(folder, root, { recursive: true });
+        const bundle = JSON.parse(await readFile(path.join(root, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
+        const fingerprints = async () => {
+          const graph = await enrichGraphWithFileContent(await extractBundleGraph(bundle, root));
+          return progressFindings(buildInspectorIssues(graph, bundle, [], root)).map((f) => f.fingerprint).sort();
+        };
+        const before = await fingerprints();
+        for (const file of await filesUnder(root)) {
+          const moved = moveDown(file, await readFile(file, "utf8"));
+          if (moved !== undefined) await writeFile(file, moved);
+        }
+        expect(await fingerprints()).toEqual(before);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("collects owners from the graph, the loaded files and the findings' files", () => {
     expect(

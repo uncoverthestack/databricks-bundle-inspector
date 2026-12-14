@@ -1,4 +1,6 @@
 import { rootIncludedFiles } from "./includeFiles.js";
+import { issueMessage } from "./issueMessage.js";
+import type { CodeLanguage } from "./code/notebookViews.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { withVisibleDirectionControls } from "./visibleText.js";
 import path from "node:path";
@@ -21,8 +23,10 @@ import { writtenValueAt } from "./quickFix.js";
 import { filesUnder, movedFileSuggestion, type ExpectedFile, type FileList } from "./pathSuggestions.js";
 import { isRemotePath } from "./resources/task.js";
 import { closestName } from "./closestName.js";
+import { suggestName } from "./nameSuggestion.js";
 import { queryOutputColumns } from "./sqlColumns.js";
 import { splitName } from "./pipelineDataFlow.js";
+import { UNREADABLE_READ_ID } from "./notCheckedFindings.js";
 import { checkRunTarget, unquote } from "./runTargets.js";
 import { findVariableLoops } from "./variableLoops.js";
 import { findWorkspacePathClashes } from "./workspacePathClashes.js";
@@ -36,6 +40,7 @@ import { analysisFactsFromGraph } from "./graph/analysisSnapshot.js";
 import { pipelineGlobIssue, pipelineUploadCheck, syncExclusionIssue, taskUploadIssue } from "./uploadChecks.js";
 import { taskValueIssues } from "./taskValueChecks.js";
 import { alertColumnIssues, pipelineSelectionIssues } from "./pipelineAndAlertChecks.js";
+import { resourcePathIssues } from "./resourcePathChecks.js";
 import { schemaRenameIssues, schemasRenamedBySomeTarget, schemasRenamedByTarget } from "./schemaRenameChecks.js";
 
 import { type InspectorIssue } from "./analysis/findings.js";
@@ -362,6 +367,92 @@ function runTargetIssues(
 }
 
 /**
+ * A notebook task on a SQL warehouse whose notebook has a cell that isn't SQL (#934): it
+ * deploys, and the run fails with "SQL warehouses only support executing SQL cells".
+ */
+function warehouseCellIssues(
+  graph: BundleGraph,
+  task: BundleGraphNode,
+  taskData: TaskNodeData,
+  written: unknown,
+): InspectorIssue[] {
+  const notebookTask = (written as { notebook_task?: { warehouse_id?: unknown } } | undefined)?.notebook_task;
+  if (!notebookTask?.warehouse_id) return [];
+  return taskData.fileReferences.flatMap((ref) => {
+    if (ref.referenceType !== "notebook" || ref.source === "GIT" || !ref.exists) return [];
+    const cell = nodeWithId(graph, `file:${ref.resolvedPath ?? ref.path}`)?.codeFacts?.nonSqlCell;
+    if (!cell) return [];
+    const name = path.basename(cell.file);
+    return [{
+      id: `warehouse-cell:${task.id}:${cell.file}:${cell.line}`,
+      severity: "error" as const,
+      kind: "warehouse_notebook_not_sql" as const,
+      title: `This ${cell.what} cell in ${name} may fail the run: a SQL warehouse runs only SQL cells.`,
+      fixHint: `The run fails at this cell. Rewrite it in SQL, or remove warehouse_id so the notebook runs on serverless or cluster compute.`,
+      taskId: task.id,
+      taskName: task.displayName,
+      yamlPath: ref.yamlPath,
+      ...issueLocation(cell.file, cell.line),
+    }];
+  });
+}
+
+/** A Run Job task in this bundle that passes parameters to a job. */
+interface RunJobCaller {
+  jobKey: string;
+  taskKey: string;
+}
+
+/**
+ * For each job, the names Run Job tasks in the bundle pass to it, and which tasks pass
+ * them (#943). `job_parameters` reach the child's widgets, declared there or not.
+ * `notebook_params` do too, but the run fails when the child declares job parameters or
+ * the caller also sets `job_parameters` (live, CLI v1.30.0, 2026-12-08).
+ */
+function runJobPassedNames(parsedBundle: ParsedBundleConfig): Map<string, Map<string, RunJobCaller[]>> {
+  const record = (value: unknown): Record<string, unknown> =>
+    value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const jobs = record(parsedBundle.resources?.jobs);
+  const passed = new Map<string, Map<string, RunJobCaller[]>>();
+  for (const [jobKey, job] of Object.entries(jobs)) {
+    const tasks = record(job).tasks;
+    for (const task of Array.isArray(tasks) ? tasks : []) {
+      const inner = record(record(record(task).for_each_task).task);
+      for (const part of [record(task), inner]) {
+        const runJob = record(part.run_job_task);
+        const child = /^\$\{resources\.jobs\.([^.}]+)\.id\}$/.exec(String(runJob.job_id ?? "").trim())?.[1];
+        if (child === undefined || !own(jobs, child)) continue;
+        const jobParameters = Object.keys(record(runJob.job_parameters));
+        const declared = record(jobs[child]).parameters;
+        const legacyWorks = jobParameters.length === 0 && (!Array.isArray(declared) || declared.length === 0);
+        const names = legacyWorks ? Object.keys(record(runJob.notebook_params)) : jobParameters;
+        const byName = passed.get(child) ?? new Map<string, RunJobCaller[]>();
+        passed.set(child, byName);
+        for (const name of names) {
+          byName.set(name, [...(byName.get(name) ?? []), { jobKey, taskKey: String(part.task_key ?? record(task).task_key) }]);
+        }
+      }
+    }
+  }
+  return passed;
+}
+
+/** The row and fix for a widget only calling jobs pass: the line that gives it a default. */
+function callerOnlyWidget(name: string, language: CodeLanguage, callers: RunJobCaller[]): { title: string; fixHint: string } {
+  const jobKeys = [...new Set(callers.map((caller) => caller.jobKey))];
+  const more = jobKeys.length > 1 ? ` and ${jobKeys.length - 1} more` : "";
+  const line =
+    language === "sql"
+      ? `CREATE WIDGET TEXT ${/^\w+$/.test(name) ? name : `\`${name}\``} DEFAULT '<value>';`
+      : `dbutils.widgets.text(${JSON.stringify(name)}, "<value>")`;
+  const who = callers.map((caller) => `Task "${caller.taskKey}" in job "${caller.jobKey}"`);
+  return {
+    title: `Widget "${name}" may come only from job "${jobKeys[0]}"${more}: give it a default.`,
+    fixHint: `Add this above the read:\n${line}\n${who[0]}${who.length > 1 ? ` (and ${who.length - 1} more)` : ""} can still pass its own value.`,
+  };
+}
+
+/**
  * Compares the widgets a notebook task's notebook reads with the parameters the task
  * receives: its `base_parameters` and the job's parameters, which Databricks pushes
  * down to notebook tasks. A widget read with no parameter and no default fails the run.
@@ -371,6 +462,7 @@ function widgetParameterIssues(
   task: BundleGraphNode,
   taskData: TaskNodeData,
   jobParameterNames: ReadonlySet<string>,
+  fromCallers: ReadonlyMap<string, RunJobCaller[]> | undefined,
 ): InspectorIssue[] {
   const issues: InspectorIssue[] = [];
   for (const ref of taskData.fileReferences) {
@@ -405,8 +497,11 @@ function widgetParameterIssues(
     if (usage.hasUnresolvedRuns) continue;
 
     const defaults = new Set(usage.defaults);
-    const readNames = new Set([...usage.reads.map((read) => read.name), ...usage.runReadNames]);
+    // A parameter a local helper module reads by its literal name is used too (#956).
+    const readNames = new Set([...usage.reads.map((read) => read.name), ...usage.runReadNames, ...usage.importedReadNames]);
     const unreadParameters = [...passed].filter((name) => !readNames.has(name));
+    // Suppress a duplicate parameter finding only when the widget warning offers that name.
+    // Rejected or ambiguous suggestions leave unused/case findings visible (#948).
     const suggested = new Set<string>();
     const reported = new Set<string>();
 
@@ -418,19 +513,23 @@ function widgetParameterIssues(
       if (read.withDefault || read.guarded || passed.has(read.name) || reported.has(read.name)) continue;
       if (defaults.has(read.name) && !read.beforeCreate) continue;
       reported.add(read.name);
-      const suggestion = closestName(read.name, unreadParameters);
+      // A calling job passes this exact name, so it isn't a misspelling of another one.
+      // A read before the widget is created needs the line moved, not a default added.
+      const callers = read.beforeCreate ? undefined : fromCallers?.get(read.name);
+      const suggestion = callers ? undefined : suggestName(read.name, unreadParameters);
       if (suggestion) suggested.add(suggestion);
+      const called = callers && callerOnlyWidget(read.name, read.language, callers);
       issues.push({
         id: `widget-not-passed:${task.id}:${ref.resolvedPath}:${read.name}`,
         severity: "warning",
         kind: "widget_not_set",
-        title: suggestion
+        title: called ? called.title : suggestion
           ? `Notebook reads widget "${read.name}", which this task may not pass. Did you mean "${suggestion}"?`
           : `Notebook reads widget "${read.name}", which this task may not pass.`,
         taskId: task.id,
         taskName: task.displayName,
         yamlPath: ref.yamlPath,
-        fixHint: read.beforeCreate
+        fixHint: called ? called.fixHint : read.beforeCreate
           ? `The notebook reads this widget before creating it. Move the line that creates it above the read, or pass "${read.name}" in the task's base_parameters or the job's parameters.`
           : `Pass "${read.name}" in the task's base_parameters or the job's parameters, or give the widget a default in the notebook.`,
         ...issueLocation(ref.resolvedPath, read.line),
@@ -492,8 +591,27 @@ function widgetParameterIssues(
         taskName: task.displayName,
         yamlPath: ref.yamlPath,
         fixHint:
-          "The notebook reads a widget name from a variable, calls dbutils.widgets.getAll(), or passes dbutils.widgets to other code, so the inspector can't match these parameters to reads.",
+          "The notebook reads a widget name from a variable, calls dbutils.widgets.getAll() or getCurrentBindings(), or passes dbutils.widgets to other code, so the inspector can't match these parameters to reads.",
         ...issueLocation(ref.resolvedPath, fileNode?.codeFacts?.dynamicWidgetReadLine ?? 1),
+      });
+      continue;
+    }
+
+    // A widget read whose line doesn't parse may be of any name (#1020): say that, not "runtime".
+    if (usage.unreadableRead) {
+      const names = unread.map((parameter) => `"${parameter.name}"`).join(", ");
+      const { file, line } = usage.unreadableRead;
+      const where = ref.resolvedPath && path.resolve(ref.resolvedPath) === file ? `line ${line}` : `line ${line} of ${path.basename(file)}`;
+      issues.push({
+        id: `${UNREADABLE_READ_ID}${task.id}:${ref.yamlPath}`,
+        severity: "info",
+        kind: "parameters_not_checked",
+        title: `Not checked whether the notebook uses ${names}: ${where} can't be read.`,
+        taskId: task.id,
+        taskName: task.displayName,
+        yamlPath: ref.yamlPath,
+        fixHint: "A widget read on this line couldn't be read, for example a quote that isn't closed.",
+        ...issueLocation(file, line),
       });
       continue;
     }
@@ -519,14 +637,7 @@ function widgetParameterIssues(
  * The 0-based columns an editor highlights for an issue on its line: from its column to
  * `endColumn` when it has one (a `{{name}}` placeholder, #484), else to the end of the line.
  */
-/**
- * A finding's one-line message: the title, then the detail after ": ", as VS Code's Problems
- * panel and the command-line tool show it. A title that ends a sentence drops its full stop, so
- * the line never reads "deploy may fail.: ./src/etl".
- */
-export function issueMessage(issue: Pick<InspectorIssue, "title" | "detail">, title = issue.title): string {
-  return issue.detail ? `${title.replace(/\.$/, "")}: ${issue.detail}` : title;
-}
+export { issueMessage };
 
 export function issueHighlight(issue: Pick<InspectorIssue, "column" | "endColumn">): { start: number; end: number } {
   const start = Math.max(0, (issue.column ?? 1) - 1);
@@ -702,13 +813,20 @@ function buildInspectorIssuesIndexed(
     issues.push(syncPathsIncompleteIssue(graph.uploadSyncLimitation, bundleRoot, graph.uploadSyncLocation));
   }
 
+  const passedByCallers = runJobPassedNames(parsedBundle);
+  // Tasks with no task type at all have their own finding, on the task's line (#988).
+  const tasksWithoutType = new Set(
+    (graph.jobStructureFindings ?? [])
+      .filter((finding) => finding.kind === "task_without_type")
+      .map((finding) => `resources.jobs.${finding.jobKey}.tasks.${finding.taskKey}`),
+  );
   for (const [taskIndex, task] of tasks.entries()) {
     const taskData = task.taskData;
     if (!taskData) continue;
 
     // An unrecognised task type is a gap in the inspector, not a problem in the
     // bundle: an invalid task key is already reported by the CLI as an unknown field.
-    if (taskData.taskType === "unknown") {
+    if (taskData.taskType === "unknown" && !tasksWithoutType.has(task.id)) {
       issues.push({
         id: `unknown-task:${task.id}`,
         severity: "info",
@@ -730,9 +848,12 @@ function buildInspectorIssuesIndexed(
     if (!parentJobHasGitSource(graph, task)) {
       const jobParameterNames = new Set(taskData.jobParameterReferences.map((p) => p.name));
       for (const [partIndex, data] of checkedTaskData.entries()) {
-        issues.push(...widgetParameterIssues(graph, task, data, jobParameterNames));
+        const jobKey = (task.parentId ?? data.parentJobId)?.replace(/^resources\.jobs\./, "");
+        issues.push(...widgetParameterIssues(graph, task, data, jobParameterNames, passedByCallers.get(jobKey ?? "")));
         issues.push(...(sqlAnalysis[taskIndex]?.parts[partIndex]?.findings ?? []));
         issues.push(...runTargetIssues(graph, task, data, syncExclusionOf, bundleRoot));
+        const raw = task.data as { for_each_task?: { task?: unknown } } | undefined;
+        issues.push(...warehouseCellIssues(graph, task, data, partIndex === 0 ? raw : raw?.for_each_task?.task));
       }
     }
 
@@ -1081,6 +1202,7 @@ function buildInspectorIssuesIndexed(
   issues.push(...secretScopeNameIssues(graph));
   issues.push(...pipelineSelectionIssues(graph));
   issues.push(...alertColumnIssues(graph));
+  issues.push(...resourcePathIssues(graph));
   issues.push(...taskValueIssues(graph));
   issues.push(...includeIssues(parsedBundle, bundleRoot));
   issues.push(...jobStructureIssues(graph));
@@ -1302,7 +1424,11 @@ function jobStructureIssues(graph: BundleGraph): InspectorIssue[] {
               finding.kind === "excluded_from_sync" ||
               // The job runs, on other compute than written (#752).
               finding.kind === "cluster_setting_dropped" ||
-              finding.kind === "multiple_trigger_types"
+              // It deploys and the run succeeds, but the task never runs (#918).
+              finding.kind === "depends_on_both_outcomes" ||
+              finding.kind === "multiple_trigger_types" ||
+              // A value passed when the job is run replaces the default (#919).
+              finding.kind === "condition_default_not_number"
             ? "warning"
             : "error",
       kind: finding.kind,
@@ -1311,6 +1437,7 @@ function jobStructureIssues(graph: BundleGraph): InspectorIssue[] {
         ? { taskId: `${jobId}.tasks.${finding.taskKey}`, taskName: finding.taskKey }
         : { resourceId: jobId }),
       fixHint: finding.fixHint,
+      ...(finding.dependency ? { dependency: finding.dependency } : {}),
       ...issueLocation(file, line, column),
     };
   });
@@ -1617,8 +1744,8 @@ function secretScopeNameIssues(graph: BundleGraph): InspectorIssue[] {
     if (task.nodeType !== "task") continue;
     for (const read of taskRuntimeSecrets(graph, task.id, undefined, nodeById, activeIndex?.graph === graph ? activeIndex.referencesBySource : undefined)) {
       const targetScope = read.scope?.toLowerCase();
-      if (!targetScope || scopes.some((scope) => scope.name.toLowerCase() === targetScope)) continue;
-      const byKey = scopes.find((scope) => scope.resourceKey.toLowerCase() === targetScope);
+      if (!targetScope || scopes.some((scope) => scope.name?.toLowerCase() === targetScope)) continue;
+      const byKey = scopes.find((scope) => scope.name !== undefined && scope.resourceKey.toLowerCase() === targetScope);
       if (!byKey) continue;
       const id = `secret-scope-name:parameter:${task.id}:${read.file ?? ""}:${read.line}`;
       issues.set(id, {

@@ -115,6 +115,7 @@ resources:
 
 let root: string;
 let overview: BundleOverview;
+let graph: Awaited<ReturnType<typeof extractBundleGraph>>;
 
 function item(id: string): OverviewItem | undefined {
   return overview.groups.flatMap((group) => group.items).find((entry) => entry.id === id);
@@ -134,12 +135,12 @@ beforeAll(async () => {
   );
   writeFileSync(path.join(root, "plain.py"), "# Databricks notebook source\nprint(1)\n");
   const config = parse(BUNDLE_YAML) as ParsedBundleConfig;
-  const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
+  graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
   overview = buildBundleOverview(
     graph,
     [
-      { severity: "error", taskId: "resources.jobs.daily.tasks.broken" },
-      { severity: "warning", taskId: "resources.jobs.daily.tasks.ingest" },
+      { severity: "warning", taskId: "resources.jobs.daily.tasks.ingest", title: "Ingest may be slow.", detail: "Ingest may be slow.", taskName: "ingest", file: "/b/databricks.yml", line: 12, column: 7 },
+      { severity: "error", taskId: "resources.jobs.daily.tasks.broken", title: "Broken has no notebook.", detail: "./src/broken.py", fixHint: "Set notebook_path." },
       { severity: "warning", resourceId: "resources.pipelines.events" },
       { severity: "info", resourceId: "resources.pipelines.events" },
       { severity: "error" },
@@ -263,6 +264,35 @@ describe("buildBundleOverview", () => {
     expect(overview.bundleWide).toEqual({ errors: 1, warnings: 1 });
   });
 
+  test("keeps each problem's words, fix and line on its box, errors first (issue 1048)", () => {
+    expect(item("resources.jobs.daily")?.problemList).toEqual([
+      // The detail (the missing path) follows the title, so two problems of one kind never read the same.
+      { severity: "error", title: "Broken has no notebook: ./src/broken.py", fixHint: "Set notebook_path." },
+      { severity: "warning", title: "Ingest may be slow.", taskName: "ingest", file: "/b/databricks.yml", line: 12, column: 7 },
+    ]);
+    expect(item("resources.jobs.weekly")?.problemList).toEqual([]);
+    // A detail that only repeats the title is not said twice: "Ingest may be slow." above.
+    // A problem that names no task gets no task label.
+    expect(item("resources.jobs.daily")?.problemList[0]?.taskName).toBeUndefined();
+    // A problem with no words is still counted, but has nothing to show.
+    expect(item("resources.pipelines.events")?.problemList).toEqual([]);
+  });
+
+  test("a line that names its task in quotes gets no task label in front (issue 1050)", () => {
+    const named = buildBundleOverview(graph, [
+      { severity: "error", taskId: "resources.jobs.daily.tasks.ingest", taskName: "ingest", title: 'Move the libraries of task "ingest" to an environment.' },
+      { severity: "error", taskId: "resources.jobs.daily.tasks.ingest", taskName: "ingest", title: "File not found", detail: "./src/ingest_old" },
+      // Only the task's own name in quotes counts, not a longer name that starts with it.
+      { severity: "warning", taskId: "resources.jobs.daily.tasks.ingest", taskName: "ingest", title: 'Task "ingest_all" reads it.' },
+    ]);
+    const list = named.groups.flatMap((group) => group.items).find((entry) => entry.id === "resources.jobs.daily")?.problemList;
+    expect(list?.map((problem) => [problem.taskName, problem.title])).toEqual([
+      [undefined, 'Move the libraries of task "ingest" to an environment.'],
+      ["ingest", "File not found: ./src/ingest_old"],
+      ["ingest", 'Task "ingest_all" reads it.'],
+    ]);
+  });
+
   test("the boxes and bundle-wide count add up to every error and warning", () => {
     const onBoxes = overview.groups
       .flatMap((group) => group.items)
@@ -276,7 +306,16 @@ describe("buildBundleOverview", () => {
 
   test("is empty for a bundle with no resources", async () => {
     const graph = await extractBundleGraph({ bundle: { name: "empty" } } as ParsedBundleConfig);
-    expect(buildBundleOverview(graph)).toEqual({ groups: [], links: [], bundleWide: { errors: 0, warnings: 0 } });
+    expect(buildBundleOverview(graph)).toEqual({
+      groups: [],
+      links: [],
+      bundleWide: { errors: 0, warnings: 0 },
+      bundle: {
+        label: "empty",
+        problems: { errors: 0, warnings: 0 },
+        settings: { sections: [], alsoSet: [] },
+      },
+    });
   });
 
   test("a pipeline that reads a secret scope links to it", () => {
@@ -376,8 +415,10 @@ resources:
     expect(edges.some((e) => e.source === "resources.pipelines.orders" && e.target === "resources.pipelines.orders")).toBe(false);
   });
 
-  test("plain names are not linked", () => {
-    expect(linksFrom("resources.pipelines.plain")).toEqual([]);
+  // The CLI rewrites a plain catalog and schema that match a bundle schema into its reference
+  // (capture_uc_dependencies.go; live, CLI v1.30.0, 2026-12-09), so they link too (#961).
+  test("plain names that match a bundle schema link to it, as the CLI rewrites them", () => {
+    expect(linksFrom("resources.pipelines.plain")).toEqual([["resources.schemas.sales", "uses"]]);
   });
 
   test("job links are unchanged", () => {
@@ -631,6 +672,38 @@ resources:
   test("the edge points at the field that names it", () => {
     const edge = edges.find((e) => e.id === "resources.dashboards.sales->uses->warehouse:4f2a9c1e8b7d6a05");
     expect(edge?.data).toMatchObject({ yamlPath: "resources.dashboards.sales.warehouse_id", line: 13 });
+  });
+});
+
+describe("bundle overview: a plain catalog and schema matched after variables, pipelines included (#961)", () => {
+  // Recorded structural preview output (CLI v1.30.0). With a real target the CLI rewrote p,
+  // legacy and raw into ${resources.schemas...} and left the others as written (live, 2026-12-09).
+  const ROOT = path.resolve("src/test/fixtures/plain-schema-links");
+  let result: BundleOverview;
+
+  beforeAll(async () => {
+    const config = JSON.parse(readFileSync(path.join(ROOT, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
+    const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, ROOT));
+    result = buildBundleOverview(graph, [], (value) => resolveExpressionForTarget(value, config).value);
+  });
+
+  const linksFrom = (from: string) => result.links.filter((link) => link.from === from).map((link) => link.to).sort();
+  const itemById = (id: string) => result.groups.flatMap((group) => group.items).find((entry) => entry.id === id);
+
+  test("a volume links to a bundle schema whose catalog is written with a variable", () => {
+    expect(linksFrom("resources.volumes.raw")).toEqual(["resources.schemas.sales"]);
+    expect(itemById("schema:main.sales")).toBeUndefined();
+  });
+
+  test("a pipeline's catalog with schema, or with target, links to the bundle's schema", () => {
+    expect(linksFrom("resources.pipelines.p")).toEqual(["resources.schemas.bronze"]);
+    expect(linksFrom("resources.pipelines.legacy")).toEqual(["resources.schemas.sales"]);
+  });
+
+  test("near miss: another catalog keeps its dashed box; a pipeline schema outside the bundle or in other letter case gets no line", () => {
+    expect(linksFrom("resources.volumes.other_catalog")).toEqual(["schema:hive.sales"]);
+    expect(linksFrom("resources.pipelines.outside")).toEqual([]);
+    expect(linksFrom("resources.pipelines.other_case")).toEqual([]);
   });
 });
 
@@ -954,5 +1027,89 @@ resources:
     expect(lakebase.items[0]!.branchWords).toBe("2 branches");
     const serving = overviewWithLakebaseResolve.groups.find((group) => group.id === "serving_search")!;
     expect(serving.items[0]!.label).toBe("${var.ep}");
+  });
+});
+
+describe("BundleOverview.bundle (#901)", () => {
+  test("exposes label, distinct bundle-wide problem counts copy, and fallback label when bundle.name is missing", async () => {
+    const unnamedGraph = await extractBundleGraph({
+      bundle: {},
+      presets: { name_prefix: "ci_" },
+    });
+    const result = buildBundleOverview(unnamedGraph, [
+      { severity: "error" },
+      { severity: "warning", resourceId: "resources.jobs.missing" },
+    ]);
+
+    expect(result.bundle.label).toBe("Bundle");
+    expect(result.bundle.problems).toEqual({ errors: 1, warnings: 1 });
+    expect(result.bundle.problems).toEqual(result.bundleWide);
+    expect(result.bundle.problems).not.toBe(result.bundleWide);
+    expect(result.bundle.settings).toEqual({
+      sections: [
+        {
+          title: "Presets",
+          rows: [{ label: "Name prefix", value: "ci_", yamlPath: "presets.name_prefix" }],
+        },
+      ],
+      alsoSet: [],
+    });
+
+    const dir = mkdtempSync(path.join(os.tmpdir(), "dbi-overview-folder-label-"));
+    try {
+      writeFileSync(path.join(dir, "databricks.yml"), "bundle: {}\n");
+      const folderGraph = await extractBundleGraph({ bundle: {} }, dir);
+      const folderOverview = buildBundleOverview(folderGraph);
+      expect(folderOverview.bundle.label).toBe(path.basename(dir));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("resolves ${var.*} expressions inside overview.bundle.settings for the selected target", async () => {
+    const yaml = `bundle:
+  name: bundle-vars
+  cluster_id: \${var.cluster}
+variables:
+  cluster:
+    default: 0000-dev
+  prefix:
+    default: dev_
+targets:
+  dev:
+    default: true
+  prod:
+    variables:
+      cluster: 9999-prod
+      prefix: prod_
+presets:
+  name_prefix: \${var.prefix}
+`;
+    const config: ParsedBundleConfig = parse(yaml);
+    const graph = await extractBundleGraph(config);
+
+    const preview = buildBundleOverview(graph);
+    expect(preview.bundle.settings.sections).toEqual([
+      {
+        title: "Cluster",
+        rows: [{ label: "Cluster ID", value: "${var.cluster}", expression: true, yamlPath: "bundle.cluster_id" }],
+      },
+      {
+        title: "Presets",
+        rows: [{ label: "Name prefix", value: "${var.prefix}", expression: true, yamlPath: "presets.name_prefix" }],
+      },
+    ]);
+
+    const prod = buildBundleOverview(graph, [], (value) => resolveExpressionForTarget(value, config, "prod").value);
+    expect(prod.bundle.settings.sections).toEqual([
+      {
+        title: "Cluster",
+        rows: [{ label: "Cluster ID", value: "9999-prod", yamlPath: "bundle.cluster_id" }],
+      },
+      {
+        title: "Presets",
+        rows: [{ label: "Name prefix", value: "prod_", yamlPath: "presets.name_prefix" }],
+      },
+    ]);
   });
 });

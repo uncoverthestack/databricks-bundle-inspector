@@ -175,7 +175,7 @@ and all three workspace folders were independently confirmed absent after cleanu
 | Name defined only by the child | Cannot resolve as a parent reference; the caller fails. |
 | Empty parent parameter | Passes an empty string. |
 | `{{not_a_reference}}` | Passes literal text. |
-| `{{job.parameter.typo}}` | Fails with `Unexpected error while resolving references`. |
+| `{{job.parameter.typo}}` | Fails with `Unexpected error while resolving references`. Reported as `run_job_parameter_singular`. |
 | Parent parameter overridden at run time | Uses the override. |
 | Undeclared parent parameter added at run time | Resolves successfully, both directly and inside a loop. |
 | No child job parameters declared | Extra keys still reach notebook widgets; its notebook base parameters remain. |

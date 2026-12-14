@@ -1,0 +1,25 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: gate
+          condition_task: { op: EQUAL_TO, left: "a", right: "a" }
+        - task_key: on_true
+          depends_on: [{ task_key: gate, outcome: "true" }]
+          notebook_task: { notebook_path: ./nb.py }
+        - task_key: on_false
+          depends_on: [{ task_key: gate, outcome: "false" }]
+          notebook_task: { notebook_path: ./nb.py }
+        - task_key: down
+          run_if: AT_LEAST_ONE_SUCCESS
+          depends_on:
+            - { task_key: on_true }
+            - { task_key: on_false }
+          notebook_task: { notebook_path: ./nb.py }

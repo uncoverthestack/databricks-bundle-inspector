@@ -3,9 +3,10 @@
  * ordering, severity, and locations.
  */
 import type { InspectorIssue } from "./analysis/findings.js";
-import { closestName } from "./closestName.js";
+import { suggestName } from "./nameSuggestion.js";
 import type { BundleGraph, BundleGraphNode } from "./graph/bundleGraph.js";
 import { issueLocation, sourceFileForTask } from "./issueParts.js";
+import { isReferenceFieldPath } from "./jobSettings.js";
 
 function parentJobHasGitSource(graph: BundleGraph, task: BundleGraphNode): boolean {
   const parentId = task.parentId ?? task.taskData?.parentJobId;
@@ -23,7 +24,7 @@ function innerTaskKey(task: BundleGraphNode): string | undefined {
 }
 
 // `{{tasks.<task_key>.values.<key>}}` in task settings.
-const TASK_VALUE_REFERENCE = /\{\{\s*tasks\.(`[\w-]+`|[\w-]+)\.values\.([\w-]+)\s*\}\}/g;
+const TASK_VALUE_REFERENCE = /\{\{\s*tasks\.(`[\w-]+`|[\w-]+)\.values\.(`[\w-]+`|[\w-]+)\s*\}\}/g;
 
 /**
  * Checks task values (https://docs.databricks.com/aws/en/jobs/task-values), read with
@@ -32,6 +33,21 @@ const TASK_VALUE_REFERENCE = /\{\{\s*tasks\.(`[\w-]+`|[\w-]+)\.values\.([\w-]+)\
  * `depends_on`), and set the key. Databricks reports a missing key or a wrongly named
  * task as an error when the job runs.
  */
+/** The if/else outcomes a task waits on directly: condition task key to "true" or "false". */
+function directOutcomes(task: BundleGraphNode | undefined): Map<string, string> {
+  const result = new Map<string, string>();
+  const dependsOn = (task?.data as { depends_on?: unknown } | undefined)?.depends_on;
+  for (const entry of Array.isArray(dependsOn) ? dependsOn : []) {
+    const { task_key: key, outcome } = (entry ?? {}) as { task_key?: unknown; outcome?: unknown };
+    if (typeof key === "string" && (outcome === "true" || outcome === "false")) {
+      // Waiting on both outcomes of one condition is depends_on_both_outcomes' finding (#918).
+      result.set(key, result.has(key) && result.get(key) !== outcome ? "both" : outcome);
+    }
+  }
+  return result;
+}
+const isMapValue = (value: unknown): boolean => typeof value === "object" && value !== null && !Array.isArray(value);
+
 export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
   const issues: InspectorIssue[] = [];
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
@@ -49,6 +65,8 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
    */
   const keysSetBy = (task: BundleGraphNode, innerOnly = false): Set<string> | undefined => {
     const data = task.taskData;
+    // Code in a job with git_source comes from Git, not the local files (#926).
+    if (parentJobHasGitSource(graph, task)) return undefined;
     const parts = !data ? [] : innerOnly ? (data.nestedTask ? [data.nestedTask] : []) : [data, ...(data.nestedTask ? [data.nestedTask] : [])];
     const refs = parts.flatMap((d) => d.fileReferences);
     const scanned = refs.filter((ref) => ref.referenceType === "notebook" || ref.referenceType === "python_script");
@@ -87,7 +105,8 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
     };
 
     for (const [readerKey, reader] of tasks) {
-      if (parentJobHasGitSource(graph, reader)) continue;
+      // A job with git_source runs code from Git, so only the YAML's references are read (#926).
+      const fromGit = parentJobHasGitSource(graph, reader);
       const reads: Array<{
         taskKey: string;
         key: string | null;
@@ -95,13 +114,15 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         file?: string;
         line?: number;
         yamlPath?: string;
+        /** The task key is in backticks in the YAML. */
+        quotedTask?: true;
         /** Where a read written in the YAML is, in the task's own file. */
         yamlLine?: number;
         /** The file `yamlLine` is in, when not the job's own (#777). */
         yamlFile?: string;
         yamlColumn?: number;
       }> = [];
-      const readerRefs = reader.taskData
+      const readerRefs = reader.taskData && !fromGit
         ? [reader.taskData, ...(reader.taskData.nestedTask ? [reader.taskData.nestedTask] : [])].flatMap((d) => d.fileReferences)
         : [];
       for (const ref of readerRefs) {
@@ -126,6 +147,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             taskKey: ref.taskKey,
             key: ref.key,
             yamlPath: ref.yamlPath,
+            ...(ref.quotedTask ? { quotedTask: true as const } : {}),
             ...(ref.sourceLine ? { yamlLine: ref.sourceLine } : {}),
             ...(ref.sourceFile ? { yamlFile: ref.sourceFile } : {}),
             ...(ref.sourceColumn ? { yamlColumn: ref.sourceColumn } : {}),
@@ -134,20 +156,25 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
       } else {
         const settings = JSON.stringify(reader.data ?? {});
         for (const match of settings.matchAll(TASK_VALUE_REFERENCE)) {
-          reads.push({ taskKey: match[1]!.replace(/^`|`$/g, ""), key: match[2]!, yamlPath: `tasks.${readerKey}` });
+          reads.push({ taskKey: match[1]!.replace(/^`|`$/g, ""), key: match[2]!.replace(/^`|`$/g, ""), yamlPath: `tasks.${readerKey}` });
         }
       }
 
-      const reported = new Set<string>();
       // Each key is reported once: check reads without a default first, so a later
-      // read that can fail still gets its warning (#586).
+      // read that can fail still gets its warning (#586). A read is used up only when it
+      // gets a finding: a code read that some checks skip leaves the YAML read its own (#1069).
       reads.sort((a, b) => Number(Boolean(a.hasDefault)) - Number(Boolean(b.hasDefault)));
+      const reportedIds = new Set<string>();
+      let seen = issues.length;
+      const reported = (id: string) => {
+        for (; seen < issues.length; seen++) reportedIds.add(issues[seen]!.id);
+        return reportedIds.has(id);
+      };
       for (const read of reads) {
         const id = `task-value:${reader.id}:${read.taskKey}:${read.key ?? ""}`;
-        if (reported.has(id)) continue;
+        if (reported(id)) continue;
         // A loop's code reading by its own loop or inner key: not confirmed live, left alone.
         if (reader.taskData?.nestedTask && (read.taskKey === readerKey || read.taskKey === innerTaskKey(reader))) continue;
-        reported.add(id);
         const location = read.file
           ? issueLocation(read.file, read.line)
           : read.yamlLine
@@ -166,7 +193,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         if (read.taskKey === readerKey) {
           const own = read.key ? keysSetBy(reader) : undefined;
           if (own && read.key && !read.hasDefault && !own.has(read.key)) {
-            const suggestion = closestName(read.key, [...own]);
+            const suggestion = suggestName(read.key, [...own]);
             issues.push({
               ...base,
               kind: "task_value_key_not_set",
@@ -188,9 +215,20 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             });
             continue;
           }
+          // A disabled loop runs no iterations. Live (CLI v1.31.0, #1069), a reader written in
+          // the YAML still runs, with the default run_if or ALL_DONE, and gets an empty list.
+          if (read.yamlPath && !read.file && loopForInner.data?.disabled === true) {
+            issues.push({
+              ...base,
+              kind: "task_value_from_disabled_task",
+              title: `Task value ${valueName} is read from task "${read.taskKey}", inside for-each task "${loopKey}", which is disabled, so it may never be set.`,
+              fixHint: `A disabled for-each task runs no iterations and sets no values. This task still runs, and gets an empty list [] instead of the value. Enable "${loopKey}", or stop reading the value.`,
+            });
+            continue;
+          }
           const keys = read.key ? keysSetBy(loopForInner, true) : undefined;
           if (keys && read.key && !read.hasDefault && !keys.has(read.key)) {
-            const suggestion = closestName(read.key, [...keys]);
+            const suggestion = suggestName(read.key, [...keys]);
             issues.push({
               ...base,
               kind: "task_value_key_not_set",
@@ -212,7 +250,10 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
           continue;
         }
         if (!tasks.has(read.taskKey)) {
-          const suggestion = closestName(read.taskKey, [...tasks.keys()]);
+          // Written in a field deploy checks, deploy fails: unknown_task_reference reports it
+          // (#926), except an unquoted key with a hyphen, which that check leaves alone.
+          if (!read.file && read.yamlPath && (read.quotedTask || !read.taskKey.includes("-")) && isReferenceFieldPath(read.yamlPath.replace(/^tasks\.[^.]+\./, ""))) continue;
+          const suggestion = suggestName(read.taskKey, [...tasks.keys()]);
           issues.push({
             ...base,
             kind: "task_value_unknown_task",
@@ -220,6 +261,47 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             fixHint: "taskKey must be the task_key of a task in the same job. Databricks reports an incorrectly named task as an error when the job runs.",
           });
           continue;
+        }
+        // A disabled task is skipped and sets no values. Only reads written in the YAML were
+        // confirmed live (CLI v1.30.0, #920): with the default run_if the reader is disabled
+        // too; with ALL_DONE it fails with "Task value ... was not found".
+        if (read.yamlPath && !read.file && tasks.get(read.taskKey)?.data?.disabled === true) {
+          issues.push({
+            ...base,
+            kind: "task_value_from_disabled_task",
+            title: `Task value ${valueName} is read from task "${read.taskKey}", which is disabled, so it may never be set.`,
+            fixHint: `A disabled task is skipped and sets no values. With the default run_if, Databricks disables this task too; with ALL_DONE, it fails with "Task value referenced by tasks.${read.taskKey}.values.${read.key ?? "<key>"} was not found". Enable "${read.taskKey}", or stop reading its value.`,
+          });
+          continue;
+        }
+        // An if/else condition task runs no code, so it sets no values. Reads written in the
+        // YAML were confirmed live (CLI v1.30.0, #923): the reader fails with "was not found".
+        if (read.yamlPath && !read.file && isMapValue(tasks.get(read.taskKey)?.data?.condition_task)) {
+          issues.push({
+            ...base,
+            kind: "task_value_from_condition_task",
+            title: `Task value ${valueName} is read from if/else task "${read.taskKey}", which sets no values.`,
+            fixHint: `An if/else condition task runs no code, so it never sets task values. The job fails when it runs with "Task value referenced by tasks.${read.taskKey}.values.${read.key ?? "<key>"} was not found". Read the value from the task that sets it.`,
+          });
+          continue;
+        }
+        // The producer runs only on one outcome of a condition, and this task only on the other
+        // (#924, live CLI v1.30.0): when this task runs, the value was never set.
+        if (read.yamlPath && !read.file) {
+          const readerOutcomes = directOutcomes(reader);
+          const opposite = [...directOutcomes(tasks.get(read.taskKey))].find(
+            ([condition, outcome]) => outcome !== "both" && readerOutcomes.has(condition) && readerOutcomes.get(condition) !== "both" && readerOutcomes.get(condition) !== outcome,
+          );
+          if (opposite) {
+            const [condition, outcome] = opposite;
+            issues.push({
+              ...base,
+              kind: "task_value_from_other_branch",
+              title: `Task value ${valueName} is read from task "${read.taskKey}", on the other branch of "${condition}", so it may never be set.`,
+              fixHint: `"${read.taskKey}" runs only when "${condition}" is ${outcome}, and this task only when it is ${readerOutcomes.get(condition)}: when this task runs, "${read.taskKey}" was skipped and set no values. With run_if ALL_DONE the task fails with "Task value referenced by tasks.${read.taskKey}.values.${read.key ?? "<key>"} was not found". Read the value from a task that runs on this branch, or before "${condition}".`,
+            });
+            continue;
+          }
         }
         if (!upstreamOf(readerKey).has(read.taskKey)) {
           issues.push({
@@ -236,7 +318,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         const keys = read.key ? keysSetBy(tasks.get(read.taskKey)!) : undefined;
         // A read with a default gets that default when the key isn't set, and the run goes on (#586).
         if (keys && read.key && !read.hasDefault && !keys.has(read.key)) {
-          const suggestion = closestName(read.key, [...keys]);
+          const suggestion = suggestName(read.key, [...keys]);
           issues.push({
             ...base,
             kind: "task_value_key_not_set",

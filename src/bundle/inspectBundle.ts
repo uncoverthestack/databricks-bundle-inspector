@@ -1,4 +1,3 @@
-import { collectFileFacts } from "./analysis/collectFileFacts.js";
 import { prepareAnalysis } from "./analysis/prepare.js";
 import { analysisFactsFromGraph } from "./graph/analysisSnapshot.js";
 import type { AnalysisSnapshot } from "./analysis/snapshot.js";
@@ -44,23 +43,7 @@ export async function checkedGraphOf(result: ValidatedBundle, bundleRoot: string
     ...(result.cliVersion ? { cliVersion: result.cliVersion } : {}),
     ...(target ? { target } : {}),
   });
-  const fileTargets = baseGraph.nodes
-    .filter(
-      (n) =>
-        n.nodeType === "file" &&
-        n.location === "local" &&
-        n.data.exists === true &&
-        typeof n.data.resolvedPath === "string",
-    )
-    .map((n) => ({
-      id: n.id,
-      resolvedPath: n.data.resolvedPath as string,
-      ...(typeof n.data.referenceType === "string" ? { referenceType: n.data.referenceType } : {}),
-    }));
-  const precollectedScans = fileTargets.length > 0
-    ? await collectFileFacts(fileTargets, { notebookRule })
-    : undefined;
-  return enrichGraphWithFileContent(baseGraph, precollectedScans ? { precollectedScans } : undefined);
+  return enrichGraphWithFileContent(baseGraph);
 }
 
 /**
