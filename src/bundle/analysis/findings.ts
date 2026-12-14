@@ -52,6 +52,8 @@ export const INSPECTOR_ISSUE_KINDS = [
   "run_job_unknown_job",
   "condition_operand_not_number",
   "condition_default_not_number",
+  "condition_op_invalid",
+  "condition_operand_missing",
   "outcome_without_condition",
   "invalid_outcome",
   "outcome_missing",

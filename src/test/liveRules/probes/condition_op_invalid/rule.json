@@ -1,0 +1,17 @@
+{
+  "check": "condition_op_invalid",
+  "issue": 916,
+  "note": "docs/checks.md#condition_op_invalid: Databricks CLI v1.31.0, 2026-12-14.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "condition_task.op"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

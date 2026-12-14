@@ -83,6 +83,8 @@ export const CHECKS = {
   run_job_unknown_job: { family: "jobs", stops: "deploy" },
   condition_operand_not_number: { family: "jobs", stops: "deploy" },
   condition_default_not_number: { family: "jobs", stops: "run" },
+  condition_op_invalid: { family: "jobs", stops: "deploy" },
+  condition_operand_missing: { family: "jobs", stops: "run" },
   outcome_without_condition: { family: "jobs", stops: "deploy" },
   invalid_outcome: { family: "jobs", stops: "deploy" },
   outcome_missing: { family: "jobs", stops: "deploy" },
