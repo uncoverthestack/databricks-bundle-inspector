@@ -452,6 +452,21 @@ describe("extractBundleGraph", () => {
     },
   );
 
+  test.each([
+    [" EQUAL_TO ", "a", "a", 'a " EQUAL_TO " a'],
+    ["equal_to", "a", "a", 'a "equal_to" a'],
+    ["EQUAL_TO", "a == b", "c", '"a == b" == c - Equal to'],
+    ["EQUAL_TO", "a", "b == c", 'a == "b == c" - Equal to'],
+    ["EQUAL_TO", "{{ job.parameters.x }}", "y", "{{ job.parameters.x }} == y - Equal to"],
+    ["${var.op}", "a", "b", "a ${var.op} b"],
+  ])("shows op %j with %j and %j apart, as deploy reads them (#929)", async (op, left, right, subtitle) => {
+    const graph = await extractBundleGraph({
+      bundle: { name: "demo-bundle" },
+      resources: { jobs: { j: { tasks: [{ task_key: "c", condition_task: { op, left, right } }] } } },
+    });
+    expect(graph.nodes.find((node) => node.id === "resources.jobs.j.tasks.c")?.subtitle).toBe(subtitle);
+  });
+
   test("ignores dependency outcomes when the dependency source is not a condition task", async () => {
     const graph = await extractBundleGraph({
       bundle: {
