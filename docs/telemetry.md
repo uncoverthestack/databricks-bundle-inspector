@@ -71,7 +71,7 @@ Some of the fields sent when you inspect a bundle. The values are made up.
 
 </details>
 
-**Questions about your data:** email [privacy@uncoverthestack.com](mailto:privacy@uncoverthestack.com). We don't know who you are, so we will help you work out your install's ID first.
+**Deleting your data:** to ask us to delete the usage data from your install, or with any other question about it, email [privacy@uncoverthestack.com](mailto:privacy@uncoverthestack.com). We don't know who you are, so we will help you work out your install's ID first.
 
 <details>
 <summary>See an example of every event</summary>
