@@ -458,6 +458,7 @@ describe("extractBundleGraph", () => {
     ["EQUAL_TO", "a == b", "c", '"a == b" == c - Equal to'],
     ["EQUAL_TO", "a", "b == c", 'a == "b == c" - Equal to'],
     ["EQUAL_TO", "{{ job.parameters.x }}", "y", "{{ job.parameters.x }} == y - Equal to"],
+    ["${var.op}", "a", "b", "a ${var.op} b"],
   ])("shows op %j with %j and %j apart, as deploy reads them (#929)", async (op, left, right, subtitle) => {
     const graph = await extractBundleGraph({
       bundle: { name: "demo-bundle" },

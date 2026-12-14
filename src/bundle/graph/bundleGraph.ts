@@ -578,7 +578,8 @@ function conditionExpression(
   const rawOp = typeof condition?.op === "string" ? condition.op : undefined;
   const operator = rawOp !== undefined ? CONDITION_OPERATOR_LABELS[rawOp] : undefined;
   const right = typeof condition?.right === "string" ? condition.right : undefined;
-  const symbol = operator?.symbol ?? (normalizedString(rawOp) !== undefined ? JSON.stringify(rawOp) : undefined);
+  // A ${var.op} stays as written: it may resolve to a valid op.
+  const symbol = operator?.symbol ?? (normalizedString(rawOp) === undefined ? undefined : rawOp!.includes("${") ? rawOp!.trim() : JSON.stringify(rawOp));
   const label = operator?.label;
   const operatorText = [symbol, label].filter(Boolean).join(" ");
 

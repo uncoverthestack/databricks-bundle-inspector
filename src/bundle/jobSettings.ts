@@ -974,8 +974,12 @@ export function findJobSettingProblems(
         // side deploys and runs as "" (a == missing took the false branch).
         if (prefix.length === 0 && options.activeTarget === undefined && isMap(task.condition_task) && !someTargetSetsJob(options, jobKey)) {
           const op = condition.op;
-          if (op === undefined || op === null || !CONDITION_OPERATORS.has(String(op))) {
-            const written = op === undefined || op === null ? undefined : String(op);
+          // A variable is checked as it resolves; one that can't be resolved offline is left alone.
+          const opText = op === undefined || op === null ? undefined : String(op);
+          const resolvedOp = opText !== undefined && unresolved(opText) ? options.resolve?.(opText, undefined) : opText;
+          const opKnown = resolvedOp === undefined ? opText === undefined : !unresolved(resolvedOp);
+          if (opKnown && (resolvedOp === undefined || !CONDITION_OPERATORS.has(resolvedOp))) {
+            const written = resolvedOp;
             findings.push({
               kind: "condition_op_invalid",
               jobKey,
@@ -983,7 +987,9 @@ export function findJobSettingProblems(
               subject: `${inTask}#op`,
               title: written === undefined
                 ? "This condition has no op, so deploy may fail."
-                : `"${written}" isn't a condition op, so deploy may fail.`,
+                : opText === written
+                  ? `"${written}" isn't a condition op, so deploy may fail.`
+                  : `${opText} is "${written}", which isn't a condition op, so deploy may fail.`,
               fixHint: `Use one of: ${[...CONDITION_OPERATORS].join(", ")}. Letter case and spaces count. Deploy fails with "Missing required field: settings.tasks.task.condition_task.op".`,
               ...located(taskFieldLocation(files, locate, jobKey, taskKey, written === undefined ? ["condition_task"] : ["condition_task", "op"], options)),
             });

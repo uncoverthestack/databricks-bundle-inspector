@@ -1230,6 +1230,20 @@ describe("condition op and operands in the preview", () => {
     expect(check(job('{ op: EQUAL_TO, left: a, right: "" }'))).toEqual([]);
   });
 
+  test("an op from a variable is checked as it resolves", () => {
+    const resolve = (value: string) => value.replace("${var.op}", "EQUALS");
+    expect(summary(check(job('{ op: "${var.op}", left: a, right: a }'), { resolve }))).toEqual([
+      'condition_op_invalid @6: ${var.op} is "EQUALS", which isn\'t a condition op, so deploy may fail.',
+    ]);
+  });
+
+  test("near miss: an op from a variable that resolves to a valid op, or can't be resolved", () => {
+    const valid = (value: string) => value.replace("${var.op}", "EQUAL_TO");
+    expect(check(job('{ op: "${var.op}", left: a, right: a }'), { resolve: valid })).toEqual([]);
+    expect(check(job('{ op: "${var.op}", left: a, right: a }'), { resolve: () => undefined })).toEqual([]);
+    expect(check(job('{ op: "${var.op}", left: a, right: a }'))).toEqual([]);
+  });
+
   test("near miss: a real target is left to the CLI's own warnings", () => {
     expect(check(job("{ op: EQUALS }"), { activeTarget: "dev" })).toEqual([]);
   });
