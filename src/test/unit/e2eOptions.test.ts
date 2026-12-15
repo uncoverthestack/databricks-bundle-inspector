@@ -24,7 +24,7 @@ test("legacy environment options still work", () => {
   })).toEqual({ suite: "targets", fixture: "fixture", folderCase: "other", pauseMs: "100", profile: "DEFAULT" });
 });
 
-test.each([["--suite"], ["--unknown", "targets"], ["--pause-ms", "NaN"], ["--pause-ms", "-1"], ["--folder-case", "typo"]])("rejects invalid arguments %j", (...args) => {
+test.each([[["--suite"]], [["--unknown", "targets"]], [["--pause-ms", "NaN"]], [["--pause-ms", "-1"]], [["--folder-case", "typo"]]])("rejects invalid arguments %j", (args) => {
   expect(() => readOptions(args, {})).toThrow();
 });
 

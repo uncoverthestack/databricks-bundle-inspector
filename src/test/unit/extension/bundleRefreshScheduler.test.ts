@@ -28,9 +28,9 @@ describe("per-bundle pending refresh scheduling", () => {
   });
 
   test.each([
-    [config, savedSource],
-    [savedSource, config],
-  ])("keeps both configuration and save reasons in either event order", (first, second) => {
+    ["configuration first", config, savedSource],
+    ["save first", savedSource, config],
+  ])("keeps both configuration and save reasons: %s", (_order, first, second) => {
     const refresh = jest.fn<(root: string, flags: RefreshFlags) => void>();
     const scheduler = new BundleRefreshScheduler(500, refresh);
     scheduler.schedule("alpha", first);
