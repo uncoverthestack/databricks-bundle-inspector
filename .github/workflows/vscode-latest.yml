@@ -65,7 +65,9 @@ jobs:
 
           $next
 
-          Checked $(date -u +%Y-%m-%d): $RUN"
+          Checked $(date -u +%Y-%m-%d): $RUN
+
+          cc @cornzyblack"
           number=$(gh issue list --state open --search "in:title \"$title\"" --json number,title -q ".[] | select(.title == \"$title\") | .number" | head -1)
           if [ -n "$number" ]; then
             gh issue comment "$number" --body "$body"
