@@ -557,7 +557,7 @@ describe("buildInspectorIssues", () => {
         "\"paused\" isn't a value Databricks accepts here. Databricks may use UNPAUSED, so the trigger may start runs.", "Use one of: PAUSED, UNPAUSED. Letter case counts."],
       ["PAUSE", "[PAUSED UNPAUSED]", "resources.jobs.nightly.continuous.pause_status",
         "\"PAUSE\" isn't a value Databricks accepts here. Databricks may use UNPAUSED, so the job may start and keep running.", "Use one of: PAUSED, UNPAUSED. Letter case counts."],
-    ])("says what Databricks may use for %s at %s", (value, allowed, yamlPath, title, fixHint) => {
+    ])("says what Databricks may use for %s (allowed %s) at %s", (value, allowed, yamlPath, title, fixHint) => {
       expect(enumIssue(`invalid value "${value}" for enum field. Valid values are ${allowed}`, yamlPath)).toMatchObject({
         kind: "cli_diagnostic", severity: "warning", title, fixHint, yamlPath,
       });
