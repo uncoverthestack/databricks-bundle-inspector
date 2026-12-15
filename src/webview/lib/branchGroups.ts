@@ -71,7 +71,7 @@ const OPERATOR_NAMES: Record<string, string> = {
  * can end the same way.
  */
 export function splitOperator(subtitle: string, op: unknown): { comparison: string; operator: string | undefined } {
-  const operator = typeof op === "string" ? OPERATOR_NAMES[op.trim()] : undefined;
+  const operator = typeof op === "string" ? OPERATOR_NAMES[op] : undefined;
   const ending = ` - ${operator}`;
   return operator && subtitle.endsWith(ending)
     ? { comparison: subtitle.slice(0, -ending.length), operator }

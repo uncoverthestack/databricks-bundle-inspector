@@ -563,20 +563,29 @@ function normalizedString(value: unknown): string | undefined {
   return normalized.length > 0 ? normalized : undefined;
 }
 
+/** Quoted when empty, or when spaces or an operator would blur where it ends (#929). */
+function conditionOperand(value: string): string {
+  // Spaces inside a {{ reference }} or ${var} don't blur anything.
+  const outside = value.replace(/\{\{[^}]*\}\}|\$\{[^}]*\}/g, "x");
+  return value === "" || /\s|[=!<>]/.test(outside) ? JSON.stringify(value) : value;
+}
+
 function conditionExpression(
   condition: JobTask["condition_task"],
 ): string | undefined {
   const left = typeof condition?.left === "string" ? condition.left : undefined;
-  const op = normalizedString(condition?.op);
+  // Only an exact op is a symbol: deploy refuses " EQUAL_TO " and equal_to, so they show as written (#929).
+  const rawOp = typeof condition?.op === "string" ? condition.op : undefined;
+  const operator = rawOp !== undefined ? CONDITION_OPERATOR_LABELS[rawOp] : undefined;
   const right = typeof condition?.right === "string" ? condition.right : undefined;
-  const operator = op ? CONDITION_OPERATOR_LABELS[op] : undefined;
-  const symbol = operator?.symbol ?? op;
+  // A ${var.op} stays as written: it may resolve to a valid op.
+  const symbol = operator?.symbol ?? (normalizedString(rawOp) === undefined ? undefined : rawOp!.includes("${") ? rawOp!.trim() : JSON.stringify(rawOp));
   const label = operator?.label;
   const operatorText = [symbol, label].filter(Boolean).join(" ");
 
   if (left !== undefined && symbol && right !== undefined) {
-    const leftDisplay = left || '""';
-    const rightDisplay = right || '""';
+    const leftDisplay = conditionOperand(left);
+    const rightDisplay = conditionOperand(right);
     return label
       ? `${leftDisplay} ${symbol} ${rightDisplay} - ${label}`
       : `${leftDisplay} ${symbol} ${rightDisplay}`;
