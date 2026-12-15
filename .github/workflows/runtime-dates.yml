@@ -76,5 +76,7 @@ jobs:
 
           Run: $RUN_URL
 
-          To fix: update RUNTIME_RELEASES and RUNTIME_DATES_CHECKED in src/bundle/runtimeSupport.ts from the two pages named in src/test/integration/runtimeDocs.ts, then run npm run test:runtime-dates."
+          To fix: update RUNTIME_RELEASES and RUNTIME_DATES_CHECKED in src/bundle/runtimeSupport.ts from the two pages named in src/test/integration/runtimeDocs.ts, then run npm run test:runtime-dates.
+
+          cc @cornzyblack"
           gh issue create --repo "$REPO" --title "$title" --body "$body"

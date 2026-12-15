@@ -69,5 +69,7 @@ jobs:
 
           Run: $RUN_URL
 
-          To fix: check src/bundle/pipelineSql.ts against the change, then save the new pages with npm run update:pipeline-sql-reference and run npx jest pipelineSql, whose tests read Databricks' examples."
+          To fix: check src/bundle/pipelineSql.ts against the change, then save the new pages with npm run update:pipeline-sql-reference and run npx jest pipelineSql, whose tests read Databricks' examples.
+
+          cc @cornzyblack"
           gh issue create --repo "$REPO" --title "$title" --body "$body"
