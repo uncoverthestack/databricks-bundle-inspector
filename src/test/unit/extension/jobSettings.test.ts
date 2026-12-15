@@ -1200,3 +1200,56 @@ describe("conditions comparing numbers", () => {
     expect(kinds(check(job("{{job.parameters.[other]}}", "LESS_THAN", "abc"))).filter((kind) => kind === "condition_default_not_number")).toEqual([]);
   });
 });
+
+// Live, CLI v1.31.0, 2026-12-14, two deploys each (#916): the CLI warns only on a real target.
+describe("condition op and operands in the preview", () => {
+  const job = (condition: string) =>
+    `resources:\n  jobs:\n    j:\n      tasks:\n        - task_key: gate\n          condition_task: ${condition}\n`;
+
+  test.each(["EQUALS", "equal_to", '" EQUAL_TO "'])("op %s fails deploy", (op) => {
+    expect(summary(check(job(`{ op: ${op}, left: a, right: a }`)))).toEqual([
+      `condition_op_invalid @6: "${op.replace(/"/g, "")}" isn't a condition op, so deploy may fail.`,
+    ]);
+  });
+
+  test("no op fails deploy", () => {
+    expect(kinds(check(job("{ left: a, right: a }")))).toEqual(["condition_op_invalid"]);
+  });
+
+  test.each(["left", "right"])("no %s compares against an empty value", (side) => {
+    const other = side === "left" ? "right" : "left";
+    expect(summary(check(job(`{ op: EQUAL_TO, ${other}: a }`)))).toEqual([
+      `condition_operand_missing @6: This condition has no ${side}, so it may compare against an empty value.`,
+    ]);
+  });
+
+  test("near miss: the six ops, an empty operand written out", () => {
+    for (const op of ["EQUAL_TO", "NOT_EQUAL", "GREATER_THAN", "GREATER_THAN_OR_EQUAL", "LESS_THAN", "LESS_THAN_OR_EQUAL"]) {
+      expect(check(job(`{ op: ${op}, left: "1", right: "2" }`))).toEqual([]);
+    }
+    expect(check(job('{ op: EQUAL_TO, left: a, right: "" }'))).toEqual([]);
+  });
+
+  test("an op from a variable is checked as it resolves", () => {
+    const resolve = (value: string) => value.replace("${var.op}", "EQUALS");
+    expect(summary(check(job('{ op: "${var.op}", left: a, right: a }'), { resolve }))).toEqual([
+      'condition_op_invalid @6: ${var.op} is "EQUALS", which isn\'t a condition op, so deploy may fail.',
+    ]);
+  });
+
+  test("near miss: an op from a variable that resolves to a valid op, or can't be resolved", () => {
+    const valid = (value: string) => value.replace("${var.op}", "EQUAL_TO");
+    expect(check(job('{ op: "${var.op}", left: a, right: a }'), { resolve: valid })).toEqual([]);
+    expect(check(job('{ op: "${var.op}", left: a, right: a }'), { resolve: () => undefined })).toEqual([]);
+    expect(check(job('{ op: "${var.op}", left: a, right: a }'))).toEqual([]);
+  });
+
+  test("near miss: a real target is left to the CLI's own warnings", () => {
+    expect(check(job("{ op: EQUALS }"), { activeTarget: "dev" })).toEqual([]);
+  });
+
+  test("near miss: a target that writes the job may set the condition", () => {
+    const targets = { dev: { resources: { jobs: { j: { tasks: [] } } } } };
+    expect(check(job("{ op: EQUALS }"), { targets })).toEqual([]);
+  });
+});

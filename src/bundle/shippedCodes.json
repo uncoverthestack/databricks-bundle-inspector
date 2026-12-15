@@ -91,6 +91,8 @@
   "run_job_unknown_job": "0.12.0",
   "condition_operand_not_number": "0.12.0",
   "condition_default_not_number": "0.12.0",
+  "condition_op_invalid": "0.12.2",
+  "condition_operand_missing": "0.12.2",
   "outcome_missing": "0.12.0",
   "depends_on_both_outcomes": "0.12.0",
   "for_each_run_job_concurrency": "0.12.0",

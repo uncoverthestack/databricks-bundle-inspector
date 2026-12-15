@@ -313,6 +313,15 @@ function previewMissesConcurrentRunsPreset(options: JobStructureOptions): boolea
 }
 
 /** Whether a target sets a job's parameters: the structural preview doesn't apply them. */
+/** The six ops `bundle validate` accepts (CLI 1.31.0 enum warning). */
+const CONDITION_OPERATORS = new Set(["EQUAL_TO", "GREATER_THAN", "GREATER_THAN_OR_EQUAL", "LESS_THAN", "LESS_THAN_OR_EQUAL", "NOT_EQUAL"]);
+
+/** A target writes this job, so the preview can't tell what deploy gets. */
+function someTargetSetsJob(options: JobStructureOptions, jobKey: string): boolean {
+  return Object.values(options.targets ?? {}).some(
+    (settings) => record(record(record(settings).resources).jobs)[jobKey] !== undefined);
+}
+
 function someTargetSetsParameters(options: JobStructureOptions, jobKey: string): boolean {
   return Object.values(options.targets ?? {}).some(
     (settings) => record(record(record(record(settings).resources).jobs)[jobKey]).parameters !== undefined);
@@ -960,6 +969,44 @@ export function findJobSettingProblems(
 
         // Greater and less than compare numbers (#919).
         const condition = record((prefix.length ? inner : task).condition_task);
+        // The CLI's own warnings for these need a real target (#916), so the preview checks them.
+        // Live, CLI 1.31.0, 2026-12-14, 2 deploys each: any other op fails deploy; a missing
+        // side deploys and runs as "" (a == missing took the false branch).
+        if (prefix.length === 0 && options.activeTarget === undefined && isMap(task.condition_task) && !someTargetSetsJob(options, jobKey)) {
+          const op = condition.op;
+          // A variable is checked as it resolves; one that can't be resolved offline is left alone.
+          const opText = op === undefined || op === null ? undefined : String(op);
+          const resolvedOp = opText !== undefined && unresolved(opText) ? options.resolve?.(opText, undefined) : opText;
+          const opKnown = resolvedOp === undefined ? opText === undefined : !unresolved(resolvedOp);
+          if (opKnown && (resolvedOp === undefined || !CONDITION_OPERATORS.has(resolvedOp))) {
+            const written = resolvedOp;
+            findings.push({
+              kind: "condition_op_invalid",
+              jobKey,
+              taskKey: graphKey,
+              subject: `${inTask}#op`,
+              title: written === undefined
+                ? "This condition has no op, so deploy may fail."
+                : opText === written
+                  ? `"${written}" isn't a condition op, so deploy may fail.`
+                  : `${opText} is "${written}", which isn't a condition op, so deploy may fail.`,
+              fixHint: `Use one of: ${[...CONDITION_OPERATORS].join(", ")}. Letter case and spaces count. Deploy fails with "Missing required field: settings.tasks.task.condition_task.op".`,
+              ...located(taskFieldLocation(files, locate, jobKey, taskKey, written === undefined ? ["condition_task"] : ["condition_task", "op"], options)),
+            });
+          }
+          for (const side of ["left", "right"] as const) {
+            if (condition[side] !== undefined && condition[side] !== null) continue;
+            findings.push({
+              kind: "condition_operand_missing",
+              jobKey,
+              taskKey: graphKey,
+              subject: `${inTask}#${side}`,
+              title: `This condition has no ${side}, so it may compare against an empty value.`,
+              fixHint: `Deploy passes and the run uses "" for ${side}. Set ${side} to the value to compare.`,
+              ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["condition_task"], options)),
+            });
+          }
+        }
         if (prefix.length === 0 && ORDERING_OPERATORS.has(String(condition.op))) {
           for (const side of ["left", "right"] as const) {
             const operand = condition[side];
