@@ -20,7 +20,7 @@
         "pipeline_count": "Number of pipelines, as a range.",
         "task_count": "Number of tasks, as a range.",
         "task_kinds": "Databricks task type keys present, e.g. notebook_task,sql_task.",
-        "issue_count": "Number of inspector issues, as a range."
+        "issue_count": "Number of errors and warnings the check found, as a range. Notes and what wasn't checked are not counted."
       }
     },
     "extension_activated": {

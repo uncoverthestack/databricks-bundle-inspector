@@ -9,6 +9,8 @@
  * No Node modules: the webview uses this too.
  */
 
+import { isNote } from "./issueSeverity.js";
+
 const NOT_CHECKED_KINDS: ReadonlySet<string> = new Set([
   "path_not_checked",
   "environments_not_checked",
@@ -21,6 +23,16 @@ const NOT_CHECKED_KINDS: ReadonlySet<string> = new Set([
 /** Whether a finding says "this wasn't looked at", not "fix this". */
 export function isNotChecked(issue: { kind?: string | undefined }): boolean {
   return issue.kind !== undefined && NOT_CHECKED_KINDS.has(issue.kind);
+}
+
+/**
+ * Errors and warnings, the way the Problems panel counts them: no notes, and nothing that
+ * says what wasn't checked. The telemetry's issue counts use this, so they agree (#1084).
+ */
+export function countProblems(issues: Iterable<{ kind?: string | undefined; severity?: string | undefined }>): number {
+  let count = 0;
+  for (const issue of issues) if (!isNotChecked(issue) && !isNote(issue.severity)) count++;
+  return count;
 }
 
 /** What the user can do about something that wasn't checked. */

@@ -3,6 +3,7 @@ import { CHECKS } from "../../../bundle/checkList.js";
 import { PICK_TARGET_IN_GRAPH } from "../../../bundle/issues.js";
 import {
   countNotChecked,
+  countProblems,
   isNotChecked,
   NOT_CHECKED_STEP_TEXT,
   notCheckedLine,
@@ -118,5 +119,26 @@ describe("the graph's rows", () => {
 
   test("with a target picked, a path that is still a variable gets no step", () => {
     expect(taskNotChecked("task:a.load", [path], true)[0]?.step).toBeUndefined();
+  });
+});
+
+describe("the problem count sent with a check (#1084)", () => {
+  test("counts errors and warnings only, as the Problems panel does", () => {
+    const findings = [
+      { kind: "missing_file", severity: "error" },
+      { kind: "parameter_name_case", severity: "warning" },
+      { kind: "unused_parameter", severity: "info" },
+      { kind: "path_not_checked", severity: "info" },
+      { kind: "parameters_not_checked", severity: "warning" },
+    ];
+    expect(countProblems(findings)).toBe(2);
+  });
+
+  test("a finding with no severity counts, as VS Code shows it as a warning", () => {
+    expect(countProblems([{ kind: "missing_file" }])).toBe(1);
+  });
+
+  test("nothing found is zero", () => {
+    expect(countProblems([])).toBe(0);
   });
 });

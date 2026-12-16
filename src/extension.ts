@@ -15,6 +15,7 @@ import { targetFallback, type FallbackCode, type TargetFallback } from "./bundle
 import { inspectorFindingsAt, targetResolutionOf } from "./bundle/inspectBundle.js";
 import { withPreviewVariableReferences } from "./bundle/graph/previewVariableReferences.js";
 import type { InspectorIssue } from "./bundle/issues.js";
+import { countProblems } from "./bundle/notCheckedFindings.js";
 import { jobReviewReport } from "./bundle/reviewReport.js";
 import { bundleReviewReport } from "./bundle/bundleReviewReport.js";
 import { outsideReportVariables, type OutsideReportVariable } from "./bundle/reportVariableSources.js";
@@ -1527,7 +1528,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         pipeline_count: countBucket(graphNodes.filter((n) => n.resourceGroup === "pipelines").length),
         task_count: countBucket(graphNodes.filter((n) => n.nodeType === "task").length),
         task_kinds: taskKinds(graphNodes),
-        issue_count: countBucket(inspection.inspectorIssues?.length ?? 0),
+        // Errors and warnings only, as `extension_activated` counts them (#1084).
+        issue_count: countBucket(countProblems(inspection.inspectorIssues ?? [])),
       });
       logBundleResourceTypes(graphNodes);
 
