@@ -17,7 +17,7 @@ bundle_pkg|S
 notebook_module|S
 docstring|S
 installed|S
-helper_arg|S
+helper_arg|G
 other_name|S
 dead_read|S
 ipynb|G

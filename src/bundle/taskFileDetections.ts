@@ -11,7 +11,7 @@ import {
   type PythonToken,
 } from "./code/pythonTokenizer.js";
 import { legacyReferencesInString, tokenizeSql, type SqlToken } from "./code/sqlTokenizer.js";
-import { argumentFact, pythonFacts, type PythonFacts } from "./code/pythonFacts.js";
+import { argumentFact, pythonFacts, type PythonFacts, type PythonStringCallFact } from "./code/pythonFacts.js";
 import { checkRunTarget, unquote } from "./runTargets.js";
 import type { NotebookHeaderRule } from "./notebookFiles.js";
 import { emptyRecord, hasOwnKey, own } from "./ownKeys.js";
@@ -1894,8 +1894,16 @@ export interface WidgetUsage {
  * notebook in a subfolder ("No module named"), and a file with the notebook header can't be
  * imported, so neither is read. A module's read counts only when it imports `dbutils` from
  * `databricks.sdk.runtime`, and never a bare `getArgument`. Imports are followed MAX_IMPORT_DEPTH deep.
+ *
+ * A helper that reads the widget named by one of its parameters, `get_widget(name)` (#1083),
+ * reads the names written out where it is called: in the notebook, through the name its import
+ * binds (`get_widget("env")`, `widgets.get_widget(name="env")`), or by its own name in its module.
  */
-async function importedModuleReads(notebook: string, imports: readonly string[]): Promise<{ names: string[]; files: string[] }> {
+async function importedModuleReads(
+  notebook: string,
+  notebookFacts: Pick<PythonFacts, "imports" | "importBindings" | "stringCalls">,
+): Promise<{ names: string[]; files: string[] }> {
+  const imports = notebookFacts.imports ?? [];
   const root = path.dirname(path.resolve(notebook));
   const names = new Set<string>();
   const files: string[] = [];
@@ -1937,6 +1945,16 @@ async function importedModuleReads(notebook: string, imports: readonly string[])
     }
     return found;
   };
+  // #1083: per module file, its functions that read the widget a parameter names.
+  const helpers = new Map<string, Map<string, Array<{ parameter: string; position: number }>>>();
+  const addNamesFrom = (calls: readonly PythonStringCallFact[] | undefined, helper: (callee: string) => Array<{ parameter: string; position: number }> | undefined) => {
+    for (const call of calls ?? []) {
+      for (const { parameter, position } of helper(call.callee) ?? []) {
+        const value = argumentFact(call.args, parameter, position)?.value;
+        if (value) names.add(value);
+      }
+    }
+  };
   let level: Array<{ from: string; modules: readonly string[] }> = [{ from: path.resolve(notebook), modules: imports }];
   for (let depth = 0; depth < MAX_IMPORT_DEPTH && level.length > 0; depth++) {
     const next: typeof level = [];
@@ -1969,6 +1987,19 @@ async function importedModuleReads(notebook: string, imports: readonly string[])
                 if (!sdkRuntime && !viaDBUtils.has(at)) continue;
                 if (read.name && read.method !== "getAll" && !bare) names.add(read.name);
               }
+              const own = new Map<string, Array<{ parameter: string; position: number }>>();
+              for (const call of moduleFacts.calls) {
+                if (!call.nameParameter || !call.known || call.inFalseBranch || call.method === "getAll") continue;
+                if (views.document.startsWith("getArgument", call.start)) continue;
+                if (!sdkRuntime && !call.viaDBUtils) continue;
+                const { function: name, parameter, position } = call.nameParameter;
+                own.set(name, [...(own.get(name) ?? []), { parameter, position }]);
+              }
+              if (own.size > 0) {
+                helpers.set(file, own);
+                // Called by its own name in the same module: `env = get_widget("env")`.
+                addNamesFrom(moduleFacts.stringCalls, (callee) => own.get(callee));
+              }
             }
             if (moduleFacts.imports?.length) next.push({ from: file, modules: moduleFacts.imports });
           } catch {
@@ -1978,6 +2009,27 @@ async function importedModuleReads(notebook: string, imports: readonly string[])
       }
     }
     level = next;
+  }
+  // The notebook's calls of those helpers, through the name each import binds (#1083). The
+  // module must be the one the import runs: `a.b` is `<folder>/a/b.py` or `<folder>/a/b/__init__.py`.
+  if (helpers.size > 0) {
+    const moduleFile = async (module: string): Promise<string | undefined> => {
+      if (module.startsWith(".")) return undefined;
+      const last = (await resolveFrom(path.resolve(notebook), module)).at(-1);
+      const parts = module.split(".");
+      return last === path.join(root, ...parts) + ".py" || last === path.join(root, ...parts, "__init__.py") ? last : undefined;
+    };
+    const bindings = notebookFacts.importBindings ?? {};
+    const targets = new Map<string, Array<{ parameter: string; position: number }> | undefined>();
+    for (const call of notebookFacts.stringCalls ?? []) {
+      const [head, ...rest] = call.callee.split(".");
+      if (!head || !Object.hasOwn(bindings, head) || targets.has(call.callee)) continue;
+      const full = [bindings[head]!, ...rest].join(".").split(".");
+      const fn = full.pop();
+      const file = fn && full.length > 0 ? await moduleFile(full.join(".")) : undefined;
+      targets.set(call.callee, file && fn ? helpers.get(file)?.get(fn) : undefined);
+    }
+    addNamesFrom(notebookFacts.stringCalls, (callee) => targets.get(callee));
   }
   return { names: [...names], files };
 }
@@ -2123,7 +2175,7 @@ export async function detectWidgetUsageInFile(
   // Local modules this file imports (#956): their literal widget reads count as reads here.
   // Only for the file the task runs, not for notebooks it runs with %run.
   if (visited.size === 1 && facts?.imports?.length) {
-    const imported = await importedModuleReads(filePath, facts.imports);
+    const imported = await importedModuleReads(filePath, facts);
     usage.importedReadNames.push(...imported.names);
     if (imported.files.length > 0) usage.importFiles = imported.files;
   }

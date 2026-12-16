@@ -24,3 +24,5 @@ without the parameter the read raised `InputWidgetNotDefined`. Not run live: `db
 
 Not run live: `dbutils_alias` (`import dbutils as du`), `docstring`, `dead_read` (`if False:`),
 `helper_arg`, `other_name`, `installed`: their result follows from Python itself.
+`helper_arg` (`f("env")` with `def f(name): return dbutils.widgets.get(name)`) reads the name the
+notebook passes, so its note goes since #1083.

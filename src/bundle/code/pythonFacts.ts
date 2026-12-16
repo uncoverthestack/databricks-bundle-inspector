@@ -62,6 +62,19 @@ export interface PythonCallFact {
   unreadable?: true;
   /** A `getAll()` call used only on the right side of `"<literal>" in ...` or `"<literal>" not in ...`. */
   literalMembershipOnly?: true;
+  /**
+   * A widget read whose name is a parameter of the plain top-level function it is in, never
+   * assigned there: `def get_widget(name): return dbutils.widgets.get(name)` (#1083). `position`
+   * is the parameter's place among the positional ones, -1 when it can only be passed by keyword.
+   */
+  nameParameter?: { function: string; parameter: string; position: number };
+}
+
+/** A call to a plain or dotted name that passes at least one string literal: `get_widget("env")`. */
+export interface PythonStringCallFact {
+  /** The callee as written: `get_widget`, `widgets.get_widget`. */
+  callee: string;
+  args: PythonArgumentFact[];
 }
 
 export interface PythonFacts {
@@ -83,6 +96,13 @@ export interface PythonFacts {
    * `if False:` is left out, as it never runs.
    */
   imports?: string[];
+  /**
+   * The module or name each import binds, by the local name (#1083): `import a.b` binds `a` to
+   * `a`, `import a.b as c` binds `c` to `a.b`, `from a import f as g` binds `g` to `a.f`.
+   */
+  importBindings?: Record<string, string>;
+  /** Calls that pass a string literal, outside `if False:` (#1083). */
+  stringCalls?: PythonStringCallFact[];
 }
 
 /** The argument called `keyword`, or else the positional one at `position`. After a `*args`, positions aren't known. */
@@ -156,17 +176,20 @@ function identifiersIn(node: SyntaxNode): SyntaxNode[] {
 
 /** The names a parameter list binds, not names inside default values or types. */
 function parameterNames(parameters: SyntaxNode): SyntaxNode[] {
-  return namedChildren(parameters).flatMap((parameter) => {
-    if (parameter.type === "identifier") return [parameter];
-    if (parameter.type === "default_parameter" || parameter.type === "typed_default_parameter") {
-      const name = child(parameter, "name");
-      return name ? identifiersIn(name) : [];
-    }
-    if (parameter.type === "typed_parameter" || parameter.type === "list_splat_pattern" || parameter.type === "dictionary_splat_pattern") {
-      return namedChildren(parameter).filter((c) => c.type === "identifier").slice(0, 1);
-    }
-    return identifiersIn(parameter);
-  });
+  return namedChildren(parameters).flatMap(namesOfParameter);
+}
+
+/** The names one entry of a parameter list binds. */
+function namesOfParameter(parameter: SyntaxNode): SyntaxNode[] {
+  if (parameter.type === "identifier") return [parameter];
+  if (parameter.type === "default_parameter" || parameter.type === "typed_default_parameter") {
+    const name = child(parameter, "name");
+    return name ? identifiersIn(name) : [];
+  }
+  if (parameter.type === "typed_parameter" || parameter.type === "list_splat_pattern" || parameter.type === "dictionary_splat_pattern") {
+    return namedChildren(parameter).filter((c) => c.type === "identifier").slice(0, 1);
+  }
+  return identifiersIn(parameter);
 }
 
 function collectBindings(root: SyntaxNode): Map<string, Binding[]> {
@@ -749,24 +772,7 @@ function readFacts(root: SyntaxNode): PythonFacts {
     return undefined;
   };
 
-  const calls: Array<PythonCallFact & { node: SyntaxNode; argNodes: Array<SyntaxNode | null> }> = [];
-  const callNodes = root.descendantsOfType("call").filter((node): node is SyntaxNode => node !== null);
-  for (const node of callNodes) {
-    const callee = child(node, "function");
-    if (!callee) continue;
-    const value = resolve(callee);
-    let fact: { module: PythonCallFact["module"]; method: string; known: boolean } | undefined;
-    if (value.kind === "method") fact = { module: value.module, method: value.method, known: true };
-    else if (value.kind === "sdkMethod" && value.method === "get_secret") fact = { module: "sdk.secrets", method: "get_secret", known: true };
-    else if (callee.type === "identifier" && callee.text === "getArgument" && !getArgumentShadowed) {
-      // Reads a widget like dbutils.widgets.getArgument (live, serverless job, 2026-11-25).
-      fact = { module: "widgets", method: "getArgument", known: true };
-    } else {
-      const module = shapeModule(callee);
-      const method = child(callee, "attribute")?.text;
-      if (module && method) fact = { module, method, known: false };
-    }
-    if (!fact) continue;
+  const argumentsOf = (node: SyntaxNode): { args: PythonArgumentFact[]; argNodes: Array<SyntaxNode | null> } => {
     const argumentList = child(node, "arguments");
     const argNodes: Array<SyntaxNode | null> = [];
     const args: PythonArgumentFact[] = [];
@@ -784,6 +790,34 @@ function readFacts(root: SyntaxNode): PythonFacts {
         argNodes.push(arg);
       }
     }
+    return { args, argNodes };
+  };
+
+  const calls: Array<PythonCallFact & { node: SyntaxNode; argNodes: Array<SyntaxNode | null> }> = [];
+  const stringCalls: PythonStringCallFact[] = [];
+  const callNodes = root.descendantsOfType("call").filter((node): node is SyntaxNode => node !== null);
+  for (const node of callNodes) {
+    const callee = child(node, "function");
+    if (!callee) continue;
+    // #1083: a call such as `get_widget("env")`, which may run an imported helper's widget read.
+    if ((callee.type === "identifier" || callee.type === "attribute") && /^[A-Za-z_][\w.]*$/.test(callee.text) && !inFalseBranch(node)) {
+      const { args } = argumentsOf(node);
+      if (args.some((arg) => arg.value !== null)) stringCalls.push({ callee: callee.text, args });
+    }
+    const value = resolve(callee);
+    let fact: { module: PythonCallFact["module"]; method: string; known: boolean } | undefined;
+    if (value.kind === "method") fact = { module: value.module, method: value.method, known: true };
+    else if (value.kind === "sdkMethod" && value.method === "get_secret") fact = { module: "sdk.secrets", method: "get_secret", known: true };
+    else if (callee.type === "identifier" && callee.text === "getArgument" && !getArgumentShadowed) {
+      // Reads a widget like dbutils.widgets.getArgument (live, serverless job, 2026-11-25).
+      fact = { module: "widgets", method: "getArgument", known: true };
+    } else {
+      const module = shapeModule(callee);
+      const method = child(callee, "attribute")?.text;
+      if (module && method) fact = { module, method, known: false };
+    }
+    if (!fact) continue;
+    const { args, argNodes } = argumentsOf(node);
     const isWidgetRead = fact.module === "widgets" && WIDGET_READS.has(fact.method);
     let executedAt: number | undefined;
     let enclosing = node.parent;
@@ -799,6 +833,7 @@ function readFacts(root: SyntaxNode): PythonFacts {
     }
 
     const widgetName = isWidgetRead ? (argumentFact(args, "name", 0)?.value ?? null) : null;
+    const nameParameter = isWidgetRead && widgetName === null ? nameParameterOf(enclosing, args, argNodes) : undefined;
     const guarded = isWidgetRead && (inTryFallback(node, bindings, suppress, root) || (widgetName !== null && isGuardedByGetAll(node, widgetName)));
     const literalMembershipOnly =
       fact.known && fact.module === "widgets" && fact.method === "getAll" && isLiteralMembershipOnly(node);
@@ -811,6 +846,7 @@ function readFacts(root: SyntaxNode): PythonFacts {
       ...(literalMembershipOnly ? { literalMembershipOnly: true } : {}),
       ...(isWidgetRead && node.hasError ? { unreadable: true } : {}),
       ...(value.kind === "method" && value.viaDBUtils ? { viaDBUtils: true } : {}),
+      ...(nameParameter ? { nameParameter } : {}),
     });
   }
 
@@ -844,12 +880,61 @@ function readFacts(root: SyntaxNode): PythonFacts {
     ...(taskValuePassOffset !== undefined ? { passesTaskValues: true as const } : {}),
     ...(widgetPassOffset !== undefined ? { passesWidgetsOffset: widgetPassOffset } : {}),
     ...importsOf(root),
+    ...(stringCalls.length > 0 ? { stringCalls } : {}),
   };
 }
 
+/**
+ * For a widget read in `enclosing` whose name argument is one of that function's parameters
+ * (#1083): the function, the parameter and its positional place. Only a plain function at the
+ * top of the file, not a method or a nested function, and only when the function never assigns
+ * the parameter before the read, so the name is what the caller passed.
+ */
+function nameParameterOf(
+  enclosing: SyntaxNode | null,
+  args: readonly PythonArgumentFact[],
+  argNodes: ReadonlyArray<SyntaxNode | null>,
+): PythonCallFact["nameParameter"] {
+  if (enclosing?.type !== "function_definition") return undefined;
+  const holder = enclosing.parent?.type === "decorated_definition" ? enclosing.parent : enclosing;
+  if (holder.parent?.type !== "module") return undefined;
+  const functionName = child(enclosing, "name")?.text;
+  const parameters = child(enclosing, "parameters");
+  if (!functionName || !parameters) return undefined;
+  // The node the read takes its name from: `name=...`, else the first positional argument.
+  let index = args.findIndex((arg) => arg.keyword === "name");
+  if (index === -1) index = args[0]?.keyword === undefined && !args[0]?.splat ? 0 : -1;
+  const nameNode = index === -1 ? null : (argNodes[index] ?? null);
+  if (nameNode?.type !== "identifier") return undefined;
+  let position = 0;
+  let found: { parameter: string; position: number } | undefined;
+  for (const parameter of namedChildren(parameters)) {
+    if (["list_splat_pattern", "dictionary_splat_pattern", "keyword_separator"].includes(parameter.type)) {
+      position = -1;
+      continue;
+    }
+    if (parameter.type === "positional_separator") continue;
+    const name = namesOfParameter(parameter)[0]?.text;
+    if (name === nameNode.text) {
+      found = { parameter: name, position };
+      break;
+    }
+    if (position !== -1) position++;
+  }
+  if (!found) return undefined;
+  const body = child(enclosing, "body");
+  const rebound = (body?.descendantsOfType(["assignment", "augmented_assignment", "for_statement"]) ?? []).some((node) => {
+    if (!node || node.startIndex >= nameNode.startIndex) return false;
+    const left = child(node, "left");
+    return left ? identifiersIn(left).some((identifier) => identifier.text === found.parameter) : false;
+  });
+  return rebound ? undefined : { function: functionName, ...found };
+}
+
 /** See {@link PythonFacts.imports}. */
-function importsOf(root: SyntaxNode): Pick<PythonFacts, "imports"> {
+function importsOf(root: SyntaxNode): Pick<PythonFacts, "imports" | "importBindings"> {
   const modules = new Set<string>();
+  const bound = new Map<string, string>();
   const visit = (node: SyntaxNode): void => {
     // `if False: import helper` never runs, so it loads nothing (live, serverless, CLI v1.31.0,
     // 2026-12-11, two runs, #1043).
@@ -857,7 +942,12 @@ function importsOf(root: SyntaxNode): Pick<PythonFacts, "imports"> {
     if (node.type === "import_statement") {
       for (const name of node.childrenForFieldName("name")) {
         const dotted = name?.type === "aliased_import" ? child(name, "name") : name;
-        if (dotted) modules.add(dotted.text);
+        if (!dotted) continue;
+        modules.add(dotted.text);
+        // `import a.b` binds `a`; `import a.b as c` binds `c` to `a.b`.
+        const alias = name?.type === "aliased_import" ? child(name, "alias")?.text : undefined;
+        if (alias) bound.set(alias, dotted.text);
+        else bound.set(dotted.text.split(".")[0]!, dotted.text.split(".")[0]!);
       }
       return;
     }
@@ -867,14 +957,21 @@ function importsOf(root: SyntaxNode): Pick<PythonFacts, "imports"> {
       modules.add(from);
       for (const name of node.childrenForFieldName("name")) {
         const imported = name?.type === "aliased_import" ? child(name, "name") : name;
-        if (imported) modules.add(from.endsWith(".") ? `${from}${imported.text}` : `${from}.${imported.text}`);
+        if (!imported) continue;
+        const full = from.endsWith(".") ? `${from}${imported.text}` : `${from}.${imported.text}`;
+        modules.add(full);
+        const alias = name?.type === "aliased_import" ? child(name, "alias")?.text : undefined;
+        bound.set(alias ?? imported.text, full);
       }
       return;
     }
     for (const c of namedChildren(node)) visit(c);
   };
   visit(root);
-  return modules.size > 0 ? { imports: [...modules] } : {};
+  return {
+    ...(modules.size > 0 ? { imports: [...modules] } : {}),
+    ...(bound.size > 0 ? { importBindings: Object.fromEntries(bound) } : {}),
+  };
 }
 
 /** Where a value goes when its parent is one of these: into other code. */
