@@ -1,0 +1,44 @@
+{
+  "artifacts": {
+    "default": {
+      "path": ".",
+      "type": "whl"
+    }
+  },
+  "bundle": {
+    "name": "__NAME__"
+  },
+  "resources": {
+    "jobs": {
+      "probe": {
+        "environments": [
+          {
+            "environment_key": "default",
+            "spec": {
+              "dependencies": [
+                "./dist/*.whl"
+              ],
+              "environment_version": "2"
+            }
+          }
+        ],
+        "name": "__NAME__",
+        "tasks": [
+          {
+            "environment_key": "default",
+            "spark_python_task": {
+              "python_file": "./main.py"
+            },
+            "task_key": "t"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "probe": {
+      "default": true,
+      "mode": "development"
+    }
+  }
+}

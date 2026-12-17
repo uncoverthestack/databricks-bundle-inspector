@@ -1,7 +1,7 @@
 {
-  "check": "missing_library",
-  "issue": 680,
-  "note": "Live, Databricks CLI v1.28.0, 2026-11-26, 2 runs: an artifact of type whl without build runs setup.py bdist_wheel, so deploy fails in a pyproject.toml project (\"can't open file ... setup.py\"). With build: uv build --wheel it works (#680).",
+  "check": "wheel_artifact_without_build",
+  "issue": 714,
+  "note": "Live, Databricks CLI v1.28.0, 2026-11-26, 2 runs: an artifact of type whl without build or files runs setup.py bdist_wheel, so deploy fails in a pyproject.toml project (\"can't open file ... setup.py\"). With build: uv build --wheel it works (originally recorded for #680).",
   "variants": {
     "broken": {
       "validate": "pass",
