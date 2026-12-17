@@ -36,6 +36,7 @@ export const FOR_EACH_INPUTS_MAX = 5000;
 
 const unresolved = (value: string) => value.includes("${");
 const WHOLE_DYNAMIC_REFERENCE = /^\s*\{\{[^{}]+\}\}\s*$/;
+const EMBEDDED_DYNAMIC_REFERENCE = /\{\{[^{}]+\}\}/;
 const EMBEDDED_REFERENCE_PROBLEM = "contains a dynamic reference inside the JSON list";
 const quoted = (names: readonly string[]) =>
   names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
@@ -45,6 +46,8 @@ const shortKey = (key: string) => (key.length > 24 ? `${key.slice(0, 24)}…` : 
 
 const isMap = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isSet = (value: unknown): boolean => value !== undefined && value !== null;
 
 /**
  * Two values merged as the CLI merges tasks that share a key (libs/dyn/merge): maps key by
@@ -102,6 +105,12 @@ function taskFieldLocation(
   field: (string | number)[],
   options: JobStructureOptions,
   sides: readonly boolean[] = [true, false],
+  /**
+   * The text of the list item at the end of `field`. A list that several definitions of the
+   * task add to is merged, so its index matches none of the lists as written; the item is
+   * found by its resolved text there instead. A definition whose list lacks it is skipped.
+   */
+  listItem?: string,
 ): YamlLocation | undefined {
   for (const fromTarget of sides) {
     let last: YamlLocation | undefined;
@@ -112,13 +121,50 @@ function taskFieldLocation(
         const target = tasks.target ?? options.activeTarget;
         for (const [index, task] of tasks.items.entries()) {
           if (taskIdOf(record(task).task_key, target, options) !== taskKey) continue;
-          last = locate.get(file)!([...tasks.path, index, ...field]) ?? last;
+          let at = field;
+          if (listItem !== undefined) {
+            const listPath = field.slice(0, -1);
+            const written = listPath.reduce<unknown>((node, key) => record(node)[String(key)], task);
+            if (typeof written === "string" && unresolved(written)) {
+              const resolved = keyOf(written, target, options);
+              if (!resolved?.startsWith("[")) continue;
+              try {
+                if (!list(JSON.parse(resolved)).includes(listItem)) continue;
+              } catch {
+                continue;
+              }
+              at = listPath;
+            } else {
+              const found = list(written).findIndex((item) => keyOf(item, target, options) === listItem);
+              if (found < 0) continue;
+              at = [...listPath, found];
+            }
+          }
+          last = locate.get(file)!([...tasks.path, index, ...at]) ?? last;
         }
       }
     }
     if (last) return last;
   }
   return undefined;
+}
+
+/**
+ * Where a parameter that reads `{{input.<key>}}` is written. If the source of a merged list item
+ * cannot be identified, point at the loop inputs instead of an unrelated parameter.
+ */
+function inputKeyLocation(
+  files: SourceFile[],
+  locate: Locate,
+  jobKey: string,
+  taskKey: string,
+  field: (string | number)[],
+  text: string,
+  options: JobStructureOptions,
+): YamlLocation | undefined {
+  if (typeof field[field.length - 1] !== "number") return taskFieldLocation(files, locate, jobKey, taskKey, field, options);
+  return taskFieldLocation(files, locate, jobKey, taskKey, field, options, undefined, text) ??
+    taskFieldLocation(files, locate, jobKey, taskKey, ["for_each_task", "inputs"], options);
 }
 
 /** Where a job cluster's field is written: the picked target's copy first, else the job's own. */
@@ -178,7 +224,7 @@ function parameterLocation(
  */
 export function forEachInputsProblem(inputs: string): string | undefined {
   if (WHOLE_DYNAMIC_REFERENCE.test(inputs)) return undefined;
-  if (/\{\{[^{}]+\}\}/.test(inputs)) return EMBEDDED_REFERENCE_PROBLEM;
+  if (EMBEDDED_DYNAMIC_REFERENCE.test(inputs)) return EMBEDDED_REFERENCE_PROBLEM;
   let parsed: unknown;
   try {
     parsed = JSON.parse(inputs);
@@ -192,6 +238,28 @@ export function forEachInputsProblem(inputs: string): string | undefined {
   if (objects > 0 && objects < parsed.length) return "mixes objects with plain values";
   return undefined;
 }
+
+/**
+ * Keys present in every item of a deployable literal array of objects. Unresolved inputs
+ * and arrays that deployment rejects cannot be checked for missing keys at run time.
+ */
+function commonForEachItemKeys(inputs: unknown): Set<string> | undefined {
+  if (typeof inputs !== "string" || inputs.length > FOR_EACH_INPUTS_MAX ||
+      unresolved(inputs) || EMBEDDED_DYNAMIC_REFERENCE.test(inputs)) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(inputs);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0 || !parsed.every(isMap)) return undefined;
+  return new Set(Object.keys(parsed[0]!).filter((key) => parsed.every((item) => Object.hasOwn(item, key))));
+}
+
+/** `{{input.<key>}}` written with no spaces and one plain key (live, CLI v1.31.0, #928). */
+const INPUT_KEY_REFERENCE = /\{\{input\.([A-Za-z0-9_-]+)\}\}/g;
+// Suggestions are offered as plain references, which cannot include punctuation such as dots.
+const PLAIN_INPUT_KEY = /^[A-Za-z0-9_]+$/;
 
 /**
  * `{{job.parameters.x}}`, `{{job.parameters.[x]}}` and ``{{job.parameters.`x`}}``, spaces
@@ -293,6 +361,31 @@ function previewMissesTargetJobs(options: JobStructureOptions, jobKeys: readonly
   return options.activeTarget === undefined && Object.values(options.targets ?? {}).some((settings) => {
     const jobs = record(record(record(settings).resources).jobs);
     return jobKeys.some((key) => Object.hasOwn(jobs, key));
+  });
+}
+
+/** In the structural preview, only target overrides that can affect this reference matter. */
+function targetChangesLoopReference(
+  options: JobStructureOptions, jobKey: string, taskKey: string, field: (string | number)[],
+): boolean {
+  return options.activeTarget === undefined && Object.entries(options.targets ?? {}).some(([target, settings]) => {
+    const tasks = record(record(record(record(settings).resources).jobs)[jobKey]).tasks;
+    if (typeof tasks === "string") return true;
+    return list(tasks).some((written) => {
+      const task = record(written);
+      const key = keyOf(task.task_key, target, options);
+      const baseKey = keyOf(taskKey, target, options);
+      if (key !== undefined && baseKey !== undefined && key !== baseKey) return false;
+      const loop = record(task.for_each_task);
+      if (typeof task.for_each_task === "string" || isSet(loop.inputs) || typeof loop.task === "string") return true;
+      const inner = record(loop.task);
+      if (Object.entries(inner).some(([name, value]) => name !== field[0] && name.endsWith("_task") && isSet(value))) return true;
+      const payload = inner[String(field[0])];
+      const parameters = record(payload)[String(field[1])];
+      if (typeof payload === "string" || typeof parameters === "string") return true;
+      // Explicit Spark Python lists are appended. Notebook parameter keys can be replaced.
+      return field[0] === "notebook_task" && isSet(record(parameters)[String(field[2])]);
+    });
   });
 }
 
@@ -936,6 +1029,11 @@ export function findJobSettingProblems(
           : []),
       ];
       const reported = new Set<string>();
+      // When task types conflict, the multiple_task_types finding explains the ambiguity.
+      const innerTypes = Object.entries(inner).filter(([key, value]) => key.endsWith("_task") && isSet(value));
+      const commonKeys = innerTypes.length === 1 ? commonForEachItemKeys(inputs) : undefined;
+      const suggestedKeys = commonKeys ? [...commonKeys].filter((key) => PLAIN_INPUT_KEY.test(key)) : [];
+      const availableKeys = suggestedKeys.slice(0, 5).map((name) => JSON.stringify(name)).join(", ");
       // An if/else task can't be a for-each task's inner task (#928).
       if (isMap(inner.condition_task)) {
         findings.push({
@@ -1130,6 +1228,29 @@ export function findJobSettingProblems(
               fixHint: `Deploy fails with "{{input}} or {{input.<key>}} references are only allowed in nested task of a For each task." Move the reference into the loop's inner task, or pass the value another way.`,
               ...located(taskFieldLocation(files, locate, jobKey, taskKey, path, options)),
             });
+          }
+
+          // Each iteration reads its own item, so a key missing from any item fails that
+          // iteration at run time (live, CLI v1.31.0, #928). Only notebook parameters and
+          // Spark Python parameters were tested.
+          const inputPath = path[0] === "notebook_task" && path[1] === "base_parameters" || path[0] === "spark_python_task";
+          if (prefix.length > 0 && inputPath && commonKeys !== undefined && !targetChangesLoopReference(options, jobKey, taskKey, path)) {
+            for (const match of text.matchAll(INPUT_KEY_REFERENCE)) {
+              const key = match[1]!;
+              if (commonKeys.has(key)) continue;
+              if (reported.has(`input_key_not_in_loop_items:${key}`)) continue;
+              reported.add(`input_key_not_in_loop_items:${key}`);
+              const suggestion = suggestName(key, suggestedKeys);
+              findings.push({
+                kind: "input_key_not_in_loop_items",
+                jobKey,
+                taskKey: graphKey,
+                subject: `${key}#inner`,
+                title: `Input key "${key}" may not be in every item of the loop.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
+                fixHint: `An iteration fails at run time with "Invalid reference: 'input.${key}'. Key '${key}' not found in the For each input." when its item has no "${key}". Keys are case sensitive. Add "${key}" to every item${availableKeys ? ` or use a key present in every item, such as ${availableKeys}` : ""}.`,
+                ...located(inputKeyLocation(files, locate, jobKey, taskKey, [...prefix, ...path], text, options)),
+              });
+            }
           }
 
           // How a task ran is only readable after it: deploy rejects the rest (#927).

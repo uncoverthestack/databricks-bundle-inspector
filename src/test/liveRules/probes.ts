@@ -33,6 +33,41 @@ export interface VariantExpectation {
    */
   tasksSkipped?: string[];
   tasksRan?: string[];
+  /** Check the nested runs when the job summary only says some iterations failed. */
+  forEachFailure?: { task: string; message: string; succeeded: number };
+}
+
+export interface ForEachIteration {
+  run_id?: number;
+  status?: { termination_details?: { code?: string; message?: string } };
+  state?: { result_state?: string; state_message?: string };
+}
+
+/** Require one failure with the expected message and the specified number of successful iterations. */
+export function forEachIterationProblems(
+  expected: NonNullable<VariantExpectation["forEachFailure"]>,
+  iterations: readonly ForEachIteration[],
+  readError: (runId: number) => string | undefined,
+): string[] {
+  const problems: string[] = [];
+  let succeeded = 0;
+  let expectedFailures = 0;
+  for (const iteration of iterations) {
+    const termination = iteration.status?.termination_details;
+    if (termination?.code === "SUCCESS" || iteration.state?.result_state === "SUCCESS") {
+      succeeded++;
+      continue;
+    }
+    const messages = [termination?.message, iteration.state?.state_message];
+    if (!messages.some((message) => message?.includes(expected.message)) && iteration.run_id !== undefined) {
+      messages.push(readError(iteration.run_id));
+    }
+    if (messages.some((message) => message?.includes(expected.message))) expectedFailures++;
+    else problems.push(`Iteration ${iteration.run_id ?? "with no run ID"} did not report "${expected.message}".`);
+  }
+  if (expectedFailures !== 1) problems.push(`Expected one iteration of ${expected.task} to fail with "${expected.message}", got ${expectedFailures}.`);
+  if (succeeded !== expected.succeeded) problems.push(`Expected ${expected.succeeded} successful iterations of ${expected.task}, got ${succeeded}.`);
+  return problems;
 }
 
 /** What went wrong with the tasks a variant names, given each task's result code from the run. */
@@ -105,6 +140,7 @@ export function probeProblems(probe: Probe): string[] {
     if (listed.join() !== STEPS.slice(0, listed.length).join()) problems.push(`${probe.id}/${variant}: steps must start at validate with none missing`);
     const failAt = listed.findIndex((step) => expected[step] === "fail");
     if (failAt !== -1 && failAt < listed.length - 1) problems.push(`${probe.id}/${variant}: a step follows a failing one`);
+    if (expected.forEachFailure && expected.run !== "fail") problems.push(`${probe.id}/${variant}: forEachFailure requires a failing run`);
   }
   if (!probe.variants.broken || !probe.variants.working) problems.push(`${probe.id}: needs a broken and a working variant`);
   return problems;
