@@ -1209,6 +1209,18 @@ function buildInspectorIssuesIndexed(
   issues.push(...runtimeSupportIssues(graph));
   // Neither the preview nor a real target's validate reports it; deploy does (#511).
   issues.push(...resourceKeyIssues(graph, bundleRoot));
+  for (const { name, location, missingBuild, targetNames } of graph.wheelArtifactChecks ?? []) {
+    if (!missingBuild) continue;
+    issues.push({
+      id: `wheel-artifact-without-build:${name}`,
+      kind: "wheel_artifact_without_build",
+      severity: "error",
+      title: `Wheel artifact "${name}" needs a build command. Its project has pyproject.toml and no setup.py.`,
+      ...(targetNames ? { detail: `Applies to ${targetNames.length === 1 ? "target" : "targets"} ${targetNames.map((target) => JSON.stringify(target)).join(", ")}.` } : {}),
+      fixHint: "Deploy defaults to python setup.py bdist_wheel. Add a build command for this project, such as uv build --wheel.",
+      ...issueLocation(location.file, location.line, location.column),
+    });
+  }
   // The files deploy uploads are the same with or without a target.
   if (syncRulesApply) {
     issues.push(...workspacePathClashIssues(bundleRoot, bundleFiles().files, (file) => !excludedFromSync(file), graph.notebookRule));

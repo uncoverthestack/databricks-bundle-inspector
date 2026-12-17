@@ -7,6 +7,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { bundleSettings, type BundleSettings, type BundleSettingsSource } from "../bundleSettings.js";
 import { hasGlobCharacters } from "../goGlob.js";
 import { buildOutputs, isLocalDependency, localLibrary, mayBeBuilt, wheelBuildHint, withoutWheelExtras, type BuildOutputs } from "../localLibraries.js";
+import { checkWheelArtifactBuilds, type WheelArtifactCheck } from "../wheelArtifactChecks.js";
 import { parseBundleYaml } from "../bundleYaml.js";
 import { rootIncludedFiles } from "../includeFiles.js";
 import {
@@ -446,6 +447,7 @@ export interface BundleGraph {
   notebookRule?: NotebookHeaderRule;
   /** Where deploy may build library files before checking them (#482, #525). */
   buildOutputs?: BuildOutputs;
+  wheelArtifactChecks?: WheelArtifactCheck[];
   /** Upload rules for local source scans. Absent when external sync roots are not modelled. */
   sourceUpload?: { root: string; sync?: Sync };
   effectiveSync?: Sync;
@@ -1784,6 +1786,10 @@ async function buildBundleGraph(
     return bundleRoot!;
   };
   const outputs = bundleRoot ? buildOutputs(parsedBundle, bundleRoot, artifactDir) : undefined;
+  const wheelArtifactChecks = bundleRoot ? checkWheelArtifactBuilds(
+    parsedBundle, bundleRoot, sourceFiles, activeTarget,
+    activeTarget ? (value) => resolveExpressionForTarget(value, parsedBundle, activeTarget).value : undefined,
+  ) : [];
   const uploadRules = bundleSyncRules(bundleRoot ?? "", parsedBundle, sourceIndex.sourceDocuments);
   const uploadSyncLimitation = inspectBundleSyncPaths(bundleRoot ?? "", parsedBundle, sourceIndex.sourceDocuments, activeTarget);
   // What sync.paths uploads when it is part of the bundle root: files elsewhere aren't deployed.
@@ -1841,6 +1847,7 @@ async function buildBundleGraph(
     ...(syncPathFolders ? { syncPathFolders } : {}),
     ...(uploadSyncLocation ? { uploadSyncLocation } : {}),
     ...(outputs ? { buildOutputs: outputs } : {}),
+    ...(wheelArtifactChecks.length ? { wheelArtifactChecks } : {}),
     ...(bundleRoot && canCheckUploads
       ? { sourceUpload: { root: bundleRoot, sync: uploadRules.sync } } : {}),
     variableSources: findVariableSources(

@@ -92,6 +92,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "warehouse_notebook_not_sql",
   "missing_bundle_name",
   "empty_bundle_name_in_root_path",
+  "wheel_artifact_without_build",
   "unresolved_variable",
   "variable_reference_loop",
   "resource_key_has_dot",

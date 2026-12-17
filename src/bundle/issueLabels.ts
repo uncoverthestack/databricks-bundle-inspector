@@ -69,9 +69,11 @@ const KIND_LABELS: Record<string, string> = {
   resource_not_included: "Not included",
   missing_bundle_name: "Bundle name",
   empty_bundle_name_in_root_path: "Bundle name",
+  wheel_artifact_without_build: "Wheel artifact build",
 };
 
 const GROUP_NAMES: Record<string, string> = {
+  wheel_artifact_without_build: "Wheel Artifacts Missing a Build Command",
   file_scan_failed: "Source Checks That Failed",
   inspector_check_failed: "Inspector Checks That Failed",
   project_environment_version_unsupported: "Unsupported Project Environment Versions",

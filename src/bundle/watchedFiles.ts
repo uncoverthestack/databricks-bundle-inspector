@@ -82,6 +82,10 @@ export function collectWatchSpec(
 
   // project_environment files and local environment dependencies (#590).
   for (const path of graph.environmentPaths ?? []) addPath(path);
+  for (const artifact of graph.wheelArtifactChecks ?? []) {
+    files.add(artifact.projectFile);
+    files.add(artifact.setupFile);
+  }
 
   for (const included of config.include ?? []) {
     files.add(isAbsolute(included) ? included : join(bundleRoot, included));

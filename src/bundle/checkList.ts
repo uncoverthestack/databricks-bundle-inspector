@@ -126,6 +126,7 @@ export const CHECKS = {
   // Bundle configuration
   missing_bundle_name: { family: "configuration", stops: "deploy" },
   empty_bundle_name_in_root_path: { family: "configuration", stops: "silent" },
+  wheel_artifact_without_build: { family: "configuration", stops: "deploy" },
   unresolved_variable: { family: "configuration", stops: "validate" },
   variable_reference_loop: { family: "configuration", stops: "validate" },
   resource_key_has_dot: { family: "configuration", stops: "deploy" },
