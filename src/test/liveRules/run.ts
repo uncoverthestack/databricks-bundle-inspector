@@ -13,7 +13,7 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, stat
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { jobSettingsProblems, taskResultProblems, judge, loadProbes, probeProblems, STEPS, type StepResult } from "./probes.js";
+import { forEachIterationProblems, jobSettingsProblems, taskResultProblems, judge, loadProbes, probeProblems, STEPS, type ForEachIteration, type StepResult, type VariantExpectation } from "./probes.js";
 
 const { values } = parseArgs({
   options: {
@@ -52,6 +52,28 @@ function textFiles(dir: string): string[] {
     const file = path.join(dir, name);
     return statSync(file).isDirectory() ? textFiles(file) : /\.(ya?ml|py|sql|toml|json)$/.test(name) ? [file] : [];
   });
+}
+
+function checkForEachFailure(expected: NonNullable<VariantExpectation["forEachFailure"]>, output: string): string[] {
+  const runId = /\/runs?\/(\d+)/.exec(output)?.[1];
+  if (!runId) return ["Could not find the job run ID to read its iterations."];
+  try {
+    const run = JSON.parse(cli(["jobs", "get-run", runId, "-o", "json"]).stdout) as {
+      tasks?: Array<{ task_key: string; run_id?: number }>;
+    };
+    const loopId = run.tasks?.find((task) => task.task_key === expected.task)?.run_id;
+    if (loopId === undefined) return [`Could not find the run ID of loop ${expected.task}.`];
+    const loop = JSON.parse(cli(["jobs", "get-run", String(loopId), "-o", "json"]).stdout) as {
+      iterations?: ForEachIteration[];
+    };
+    return forEachIterationProblems(expected, loop.iterations ?? [], (id) => {
+      const result = cli(["jobs", "get-run-output", String(id), "-o", "json"]);
+      if (!result.ok) return undefined;
+      return (JSON.parse(result.stdout) as { error?: string }).error;
+    });
+  } catch {
+    return [`Could not read iteration results for loop ${expected.task}.`];
+  }
 }
 
 const me = cli(["current-user", "me", "-o", "json"]);
@@ -105,6 +127,9 @@ for (const probe of probes) {
             } catch { /* Every named task is then reported missing. */ }
             readbackProblems.push(...taskResultProblems(expected, codes));
           }
+          if (expected.forEachFailure && step === "run" && !ok) {
+            readbackProblems.push(...checkForEachFailure(expected.forEachFailure, output));
+          }
           if (values.record && step === "run") {
             const id = /\/runs\/(\d+)/.exec(output)?.[1];
             if (id) {
@@ -143,7 +168,7 @@ for (const probe of probes) {
       console.log(`${matches ? "ok     " : "DIFFERS"} ${probe.id} ${variant} run ${run}: first failure ${verdict.firstFailure}`);
       for (const line of verdict.lines) console.log(`          ${line}`);
       for (const line of readbackProblems) console.log(`          ${line}`);
-      if (!verdict.matches || values["show-output"]) {
+      if (!matches || values["show-output"]) {
         const failed = results.find((result) => result.outcome === "fail") ?? results.at(-1);
         if (failed) console.log(`          ${failed.step} said: ${failed.output.trim().split("\n").filter((line) => line.trim()).slice(-4).join(" / ").slice(0, 600)}`);
       }

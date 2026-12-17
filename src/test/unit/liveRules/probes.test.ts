@@ -1,7 +1,7 @@
 import { describe, expect, test } from "@jest/globals";
 import path from "node:path";
 import { INSPECTOR_ISSUE_KINDS } from "../../../bundle/issues.js";
-import { jobSettingsProblems, judge, taskResultProblems, loadProbes, probeProblems, type StepResult } from "../../liveRules/probes.js";
+import { forEachIterationProblems, jobSettingsProblems, judge, taskResultProblems, loadProbes, probeProblems, type StepResult } from "../../liveRules/probes.js";
 
 const probes = loadProbes(path.resolve(__dirname, "../../liveRules/probes"));
 const result = (step: StepResult["step"], outcome: StepResult["outcome"], output = ""): StepResult => ({ step, outcome, output });
@@ -82,5 +82,23 @@ describe("task results a silent probe names (#918)", () => {
       "Task up should run, but was RUN_EXECUTION_ERROR.",
     ]);
     expect(taskResultProblems(rule, new Map())).toHaveLength(2);
+  });
+});
+
+describe("missing input keys in loop iterations", () => {
+  const rule = probes.find((probe) => probe.id === "input_key_not_in_loop_items")!.variants.mixed!.forEachFailure!;
+  const passed = { status: { termination_details: { code: "SUCCESS" } } };
+  const failed = { run_id: 123, status: { termination_details: { message: rule.message } } };
+
+  test("requires the specific failure and checks that the other iteration succeeded", () => {
+    expect(forEachIterationProblems(rule, [passed, failed], () => undefined)).toEqual([]);
+    expect(forEachIterationProblems(rule, [passed, { run_id: 123 }], () => rule.message)).toEqual([]);
+    expect(forEachIterationProblems(rule, [failed], () => undefined)).toContain("Expected 1 successful iterations of loop, got 0.");
+  });
+
+  test("rejects a generic loop failure or an unrelated iteration failure", () => {
+    const unrelated = { run_id: 456, state: { state_message: "Some iterations failed" } };
+    expect(forEachIterationProblems(rule, [passed, unrelated], () => undefined)).toContain(`Iteration 456 did not report "${rule.message}".`);
+    expect(forEachIterationProblems(rule, [passed, failed, unrelated], () => undefined)).toHaveLength(1);
   });
 });

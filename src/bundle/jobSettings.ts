@@ -36,6 +36,7 @@ export const FOR_EACH_INPUTS_MAX = 5000;
 
 const unresolved = (value: string) => value.includes("${");
 const WHOLE_DYNAMIC_REFERENCE = /^\s*\{\{[^{}]+\}\}\s*$/;
+const EMBEDDED_DYNAMIC_REFERENCE = /\{\{[^{}]+\}\}/;
 const EMBEDDED_REFERENCE_PROBLEM = "contains a dynamic reference inside the JSON list";
 const quoted = (names: readonly string[]) =>
   names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
@@ -45,6 +46,8 @@ const shortKey = (key: string) => (key.length > 24 ? `${key.slice(0, 24)}…` : 
 
 const isMap = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isSet = (value: unknown): boolean => value !== undefined && value !== null;
 
 /**
  * Two values merged as the CLI merges tasks that share a key (libs/dyn/merge): maps key by
@@ -105,7 +108,7 @@ function taskFieldLocation(
   /**
    * The text of the list item at the end of `field`. A list that several definitions of the
    * task add to is merged, so its index matches none of the lists as written; the item is
-   * found by its text there instead. A definition whose list lacks it is skipped.
+   * found by its resolved text there instead. A definition whose list lacks it is skipped.
    */
   listItem?: string,
 ): YamlLocation | undefined {
@@ -121,10 +124,21 @@ function taskFieldLocation(
           let at = field;
           if (listItem !== undefined) {
             const listPath = field.slice(0, -1);
-            const written = list(listPath.reduce<unknown>((node, key) => (Array.isArray(node) ? node[key as number] : record(node)[key as string]), task));
-            const found = written.indexOf(listItem);
-            if (found < 0) continue;
-            at = [...listPath, found];
+            const written = listPath.reduce<unknown>((node, key) => record(node)[String(key)], task);
+            if (typeof written === "string" && unresolved(written)) {
+              const resolved = keyOf(written, target, options);
+              if (!resolved?.startsWith("[")) continue;
+              try {
+                if (!list(JSON.parse(resolved)).includes(listItem)) continue;
+              } catch {
+                continue;
+              }
+              at = listPath;
+            } else {
+              const found = list(written).findIndex((item) => keyOf(item, target, options) === listItem);
+              if (found < 0) continue;
+              at = [...listPath, found];
+            }
           }
           last = locate.get(file)!([...tasks.path, index, ...at]) ?? last;
         }
@@ -136,8 +150,8 @@ function taskFieldLocation(
 }
 
 /**
- * Where a parameter that reads `{{input.<key>}}` is written. In a list the item is found by its
- * text, else the list itself is pointed at, as a merged list's index may not match what was written.
+ * Where a parameter that reads `{{input.<key>}}` is written. If the source of a merged list item
+ * cannot be identified, point at the loop inputs instead of an unrelated parameter.
  */
 function inputKeyLocation(
   files: SourceFile[],
@@ -150,7 +164,7 @@ function inputKeyLocation(
 ): YamlLocation | undefined {
   if (typeof field[field.length - 1] !== "number") return taskFieldLocation(files, locate, jobKey, taskKey, field, options);
   return taskFieldLocation(files, locate, jobKey, taskKey, field, options, undefined, text) ??
-    taskFieldLocation(files, locate, jobKey, taskKey, field.slice(0, -1), options);
+    taskFieldLocation(files, locate, jobKey, taskKey, ["for_each_task", "inputs"], options);
 }
 
 /** Where a job cluster's field is written: the picked target's copy first, else the job's own. */
@@ -210,7 +224,7 @@ function parameterLocation(
  */
 export function forEachInputsProblem(inputs: string): string | undefined {
   if (WHOLE_DYNAMIC_REFERENCE.test(inputs)) return undefined;
-  if (/\{\{[^{}]+\}\}/.test(inputs)) return EMBEDDED_REFERENCE_PROBLEM;
+  if (EMBEDDED_DYNAMIC_REFERENCE.test(inputs)) return EMBEDDED_REFERENCE_PROBLEM;
   let parsed: unknown;
   try {
     parsed = JSON.parse(inputs);
@@ -226,26 +240,26 @@ export function forEachInputsProblem(inputs: string): string | undefined {
 }
 
 /**
- * The keys of each item of a loop's `inputs` when it is a literal, non-empty JSON array of
- * objects, else undefined. Items that come from a reference or a variable can't be read.
+ * Keys present in every item of a deployable literal array of objects. Unresolved inputs
+ * and arrays that deployment rejects cannot be checked for missing keys at run time.
  */
-export function forEachItemKeys(inputs: unknown): string[][] | undefined {
-  if (typeof inputs !== "string" || unresolved(inputs) || forEachInputsProblem(inputs) !== undefined) return undefined;
-  if (WHOLE_DYNAMIC_REFERENCE.test(inputs)) return undefined;
+function commonForEachItemKeys(inputs: unknown): Set<string> | undefined {
+  if (typeof inputs !== "string" || inputs.length > FOR_EACH_INPUTS_MAX ||
+      unresolved(inputs) || EMBEDDED_DYNAMIC_REFERENCE.test(inputs)) return undefined;
   let parsed: unknown;
   try {
     parsed = JSON.parse(inputs);
   } catch {
     return undefined;
   }
-  if (!Array.isArray(parsed) || parsed.length === 0) return undefined;
-  return parsed.every((item) => item !== null && typeof item === "object" && !Array.isArray(item))
-    ? parsed.map((item) => Object.keys(item as object))
-    : undefined;
+  if (!Array.isArray(parsed) || parsed.length === 0 || !parsed.every(isMap)) return undefined;
+  return new Set(Object.keys(parsed[0]!).filter((key) => parsed.every((item) => Object.hasOwn(item, key))));
 }
 
 /** `{{input.<key>}}` written with no spaces and one plain key (live, CLI v1.31.0, #928). */
 const INPUT_KEY_REFERENCE = /\{\{input\.([A-Za-z0-9_-]+)\}\}/g;
+// Suggestions are offered as plain references, which cannot include punctuation such as dots.
+const PLAIN_INPUT_KEY = /^[A-Za-z0-9_]+$/;
 
 /**
  * `{{job.parameters.x}}`, `{{job.parameters.[x]}}` and ``{{job.parameters.`x`}}``, spaces
@@ -347,6 +361,31 @@ function previewMissesTargetJobs(options: JobStructureOptions, jobKeys: readonly
   return options.activeTarget === undefined && Object.values(options.targets ?? {}).some((settings) => {
     const jobs = record(record(record(settings).resources).jobs);
     return jobKeys.some((key) => Object.hasOwn(jobs, key));
+  });
+}
+
+/** In the structural preview, only target overrides that can affect this reference matter. */
+function targetChangesLoopReference(
+  options: JobStructureOptions, jobKey: string, taskKey: string, field: (string | number)[],
+): boolean {
+  return options.activeTarget === undefined && Object.entries(options.targets ?? {}).some(([target, settings]) => {
+    const tasks = record(record(record(record(settings).resources).jobs)[jobKey]).tasks;
+    if (typeof tasks === "string") return true;
+    return list(tasks).some((written) => {
+      const task = record(written);
+      const key = keyOf(task.task_key, target, options);
+      const baseKey = keyOf(taskKey, target, options);
+      if (key !== undefined && baseKey !== undefined && key !== baseKey) return false;
+      const loop = record(task.for_each_task);
+      if (typeof task.for_each_task === "string" || isSet(loop.inputs) || typeof loop.task === "string") return true;
+      const inner = record(loop.task);
+      if (Object.entries(inner).some(([name, value]) => name !== field[0] && name.endsWith("_task") && isSet(value))) return true;
+      const payload = inner[String(field[0])];
+      const parameters = record(payload)[String(field[1])];
+      if (typeof payload === "string" || typeof parameters === "string") return true;
+      // Explicit Spark Python lists are appended. Notebook parameter keys can be replaced.
+      return field[0] === "notebook_task" && isSet(record(parameters)[String(field[2])]);
+    });
   });
 }
 
@@ -990,7 +1029,11 @@ export function findJobSettingProblems(
           : []),
       ];
       const reported = new Set<string>();
-      const itemKeys = forEachItemKeys(inputs);
+      // When task types conflict, the multiple_task_types finding explains the ambiguity.
+      const innerTypes = Object.entries(inner).filter(([key, value]) => key.endsWith("_task") && isSet(value));
+      const commonKeys = innerTypes.length === 1 ? commonForEachItemKeys(inputs) : undefined;
+      const suggestedKeys = commonKeys ? [...commonKeys].filter((key) => PLAIN_INPUT_KEY.test(key)) : [];
+      const availableKeys = suggestedKeys.slice(0, 5).map((name) => JSON.stringify(name)).join(", ");
       // An if/else task can't be a for-each task's inner task (#928).
       if (isMap(inner.condition_task)) {
         findings.push({
@@ -1191,23 +1234,20 @@ export function findJobSettingProblems(
           // iteration at run time (live, CLI v1.31.0, #928). Only notebook parameters and
           // Spark Python parameters were tested.
           const inputPath = path[0] === "notebook_task" && path[1] === "base_parameters" || path[0] === "spark_python_task";
-          // A target may change the loop or the inner task, and the preview applies none of it.
-          if (prefix.length > 0 && inputPath && itemKeys !== undefined && !previewMissesTargetJobs(options, [jobKey])) {
+          if (prefix.length > 0 && inputPath && commonKeys !== undefined && !targetChangesLoopReference(options, jobKey, taskKey, path)) {
             for (const match of text.matchAll(INPUT_KEY_REFERENCE)) {
               const key = match[1]!;
-              if (itemKeys.every((keys) => keys.includes(key))) continue;
+              if (commonKeys.has(key)) continue;
               if (reported.has(`input_key_not_in_loop_items:${key}`)) continue;
               reported.add(`input_key_not_in_loop_items:${key}`);
-              const allKeys = [...new Set(itemKeys.flat())];
-              // A key some item lacks fails the same way, so it isn't offered.
-              const suggestion = suggestName(key, allKeys.filter((candidate) => itemKeys.every((keys) => keys.includes(candidate))));
+              const suggestion = suggestName(key, suggestedKeys);
               findings.push({
                 kind: "input_key_not_in_loop_items",
                 jobKey,
                 taskKey: graphKey,
                 subject: `${key}#inner`,
                 title: `Input key "${key}" may not be in every item of the loop.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-                fixHint: `An iteration fails at run time with "Invalid reference: 'input.${key}'. Key '${key}' not found in the For each input." when its item has no "${key}"${allKeys.length ? `; the items have: ${allKeys.join(", ")}` : ""}. Keys are case sensitive. Add "${key}" to every item or read another key.`,
+                fixHint: `An iteration fails at run time with "Invalid reference: 'input.${key}'. Key '${key}' not found in the For each input." when its item has no "${key}". Keys are case sensitive. Add "${key}" to every item${availableKeys ? ` or use a key present in every item, such as ${availableKeys}` : ""}.`,
                 ...located(inputKeyLocation(files, locate, jobKey, taskKey, [...prefix, ...path], text, options)),
               });
             }

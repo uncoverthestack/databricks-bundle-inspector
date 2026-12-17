@@ -7,31 +7,31 @@
       "validate": "pass",
       "deploy": "pass",
       "run": "fail",
-      "failsWith": "Some iterations failed"
+      "forEachFailure": { "task": "loop", "message": "Key 'b' not found in the For each input", "succeeded": 0 }
     },
     "case": {
       "validate": "pass",
       "deploy": "pass",
       "run": "fail",
-      "failsWith": "Some iterations failed"
+      "forEachFailure": { "task": "loop", "message": "Key 'A' not found in the For each input", "succeeded": 0 }
     },
     "mixed_last": {
       "validate": "pass",
       "deploy": "pass",
       "run": "fail",
-      "failsWith": "Some iterations failed"
+      "forEachFailure": { "task": "loop", "message": "Key 'b' not found in the For each input", "succeeded": 1 }
     },
     "mixed": {
       "validate": "pass",
       "deploy": "pass",
       "run": "fail",
-      "failsWith": "Some iterations failed"
+      "forEachFailure": { "task": "loop", "message": "Key 'b' not found in the For each input", "succeeded": 1 }
     },
     "python": {
       "validate": "pass",
       "deploy": "pass",
       "run": "fail",
-      "failsWith": "Some iterations failed"
+      "forEachFailure": { "task": "loop", "message": "Key 'b' not found in the For each input", "succeeded": 0 }
     },
     "working": {
       "validate": "pass",
