@@ -1140,6 +1140,45 @@ describe("task_reference_not_upstream, input_outside_for_each and condition_task
       ]);
     });
 
+    test("it suggests only a key every item has", () => {
+      const title = (list: string) =>
+        check(job(items(list, read("nmae")))).find((finding) => finding.kind === "input_key_not_in_loop_items")!.title;
+      expect(title('[{"name": 1}, {"id": 2}]')).toBe('Input key "nmae" may not be in every item of the loop.');
+      expect(title('[{"name": 1, "id": 2}, {"name": 3, "id": 4}]')).toBe('Input key "nmae" may not be in every item of the loop. Did you mean "name"?');
+    });
+
+    const withTarget = (override: string) =>
+      `resources:\n  jobs:\n    j:\n      tasks:\n${items(A, read("b"))}targets:\n  dev:\n    resources:\n      jobs:\n        j:\n          tasks:\n            - task_key: loop\n              for_each_task:\n                inputs: '${override}'\n`;
+    const targetsOf = (text: string) => (parse(text) as { targets: Record<string, unknown> }).targets;
+
+    test("near miss (input_key_not_in_loop_items): the preview leaves a job a target changes alone", () => {
+      const text = withTarget('[{"b": 1}]');
+      expect(kinds(check(text, { targets: targetsOf(text) }))).not.toContain("input_key_not_in_loop_items");
+      // Without a target to judge it by, the same loop is reported.
+      expect(kinds(check(text))).toContain("input_key_not_in_loop_items");
+    });
+
+    test("a Spark Python parameter merged from two definitions points at the failing one", () => {
+      const text = [
+        "resources:", "  jobs:", "    j:", "      tasks:", "        - task_key: loop", "          for_each_task:",
+        "            inputs: '[{\"a\": \"1\"}]'", "            task:", "              task_key: inner", "              spark_python_task:",
+        "                python_file: ./a.py", '                parameters: ["{{input.b}}"]',
+        "targets:", "  dev:", "    resources:", "      jobs:", "        j:", "          tasks:", "            - task_key: loop",
+        "              for_each_task:", "                task:", "                  task_key: inner", "                  spark_python_task:",
+        '                    parameters: ["plain", "other"]', "",
+      ].join("\n");
+      const merged = { j: { tasks: [{ task_key: "loop", for_each_task: { inputs: '[{"a": "1"}]', task: { task_key: "inner", spark_python_task: { python_file: "./a.py", parameters: ["{{input.b}}", "plain", "other"] } } } }] } };
+      const found = check(text, { activeTarget: "dev", targets: targetsOf(text) }, merged).filter((finding) => finding.kind === "input_key_not_in_loop_items");
+      expect(found.map((finding) => finding.location?.line)).toEqual([12]);
+    });
+
+    test("a parameter written as a variable points at its list", () => {
+      const text = "resources:\n  jobs:\n    j:\n      tasks:\n        - task_key: loop\n          for_each_task:\n            inputs: '[{\"a\": \"1\"}]'\n            task:\n              task_key: inner\n              spark_python_task:\n                python_file: ./a.py\n                parameters: [\"${var.p}\"]\n";
+      const merged = { j: { tasks: [{ task_key: "loop", for_each_task: { inputs: '[{"a": "1"}]', task: { task_key: "inner", spark_python_task: { python_file: "./a.py", parameters: ["{{input.b}}"] } } } }] } };
+      const found = check(text, {}, merged).filter((finding) => finding.kind === "input_key_not_in_loop_items");
+      expect(found.map((finding) => finding.location?.line)).toEqual([12]);
+    });
+
     test.each([
       ["a key every item has", items('[{"a": "1", "b": "2"}, {"b": "3"}]', read("b"))],
       ["a key nested in an item", items('[{"a": {"b": 1}}]', read("a.b"))],

@@ -102,6 +102,12 @@ function taskFieldLocation(
   field: (string | number)[],
   options: JobStructureOptions,
   sides: readonly boolean[] = [true, false],
+  /**
+   * The text of the list item at the end of `field`. A list that several definitions of the
+   * task add to is merged, so its index matches none of the lists as written; the item is
+   * found by its text there instead. A definition whose list lacks it is skipped.
+   */
+  listItem?: string,
 ): YamlLocation | undefined {
   for (const fromTarget of sides) {
     let last: YamlLocation | undefined;
@@ -112,13 +118,39 @@ function taskFieldLocation(
         const target = tasks.target ?? options.activeTarget;
         for (const [index, task] of tasks.items.entries()) {
           if (taskIdOf(record(task).task_key, target, options) !== taskKey) continue;
-          last = locate.get(file)!([...tasks.path, index, ...field]) ?? last;
+          let at = field;
+          if (listItem !== undefined) {
+            const listPath = field.slice(0, -1);
+            const written = list(listPath.reduce<unknown>((node, key) => (Array.isArray(node) ? node[key as number] : record(node)[key as string]), task));
+            const found = written.indexOf(listItem);
+            if (found < 0) continue;
+            at = [...listPath, found];
+          }
+          last = locate.get(file)!([...tasks.path, index, ...at]) ?? last;
         }
       }
     }
     if (last) return last;
   }
   return undefined;
+}
+
+/**
+ * Where a parameter that reads `{{input.<key>}}` is written. In a list the item is found by its
+ * text, else the list itself is pointed at, as a merged list's index may not match what was written.
+ */
+function inputKeyLocation(
+  files: SourceFile[],
+  locate: Locate,
+  jobKey: string,
+  taskKey: string,
+  field: (string | number)[],
+  text: string,
+  options: JobStructureOptions,
+): YamlLocation | undefined {
+  if (typeof field[field.length - 1] !== "number") return taskFieldLocation(files, locate, jobKey, taskKey, field, options);
+  return taskFieldLocation(files, locate, jobKey, taskKey, field, options, undefined, text) ??
+    taskFieldLocation(files, locate, jobKey, taskKey, field.slice(0, -1), options);
 }
 
 /** Where a job cluster's field is written: the picked target's copy first, else the job's own. */
@@ -1159,14 +1191,16 @@ export function findJobSettingProblems(
           // iteration at run time (live, CLI v1.31.0, #928). Only notebook parameters and
           // Spark Python parameters were tested.
           const inputPath = path[0] === "notebook_task" && path[1] === "base_parameters" || path[0] === "spark_python_task";
-          if (prefix.length > 0 && inputPath && itemKeys !== undefined) {
+          // A target may change the loop or the inner task, and the preview applies none of it.
+          if (prefix.length > 0 && inputPath && itemKeys !== undefined && !previewMissesTargetJobs(options, [jobKey])) {
             for (const match of text.matchAll(INPUT_KEY_REFERENCE)) {
               const key = match[1]!;
               if (itemKeys.every((keys) => keys.includes(key))) continue;
               if (reported.has(`input_key_not_in_loop_items:${key}`)) continue;
               reported.add(`input_key_not_in_loop_items:${key}`);
               const allKeys = [...new Set(itemKeys.flat())];
-              const suggestion = suggestName(key, allKeys);
+              // A key some item lacks fails the same way, so it isn't offered.
+              const suggestion = suggestName(key, allKeys.filter((candidate) => itemKeys.every((keys) => keys.includes(candidate))));
               findings.push({
                 kind: "input_key_not_in_loop_items",
                 jobKey,
@@ -1174,7 +1208,7 @@ export function findJobSettingProblems(
                 subject: `${key}#inner`,
                 title: `Input key "${key}" may not be in every item of the loop.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
                 fixHint: `An iteration fails at run time with "Invalid reference: 'input.${key}'. Key '${key}' not found in the For each input." when its item has no "${key}"${allKeys.length ? `; the items have: ${allKeys.join(", ")}` : ""}. Keys are case sensitive. Add "${key}" to every item or read another key.`,
-                ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
+                ...located(inputKeyLocation(files, locate, jobKey, taskKey, [...prefix, ...path], text, options)),
               });
             }
           }
