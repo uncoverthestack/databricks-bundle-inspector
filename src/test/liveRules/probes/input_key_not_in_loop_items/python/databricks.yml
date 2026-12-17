@@ -1,0 +1,21 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      environments:
+        - environment_key: default
+          spec: { environment_version: "4" }
+      tasks:
+        - task_key: loop
+          for_each_task:
+            inputs: '[{"a": "1"}]'
+            task:
+              task_key: inner
+              environment_key: default
+              spark_python_task: { python_file: ./main.py, parameters: ["{{input.b}}"] }

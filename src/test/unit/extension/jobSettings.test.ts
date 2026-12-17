@@ -1113,6 +1113,51 @@ describe("task_reference_not_upstream, input_outside_for_each and condition_task
     expect(kinds(check(text)).filter((kind) => kind === "input_outside_for_each")).toEqual([]);
   });
 
+  // Live, CLI v1.31.0, 2026-12-17, twice each (#928): a key missing from an item fails its iteration.
+  describe("input_key_not_in_loop_items", () => {
+    const items = (list: string, body: string) =>
+      `        - task_key: loop\n          for_each_task:\n            inputs: '${list}'\n            task:\n              task_key: inner\n              ${body}\n`;
+    const read = (key: string) => inner(`{{input.${key}}}`);
+    const A = '[{"a": "1"}]';
+
+    test.each([
+      ["a key no item has", items(A, read("b")), "b"],
+      ["a key whose letter case differs", items(A, read("A")), "A"],
+      ["a key missing from the last item only", items('[{"a": "1", "b": "2"}, {"a": "3"}]', read("b")), "b"],
+      ["a key missing from the first item only", items('[{"a": "1"}, {"a": "3", "b": "2"}]', read("b")), "b"],
+      ["a Spark Python parameter", items(A, 'spark_python_task: { python_file: ./a.py, parameters: ["{{input.b}}"] }'), "b"],
+    ])("%s", (_case, loopTask, key) => {
+      const found = check(job(loopTask)).filter((finding) => finding.kind === "input_key_not_in_loop_items");
+      expect(found.map((finding) => finding.subject)).toEqual([`${key}#inner`]);
+    });
+
+    test("it hints at a one-mistake key, and reports each key once", () => {
+      const found = check(job(items('[{"name": "x"}]', inner("{{input.nmae}} {{input.nmae}} {{input.other}}"))));
+      const messages = found.filter((finding) => finding.kind === "input_key_not_in_loop_items").map((finding) => finding.title);
+      expect(messages).toEqual([
+        'Input key "nmae" may not be in every item of the loop. Did you mean "name"?',
+        'Input key "other" may not be in every item of the loop.',
+      ]);
+    });
+
+    test.each([
+      ["a key every item has", items('[{"a": "1", "b": "2"}, {"b": "3"}]', read("b"))],
+      ["a key nested in an item", items('[{"a": {"b": 1}}]', read("a.b"))],
+      ["a list of plain values", items('["a"]', read("b"))],
+      ["a list with no items", items("[]", read("b"))],
+      ["items from a variable", items("${var.items}", read("b"))],
+      ["items from another task", items("{{tasks.up.values.items}}", read("b"))],
+      ["items with a variable inside", items('[{"a": "${var.x}"}]', read("b"))],
+      ["the whole item", items(A, inner("{{input}}"))],
+      ["spaces inside the braces, which weren't tested", items(A, inner("{{ input.b }}"))],
+      ["a Run Job value, which wasn't tested", items(A, 'run_job_task: { job_id: 1, job_parameters: { v: "{{input.b}}" } }')],
+      ["a task outside the loop", job(task("r", "{{input.b}}"))],
+    ])("near miss (input_key_not_in_loop_items): %s is not reported", (_case, text) => {
+      const body = text.startsWith("resources:") ? text : job(text);
+      expect(kinds(check(body)).filter((kind) => kind === "input_key_not_in_loop_items")).toEqual([]);
+    });
+  });
+
   test("an if/else task inside a loop", () => {
     expect(summary(check(job(loop("condition_task: { op: EQUAL_TO, left: a, right: a }"))))).toEqual([
       'condition_task_in_for_each @10: Move the if/else task "inner" out of the for-each task: deploy may fail.',

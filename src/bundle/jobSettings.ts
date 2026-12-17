@@ -194,6 +194,28 @@ export function forEachInputsProblem(inputs: string): string | undefined {
 }
 
 /**
+ * The keys of each item of a loop's `inputs` when it is a literal, non-empty JSON array of
+ * objects, else undefined. Items that come from a reference or a variable can't be read.
+ */
+export function forEachItemKeys(inputs: unknown): string[][] | undefined {
+  if (typeof inputs !== "string" || unresolved(inputs) || forEachInputsProblem(inputs) !== undefined) return undefined;
+  if (WHOLE_DYNAMIC_REFERENCE.test(inputs)) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(inputs);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return undefined;
+  return parsed.every((item) => item !== null && typeof item === "object" && !Array.isArray(item))
+    ? parsed.map((item) => Object.keys(item as object))
+    : undefined;
+}
+
+/** `{{input.<key>}}` written with no spaces and one plain key (live, CLI v1.31.0, #928). */
+const INPUT_KEY_REFERENCE = /\{\{input\.([A-Za-z0-9_-]+)\}\}/g;
+
+/**
  * `{{job.parameters.x}}`, `{{job.parameters.[x]}}` and ``{{job.parameters.`x`}}``, spaces
  * inside the braces allowed. The name is what deploy looks up; a dot in it, even in brackets,
  * is never found. An unknown name in backticks fails deploy too (live, CLI v1.31.0, #926).
@@ -936,6 +958,7 @@ export function findJobSettingProblems(
           : []),
       ];
       const reported = new Set<string>();
+      const itemKeys = forEachItemKeys(inputs);
       // An if/else task can't be a for-each task's inner task (#928).
       if (isMap(inner.condition_task)) {
         findings.push({
@@ -1130,6 +1153,30 @@ export function findJobSettingProblems(
               fixHint: `Deploy fails with "{{input}} or {{input.<key>}} references are only allowed in nested task of a For each task." Move the reference into the loop's inner task, or pass the value another way.`,
               ...located(taskFieldLocation(files, locate, jobKey, taskKey, path, options)),
             });
+          }
+
+          // Each iteration reads its own item, so a key missing from any item fails that
+          // iteration at run time (live, CLI v1.31.0, #928). Only notebook parameters and
+          // Spark Python parameters were tested.
+          const inputPath = path[0] === "notebook_task" && path[1] === "base_parameters" || path[0] === "spark_python_task";
+          if (prefix.length > 0 && inputPath && itemKeys !== undefined) {
+            for (const match of text.matchAll(INPUT_KEY_REFERENCE)) {
+              const key = match[1]!;
+              if (itemKeys.every((keys) => keys.includes(key))) continue;
+              if (reported.has(`input_key_not_in_loop_items:${key}`)) continue;
+              reported.add(`input_key_not_in_loop_items:${key}`);
+              const allKeys = [...new Set(itemKeys.flat())];
+              const suggestion = suggestName(key, allKeys);
+              findings.push({
+                kind: "input_key_not_in_loop_items",
+                jobKey,
+                taskKey: graphKey,
+                subject: `${key}#inner`,
+                title: `Input key "${key}" may not be in every item of the loop.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
+                fixHint: `An iteration fails at run time with "Invalid reference: 'input.${key}'. Key '${key}' not found in the For each input." when its item has no "${key}"${allKeys.length ? `; the items have: ${allKeys.join(", ")}` : ""}. Keys are case sensitive. Add "${key}" to every item or read another key.`,
+                ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
+              });
+            }
           }
 
           // How a task ran is only readable after it: deploy rejects the rest (#927).

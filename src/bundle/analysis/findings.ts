@@ -48,6 +48,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "task_without_type",
   "task_reference_not_upstream",
   "input_outside_for_each",
+  "input_key_not_in_loop_items",
   "condition_task_in_for_each",
   "run_job_unknown_job",
   "condition_operand_not_number",
