@@ -10,6 +10,9 @@ import { keyLocator } from "./targetChecks.js";
  * deployed before, the direct engine uploads the files first, so an existing job ran the new
  * code with its old settings (live, CLI v1.28.0, 2026-11-27, #577).
  * The CLI reports it with no target either, so it is checked in both.
+ * A key with "[" fails the same way: validate passes and deploy crashes (live, CLI v1.32.0,
+ * 2026-12-20, #1091). The deploy engine reads "resources.<group>.<key>" as a path, so "."
+ * and "[" both point it elsewhere; databricks/cli#8109 rejects the same two characters.
  */
 export interface ResourceKeyFinding {
   group: string;
@@ -18,6 +21,10 @@ export interface ResourceKeyFinding {
   fixHint: string;
   location?: YamlLocation;
 }
+
+/** Characters the deploy engine reads as path syntax in a resource key. */
+const PATH_CHARACTERS = [".", "["] as const;
+const CHARACTER_NAMES: Record<(typeof PATH_CHARACTERS)[number], string> = { ".": "a dot", "[": 'a "["' };
 
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -51,7 +58,7 @@ export function findResourceKeyProblems(cliOutput: unknown, files: SourceFile[])
     ...Object.keys(record(bundle.scripts)),
   ]);
   const suggest = (key: string) => {
-    const base = key.replace(/\./g, "_");
+    const base = key.replace(/[.[]/g, "_").replace(/\]/g, "");
     let name = base;
     for (let n = 2; taken.has(name); n++) name = `${base}_${n}`;
     taken.add(name);
@@ -59,7 +66,8 @@ export function findResourceKeyProblems(cliOutput: unknown, files: SourceFile[])
   };
   for (const [group, key] of keys) {
     const id = `${group}.${key}`;
-    if (!key.includes(".") || seen.has(id)) continue;
+    const bad = PATH_CHARACTERS.filter((character) => key.includes(character));
+    if (bad.length === 0 || seen.has(id)) continue;
     seen.add(id);
     // Written in the bundle's resources, or only in a target's.
     const location =
@@ -68,7 +76,7 @@ export function findResourceKeyProblems(cliOutput: unknown, files: SourceFile[])
     findings.push({
       group,
       key,
-      title: `The resource key "${key}" has a dot, which deploy doesn't accept, so deploy may fail.`,
+      title: `The resource key "${key}" has ${bad.map((character) => CHARACTER_NAMES[character]).join(" and ")}, which deploy doesn't accept, so deploy may fail.`,
       fixHint: `Rename it to "${suggest(key)}" and update any \${resources.${group}.${key}...} references. Otherwise deploy crashes, and jobs deployed before may run the new code with their old settings.`,
       ...(location ? { location } : {}),
     });

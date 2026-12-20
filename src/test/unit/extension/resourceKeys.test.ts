@@ -75,6 +75,27 @@ describe("resource keys with a dot", () => {
   });
 });
 
+describe('resource keys with "[" (#1091)', () => {
+  test('a key with "[" is an error at its line, and the title names each character', () => {
+    const text = "resources:\n  jobs:\n    ok:\n      name: n\n    a[0]:\n      name: b\n  volumes:\n    v.x[1]:\n      name: v\n";
+    expect(check(text)).toEqual([
+      { id: "jobs.a[0]", line: 5, title: 'The resource key "a[0]" has a "[", which deploy doesn\'t accept, so deploy may fail.' },
+      { id: "volumes.v.x[1]", line: 8, title: 'The resource key "v.x[1]" has a dot and a "[", which deploy doesn\'t accept, so deploy may fail.' },
+    ]);
+  });
+
+  test("the suggested name drops the brackets and is not taken", () => {
+    const hints = findResourceKeyProblems({ resources: { jobs: { "a[0]": {}, a_0: {}, "b[x]y": {} } } }, []).map((finding) => finding.fixHint);
+    expect(hints[0]).toContain('Rename it to "a_0_2"');
+    expect(hints[1]).toContain('Rename it to "b_xy"');
+  });
+
+  test('near miss: "]", "*" and "[" outside the key are not this finding', () => {
+    // The CLI fix (databricks/cli#8109) rejects only "." and "["; "*" is its own validate error from v1.32.0.
+    expect(check("resources:\n  jobs:\n    a]b:\n      name: x[0]\n    c*d:\n      name: y\n")).toEqual([]);
+  });
+});
+
 describe("the fixture, as the inspector reads it", () => {
   const bundleRoot = path.resolve(__dirname, "../../fixtures/resource-key-dot");
 
