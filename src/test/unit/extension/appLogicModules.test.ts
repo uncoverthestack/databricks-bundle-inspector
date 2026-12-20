@@ -7,7 +7,7 @@ import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/gra
 import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
 import { buildInspectorIssues } from "../../../bundle/issues.js";
 import { isNotChecked } from "../../../bundle/notCheckedFindings.js";
-import { CONDITION_NODE_H, buildDagFlow, compactTaskName, dependencyOutcomeLabel, dependencyOutcomeTone, NODE_H, NODE_W } from "../../../webview/lib/dagFlow.js";
+import { CONDITION_NODE_H, buildDagFlow, compactTaskName, dependencyOutcomeLabel, dependencyOutcomeTone, NODE_H, NODE_W, taskRunSettings } from "../../../webview/lib/dagFlow.js";
 import { buildSearchItems, buildStatPanelItems, displayResolvedValue, variableResolutionLabel } from "../../../webview/lib/headerItems.js";
 import { buildIssueItems } from "../../../webview/lib/issueItems.js";
 import {
@@ -389,5 +389,19 @@ describe("a bundle with no findings (#1066)", () => {
     expect(buildSearchItems(cleanGraph, jobNode, cleanBundle, null, shown).find((item) => item.label === "tables_foreach")).toMatchObject({ issueCount: 0, problemTone: "none" });
     expect(buildIssueItems(cleanGraph, jobNode, cleanBundle, null, [], shown)).toEqual([]);
     expect(summarizeTaskIssues(foreach, cleanBundle, null, shown)).toEqual([]);
+  });
+});
+
+describe("taskRunSettings (#930)", () => {
+  test("disabled: true and a run_if Databricks keeps are shown", () => {
+    expect(taskRunSettings({ data: { disabled: true, run_if: "ALL_DONE" } })).toEqual({ disabled: true, runIf: "ALL_DONE" });
+    expect(taskRunSettings({ data: { run_if: "AT_LEAST_ONE_FAILED" } })).toEqual({ runIf: "AT_LEAST_ONE_FAILED" });
+  });
+
+  test("near miss: the defaults, a value Databricks replaces, or a variable show nothing", () => {
+    for (const data of [{}, { disabled: false }, { disabled: "true" }, { run_if: "ALL_SUCCESS" }, { run_if: "all_done" }, { run_if: " ALL_DONE" }, { run_if: "${var.run_if}" }]) {
+      expect(taskRunSettings({ data })).toEqual({});
+    }
+    expect(taskRunSettings({})).toEqual({});
   });
 });

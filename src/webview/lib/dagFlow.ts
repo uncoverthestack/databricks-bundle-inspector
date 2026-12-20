@@ -25,7 +25,31 @@ export type TaskBoxData = {
   branchExits?: { other: boolean; otherIsError: boolean } | undefined;
   issueCounts: TaskProblemCounts;
   problemTone: TaskProblemTone;
+  /** `disabled: true` in the bundle (#930). */
+  disabled?: boolean | undefined;
+  /** A `run_if` other than the default ALL_SUCCESS, as Databricks names it (#930). */
+  runIf?: string | undefined;
 };
+
+/** The run_if values Databricks keeps; any other is replaced with ALL_SUCCESS at deploy (#645). */
+export const RUN_IF_LABELS: Readonly<Record<string, string>> = {
+  ALL_DONE: "Run if all done",
+  NONE_FAILED: "Run if none failed",
+  AT_LEAST_ONE_SUCCESS: "Run if any succeeds",
+  ALL_FAILED: "Run if all failed",
+  AT_LEAST_ONE_FAILED: "Run if any fails",
+};
+
+/** A task's `disabled` and `run_if` when they change what runs (#930); nothing for the defaults. */
+export function taskRunSettings(task: object): Pick<TaskBoxData, "disabled" | "runIf"> {
+  const data = (task as { data?: { disabled?: unknown; run_if?: unknown } }).data;
+  // Not trimmed: the CLI compares enum values exactly, so " ALL_DONE" is replaced too.
+  const runIf = typeof data?.run_if === "string" ? data.run_if : "";
+  return {
+    ...(data?.disabled === true ? { disabled: true } : {}),
+    ...(Object.hasOwn(RUN_IF_LABELS, runIf) ? { runIf } : {}),
+  };
+}
 
 export const NODE_W = 260;
 export const NODE_H = 48;
@@ -199,6 +223,7 @@ export function buildDagFlow(
       const row = rowByTask.get(task.id) ?? 0;
       const isCondition = conditionIds.has(task.id);
       const height = isCondition ? CONDITION_NODE_H : NODE_H;
+      const runSettings = taskRunSettings(task);
       flowNodes.push({
         id: task.id,
         type: "task",
@@ -207,6 +232,9 @@ export function buildDagFlow(
         height,
         initialWidth: NODE_W,
         initialHeight: height,
+        ...(runSettings.disabled || runSettings.runIf
+          ? { ariaLabel: [task.displayName, runSettings.disabled ? "disabled: true" : "", runSettings.runIf ? `run_if: ${runSettings.runIf}` : ""].filter(Boolean).join(", ") }
+          : {}),
         data: {
           name: compactTaskName(task.displayName),
           fullName: task.displayName,
@@ -216,6 +244,7 @@ export function buildDagFlow(
           ...(splitEntry.has(task.id) ? { splitEntry: true } : {}),
           ...(isCondition ? { branchExits: { other: needsOtherExit.has(task.id), otherIsError: exitsInError.has(task.id) } } : {}),
           ...taskBoxProblems(task, problemsByTask),
+          ...runSettings,
         } satisfies TaskBoxData,
       });
     });

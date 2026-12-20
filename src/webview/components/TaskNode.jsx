@@ -2,12 +2,14 @@
 import { Handle, Position } from "@xyflow/react";
 import ProblemBadge from "./ProblemBadge";
 import TypeDot from "./TypeDot";
-import { EXIT_TOP } from "../lib/dagFlow";
+import { EXIT_TOP, RUN_IF_LABELS } from "../lib/dagFlow";
 import { badgeCounts, problemWords } from "../lib/taskProblems";
 import { UI_COLOR } from "../lib/vscodeTheme";
 
 // A ring where a branch line starts. Nothing can be dragged from it: the graph is read-only.
 const EXIT_DOT = { width: 9, height: 9, background: UI_COLOR.widget, border: `1.5px solid ${UI_COLOR.fg}` };
+/** A disabled task's stripes, from the text colour so they show in light and dark themes (issue 930). */
+const DISABLED_STRIPES = `repeating-linear-gradient(135deg, color-mix(in srgb, ${UI_COLOR.fg} 7%, transparent) 0 6px, transparent 6px 12px)`;
 
 /**
  * @param {{
@@ -27,6 +29,10 @@ export default function TaskNode({ data, selected }) {
   const secondLine = exits
     ? data.subtitle || data.typeLabel
     : [data.typeLabel, data.subtitle].filter(Boolean).join(" · ");
+  // Keep the exact values on hover, with a short run_if label on the box (issue 930).
+  const hoverText = [data.fullName ?? data.name, data.disabled ? "disabled: true" : "", data.runIf ? `run_if: ${data.runIf}` : ""]
+    .filter(Boolean)
+    .join("\n");
   return (
     <div
       style={{
@@ -44,8 +50,11 @@ export default function TaskNode({ data, selected }) {
           : selected
             ? `color-mix(in srgb, ${UI_COLOR.accent} 10%, ${UI_COLOR.widget})`
             : UI_COLOR.widget,
+        // Faint stripes, the usual "switched off" look, seen even when zoomed out (issue 930).
+        ...(data.disabled ? { backgroundImage: DISABLED_STRIPES } : {}),
         opacity: dimmed ? 0.48 : 1,
       }}
+      title={hoverText}
       data-problem-tone={tone}
       className={`flex items-center gap-2.5 ${exits ? "h-16" : "h-12"} rounded-xl border px-3 cursor-pointer transition-all hover:border-fg-soft`}
     >
@@ -60,11 +69,31 @@ export default function TaskNode({ data, selected }) {
       <TypeDot kind={data.kind} dot />
       <div className="flex-1 min-w-0">
         <div className="text-[13px] font-medium text-fg truncate leading-none mb-0.5">
-          <span title={data.fullName ?? data.name}>{data.name}</span>
+          <span>{data.name}</span>
         </div>
-        {secondLine && (
-          <div className="text-[11px] text-muted truncate leading-none">
-            {secondLine}
+        {data.disabled ? (
+          // A label in heading capitals, first, so it never reads as part of the type text.
+          <div className="flex min-w-0 items-center gap-1 text-[11px] text-muted leading-none">
+            <span data-task-disabled className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.12em] text-fg-soft">
+              Disabled
+            </span>
+            {secondLine && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="min-w-0 truncate">{secondLine}</span>
+              </>
+            )}
+          </div>
+        ) : (
+          secondLine && (
+            <div className="text-[11px] text-muted truncate leading-none">
+              {secondLine}
+            </div>
+          )
+        )}
+        {data.runIf && (
+          <div data-task-run-if className="mt-0.5 truncate text-[10px] leading-none text-fg-soft">
+            {RUN_IF_LABELS[data.runIf]}
           </div>
         )}
       </div>

@@ -384,6 +384,20 @@ export function themesSuite() {
       await vscode.commands.executeCommand("workbench.action.closeAllEditors");
     });
 
+    it("a disabled task has stripes and a DISABLED label; run_if is visible (#930)", async () => {
+      const box = JSON.parse(
+        await evaluate(`JSON.stringify((() => {
+          const box = [...document.querySelectorAll(".react-flow__node > div")].find((b) => b.textContent.includes("on_weekend"));
+          return { label: box?.querySelector("[data-task-disabled]")?.textContent ?? "", runIf: box?.querySelector("[data-task-run-if]")?.textContent ?? "", title: box?.title ?? "", ariaLabel: box?.closest(".react-flow__node")?.getAttribute("aria-label"), stripes: box ? getComputedStyle(box).backgroundImage : "" };
+        })())`),
+      );
+      assert.equal(box.label.trim().toLowerCase(), "disabled", JSON.stringify(box));
+      assert.equal(box.runIf.trim(), "Run if all done");
+      assert.equal(box.title, "on_weekend\ndisabled: true\nrun_if: ALL_DONE");
+      assert.equal(box.ariaLabel, "on_weekend, disabled: true, run_if: ALL_DONE");
+      assert.match(box.stripes, /repeating-linear-gradient/);
+    });
+
     for (const theme of THEMES) {
       it(`${theme.name}: switched with the graph open`, async () => {
         await setTheme(theme.name);

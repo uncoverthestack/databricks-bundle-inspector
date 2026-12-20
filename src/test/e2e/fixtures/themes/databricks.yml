@@ -1,7 +1,7 @@
 # Every colour state of the graph on one screen, for the themes e2e suite: a found
 # notebook, a missing one (red box, an error), a widget no task sets (a warning), a path
 # the inspector can't check (TEMPLATE, a note), and a condition task with true and false
-# branches.
+# branches, one of them disabled.
 bundle:
   name: theme_check
 
@@ -41,5 +41,8 @@ resources:
           depends_on:
             - task_key: is_weekday
               outcome: "false"
+          # A disabled task: stripes and a DISABLED label; run_if visible on the box (#930).
+          disabled: true
+          run_if: ALL_DONE
           notebook_task:
             notebook_path: ./src/load.py
