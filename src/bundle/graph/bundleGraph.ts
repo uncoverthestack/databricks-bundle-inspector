@@ -695,7 +695,8 @@ function formatTrigger(job: Job): string {
     return job.continuous.pause_status ? `Continuous - ${job.continuous.pause_status}` : "Continuous";
   }
   const trigger = job.trigger;
-  if (!trigger) return "Not specified";
+  // `triggers`, a model or a job completion trigger (issue 261).
+  if (!trigger) return jobTriggerWords(job)?.full ?? "Not specified";
   if (trigger.file_arrival?.url) {
     return `File arrival: ${trigger.file_arrival.url}`;
   }
@@ -712,7 +713,7 @@ function formatTrigger(job: Job): string {
     const unitLabel = interval === 1 ? unit.slice(0, -1) : unit;
     return `Every ${interval} ${unitLabel.toLowerCase()}`;
   }
-  return "Not specified";
+  return jobTriggerWords(job)?.full ?? "Not specified";
 }
 
 function formatRunAs(job: Job): string {

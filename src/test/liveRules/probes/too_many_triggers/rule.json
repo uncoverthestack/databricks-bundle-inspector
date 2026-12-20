@@ -1,0 +1,17 @@
+{
+  "check": "too_many_triggers",
+  "issue": 261,
+  "note": "docs/checks.md#too_many_triggers: deploy fails (CLI v1.32.0).",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "more than 5 triggers"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

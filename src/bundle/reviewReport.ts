@@ -1,3 +1,4 @@
+import { jobTriggerWords } from "./jobTrigger.js";
 import { escapeMarkdown, markdownCode, withoutDevUser } from "./markdownText.js";
 import type { BundleGraph, BundleGraphNode, JobTask, ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { taskTypeLabel } from "./graph/bundleGraph.js";
@@ -211,8 +212,11 @@ export function startsText(
       return { text: `${every}${pause}`, node: `${every}${pause}` };
     }
   }
-  if (Array.isArray(job.triggers) && job.triggers.length > 0) {
-    return { text: `${plural(job.triggers.length, "trigger")}, set in the bundle file`, node: plural(job.triggers.length, "trigger") };
+  // `triggers`, a model or a job completion trigger: the overview's words (issue 261).
+  const words = jobTriggerWords(job);
+  if (words) {
+    const lines = [words.full, ...(words.label === "Trigger" && words.short.endsWith("triggers") ? (words.detail ?? []) : [])];
+    return { text: lines.join("; "), node: words.short };
   }
   // A job with no body is null, and `tasks: ${var.tasks}` stays text in the structural preview.
   const tasksOf = (other: unknown): JobTask[] => {

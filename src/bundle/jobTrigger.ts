@@ -18,14 +18,10 @@ export interface JobTriggerWords {
 interface JobTriggerFields {
   schedule?: { quartz_cron_expression?: unknown; timezone_id?: unknown; pause_status?: unknown; sql_condition?: unknown };
   continuous?: unknown;
-  trigger?: {
-    file_arrival?: { url?: unknown };
-    table_update?: { table_names?: unknown };
-    table?: { table_names?: unknown };
-    periodic?: { interval?: unknown; unit?: unknown };
-    pause_status?: unknown;
-    sql_condition?: unknown;
-  };
+  /** A list of trigger settings; see triggerListWords. */
+  triggers?: unknown;
+  /** One trigger: periodic, table_update, file_arrival, model or job_completion. */
+  trigger?: unknown;
 }
 
 /** Longer than this, a schedule's words leave the box and it says "Scheduled". */
@@ -85,33 +81,98 @@ function conditionWords(value: unknown): string[] | undefined {
   return [when, ...(warehouse ? [`On warehouse ${warehouse}`] : [])];
 }
 
-/** The job's schedule or trigger in words, with its SQL condition, or undefined when it sets none. */
+/**
+ * The job's schedule or trigger in words, with its SQL condition, or undefined when it sets none.
+ * The legacy fields win over `triggers`, as before; a job with both fails deploy (issue 261).
+ */
 export function jobTriggerWords(job: JobTriggerFields): JobTriggerWords | undefined {
-  const words = triggerWords(job);
+  const cron = isObject(job.schedule) ? text(job.schedule.quartz_cron_expression) : undefined;
+  if (cron && isObject(job.schedule)) return oneTrigger({ schedule: job.schedule, pause_status: job.schedule.pause_status, sql_condition: job.schedule.sql_condition });
+  // `continuous: {}` is still continuous: the job runs again as soon as a run ends.
+  if (isObject(job.continuous)) return oneTrigger({ continuous: job.continuous, pause_status: job.continuous.pause_status });
+  if (isObject(job.trigger)) {
+    const words = oneTrigger(job.trigger);
+    if (words) return words;
+  }
+  return triggerListWords(job.triggers);
+}
+
+/**
+ * The `triggers` list (beta, CLI 1.13.0 and later, issue 261): a run starts when any active one
+ * fires. One entry reads as that trigger; several are joined with "or" in the details.
+ */
+function triggerListWords(list: unknown): JobTriggerWords | undefined {
+  const entries = (Array.isArray(list) ? list : []).filter(isObject).map((entry) => oneTrigger(entry));
+  const words = entries.filter((entry): entry is JobTriggerWords => entry !== undefined);
+  if (words.length === 0) return undefined;
+  if (words.length === 1 && entries.length === 1) return words[0];
+  const allPaused = words.length === entries.length && words.every((entry) => entry.short.endsWith(PAUSED_TAIL));
+  const lines = words.map((entry) => `${entry.full}${entry.condition ? ", if its SQL condition is met" : ""}`);
+  return {
+    label: "Trigger",
+    short: `${entries.length} triggers${allPaused ? PAUSED_TAIL : ""}`,
+    full: `Runs on any of ${entries.length} triggers`,
+    detail: entries.length > words.length ? [...lines, `${entries.length - words.length} more not shown`] : lines,
+  };
+}
+
+const PAUSED_TAIL = " · Paused";
+
+/** One trigger, from `trigger`, a `triggers` entry, or the job's schedule or continuous. */
+function oneTrigger(trigger: Record<string, unknown>): JobTriggerWords | undefined {
+  const words = triggerKindWords(trigger);
   if (!words) return undefined;
-  // The condition of the field the words came from: the schedule wins, as in triggerWords.
-  const source = words.label === "Schedule" ? job.schedule : isObject(job.continuous) ? undefined : job.trigger;
-  const condition = conditionWords(isObject(source) ? source.sql_condition : undefined);
+  const condition = conditionWords(trigger.sql_condition);
   if (!condition) return words;
-  const pausedTail = " · Paused";
-  const head = words.short.endsWith(pausedTail) ? words.short.slice(0, -pausedTail.length) : words.short;
-  const tail = words.short.endsWith(pausedTail) ? pausedTail : "";
+  const head = words.short.endsWith(PAUSED_TAIL) ? words.short.slice(0, -PAUSED_TAIL.length) : words.short;
+  const tail = words.short.endsWith(PAUSED_TAIL) ? PAUSED_TAIL : "";
   return { ...words, short: `${head} · if SQL condition${tail}`, condition };
 }
 
-function triggerWords(job: JobTriggerFields): JobTriggerWords | undefined {
-  const cron = isObject(job.schedule) ? text(job.schedule.quartz_cron_expression) : undefined;
-  if (cron && isObject(job.schedule)) return scheduleWords(cron, text(job.schedule.timezone_id), paused(job.schedule.pause_status));
+/** "30 seconds", "5 minutes", "2 hours": whole units only, else seconds. */
+function seconds(value: number): string {
+  const unit = (count: number, name: string) => `${count} ${name}${count === 1 ? "" : "s"}`;
+  if (value >= 3600 && value % 3600 === 0) return unit(value / 3600, "hour");
+  if (value >= 60 && value % 60 === 0) return unit(value / 60, "minute");
+  return unit(value, "second");
+}
 
-  // `continuous: {}` is still continuous: the job runs again as soon as a run ends.
-  if (isObject(job.continuous)) {
-    return withPause({ label: "Trigger", short: "Continuous", full: "Runs continuously" }, paused(job.continuous.pause_status));
-  }
+/** The wait settings a file arrival, table update or model trigger can have, as detail lines. */
+function waitLines(config: Record<string, unknown>, what: string): string[] {
+  const lines: string[] = [];
+  const quiet = config.wait_after_last_change_seconds;
+  const gap = config.min_time_between_triggers_seconds;
+  if (typeof quiet === "number" && quiet > 0) lines.push(`Waits until no ${what} for ${seconds(quiet)}`);
+  if (typeof gap === "number" && gap > 0) lines.push(`At least ${seconds(gap)} between runs`);
+  return lines;
+}
 
-  const trigger = job.trigger;
-  if (!isObject(trigger)) return undefined;
+function withDetail(words: JobTriggerWords, detail: string[]): JobTriggerWords {
+  return detail.length > 0 ? { ...words, detail } : words;
+}
+
+const MODEL_CONDITIONS: Record<string, string> = {
+  MODEL_CREATED: "When a model is created",
+  MODEL_VERSION_READY: "When a model version is ready",
+  MODEL_ALIAS_SET: "When an alias is set on a model version",
+};
+
+const JOB_COMPLETION_STATUS: Record<string, [string, string]> = {
+  SUCCESS: ["succeeds", "succeed"],
+  FAILED: ["fails", "fail"],
+  DONE: ["finishes", "finish"],
+};
+
+function triggerKindWords(trigger: Record<string, unknown>): JobTriggerWords | undefined {
   const isPaused = paused(trigger.pause_status);
 
+  if (isObject(trigger.schedule)) {
+    const cron = text(trigger.schedule.quartz_cron_expression);
+    if (cron) return scheduleWords(cron, text(trigger.schedule.timezone_id), isPaused);
+  }
+  if (isObject(trigger.continuous)) {
+    return withPause({ label: "Trigger", short: "Continuous", full: "Runs continuously" }, isPaused);
+  }
   if (isObject(trigger.periodic)) {
     const interval = trigger.periodic.interval;
     const unit = text(trigger.periodic.unit)?.toLowerCase();
@@ -120,26 +181,45 @@ function triggerWords(job: JobTriggerFields): JobTriggerWords | undefined {
       return withPause({ label: "Trigger", short: words, full: words }, isPaused);
     }
   }
-  const tables = names(isObject(trigger.table_update) ? trigger.table_update.table_names : undefined);
-  const oldTables = names(isObject(trigger.table) ? trigger.table.table_names : undefined);
   if (isObject(trigger.table_update) || isObject(trigger.table)) {
-    const list = tables.length > 0 ? tables : oldTables;
-    return withPause(
-      {
-        label: "Trigger",
-        short: "On table update",
-        full: list.length === 1 ? "When 1 table is updated" : list.length > 1 ? `When ${list.length} tables are updated` : "When a table is updated",
-        ...(list.length > 0 ? { detail: list } : {}),
-      },
-      isPaused,
-    );
+    const config = isObject(trigger.table_update) ? trigger.table_update : (trigger.table as Record<string, unknown>);
+    const tables = names(isObject(trigger.table_update) ? trigger.table_update.table_names : undefined);
+    const list = tables.length > 0 ? tables : names(isObject(trigger.table) ? trigger.table.table_names : undefined);
+    const condition = text(config.condition)?.toUpperCase();
+    const full =
+      list.length === 0
+        ? "When a table is updated"
+        : list.length === 1
+          ? "When 1 table is updated"
+          : condition === "ALL_UPDATED"
+            ? `When all ${list.length} tables are updated`
+            : condition === "ANY_UPDATED"
+              ? `When any of ${list.length} tables is updated`
+              : `When ${list.length} tables are updated`;
+    return withPause(withDetail({ label: "Trigger", short: "On table update", full }, [...list, ...waitLines(config, "table updates")]), isPaused);
   }
   if (isObject(trigger.file_arrival)) {
     const url = text(trigger.file_arrival.url);
     return withPause(
-      { label: "Trigger", short: "On file arrival", full: "When new files arrive", ...(url ? { detail: [url] } : {}) },
+      withDetail({ label: "Trigger", short: "On file arrival", full: "When new files arrive" }, [...(url ? [url] : []), ...waitLines(trigger.file_arrival, "file activity")]),
       isPaused,
     );
+  }
+  if (isObject(trigger.model)) {
+    const model = trigger.model;
+    const full = MODEL_CONDITIONS[text(model.condition)?.toUpperCase() ?? ""] ?? "When a model changes";
+    const name = text(model.securable_name);
+    const aliases = names(model.aliases);
+    const detail = [...(name ? [name] : []), ...(aliases.length > 0 ? [`Aliases: ${aliases.join(", ")}`] : []), ...waitLines(model, "model updates")];
+    return withPause(withDetail({ label: "Trigger", short: "On model update", full }, detail), isPaused);
+  }
+  if (isObject(trigger.job_completion)) {
+    const jobs = (Array.isArray(trigger.job_completion.jobs) ? trigger.job_completion.jobs : []).filter(isObject);
+    // The CLI schema: "Defaults to SUCCESS."
+    const [one, many] = JOB_COMPLETION_STATUS[text(trigger.job_completion.if_status)?.toUpperCase() ?? "SUCCESS"] ?? JOB_COMPLETION_STATUS.SUCCESS!;
+    const full = jobs.length === 1 ? `When 1 other job ${one}` : jobs.length > 1 ? `When all ${jobs.length} other jobs ${many}` : `When other jobs ${many}`;
+    const ids = jobs.map((entry) => text(entry.job_id)).filter((id): id is string => id !== undefined).map((id) => `Job ${id}`);
+    return withPause(withDetail({ label: "Trigger", short: "After other jobs", full }, ids), isPaused);
   }
   return undefined;
 }

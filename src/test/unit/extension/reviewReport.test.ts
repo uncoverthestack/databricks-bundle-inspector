@@ -264,7 +264,8 @@ describe("jobReviewReport", () => {
     expect(await report(bundle({ name: "n", tasks }, others))).toContain("| Starts | By the job runner, in this bundle |");
 
     const tables = await report(bundle({ name: "t", trigger: { table_update: { table_names: "${var.tables}" } }, tasks }));
-    expect(tables).toContain("| Starts | By hand or from outside this bundle |");
+    // Still a table update trigger, with the tables in a variable (#261).
+    expect(tables).toContain("| Starts | When a table is updated |");
   });
 
   test("the structural preview says the workspace wasn't contacted; an unknown CLI says so", async () => {

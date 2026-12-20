@@ -1,0 +1,17 @@
+{
+  "check": "continuous_trigger_combined",
+  "issue": 261,
+  "note": "docs/checks.md#continuous_trigger_combined: deploy fails (CLI v1.32.0).",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "continuous trigger cannot be combined"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}
