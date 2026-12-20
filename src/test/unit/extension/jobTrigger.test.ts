@@ -89,5 +89,9 @@ describe("scopeBackendWords (#571)", () => {
     expect(scopeBackendWords({ backend_type: "DATABRICKS " })?.short).toBe('"DATABRICKS "');
     expect(scopeBackendWords({ backend_type: "   " })?.short).toBe('"   "');
     expect(scopeBackendWords({ backend_type: "" })).toBeUndefined();
+    // Names that every object has are shown as written, not looked up (a crash for __proto__).
+    for (const value of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
+      expect(scopeBackendWords({ backend_type: value })).toEqual({ label: "Stored in", short: value, full: value });
+    }
   });
 });

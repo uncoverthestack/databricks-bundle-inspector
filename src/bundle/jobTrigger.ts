@@ -144,8 +144,11 @@ function triggerWords(job: JobTriggerFields): JobTriggerWords | undefined {
   return undefined;
 }
 
-/** Names for a secret scope's `backend_type`; the CLI schema allows DATABRICKS and AZURE_KEYVAULT. */
-const SCOPE_BACKENDS: Record<string, string> = { AZURE_KEYVAULT: "Azure Key Vault" };
+/**
+ * Names for a secret scope's `backend_type`; the CLI schema allows DATABRICKS and AZURE_KEYVAULT.
+ * A Map, so a value such as `__proto__` or `constructor` finds nothing.
+ */
+const SCOPE_BACKENDS = new Map<string, string>([["AZURE_KEYVAULT", "Azure Key Vault"]]);
 
 /**
  * Where a bundle secret scope keeps its secrets (issue 571), when not in Databricks. A value
@@ -157,7 +160,7 @@ const SCOPE_BACKENDS: Record<string, string> = { AZURE_KEYVAULT: "Azure Key Vaul
 export function scopeBackendWords(scope: { backend_type?: unknown; keyvault_metadata?: unknown }): JobTriggerWords | undefined {
   const written = typeof scope.backend_type === "string" ? scope.backend_type : "";
   if (!written || written.includes("${") || written === "DATABRICKS") return undefined;
-  const name = SCOPE_BACKENDS[written] ?? (written.trim() === written ? written : JSON.stringify(written));
+  const name = SCOPE_BACKENDS.get(written) ?? (written.trim() === written ? written : JSON.stringify(written));
   const dns = isObject(scope.keyvault_metadata) ? text(scope.keyvault_metadata.dns_name) : undefined;
   return { label: "Stored in", short: name, full: name, ...(dns && !dns.includes("${") ? { detail: [dns] } : {}) };
 }
