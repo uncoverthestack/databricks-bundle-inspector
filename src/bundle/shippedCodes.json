@@ -101,5 +101,10 @@
   "task_value_from_other_branch": "0.12.0",
   "task_value_from_condition_task": "0.12.0",
   "task_value_from_disabled_task": "0.12.0",
-  "warehouse_notebook_not_sql": "0.12.0"
+  "warehouse_notebook_not_sql": "0.12.0",
+  "triggers_with_legacy_trigger": "0.13.0",
+  "continuous_trigger_combined": "0.13.0",
+  "too_many_triggers": "0.13.0",
+  "input_key_not_in_loop_items": "0.13.0",
+  "wheel_artifact_without_build": "0.13.0"
 }

@@ -4,6 +4,29 @@ All notable changes to the **Databricks Bundle Inspector** extension are documen
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-20
+
+### Added
+
+- **Every way a job starts shows on the bundle overview and in the copied reports** ([#261](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/261)). A `triggers` list shows `2 triggers` on the job's box, with each trigger in its details. Model triggers say `On model update`, and job completion triggers say `After other jobs`, with how many jobs must succeed, fail or finish. A table update trigger says whether any or all of its tables must change. Table update, file arrival and model triggers show their wait times. A table update trigger whose tables come from a variable now says `When a table is updated`, where it used to say no trigger was set.
+- **Three `triggers` settings that pass `bundle validate` and fail `bundle deploy` are reported as errors.** `triggers_with_legacy_trigger`: `triggers` together with `schedule`, `trigger` or `continuous`. `continuous_trigger_combined`: a continuous entry in `triggers` with other entries. `too_many_triggers`: more than 5 entries. Each quotes the Databricks error.
+- **On Databricks CLI 1.12 and older, the CLI's `unknown field: triggers` warning on a job now says the job may deploy with no triggers.** Those versions drop the field, so the job never starts on its own. CLI 1.13.0 and newer know `triggers`.
+- **Task boxes show a disabled task and a `run_if` that isn't the default** ([#930](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/930)). A task with `disabled: true` has faint stripes and starts its second line with **DISABLED**. A non-default `run_if` is shown in words on the box, such as "Run if all done". Pointing at the box reveals the exact setting, `run_if: ALL_DONE`. A `run_if` value Databricks replaces at deploy is not shown.
+- **A secret scope stored in Azure Key Vault says so on the bundle overview** ([#571](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/571)). Its box reads `secret scope · Azure Key Vault · 3 tasks`, and its details have a **Stored in** line with the vault's DNS name. Scopes stored in Databricks, and scopes outside the bundle, look as before. A `backend_type` the inspector has no name for is shown as written, in quotes, so an invalid value such as `"Azure Key Vault"` doesn't look like the valid `AZURE_KEYVAULT`.
+- **A resource key with `[` is an error, like a key with a dot** ([#1091](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/1091)). A key such as `load[0]` now gets `The resource key "load[0]" has a "[", which deploy doesn't accept, so deploy may fail.` on its line, with `load_0` as the suggested name. `bundle validate` passes such a key and `bundle deploy` crashes before it creates any resource (checked live on Databricks CLI v1.32.0, twice).
+- **A for-each task that reads `{{input.<key>}}` is flagged when an item of the loop has no such key** ([#928](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/928)). Deploy passes, then each iteration fails with `Key 'b' not found in the For each input`, and the run summary only says some iterations failed. Keys are case sensitive. It reads loop items written out as a JSON list in the bundle, in notebook parameters and Spark Python parameters.
+- **The preview flags an if/else condition with a wrong or missing op, or no left or right** ([#916](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/916)). The Databricks CLI only warns about these on a real target, so before you signed in they went unseen. An op other than the six Databricks accepts fails deploy. A missing side deploys, then compares against an empty value.
+- **The inspector flags wheel artifacts that need a build command in a project with only `pyproject.toml`** ([#714](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/714)). Databricks defaults to `python setup.py bdist_wheel` when an artifact has neither a build command nor prebuilt files. Add a command such as `uv build --wheel` to build the wheel at deploy time.
+- **The telemetry docs say how to ask for your data to be deleted** ([#786](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/786)). Email privacy@uncoverthestack.com.
+
+### Changed
+
+- **The data flow page says more at a glance** ([#883](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/883)). A line above the graph counts the tables and views, outside sources, SQL files and steps. Each column is headed **Outside sources**, **Step 1**, **Step 2** and so on. Every box's link names its file, as in `silver.sql · line 4`, and outside sources say `outside this pipeline`.
+
+### Fixed
+
+- **If/else boxes show the op as written and set operands apart** ([#929](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/929)). An op like `" EQUAL_TO "` no longer shows as `==`, and an operand with spaces or an operator is quoted, so `"a == b" == c` and `a == "b == c"` look different.
+
 ## [0.12.1] - 2026-12-13
 
 ### Fixed
@@ -788,6 +811,7 @@ Initial public release. The extension is a read-only inspector for Declarative A
 - Node 22 (development).
 - Databricks CLI `v0.270.1` or newer.
 
+[0.13.0]: https://github.com/uncoverthestack/databricks-bundle-inspector/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/uncoverthestack/databricks-bundle-inspector/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/uncoverthestack/databricks-bundle-inspector/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/uncoverthestack/databricks-bundle-inspector/compare/v0.10.0...v0.11.0
