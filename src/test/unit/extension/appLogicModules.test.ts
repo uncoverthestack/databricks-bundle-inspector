@@ -399,7 +399,7 @@ describe("taskRunSettings (#930)", () => {
   });
 
   test("near miss: the defaults, a value Databricks replaces, or a variable show nothing", () => {
-    for (const data of [{}, { disabled: false }, { disabled: "true" }, { run_if: "ALL_SUCCESS" }, { run_if: "all_done" }, { run_if: "${var.run_if}" }]) {
+    for (const data of [{}, { disabled: false }, { disabled: "true" }, { run_if: "ALL_SUCCESS" }, { run_if: "all_done" }, { run_if: " ALL_DONE" }, { run_if: "${var.run_if}" }]) {
       expect(taskRunSettings({ data })).toEqual({});
     }
     expect(taskRunSettings({})).toEqual({});

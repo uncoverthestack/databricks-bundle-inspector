@@ -58,7 +58,8 @@ export default function TaskNode({ data, selected }) {
         </>
       )}
       <TypeDot kind={data.kind} dot />
-      <div className="flex-1 min-w-0">
+      {/* With a tag, the name keeps room for a few letters; the tags shorten instead. */}
+      <div className={`flex-1 ${data.disabled || data.runIf ? "min-w-[4.5rem]" : "min-w-0"}`}>
         <div className="text-[13px] font-medium text-fg truncate leading-none mb-0.5">
           <span title={data.fullName ?? data.name} style={data.disabled ? { textDecoration: "line-through" } : undefined}>{data.name}</span>
         </div>
@@ -117,7 +118,7 @@ export default function TaskNode({ data, selected }) {
 /** @param {{ text: string, title: string }} props */
 function RunTag({ text, title }) {
   return (
-    <span data-task-run-tag={text} title={title} className="shrink-0 rounded border border-line px-1 text-[10px] font-semibold leading-4 text-fg-soft">
+    <span data-task-run-tag={text} title={title} className="min-w-0 truncate rounded border border-line px-1 text-[10px] font-semibold leading-4 text-fg-soft">
       {text}
     </span>
   );

@@ -37,7 +37,8 @@ const RUN_IF_SHOWN = new Set(["ALL_DONE", "NONE_FAILED", "AT_LEAST_ONE_SUCCESS",
 /** A task's `disabled` and `run_if` when they change what runs (#930); nothing for the defaults. */
 export function taskRunSettings(task: object): Pick<TaskBoxData, "disabled" | "runIf"> {
   const data = (task as { data?: { disabled?: unknown; run_if?: unknown } }).data;
-  const runIf = typeof data?.run_if === "string" ? data.run_if.trim() : "";
+  // Not trimmed: the CLI compares enum values exactly, so " ALL_DONE" is replaced too.
+  const runIf = typeof data?.run_if === "string" ? data.run_if : "";
   return {
     ...(data?.disabled === true ? { disabled: true } : {}),
     ...(RUN_IF_SHOWN.has(runIf) ? { runIf } : {}),
