@@ -694,7 +694,10 @@ function formatTrigger(job: Job, words: JobTriggerWords | undefined): string {
   if (job.continuous && typeof job.continuous === "object" && !Array.isArray(job.continuous)) {
     return job.continuous.pause_status ? `Continuous - ${job.continuous.pause_status}` : "Continuous";
   }
-  return words ? [words.full, ...(words.detail ?? []), ...(words.condition ?? [])].join(" · ") : "Not specified";
+  if (!words) return "Not specified";
+  // Keep the legacy periodic wording in the exported semantic graph.
+  const full = job.trigger?.periodic?.interval === 1 ? words.full.replace(/^Every /, "Every 1 ") : words.full;
+  return [full, ...(words.detail ?? []), ...(words.condition ?? [])].join(" · ");
 }
 
 function formatRunAs(job: Job): string {

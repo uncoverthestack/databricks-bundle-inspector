@@ -160,6 +160,15 @@ describe("extractBundleGraph", () => {
     expect(job?.trigger).toBe("When new files arrive (paused) · /Volumes/a/b/c · Waits until no file activity for 2 minutes");
   });
 
+  test("preserves the singular legacy periodic format in the exported graph", async () => {
+    const graph = await extractBundleGraph({ bundle: { name: "demo" }, resources: { jobs: {
+      nightly: { trigger: { periodic: { interval: 1, unit: "DAYS" }, pause_status: "PAUSED" }, tasks: [] },
+    } } }, "/tmp/bundle-root");
+    const job = graph.nodes.find((node) => node.id === "resources.jobs.nightly");
+    expect(job?.trigger).toBe("Every 1 day (paused)");
+    expect(job?.triggerWords?.short).toBe("Every day · Paused");
+  });
+
   test("includes schedule pause status in job trigger summary", async () => {
     const graph = await extractBundleGraph({
       bundle: {
