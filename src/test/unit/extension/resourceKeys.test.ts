@@ -90,6 +90,20 @@ describe('resource keys with "[" (#1091)', () => {
     expect(hints[1]).toContain('Rename it to "b_xy"');
   });
 
+  test("with a real target, the suggestion skips names other targets use, so it can't merge two jobs", () => {
+    const text = 'resources:\n  jobs:\n    "load[0]":\n      name: Main job\ntargets:\n  dev: {}\n  prod:\n    resources:\n      jobs:\n        load_0:\n          name: Separate production job\n';
+    // The dev target's output has only dev's resources: prod's load_0 is only in the YAML.
+    const devOutput = { bundle: { target: "dev" }, resources: { jobs: { "load[0]": { name: "Main job" } } } };
+    const [finding] = findResourceKeyProblems(devOutput, [sourceFile(text)]);
+    expect(finding!.fixHint).toContain('Rename it to "load_0_2"');
+  });
+
+  test('the suggestion has no "*", which validate rejects from CLI v1.32.0', () => {
+    const hints = findResourceKeyProblems({ resources: { jobs: { "load[*]": {}, "a.*": {} } } }, []).map((finding) => finding.fixHint);
+    expect(hints[0]).toContain('Rename it to "load"');
+    expect(hints[1]).toContain('Rename it to "a"');
+  });
+
   test('near miss: "]", "*" and "[" outside the key are not this finding', () => {
     // The CLI fix (databricks/cli#8109) rejects only "." and "["; "*" is its own validate error from v1.32.0.
     expect(check("resources:\n  jobs:\n    a]b:\n      name: x[0]\n    c*d:\n      name: y\n")).toEqual([]);

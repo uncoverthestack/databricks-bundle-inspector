@@ -52,13 +52,22 @@ export function findResourceKeyProblems(cliOutput: unknown, files: SourceFile[])
   );
   // A key must be unique across every resource type and script (the CLI's unique_resource_keys),
   // so a suggested name skips the keys the bundle has and the names already suggested.
+  // A real target's output has only that target's resources, so the YAML's other targets are read
+  // too: a name another target uses would merge the renamed resource into that one (#1091).
+  const writtenKeys = files.flatMap((file) =>
+    [record(file.doc).resources, ...Object.values(record(record(file.doc).targets)).map((target) => record(target).resources)].flatMap((resources) =>
+      Object.values(record(resources)).flatMap((entries) => Object.keys(record(entries))),
+    ),
+  );
   const taken = new Set([
     ...keys.map(([, key]) => key),
+    ...writtenKeys,
     ...files.flatMap((file) => Object.keys(record(record(file.doc).scripts))),
     ...Object.keys(record(bundle.scripts)),
   ]);
   const suggest = (key: string) => {
-    const base = key.replace(/[.[]/g, "_").replace(/\]/g, "");
+    // "*" is rejected at validate from CLI v1.32.0, so it is dropped too; "load[*]" becomes "load".
+    const base = key.replace(/[.[]/g, "_").replace(/[\]*]/g, "").replace(/_+$/, "") || "resource";
     let name = base;
     for (let n = 2; taken.has(name); n++) name = `${base}_${n}`;
     taken.add(name);
