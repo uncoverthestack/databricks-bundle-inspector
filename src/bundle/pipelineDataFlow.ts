@@ -282,3 +282,31 @@ export function dataFlowColumns(flow: PipelineDataFlow): DataFlowNode[][] {
   });
   return filled;
 }
+
+const isOutside = (node: DataFlowNode) => node.kind === "outside" || node.kind === "files";
+
+/**
+ * A heading for each column of dataFlowColumns (issue 883): "Outside sources" over a column of
+ * only outside sources, else "Step 1", "Step 2", and so on. A source sits just before the first
+ * table that reads it, so it can share a later column; that column keeps its step.
+ */
+export function dataFlowColumnHeadings(columns: DataFlowNode[][]): string[] {
+  let step = 0;
+  return columns.map((nodes) => (nodes.every(isOutside) ? "Outside sources" : `Step ${++step}`));
+}
+
+/** The one line above the data flow (issue 883): `4 tables and views · 2 outside sources · 3 SQL files · 3 steps`. */
+export function dataFlowSummary(flow: PipelineDataFlow, columns: DataFlowNode[][]): string {
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const outside = flow.nodes.filter(isOutside).length;
+  const datasets = flow.nodes.length - outside;
+  const steps = dataFlowColumnHeadings(columns).filter((heading) => heading !== "Outside sources").length;
+  return [
+    count(datasets, "table or view", "tables and views"),
+    outside > 0 ? count(outside, "outside source", "outside sources") : "",
+    count(flow.sqlFiles, "SQL file", "SQL files"),
+    steps > 1 ? `${steps} steps` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
