@@ -173,50 +173,28 @@ export function startsText(
 ): { text: string; node: string; markdown?: boolean; plain?: string } {
   const paused = (value: unknown) =>
     typeof value === "object" && value !== null && (value as { pause_status?: unknown }).pause_status === "PAUSED";
+  const triggerWords = jobTriggerWords(job);
   const schedule = job.schedule as { quartz_cron_expression?: string; timezone_id?: string } | undefined;
-  if (schedule?.quartz_cron_expression) {
+  if (typeof schedule?.quartz_cron_expression === "string" && schedule.quartz_cron_expression.trim()) {
     const words = describeCronExpression(schedule.quartz_cron_expression, schedule.timezone_id);
     const pause = paused(schedule) ? ", paused" : "";
+    const conditions = triggerWords?.condition ?? [];
+    const suffix = conditions.length ? `; ${conditions.join("; ")}` : "";
     return {
-      text: `${cell(words)}${pause}, cron ${code(schedule.quartz_cron_expression)}`,
-      node: `${words}${pause}`,
+      text: `${cell(words)}${pause}, cron ${code(schedule.quartz_cron_expression)}${cell(suffix)}`,
+      node: `${words}${conditions.length ? " · if SQL condition" : ""}${pause}`,
       markdown: true,
       // The same words unescaped, for a caller that escapes them its own way (#1040).
-      plain: `${words}${pause}, cron ${schedule.quartz_cron_expression}`,
+      plain: `${words}${pause}, cron ${schedule.quartz_cron_expression}${suffix}`,
     };
   }
   if (job.continuous) {
     const pause = paused(job.continuous) ? ", paused" : "";
     return { text: `Continuously${pause}`, node: `Always running${pause}` };
   }
-  const trigger = job.trigger as
-    | {
-        file_arrival?: { url?: string };
-        table_update?: { table_names?: string[] };
-        periodic?: { interval?: number; unit?: string };
-      }
-    | undefined;
-  if (trigger) {
-    const pause = paused(trigger) ? ", paused" : "";
-    if (trigger.file_arrival?.url) {
-      return { text: `When a file lands in ${trigger.file_arrival.url}${pause}`, node: `When a file lands${pause}` };
-    }
-    // The structural preview keeps `table_names: ${var.tables}` as its text.
-    const tables = Array.isArray(trigger.table_update?.table_names) ? trigger.table_update.table_names : [];
-    if (tables.length > 0) {
-      return { text: `When ${tables.join(", ")} change${tables.length === 1 ? "s" : ""}${pause}`, node: `When ${plural(tables.length, "table")} change${pause}` };
-    }
-    if (trigger.periodic?.interval && trigger.periodic.unit) {
-      const unit = trigger.periodic.unit.toLowerCase();
-      const every = `Every ${trigger.periodic.interval} ${trigger.periodic.interval === 1 ? unit.replace(/s$/, "") : unit}`;
-      return { text: `${every}${pause}`, node: `${every}${pause}` };
-    }
-  }
-  // `triggers`, a model or a job completion trigger: the overview's words (issue 261).
-  const words = jobTriggerWords(job);
-  if (words) {
-    const lines = [words.full, ...(words.full.startsWith("Runs on any of ") ? (words.detail ?? []) : [])];
-    return { text: lines.join("; "), node: words.short };
+  if (triggerWords) {
+    const lines = [triggerWords.full, ...(triggerWords.detail ?? []), ...(triggerWords.condition ?? [])];
+    return { text: lines.join("; "), node: triggerWords.short };
   }
   // A job with no body is null, and `tasks: ${var.tasks}` stays text in the structural preview.
   const tasksOf = (other: unknown): JobTask[] => {

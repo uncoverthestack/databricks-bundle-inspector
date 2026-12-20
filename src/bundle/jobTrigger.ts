@@ -9,7 +9,7 @@ export interface JobTriggerWords {
   label: "Schedule" | "Trigger" | "Sync";
   short: string;
   full: string;
-  /** The raw cron, or the tables, when they add to `full`. */
+  /** The raw cron, tables, wait settings, or one description per trigger in a list. */
   detail?: string[];
   /** A job's SQL condition in words (issue 737): what must be true before the run goes ahead. */
   condition?: string[];
@@ -99,20 +99,26 @@ export function jobTriggerWords(job: JobTriggerFields): JobTriggerWords | undefi
 
 /**
  * The `triggers` list (beta, CLI 1.13.0 and later, issue 261): a run starts when any active one
- * fires. One entry reads as that trigger; several are joined with "or" in the details.
+ * fires. One entry reads as that trigger; several keep their own descriptions in the details.
  */
 function triggerListWords(list: unknown): JobTriggerWords | undefined {
-  const entries = (Array.isArray(list) ? list : []).filter(isObject).map((entry) => oneTrigger(entry));
-  const words = entries.filter((entry): entry is JobTriggerWords => entry !== undefined);
-  if (words.length === 0) return undefined;
-  if (words.length === 1 && entries.length === 1) return words[0];
-  const allPaused = words.length === entries.length && words.every((entry) => entry.short.endsWith(PAUSED_TAIL));
-  const lines = words.map((entry) => `${entry.full}${entry.condition ? ", if its SQL condition is met" : ""}`);
+  if (typeof list === "string" && /^\$\{[^}]+\}$/.test(list)) {
+    return { label: "Trigger", short: "Triggers unresolved", full: "Triggers are set by an unresolved reference" };
+  }
+  if (!Array.isArray(list) || list.length === 0) return undefined;
+
+  const entries = list.map((entry) => isObject(entry) ? oneTrigger(entry) : undefined);
+  if (entries.length === 1 && entries[0]) return entries[0];
+
+  const allPaused = entries.every((entry) => entry?.short.endsWith(PAUSED_TAIL));
+  const count = entries.length === 1 ? "1 trigger" : `${entries.length} triggers`;
   return {
     label: "Trigger",
-    short: `${entries.length} triggers${allPaused ? PAUSED_TAIL : ""}`,
-    full: `Runs on any of ${entries.length} triggers`,
-    detail: entries.length > words.length ? [...lines, `${entries.length - words.length} more not shown`] : lines,
+    short: `${count}${allPaused ? PAUSED_TAIL : ""}`,
+    full: entries.length === 1 ? "1 trigger configured" : `Runs on any of ${count}`,
+    detail: entries.map((entry, index) => entry
+      ? [entry.full, ...(entry.detail ?? []), ...(entry.condition ?? [])].join(" · ")
+      : `Trigger ${index + 1}: details unavailable`),
   };
 }
 
@@ -176,10 +182,11 @@ function triggerKindWords(trigger: Record<string, unknown>): JobTriggerWords | u
   if (isObject(trigger.periodic)) {
     const interval = trigger.periodic.interval;
     const unit = text(trigger.periodic.unit)?.toLowerCase();
-    if (typeof interval === "number" && interval > 0 && unit) {
+    if (typeof interval === "number" && interval > 0 && unit && !unit.includes("${")) {
       const words = `Every ${interval === 1 ? unit.replace(/s$/, "") : `${interval} ${unit}`}`;
       return withPause({ label: "Trigger", short: words, full: words }, isPaused);
     }
+    return withPause({ label: "Trigger", short: "Periodic trigger", full: "Periodic trigger (interval or unit unavailable)" }, isPaused);
   }
   if (isObject(trigger.table_update) || isObject(trigger.table)) {
     const config = isObject(trigger.table_update) ? trigger.table_update : (trigger.table as Record<string, unknown>);
@@ -216,9 +223,16 @@ function triggerKindWords(trigger: Record<string, unknown>): JobTriggerWords | u
   if (isObject(trigger.job_completion)) {
     const jobs = (Array.isArray(trigger.job_completion.jobs) ? trigger.job_completion.jobs : []).filter(isObject);
     // The CLI schema: "Defaults to SUCCESS."
-    const [one, many] = JOB_COMPLETION_STATUS[text(trigger.job_completion.if_status)?.toUpperCase() ?? "SUCCESS"] ?? JOB_COMPLETION_STATUS.SUCCESS!;
+    const status = trigger.job_completion.if_status;
+    const [one, many] = JOB_COMPLETION_STATUS[status === undefined ? "SUCCESS" : text(status)?.toUpperCase() ?? ""]
+      ?? ["completes with the configured status", "complete with the configured status"];
     const full = jobs.length === 1 ? `When 1 other job ${one}` : jobs.length > 1 ? `When all ${jobs.length} other jobs ${many}` : `When other jobs ${many}`;
-    const ids = jobs.map((entry) => text(entry.job_id)).filter((id): id is string => id !== undefined).map((id) => `Job ${id}`);
+    const ids = jobs.flatMap((entry) => {
+      const id = text(entry.job_id);
+      const workspace = text(entry.workspace_id);
+      if (!id) return [];
+      return [`Job ${id}${workspace ? ` (workspace ${workspace})` : ""}`];
+    });
     return withPause(withDetail({ label: "Trigger", short: "After other jobs", full }, ids), isPaused);
   }
   return undefined;

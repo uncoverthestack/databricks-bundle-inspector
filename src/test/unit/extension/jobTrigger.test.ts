@@ -140,16 +140,50 @@ describe("jobTriggerWords: every way a job starts (#261)", () => {
       label: "Trigger",
       short: "2 triggers · Paused",
       full: "Runs on any of 2 triggers",
-      detail: ["Every hour (paused)", "When new files arrive (paused), if its SQL condition is met"],
+      detail: ["Every hour (paused)", "When new files arrive (paused) · /Volumes/a/b/c/ · Runs only when query q1 returns rows"],
     });
   });
 
-  test("near miss: an entry the words can't read is counted, not dropped; a list in a variable says nothing", () => {
-    const words = jobTriggerWords({ triggers: [{ periodic: { interval: 1, unit: "DAYS" } }, { unknown_kind: {} }] });
-    expect(words?.short).toBe("2 triggers");
-    expect(words?.detail).toEqual(["Every day", "1 more not shown"]);
-    expect(jobTriggerWords({ triggers: "${var.triggers}" })).toBeUndefined();
+  test("list details keep the settings of each trigger together", () => {
+    const words = jobTriggerWords({
+      triggers: [
+        { file_arrival: { url: "/Volumes/a/b/first/", wait_after_last_change_seconds: 120 } },
+        { file_arrival: { url: "/Volumes/a/b/second/" }, sql_condition: { sql_query_id: "query", warehouse_id: "warehouse" } },
+        { table_update: { table_names: ["main.a.one", "main.a.two"], condition: "ALL_UPDATED", min_time_between_triggers_seconds: 3600 } },
+        { model: { securable_name: "main.ml.churn", aliases: ["champion"], condition: "MODEL_ALIAS_SET" } },
+        { job_completion: { jobs: [{ job_id: "123", workspace_id: "456" }], if_status: "FAILED" } },
+      ],
+    });
+    expect(words?.short).toBe("5 triggers");
+    expect(words?.detail).toEqual([
+      "When new files arrive · /Volumes/a/b/first/ · Waits until no file activity for 2 minutes",
+      "When new files arrive · /Volumes/a/b/second/ · Runs only when query query returns rows · On warehouse warehouse",
+      "When all 2 tables are updated · main.a.one · main.a.two · At least 1 hour between runs",
+      "When an alias is set on a model version · main.ml.churn · Aliases: champion",
+      "When 1 other job fails · Job 123 (workspace 456)",
+    ]);
+  });
+
+  test("preserves the count and position of unresolved entries", () => {
+    const words = jobTriggerWords({ triggers: [{ periodic: { interval: 1, unit: "DAYS" } }, { unknown_kind: {} }, "${var.other_trigger}"] });
+    expect(words?.short).toBe("3 triggers");
+    expect(words?.detail).toEqual(["Every day", "Trigger 2: details unavailable", "Trigger 3: details unavailable"]);
+    expect(jobTriggerWords({ triggers: ["${var.other_trigger}"] })).toEqual({
+      label: "Trigger", short: "1 trigger", full: "1 trigger configured", detail: ["Trigger 1: details unavailable"],
+    });
+    expect(jobTriggerWords({ triggers: [{ periodic: { interval: "${var.interval}", unit: "DAYS" } }] })?.full)
+      .toBe("Periodic trigger (interval or unit unavailable)");
+    expect(jobTriggerWords({ triggers: [{ periodic: { interval: 1, unit: "${var.unit}" } }] })?.full)
+      .toBe("Periodic trigger (interval or unit unavailable)");
+    expect(jobTriggerWords({ triggers: "${var.triggers}" })?.short).toBe("Triggers unresolved");
     expect(jobTriggerWords({ triggers: [] })).toBeUndefined();
+  });
+
+  test("job completion with an explicit unresolved status does not assume SUCCESS", () => {
+    expect(jobTriggerWords({ trigger: { job_completion: { if_status: "${var.status}", jobs: [{ job_id: "123" }] } } })?.full)
+      .toBe("When 1 other job completes with the configured status");
+    expect(jobTriggerWords({ trigger: { job_completion: { if_status: "UNKNOWN", jobs: [{ job_id: "123" }, { job_id: "456" }] } } })?.full)
+      .toBe("When all 2 other jobs complete with the configured status");
   });
 
   test("the legacy fields still win over triggers", () => {

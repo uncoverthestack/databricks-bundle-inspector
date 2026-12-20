@@ -295,12 +295,47 @@ describe("text with a lone carriage return stays on its line", () => {
 
 describe("a triggers list in the report (issue 261)", () => {
   const periodic = (interval: number, pause?: string) => ({ periodic: { interval, unit: "DAYS" }, ...(pause ? { pause_status: pause } : {}) });
+  const parsed: ParsedBundleConfig = { bundle: { name: "demo" } };
 
   test("lists each trigger when every one is paused, as when some are", () => {
-    const allPaused = startsText({ triggers: [periodic(1, "PAUSED"), periodic(2, "PAUSED")], tasks: [] }, "j", {} as ParsedBundleConfig);
+    const allPaused = startsText({ triggers: [periodic(1, "PAUSED"), periodic(2, "PAUSED")], tasks: [] }, "j", parsed);
     expect(allPaused.text).toBe("Runs on any of 2 triggers; Every day (paused); Every 2 days (paused)");
     expect(allPaused.node).toBe("2 triggers · Paused");
-    const somePaused = startsText({ triggers: [periodic(1, "PAUSED"), periodic(2)], tasks: [] }, "j", {} as ParsedBundleConfig);
+    const somePaused = startsText({ triggers: [periodic(1, "PAUSED"), periodic(2)], tasks: [] }, "j", parsed);
     expect(somePaused.text).toBe("Runs on any of 2 triggers; Every day (paused); Every 2 days");
+  });
+
+  test("single and multiple triggers preserve their configuration and SQL conditions", () => {
+    const file = {
+      file_arrival: { url: "/Volumes/a/b/incoming/", wait_after_last_change_seconds: 120 },
+      sql_condition: { sql_query_id: "q1", warehouse_id: "w1" },
+    };
+    const tables = { table_update: { table_names: ["main.a.one", "main.a.two"], condition: "ANY_UPDATED" } };
+    const single = startsText({ triggers: [file] }, "j", parsed);
+    expect(single.text).toBe("When new files arrive; /Volumes/a/b/incoming/; Waits until no file activity for 2 minutes; Runs only when query q1 returns rows; On warehouse w1");
+    expect(single.node).toBe("On file arrival · if SQL condition");
+    const multiple = startsText({ triggers: [file, tables] }, "j", parsed);
+    expect(multiple.text).toContain("When new files arrive · /Volumes/a/b/incoming/ · Waits until no file activity for 2 minutes · Runs only when query q1 returns rows · On warehouse w1");
+    expect(multiple.text).toContain("When any of 2 tables is updated · main.a.one · main.a.two");
+
+    expect(startsText({ trigger: tables }, "j", parsed).text).toBe("When any of 2 tables is updated; main.a.one; main.a.two");
+    expect(startsText({ trigger: { table_update: { ...tables.table_update, condition: "ALL_UPDATED" } } }, "j", parsed).text)
+      .toBe("When all 2 tables are updated; main.a.one; main.a.two");
+  });
+
+  test("legacy schedule SQL conditions survive both Markdown and plain report formatting", () => {
+    const starts = startsText({
+      schedule: { quartz_cron_expression: "0 0 * * * ?", sql_condition: { sql_query_id: "q1" } },
+    }, "j", parsed);
+    expect(starts.text).toContain("cron `0 0 * * * ?`; Runs only when query q1 returns rows");
+    expect(starts.plain).toContain("cron 0 0 * * * ?; Runs only when query q1 returns rows");
+    expect(starts.node).toBe("Runs every hour · if SQL condition");
+  });
+
+  test("unresolved trigger lists still describe a configured trigger", () => {
+    expect(startsText({ triggers: [{ periodic: { interval: "${var.interval}", unit: "DAYS" } }] }, "j", parsed).text)
+      .toBe("Periodic trigger (interval or unit unavailable)");
+    expect(startsText({ triggers: ["${var.trigger}"] }, "j", parsed).text).toBe("1 trigger configured; Trigger 1: details unavailable");
+    expect(startsText({ triggers: "${var.triggers}" }, "j", parsed).node).toBe("Triggers unresolved");
   });
 });
