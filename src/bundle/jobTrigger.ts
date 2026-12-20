@@ -5,8 +5,8 @@ import { describeCronExpression } from "./graph/cronDescription.js";
  * table name, a path or a raw cron. `full` and `detail` are for the job's details.
  */
 export interface JobTriggerWords {
-  /** "Schedule" for `schedule`, else "Trigger". */
-  label: "Schedule" | "Trigger" | "Sync";
+  /** "Schedule" for `schedule`, else "Trigger"; "Stored in" for a secret scope's backend (issue 571). */
+  label: "Schedule" | "Trigger" | "Sync" | "Stored in";
   short: string;
   full: string;
   /** The raw cron, tables, wait settings, or one description per trigger in a list. */
@@ -247,6 +247,27 @@ function triggerKindWords(trigger: Record<string, unknown>): JobTriggerWords | u
     return withPause({ label: "Trigger", short: "Trigger unresolved", full: "Trigger settings are set by an unresolved reference" }, isPaused);
   }
   return undefined;
+}
+
+/**
+ * Names for a secret scope's `backend_type`; the CLI schema allows DATABRICKS and AZURE_KEYVAULT.
+ * A Map, so a value such as `__proto__` or `constructor` finds nothing.
+ */
+const SCOPE_BACKENDS = new Map<string, string>([["AZURE_KEYVAULT", "Azure Key Vault"]]);
+
+/**
+ * Where a bundle secret scope keeps its secrets (issue 571), when not in Databricks. A value
+ * without a name here shows as written, in quotes, so a new backend still gets a label and an
+ * invalid one doesn't look valid: `"Azure Key Vault"` or `" DATABRICKS"` is not read as a real
+ * backend. Matched exactly, as the CLI's enum check does: `azure_keyvault` gets a CLI warning.
+ * A value the preview leaves as a variable says nothing.
+ */
+export function scopeBackendWords(scope: { backend_type?: unknown; keyvault_metadata?: unknown }): JobTriggerWords | undefined {
+  const written = typeof scope.backend_type === "string" ? scope.backend_type : "";
+  if (!written || written.includes("${") || written === "DATABRICKS") return undefined;
+  const name = SCOPE_BACKENDS.get(written) ?? JSON.stringify(written);
+  const dns = isObject(scope.keyvault_metadata) ? text(scope.keyvault_metadata.dns_name) : undefined;
+  return { label: "Stored in", short: name, full: name, ...(dns && !dns.includes("${") ? { detail: [dns] } : {}) };
 }
 
 /** A synced table's sync mode (issue 737), from the CLI schema's description of scheduling_policy. */

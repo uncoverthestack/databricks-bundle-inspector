@@ -3,7 +3,7 @@
  * links between them. Built from the graph the extension sends, so it shows only what the
  * bundle says. Left column: what runs or shows something. Right column: what those use.
  */
-import { featureScheduleWords, scheduleWords, syncModeWords, type JobTriggerWords } from "./jobTrigger.js";
+import { featureScheduleWords, scheduleWords, scopeBackendWords, syncModeWords, type JobTriggerWords } from "./jobTrigger.js";
 import { buildJobUses, computeName, jobUsesIndex, type UsesSource } from "./jobUses.js";
 import { clusterSettings, jobOwnSettings, objectValue, serverlessSettings, warehouseSettings, type ComputeSettings } from "./computeSettings.js";
 import { bundleSettings, type BundleSettings, type BundleSettingsSource } from "./bundleSettings.js";
@@ -579,6 +579,13 @@ export function buildBundleOverview(
   for (const item of items.values()) {
     if (item.source !== "bundle" || !item.resourceGroup) continue;
     const words = resourceScheduleWords(item.resourceGroup, nodeById.get(item.id)?.data ?? {});
+    if (words) item.trigger = words;
+  }
+
+  // Where a bundle secret scope keeps its secrets, when not in Databricks (issue 571).
+  for (const item of items.values()) {
+    if (item.source !== "bundle" || item.resourceGroup !== "secret_scopes") continue;
+    const words = scopeBackendWords((nodeById.get(item.id)?.data ?? {}) as Record<string, unknown>);
     if (words) item.trigger = words;
   }
 
