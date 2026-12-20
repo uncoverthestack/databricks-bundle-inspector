@@ -149,13 +149,15 @@ const SCOPE_BACKENDS: Record<string, string> = { AZURE_KEYVAULT: "Azure Key Vaul
 
 /**
  * Where a bundle secret scope keeps its secrets (issue 571), when not in Databricks. A value
- * without a name here shows as written, so a new backend still gets a label. A value the
- * preview leaves as a variable says nothing.
+ * without a name here shows as written, so a new backend still gets a label. Matched exactly,
+ * as the CLI's enum check does: `azure_keyvault` gets a CLI warning and shows as written. A
+ * value the preview leaves as a variable says nothing.
  */
 export function scopeBackendWords(scope: { backend_type?: unknown; keyvault_metadata?: unknown }): JobTriggerWords | undefined {
   const backend = text(scope.backend_type);
-  if (!backend || backend.includes("${") || backend.toUpperCase() === "DATABRICKS") return undefined;
-  const name = SCOPE_BACKENDS[backend.toUpperCase()] ?? backend;
+  const written = typeof scope.backend_type === "string" ? scope.backend_type : "";
+  if (!backend || backend.includes("${") || written === "DATABRICKS") return undefined;
+  const name = SCOPE_BACKENDS[written] ?? backend;
   const dns = isObject(scope.keyvault_metadata) ? text(scope.keyvault_metadata.dns_name) : undefined;
   return { label: "Stored in", short: name, full: name, ...(dns && !dns.includes("${") ? { detail: [dns] } : {}) };
 }

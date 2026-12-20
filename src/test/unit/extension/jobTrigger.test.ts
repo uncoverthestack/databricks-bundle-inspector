@@ -81,5 +81,9 @@ describe("scopeBackendWords (#571)", () => {
     expect(scopeBackendWords({ backend_type: "${var.backend}" })).toBeUndefined();
     expect(scopeBackendWords({ backend_type: "AZURE_KEYVAULT" })).toEqual({ label: "Stored in", short: "Azure Key Vault", full: "Azure Key Vault" });
     expect(scopeBackendWords({ backend_type: "NEW_STORE" })?.short).toBe("NEW_STORE");
+    // Near miss: the CLI matches enum values exactly, so other cases are not given a name.
+    expect(scopeBackendWords({ backend_type: "azure_keyvault" })?.short).toBe("azure_keyvault");
+    expect(scopeBackendWords({ backend_type: "databricks" })?.short).toBe("databricks");
+    expect(scopeBackendWords({ backend_type: " AZURE_KEYVAULT" })?.short).toBe("AZURE_KEYVAULT");
   });
 });
