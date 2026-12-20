@@ -3,8 +3,6 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { dataFlowColumnHeadings, dataFlowColumns, dataFlowSummary } from "../../bundle/pipelineDataFlow";
 import { UI_COLOR } from "../lib/vscodeTheme";
 
-/** @typedef {import("../../bundle/pipelineDataFlow").DataFlowNode} DataFlowNode */
-
 /** @type {Record<import("../../bundle/pipelineDataFlow").DataFlowNodeKind, string>} */
 const KIND_WORDS = {
   streaming_table: "streaming table",
@@ -13,17 +11,11 @@ const KIND_WORDS = {
   table: "table",
   flow_target: "written by a flow",
   outside: "outside this pipeline",
-  files: "files",
+  files: "files · outside this pipeline",
 };
 const UNREAD_SHOWN = 5;
 
 const baseName = (/** @type {string} */ file) => file.split(/[\\/]/).pop() ?? file;
-
-/** "silver.sql · line 4": the file is always named (issue 883). */
-/** @param {DataFlowNode} node */
-function fileLinkText(node) {
-  return `${baseName(node.file)} · line ${node.line}`;
-}
 
 /**
  * A pipeline's data flow from its SQL (issue 398): what it reads from outside, the tables and
@@ -212,15 +204,16 @@ export default function PipelineDataFlow({ flow, onOpenFile, resolveName }) {
                             {node.maybeSameAs ? `may be the same as ${node.maybeSameAs}` : KIND_WORDS[node.kind]}
                             {node.pipelineOnly ? " · this pipeline only" : ""}
                           </span>
-                          {!outside && node.line > 0 && (
+                          {node.line > 0 && (
                             <button
                               type="button"
                               data-data-flow-open={node.id}
                               onClick={() => onOpenFile?.(node.file, node.line)}
                               title={`Open ${node.file} on line ${node.line}`}
-                              className="max-w-full self-start truncate text-left text-[11px] text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                              className="flex max-w-full self-start text-left text-[11px] text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                             >
-                              {fileLinkText(node)}
+                              <span className="min-w-0 truncate">{baseName(node.file)}</span>
+                              <span className="shrink-0 whitespace-pre" data-data-flow-line>{` · line ${node.line}`}</span>
                             </button>
                           )}
                           {(unreadInto.get(node.id) ?? 0) > 0 && (

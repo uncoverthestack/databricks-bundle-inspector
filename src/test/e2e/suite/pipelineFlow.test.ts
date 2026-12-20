@@ -150,10 +150,12 @@ export function pipelineFlowSuite() {
         const box = node.getBoundingClientRect();
         const kind = node.querySelector("[data-data-flow-kind-words]");
         const link = node.querySelector("[data-data-flow-open]");
+        const line = link?.querySelector("[data-data-flow-line]");
         const inside = (el) => !el || (el.getBoundingClientRect().right <= box.right + 1 && el.getBoundingClientRect().left >= box.left - 1);
-        return { id: node.dataset.dataFlowNode, kindWidth: kind ? Math.round(kind.getBoundingClientRect().width) : 0, kindText: kind?.textContent ?? "", linkInside: inside(link), link: link?.textContent ?? null, overflow: node.scrollWidth > node.clientWidth + 1 };
+        return { id: node.dataset.dataFlowNode, kindWidth: kind ? Math.round(kind.getBoundingClientRect().width) : 0, kindText: kind?.textContent ?? "", linkInside: inside(link), lineVisible: Boolean(line && inside(line) && line.scrollWidth <= line.clientWidth + 1), link: link?.textContent ?? null, overflow: node.scrollWidth > node.clientWidth + 1 };
       })`);
       for (const box of boxes) {
+        assert.equal(box.lineVisible, true, `${box.id} keeps its line number visible: ${JSON.stringify(box)}`);
         assert.equal(box.linkInside, true, `${box.id} keeps its file link inside: ${JSON.stringify(box)}`);
         assert.equal(box.overflow, false, `${box.id} has nothing spilling out: ${JSON.stringify(box)}`);
       }
@@ -161,6 +163,11 @@ export function pipelineFlowSuite() {
       const long = boxes.find((box: any) => box.id === "dataset:orders_by_region_with_a_long_descriptive_name");
       // The file is always named (#883), also when it is named after its table.
       assert.equal(long?.link, "orders_by_region_with_a_long_descriptive_name.sql · line 3");
+      for (const node of shown.nodes.filter((node) => node.dashed)) {
+        const source = boxes.find((box: any) => box.id === node.id);
+        assert.match(source?.kindText ?? "", /outside this pipeline/);
+        assert.match(source?.link ?? "", /\.sql · line \d+$/);
+      }
       assert.match(await evaluate(`document.querySelector("[data-data-flow-summary]")?.textContent ?? ""`), /tables and views · .* SQL files?/);
       const headings = JSON.parse(await evaluate(`JSON.stringify([...document.querySelectorAll("[data-data-flow-heading]")].map((h) => h.textContent))`));
       assert.ok(headings.includes("Step 1") && headings.every((h: string) => h === "Outside sources" || /^Step \d+$/.test(h)), `columns are headed: ${JSON.stringify(headings)}`);
@@ -188,6 +195,16 @@ export function pipelineFlowSuite() {
         return Boolean(editor?.document.fileName.endsWith("silver.sql")) &&
           editor!.document.lineAt(editor!.selection.active.line).text.includes("orders_by_region");
       }, "silver.sql on the orders_by_region line");
+    });
+
+    it("an outside source opens the SQL on the line that reads it", async () => {
+      await openPipeline();
+      await evaluate(`document.querySelector('[data-data-flow-open="outside:main.archive.orders_2024"]').click()`);
+      await waitFor(async () => {
+        const editor = vscode.window.activeTextEditor;
+        return Boolean(editor?.document.fileName.endsWith("backfill.sql")) &&
+          editor!.document.lineAt(editor!.selection.active.line).text.includes("main.archive.orders_2024");
+      }, "backfill.sql on the outside source's read");
     });
 
     it("a narrow panel scrolls the data flow inside itself, never the page", async () => {
