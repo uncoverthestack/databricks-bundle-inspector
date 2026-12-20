@@ -41,7 +41,7 @@ resources:
           depends_on:
             - task_key: is_weekday
               outcome: "false"
-          # A disabled task: stripes and a DISABLED label; run_if only on hover (#930).
+          # A disabled task: stripes and a DISABLED label; run_if visible on the box (#930).
           disabled: true
           run_if: ALL_DONE
           notebook_task:

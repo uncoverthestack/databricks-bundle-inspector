@@ -2,7 +2,7 @@
 import { Handle, Position } from "@xyflow/react";
 import ProblemBadge from "./ProblemBadge";
 import TypeDot from "./TypeDot";
-import { EXIT_TOP } from "../lib/dagFlow";
+import { EXIT_TOP, RUN_IF_LABELS } from "../lib/dagFlow";
 import { badgeCounts, problemWords } from "../lib/taskProblems";
 import { UI_COLOR } from "../lib/vscodeTheme";
 
@@ -29,7 +29,7 @@ export default function TaskNode({ data, selected }) {
   const secondLine = exits
     ? data.subtitle || data.typeLabel
     : [data.typeLabel, data.subtitle].filter(Boolean).join(" · ");
-  // disabled and run_if as written in the bundle, on hover (issue 930): no tags beside the name.
+  // Keep the exact values on hover, with a short run_if label on the box (issue 930).
   const hoverText = [data.fullName ?? data.name, data.disabled ? "disabled: true" : "", data.runIf ? `run_if: ${data.runIf}` : ""]
     .filter(Boolean)
     .join("\n");
@@ -90,6 +90,11 @@ export default function TaskNode({ data, selected }) {
               {secondLine}
             </div>
           )
+        )}
+        {data.runIf && (
+          <div data-task-run-if className="mt-0.5 truncate text-[10px] leading-none text-fg-soft">
+            {RUN_IF_LABELS[data.runIf]}
+          </div>
         )}
       </div>
       {issueCount > 0 && (
