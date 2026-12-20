@@ -215,7 +215,7 @@ export function startsText(
   // `triggers`, a model or a job completion trigger: the overview's words (issue 261).
   const words = jobTriggerWords(job);
   if (words) {
-    const lines = [words.full, ...(words.label === "Trigger" && words.short.endsWith("triggers") ? (words.detail ?? []) : [])];
+    const lines = [words.full, ...(words.full.startsWith("Runs on any of ") ? (words.detail ?? []) : [])];
     return { text: lines.join("; "), node: words.short };
   }
   // A job with no body is null, and `tasks: ${var.tasks}` stays text in the structural preview.

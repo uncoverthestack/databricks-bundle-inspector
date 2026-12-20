@@ -6,6 +6,7 @@ import {
   REVIEW_REPORT_MAX_CHARACTERS,
   REVIEW_REPORT_TASK_LIMIT,
   jobReviewReport,
+  startsText,
   type ReviewReportContext,
 } from "../../../bundle/reviewReport.js";
 
@@ -289,5 +290,17 @@ describe("text with a lone carriage return stays on its line", () => {
     expect(markdown).not.toMatch(/\r/);
     // Escaped, in a code span or in a quoted Mermaid label, it shows as text; a line of its own would render a link.
     expect(markdown.split("\n").some((line) => line.trimStart().startsWith("[x]"))).toBe(false);
+  });
+});
+
+describe("a triggers list in the report (issue 261)", () => {
+  const periodic = (interval: number, pause?: string) => ({ periodic: { interval, unit: "DAYS" }, ...(pause ? { pause_status: pause } : {}) });
+
+  test("lists each trigger when every one is paused, as when some are", () => {
+    const allPaused = startsText({ triggers: [periodic(1, "PAUSED"), periodic(2, "PAUSED")], tasks: [] }, "j", {} as ParsedBundleConfig);
+    expect(allPaused.text).toBe("Runs on any of 2 triggers; Every day (paused); Every 2 days (paused)");
+    expect(allPaused.node).toBe("2 triggers · Paused");
+    const somePaused = startsText({ triggers: [periodic(1, "PAUSED"), periodic(2)], tasks: [] }, "j", {} as ParsedBundleConfig);
+    expect(somePaused.text).toBe("Runs on any of 2 triggers; Every day (paused); Every 2 days");
   });
 });
