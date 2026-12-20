@@ -1,3 +1,4 @@
+import { parse } from "yaml";
 import type { SourceFile } from "./jobStructure.js";
 import type { YamlLocation } from "./sourceLocations.js";
 import { keyLocator } from "./targetChecks.js";
@@ -10,6 +11,9 @@ import { keyLocator } from "./targetChecks.js";
  * deployed before, the direct engine uploads the files first, so an existing job ran the new
  * code with its old settings (live, CLI v1.28.0, 2026-11-27, #577).
  * The CLI reports it with no target either, so it is checked in both.
+ * A key with "[" fails the same way: validate passes and deploy crashes (live, CLI v1.32.0,
+ * 2026-12-20, #1091). The deploy engine reads "resources.<group>.<key>" as a path, so "."
+ * and "[" both point it elsewhere; databricks/cli#8109 rejects the same two characters.
  */
 export interface ResourceKeyFinding {
   group: string;
@@ -17,6 +21,37 @@ export interface ResourceKeyFinding {
   title: string;
   fixHint: string;
   location?: YamlLocation;
+}
+
+/** Characters the deploy engine reads as path syntax in a resource key. */
+const PATH_CHARACTERS = [".", "["] as const;
+const CHARACTER_NAMES: Record<(typeof PATH_CHARACTERS)[number], string> = { ".": "a dot", "[": 'a "["' };
+
+/**
+ * Every key under any `resources.<group>` in a file, read without resolving YAML merges, so a
+ * merge entry the CLI resolves differently (a key repeated across `<<` sources) still counts as
+ * taken. Too many names only makes a suggestion skip a few more.
+ */
+function resourceKeysAnywhere(file: SourceFile): string[] {
+  let raw: unknown = file.doc;
+  if (file.text !== undefined) {
+    try {
+      raw = parse(file.text, { merge: false, uniqueKeys: false });
+    } catch {
+      // Keep the parsed document.
+    }
+  }
+  const found: string[] = [];
+  const walk = (node: unknown, depth: number): void => {
+    if (depth > 64 || typeof node !== "object" || node === null) return;
+    if (Array.isArray(node)) return node.forEach((item) => walk(item, depth + 1));
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "resources") for (const entries of Object.values(record(value))) found.push(...Object.keys(record(entries)));
+      walk(value, depth + 1);
+    }
+  };
+  walk(raw, 0);
+  return found;
 }
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -45,13 +80,18 @@ export function findResourceKeyProblems(cliOutput: unknown, files: SourceFile[])
   );
   // A key must be unique across every resource type and script (the CLI's unique_resource_keys),
   // so a suggested name skips the keys the bundle has and the names already suggested.
+  // A real target's output has only that target's resources, so the YAML's other targets are read
+  // too: a name another target uses would merge the renamed resource into that one (#1091).
+  const writtenKeys = files.flatMap(resourceKeysAnywhere);
   const taken = new Set([
     ...keys.map(([, key]) => key),
+    ...writtenKeys,
     ...files.flatMap((file) => Object.keys(record(record(file.doc).scripts))),
     ...Object.keys(record(bundle.scripts)),
   ]);
   const suggest = (key: string) => {
-    const base = key.replace(/\./g, "_");
+    // "*" is rejected at validate from CLI v1.32.0, so it is dropped too; "load[*]" becomes "load".
+    const base = key.replace(/[.[]/g, "_").replace(/[\]*]/g, "").replace(/_+$/, "") || "resource";
     let name = base;
     for (let n = 2; taken.has(name); n++) name = `${base}_${n}`;
     taken.add(name);
@@ -59,7 +99,8 @@ export function findResourceKeyProblems(cliOutput: unknown, files: SourceFile[])
   };
   for (const [group, key] of keys) {
     const id = `${group}.${key}`;
-    if (!key.includes(".") || seen.has(id)) continue;
+    const bad = PATH_CHARACTERS.filter((character) => key.includes(character));
+    if (bad.length === 0 || seen.has(id)) continue;
     seen.add(id);
     // Written in the bundle's resources, or only in a target's.
     const location =
@@ -68,7 +109,7 @@ export function findResourceKeyProblems(cliOutput: unknown, files: SourceFile[])
     findings.push({
       group,
       key,
-      title: `The resource key "${key}" has a dot, which deploy doesn't accept, so deploy may fail.`,
+      title: `The resource key "${key}" has ${bad.map((character) => CHARACTER_NAMES[character]).join(" and ")}, which deploy doesn't accept, so deploy may fail.`,
       fixHint: `Rename it to "${suggest(key)}" and update any \${resources.${group}.${key}...} references. Otherwise deploy crashes, and jobs deployed before may run the new code with their old settings.`,
       ...(location ? { location } : {}),
     });
