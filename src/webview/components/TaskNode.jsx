@@ -8,6 +8,8 @@ import { UI_COLOR } from "../lib/vscodeTheme";
 
 // A ring where a branch line starts. Nothing can be dragged from it: the graph is read-only.
 const EXIT_DOT = { width: 9, height: 9, background: UI_COLOR.widget, border: `1.5px solid ${UI_COLOR.fg}` };
+/** A disabled task's stripes, from the text colour so they show in light and dark themes (issue 930). */
+const DISABLED_STRIPES = `repeating-linear-gradient(135deg, color-mix(in srgb, ${UI_COLOR.fg} 7%, transparent) 0 6px, transparent 6px 12px)`;
 
 /**
  * @param {{
@@ -27,6 +29,10 @@ export default function TaskNode({ data, selected }) {
   const secondLine = exits
     ? data.subtitle || data.typeLabel
     : [data.typeLabel, data.subtitle].filter(Boolean).join(" · ");
+  // disabled and run_if as written in the bundle, on hover (issue 930): no tags beside the name.
+  const hoverText = [data.fullName ?? data.name, data.disabled ? "disabled: true" : "", data.runIf ? `run_if: ${data.runIf}` : ""]
+    .filter(Boolean)
+    .join("\n");
   return (
     <div
       style={{
@@ -44,8 +50,11 @@ export default function TaskNode({ data, selected }) {
           : selected
             ? `color-mix(in srgb, ${UI_COLOR.accent} 10%, ${UI_COLOR.widget})`
             : UI_COLOR.widget,
+        // Faint stripes, the usual "switched off" look, seen even when zoomed out (issue 930).
+        ...(data.disabled ? { backgroundImage: DISABLED_STRIPES } : {}),
         opacity: dimmed ? 0.48 : 1,
       }}
+      title={hoverText}
       data-problem-tone={tone}
       className={`flex items-center gap-2.5 ${exits ? "h-16" : "h-12"} rounded-xl border px-3 cursor-pointer transition-all hover:border-fg-soft`}
     >
@@ -58,20 +67,31 @@ export default function TaskNode({ data, selected }) {
         </>
       )}
       <TypeDot kind={data.kind} dot />
-      {/* With a tag, the name keeps room for a few letters; the tags shorten instead. */}
-      <div className={`flex-1 ${data.disabled || data.runIf ? "min-w-[4.5rem]" : "min-w-0"}`}>
+      <div className="flex-1 min-w-0">
         <div className="text-[13px] font-medium text-fg truncate leading-none mb-0.5">
-          <span title={data.fullName ?? data.name} style={data.disabled ? { textDecoration: "line-through" } : undefined}>{data.name}</span>
+          <span>{data.name}</span>
         </div>
-        {secondLine && (
-          <div className="text-[11px] text-muted truncate leading-none">
-            {secondLine}
+        {data.disabled ? (
+          // A label in heading capitals, first, so it never reads as part of the type text.
+          <div className="flex min-w-0 items-center gap-1 text-[11px] text-muted leading-none">
+            <span data-task-disabled className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.12em] text-fg-soft">
+              Disabled
+            </span>
+            {secondLine && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="min-w-0 truncate">{secondLine}</span>
+              </>
+            )}
           </div>
+        ) : (
+          secondLine && (
+            <div className="text-[11px] text-muted truncate leading-none">
+              {secondLine}
+            </div>
+          )
         )}
       </div>
-      {/* Grey tags, never faded: a dimmed box already means "not selected" (issue 930). */}
-      {data.disabled && <RunTag text="DISABLED" title="disabled: true" />}
-      {data.runIf && <RunTag text={data.runIf} title={`run_if: ${data.runIf}`} />}
       {issueCount > 0 && (
         <ProblemBadge
           count={issueCount}
@@ -112,14 +132,5 @@ export default function TaskNode({ data, selected }) {
         <Handle type="source" position={Position.Right} style={{ opacity: 0 }} />
       )}
     </div>
-  );
-}
-
-/** @param {{ text: string, title: string }} props */
-function RunTag({ text, title }) {
-  return (
-    <span data-task-run-tag={text} title={title} className="min-w-0 truncate rounded border border-line px-1 text-[10px] font-semibold leading-4 text-fg-soft">
-      {text}
-    </span>
   );
 }

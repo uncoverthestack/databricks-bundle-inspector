@@ -384,6 +384,18 @@ export function themesSuite() {
       await vscode.commands.executeCommand("workbench.action.closeAllEditors");
     });
 
+    it("a disabled task has stripes and a DISABLED label; run_if is on hover (#930)", async () => {
+      const box = JSON.parse(
+        await evaluate(`JSON.stringify((() => {
+          const box = [...document.querySelectorAll(".react-flow__node > div")].find((b) => b.textContent.includes("on_weekend"));
+          return { label: box?.querySelector("[data-task-disabled]")?.textContent ?? "", title: box?.title ?? "", stripes: box ? getComputedStyle(box).backgroundImage : "" };
+        })())`),
+      );
+      assert.equal(box.label.trim().toLowerCase(), "disabled", JSON.stringify(box));
+      assert.equal(box.title, "on_weekend\ndisabled: true\nrun_if: ALL_DONE");
+      assert.match(box.stripes, /repeating-linear-gradient/);
+    });
+
     for (const theme of THEMES) {
       it(`${theme.name}: switched with the graph open`, async () => {
         await setTheme(theme.name);
