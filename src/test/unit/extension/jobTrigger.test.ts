@@ -83,7 +83,7 @@ describe("jobTriggerWords: every way a job starts (#261)", () => {
     expect(jobTriggerWords({ trigger: { table_update: { table_names: tables, condition: "SOME" } } })?.full).toBe("When 2 tables are updated");
     expect(
       jobTriggerWords({ trigger: { table_update: { table_names: ["main.a.one"], wait_after_last_change_seconds: 120, min_time_between_triggers_seconds: 3600 } } })?.detail,
-    ).toEqual(["main.a.one", "Waits until no table updates for 2 minutes", "At least 1 hour between runs"]);
+    ).toEqual(["main.a.one", "Waits until no table updates for 2 minutes", "At least 1 hour between trigger firings"]);
   });
 
   test("file arrival wait times; a zero or text wait adds nothing", () => {
@@ -139,7 +139,7 @@ describe("jobTriggerWords: every way a job starts (#261)", () => {
     ).toEqual({
       label: "Trigger",
       short: "2 triggers · Paused",
-      full: "Runs on any of 2 triggers",
+      full: "All 2 triggers are paused",
       detail: ["Every hour (paused)", "When new files arrive (paused) · /Volumes/a/b/c/ · Runs only when query q1 returns rows"],
     });
   });
@@ -158,7 +158,7 @@ describe("jobTriggerWords: every way a job starts (#261)", () => {
     expect(words?.detail).toEqual([
       "When new files arrive · /Volumes/a/b/first/ · Waits until no file activity for 2 minutes",
       "When new files arrive · /Volumes/a/b/second/ · Runs only when query query returns rows · On warehouse warehouse",
-      "When all 2 tables are updated · main.a.one · main.a.two · At least 1 hour between runs",
+      "When all 2 tables are updated · main.a.one · main.a.two · At least 1 hour between trigger firings",
       "When an alias is set on a model version · main.ml.churn · Aliases: champion",
       "When 1 other job fails · Job 123 (workspace 456)",
     ]);
@@ -184,6 +184,13 @@ describe("jobTriggerWords: every way a job starts (#261)", () => {
       .toBe("When 1 other job completes with the configured status");
     expect(jobTriggerWords({ trigger: { job_completion: { if_status: "UNKNOWN", jobs: [{ job_id: "123" }, { job_id: "456" }] } } })?.full)
       .toBe("When all 2 other jobs complete with the configured status");
+  });
+
+  test("unresolved legacy and nested trigger settings do not look like a manual job", () => {
+    expect(jobTriggerWords({ schedule: "${var.schedule}" })?.short).toBe("Schedule unresolved");
+    expect(jobTriggerWords({ continuous: "${var.continuous}" })?.short).toBe("Continuous setting unresolved");
+    expect(jobTriggerWords({ trigger: "${var.trigger}" })?.short).toBe("Trigger unresolved");
+    expect(jobTriggerWords({ triggers: [{ file_arrival: "${var.arrival}", pause_status: "PAUSED" }] })?.short).toBe("Trigger unresolved · Paused");
   });
 
   test("the legacy fields still win over triggers", () => {

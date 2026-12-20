@@ -656,16 +656,16 @@ function validationDiagnosticIssue(
     diagnostic.message,
   );
   // CLI 1.12 and older don't know a job's `triggers` (issue 261): validate warns, and deploy
-  // sends the job with no triggers at all, so it never starts on its own. The field is in the
+  // drops the list, leaving any legacy trigger settings in place. The field is in the
   // job schema from CLI 1.13.0. Live (2026-12-20): the same bundle deployed with 0 triggers on
   // 1.12.1, twice, and with both on 1.13.0.
-  const oldCliJob = fieldMatch?.[1]?.trim() === "triggers" ? /^resources\.jobs\.([^.[\]]+)$/.exec(diagnostic.yamlPath ?? "")?.[1] : undefined;
+  const oldCliJob = /^unknown field:/i.test(diagnostic.message) && fieldMatch?.[1]?.trim() === "triggers" ? /^resources\.jobs\.([^.[\]]+)$/.exec(diagnostic.yamlPath ?? "")?.[1] : undefined;
   if (oldCliJob) {
     return {
       kind: "unknown_or_deprecated_field",
       title: `Job "${oldCliJob}" may deploy with no triggers: this Databricks CLI doesn't know "triggers".`,
       detail: "triggers",
-      fixHint: "Databricks CLI 1.13.0 and newer know triggers. Older versions drop it with only this warning, so the job never starts on its own. Update the CLI, or use schedule, trigger or continuous.",
+      fixHint: "Databricks CLI 1.13.0 and newer know triggers. Older versions drop the list with only this warning. A job with no legacy trigger settings will no longer start on its own. Update the CLI, or use schedule, trigger or continuous.",
     };
   }
   if (fieldMatch?.[1]) {

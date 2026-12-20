@@ -460,6 +460,8 @@ describe("buildInspectorIssues", () => {
       kind: "unknown_or_deprecated_field",
       title: 'Job "nightly" may deploy with no triggers: this Databricks CLI doesn\'t know "triggers".',
     });
+    expect(issuesFor("unknown field: triggers", "resources.jobs.nightly")[0]?.fixHint).toContain("A job with no legacy trigger settings");
+    expect(issuesFor("deprecated field: triggers", "resources.jobs.nightly")[0]?.title).toBe("Unknown or deprecated field");
     // near miss: a `triggers` field anywhere else keeps the CLI's wording.
     expect(issuesFor("unknown field: triggers", "resources.pipelines.p")[0]?.title).toBe("Unknown or deprecated field");
     expect(issuesFor("unknown field: trigger_x", "resources.jobs.nightly")[0]?.title).toBe("Unknown or deprecated field");

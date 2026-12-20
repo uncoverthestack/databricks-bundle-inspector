@@ -188,7 +188,7 @@ export function startsText(
       plain: `${words}${pause}, cron ${schedule.quartz_cron_expression}${suffix}`,
     };
   }
-  if (job.continuous) {
+  if (typeof job.continuous === "object" && job.continuous !== null && !Array.isArray(job.continuous)) {
     const pause = paused(job.continuous) ? ", paused" : "";
     return { text: `Continuously${pause}`, node: `Always running${pause}` };
   }

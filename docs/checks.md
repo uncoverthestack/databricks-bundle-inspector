@@ -339,7 +339,7 @@ A job sets the `triggers` list and also one of `schedule`, `trigger` or `continu
 
 - **Severity:** error.
 - **Example:** a `schedule` and a `triggers` list with a periodic trigger. Deploy fails with `The 'triggers' field cannot be set together with any of 'schedule', 'trigger', or 'continuous'.`
-- **Fix:** move the schedule, trigger or continuous setting into the `triggers` list, or remove `triggers`.
+- **Fix:** convert the legacy settings to entries in the `triggers` list (put `pause_status` and `sql_condition` directly on the entry), or remove `triggers`.
 - **Checked:** CLI v1.32.0, broken and working deployed twice each.
 - **Limits:** a `triggers` list from a variable the preview can't resolve is not judged.
 

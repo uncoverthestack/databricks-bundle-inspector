@@ -16,7 +16,7 @@ export interface JobTriggerWords {
 }
 
 interface JobTriggerFields {
-  schedule?: { quartz_cron_expression?: unknown; timezone_id?: unknown; pause_status?: unknown; sql_condition?: unknown };
+  schedule?: unknown;
   continuous?: unknown;
   /** A list of trigger settings; see triggerListWords. */
   triggers?: unknown;
@@ -33,6 +33,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const text = (value: unknown): string | undefined => (typeof value === "string" && value.trim() ? value.trim() : undefined);
 
 const paused = (value: unknown) => value === "PAUSED";
+const isReference = (value: unknown) => typeof value === "string" && /^\$\{[^}]+\}$/.test(value);
 
 function names(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((name): name is string => typeof name === "string" && name.trim() !== "") : [];
@@ -71,12 +72,16 @@ export function scheduleWords(cron: string, timezone: string | undefined, isPaus
 function conditionWords(value: unknown): string[] | undefined {
   if (!isObject(value)) return undefined;
   const query = text(value.sql_query_id);
-  const changes = text(value.trigger_mode)?.toUpperCase() === "RESULT_VALUE_CHANGES";
-  const when = !query
+  const file = isObject(value.file) ? text(value.file.path) : undefined;
+  const source = query ? `query ${query}` : file ? `SQL file ${file}` : undefined;
+  const mode = value.trigger_mode;
+  const when = !source
     ? "Runs only when its SQL condition is met"
-    : changes
-      ? `Runs only when query ${query}'s value changes`
-      : `Runs only when query ${query} returns rows`;
+    : mode === "RESULT_VALUE_CHANGES"
+      ? `Runs only when ${source}'s value changes`
+      : mode === undefined || mode === "QUERY_RETURNS_ROWS"
+        ? `Runs only when ${source} returns rows`
+        : `Runs only when ${source} meets the configured SQL condition`;
   const warehouse = text(value.warehouse_id);
   return [when, ...(warehouse ? [`On warehouse ${warehouse}`] : [])];
 }
@@ -88,8 +93,11 @@ function conditionWords(value: unknown): string[] | undefined {
 export function jobTriggerWords(job: JobTriggerFields): JobTriggerWords | undefined {
   const cron = isObject(job.schedule) ? text(job.schedule.quartz_cron_expression) : undefined;
   if (cron && isObject(job.schedule)) return oneTrigger({ schedule: job.schedule, pause_status: job.schedule.pause_status, sql_condition: job.schedule.sql_condition });
+  if (isReference(job.schedule)) return { label: "Schedule", short: "Schedule unresolved", full: "Schedule is set by an unresolved reference" };
   // `continuous: {}` is still continuous: the job runs again as soon as a run ends.
   if (isObject(job.continuous)) return oneTrigger({ continuous: job.continuous, pause_status: job.continuous.pause_status });
+  if (isReference(job.continuous)) return { label: "Trigger", short: "Continuous setting unresolved", full: "Continuous setting is set by an unresolved reference" };
+  if (isReference(job.trigger)) return { label: "Trigger", short: "Trigger unresolved", full: "Trigger is set by an unresolved reference" };
   if (isObject(job.trigger)) {
     const words = oneTrigger(job.trigger);
     if (words) return words;
@@ -102,7 +110,7 @@ export function jobTriggerWords(job: JobTriggerFields): JobTriggerWords | undefi
  * fires. One entry reads as that trigger; several keep their own descriptions in the details.
  */
 function triggerListWords(list: unknown): JobTriggerWords | undefined {
-  if (typeof list === "string" && /^\$\{[^}]+\}$/.test(list)) {
+  if (isReference(list)) {
     return { label: "Trigger", short: "Triggers unresolved", full: "Triggers are set by an unresolved reference" };
   }
   if (!Array.isArray(list) || list.length === 0) return undefined;
@@ -115,7 +123,7 @@ function triggerListWords(list: unknown): JobTriggerWords | undefined {
   return {
     label: "Trigger",
     short: `${count}${allPaused ? PAUSED_TAIL : ""}`,
-    full: entries.length === 1 ? "1 trigger configured" : `Runs on any of ${count}`,
+    full: allPaused ? `All ${count} are paused` : entries.length === 1 ? "1 trigger configured" : `Runs on any of ${count}`,
     detail: entries.map((entry, index) => entry
       ? [entry.full, ...(entry.detail ?? []), ...(entry.condition ?? [])].join(" · ")
       : `Trigger ${index + 1}: details unavailable`),
@@ -149,7 +157,7 @@ function waitLines(config: Record<string, unknown>, what: string): string[] {
   const quiet = config.wait_after_last_change_seconds;
   const gap = config.min_time_between_triggers_seconds;
   if (typeof quiet === "number" && quiet > 0) lines.push(`Waits until no ${what} for ${seconds(quiet)}`);
-  if (typeof gap === "number" && gap > 0) lines.push(`At least ${seconds(gap)} between runs`);
+  if (typeof gap === "number" && gap > 0) lines.push(`At least ${seconds(gap)} between trigger firings`);
   return lines;
 }
 
@@ -234,6 +242,9 @@ function triggerKindWords(trigger: Record<string, unknown>): JobTriggerWords | u
       return [`Job ${id}${workspace ? ` (workspace ${workspace})` : ""}`];
     });
     return withPause(withDetail({ label: "Trigger", short: "After other jobs", full }, ids), isPaused);
+  }
+  if (["periodic", "schedule", "continuous", "file_arrival", "table_update", "table", "model", "job_completion"].some((kind) => isReference(trigger[kind]))) {
+    return withPause({ label: "Trigger", short: "Trigger unresolved", full: "Trigger settings are set by an unresolved reference" }, isPaused);
   }
   return undefined;
 }

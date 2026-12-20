@@ -683,37 +683,18 @@ function detectTaskType(task: JobTask): TaskPresentation {
   };
 }
 
-function formatTrigger(job: Job): string {
+function formatTrigger(job: Job, words: JobTriggerWords | undefined): string {
   if (job.schedule?.quartz_cron_expression) {
     const tz = job.schedule.timezone_id ? ` (${job.schedule.timezone_id})` : "";
     const pauseStatus = job.schedule.pause_status
       ? ` - ${job.schedule.pause_status}`
       : "";
-    return `Schedule: ${job.schedule.quartz_cron_expression}${tz}${pauseStatus}`;
+    return [`Schedule: ${job.schedule.quartz_cron_expression}${tz}${pauseStatus}`, ...(words?.condition ?? [])].join(" · ");
   }
-  if (job.continuous && typeof job.continuous === "object") {
+  if (job.continuous && typeof job.continuous === "object" && !Array.isArray(job.continuous)) {
     return job.continuous.pause_status ? `Continuous - ${job.continuous.pause_status}` : "Continuous";
   }
-  const trigger = job.trigger;
-  // `triggers`, a model or a job completion trigger (issue 261).
-  if (!trigger) return jobTriggerWords(job)?.full ?? "Not specified";
-  if (trigger.file_arrival?.url) {
-    return `File arrival: ${trigger.file_arrival.url}`;
-  }
-  const updatedTables = listOf(trigger.table_update?.table_names);
-  if (updatedTables?.length) {
-    return `Table update: ${updatedTables.join(", ")}`;
-  }
-  const tables = listOf(trigger.table?.table_names);
-  if (tables?.length) {
-    return `Table: ${tables.join(", ")}`;
-  }
-  if (trigger.periodic?.interval && trigger.periodic.unit) {
-    const { interval, unit } = trigger.periodic;
-    const unitLabel = interval === 1 ? unit.slice(0, -1) : unit;
-    return `Every ${interval} ${unitLabel.toLowerCase()}`;
-  }
-  return jobTriggerWords(job)?.full ?? "Not specified";
+  return words ? [words.full, ...(words.detail ?? []), ...(words.condition ?? [])].join(" · ") : "Not specified";
 }
 
 function formatRunAs(job: Job): string {
@@ -1585,7 +1566,7 @@ async function buildBundleGraph(
       kind: "job",
       nodeType: "job",
       displayName: resourceNode.displayName,
-      trigger: formatTrigger(job),
+      trigger: formatTrigger(job, triggerWords),
       ...(triggerWords ? { triggerWords } : {}),
       ...(job.schedule?.quartz_cron_expression
         ? {

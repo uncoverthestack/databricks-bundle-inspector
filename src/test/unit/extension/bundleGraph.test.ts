@@ -152,6 +152,14 @@ describe("extractBundleGraph", () => {
     expect(resourceNode?.kind).toBe("pipeline");
   });
 
+  test("includes the pause status and waits of legacy file triggers in the graph", async () => {
+    const graph = await extractBundleGraph({ bundle: { name: "demo" }, resources: { jobs: {
+      nightly: { trigger: { file_arrival: { url: "/Volumes/a/b/c", wait_after_last_change_seconds: 120 }, pause_status: "PAUSED" }, tasks: [] },
+    } } }, "/tmp/bundle-root");
+    const job = graph.nodes.find((node) => node.id === "resources.jobs.nightly");
+    expect(job?.trigger).toBe("When new files arrive (paused) · /Volumes/a/b/c · Waits until no file activity for 2 minutes");
+  });
+
   test("includes schedule pause status in job trigger summary", async () => {
     const graph = await extractBundleGraph({
       bundle: {

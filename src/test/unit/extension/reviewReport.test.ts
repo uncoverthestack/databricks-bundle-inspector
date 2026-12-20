@@ -299,7 +299,7 @@ describe("a triggers list in the report (issue 261)", () => {
 
   test("lists each trigger when every one is paused, as when some are", () => {
     const allPaused = startsText({ triggers: [periodic(1, "PAUSED"), periodic(2, "PAUSED")], tasks: [] }, "j", parsed);
-    expect(allPaused.text).toBe("Runs on any of 2 triggers; Every day (paused); Every 2 days (paused)");
+    expect(allPaused.text).toBe("All 2 triggers are paused; Every day (paused); Every 2 days (paused)");
     expect(allPaused.node).toBe("2 triggers · Paused");
     const somePaused = startsText({ triggers: [periodic(1, "PAUSED"), periodic(2)], tasks: [] }, "j", parsed);
     expect(somePaused.text).toBe("Runs on any of 2 triggers; Every day (paused); Every 2 days");
@@ -337,5 +337,6 @@ describe("a triggers list in the report (issue 261)", () => {
       .toBe("Periodic trigger (interval or unit unavailable)");
     expect(startsText({ triggers: ["${var.trigger}"] }, "j", parsed).text).toBe("1 trigger configured; Trigger 1: details unavailable");
     expect(startsText({ triggers: "${var.triggers}" }, "j", parsed).node).toBe("Triggers unresolved");
+    expect(startsText({ continuous: "${var.continuous}" }, "j", parsed).node).toBe("Continuous setting unresolved");
   });
 });

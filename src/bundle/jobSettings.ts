@@ -651,7 +651,7 @@ export function findJobSettingProblems(
           jobKey,
           subject: triggers.join("+"),
           title: `Use either triggers or ${triggers.join(", ")} on job "${jobKey}": a job can't have both, so deploy may fail.`,
-          fixHint: `Deploy fails with "The 'triggers' field cannot be set together with any of 'schedule', 'trigger', or 'continuous'." Move ${triggers.join(", ")} into the triggers list, or remove triggers.`,
+          fixHint: `Deploy fails with "The 'triggers' field cannot be set together with any of 'schedule', 'trigger', or 'continuous'." Convert the legacy settings to triggers entries (with pause_status and sql_condition on the entry), or remove triggers.`,
           ...at,
         });
       }
