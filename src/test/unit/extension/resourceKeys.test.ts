@@ -98,6 +98,14 @@ describe('resource keys with "[" (#1091)', () => {
     expect(finding!.fixHint).toContain('Rename it to "load_0_2"');
   });
 
+  test("a name hidden by a YAML merge the CLI resolves differently still counts as taken", () => {
+    const text =
+      'bundle:\n  name: stress\nresources:\n  jobs:\n    "load[0]":\n      name: Main job\ntargets:\n  dev: {}\n  <<:\n    - prod:\n        resources:\n          jobs:\n            other:\n              name: Other job\n    - prod:\n        resources:\n          jobs:\n            load_0:\n              name: Production job\n';
+    const devOutput = { bundle: { target: "dev" }, resources: { jobs: { "load[0]": { name: "Main job" } } } };
+    const [finding] = findResourceKeyProblems(devOutput, [sourceFile(text)]);
+    expect(finding!.fixHint).toContain('Rename it to "load_0_2"');
+  });
+
   test('the suggestion has no "*", which validate rejects from CLI v1.32.0', () => {
     const hints = findResourceKeyProblems({ resources: { jobs: { "load[*]": {}, "a.*": {} } } }, []).map((finding) => finding.fixHint);
     expect(hints[0]).toContain('Rename it to "load"');

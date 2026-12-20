@@ -1,3 +1,4 @@
+import { parse } from "yaml";
 import type { SourceFile } from "./jobStructure.js";
 import type { YamlLocation } from "./sourceLocations.js";
 import { keyLocator } from "./targetChecks.js";
@@ -25,6 +26,33 @@ export interface ResourceKeyFinding {
 /** Characters the deploy engine reads as path syntax in a resource key. */
 const PATH_CHARACTERS = [".", "["] as const;
 const CHARACTER_NAMES: Record<(typeof PATH_CHARACTERS)[number], string> = { ".": "a dot", "[": 'a "["' };
+
+/**
+ * Every key under any `resources.<group>` in a file, read without resolving YAML merges, so a
+ * merge entry the CLI resolves differently (a key repeated across `<<` sources) still counts as
+ * taken. Too many names only makes a suggestion skip a few more.
+ */
+function resourceKeysAnywhere(file: SourceFile): string[] {
+  let raw: unknown = file.doc;
+  if (file.text !== undefined) {
+    try {
+      raw = parse(file.text, { merge: false, uniqueKeys: false });
+    } catch {
+      // Keep the parsed document.
+    }
+  }
+  const found: string[] = [];
+  const walk = (node: unknown, depth: number): void => {
+    if (depth > 64 || typeof node !== "object" || node === null) return;
+    if (Array.isArray(node)) return node.forEach((item) => walk(item, depth + 1));
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "resources") for (const entries of Object.values(record(value))) found.push(...Object.keys(record(entries)));
+      walk(value, depth + 1);
+    }
+  };
+  walk(raw, 0);
+  return found;
+}
 
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -54,11 +82,7 @@ export function findResourceKeyProblems(cliOutput: unknown, files: SourceFile[])
   // so a suggested name skips the keys the bundle has and the names already suggested.
   // A real target's output has only that target's resources, so the YAML's other targets are read
   // too: a name another target uses would merge the renamed resource into that one (#1091).
-  const writtenKeys = files.flatMap((file) =>
-    [record(file.doc).resources, ...Object.values(record(record(file.doc).targets)).map((target) => record(target).resources)].flatMap((resources) =>
-      Object.values(record(resources)).flatMap((entries) => Object.keys(record(entries))),
-    ),
-  );
+  const writtenKeys = files.flatMap(resourceKeysAnywhere);
   const taken = new Set([
     ...keys.map(([, key]) => key),
     ...writtenKeys,
