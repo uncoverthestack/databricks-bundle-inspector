@@ -84,6 +84,10 @@ describe("scopeBackendWords (#571)", () => {
     // Near miss: the CLI matches enum values exactly, so other cases are not given a name.
     expect(scopeBackendWords({ backend_type: "azure_keyvault" })?.short).toBe("azure_keyvault");
     expect(scopeBackendWords({ backend_type: "databricks" })?.short).toBe("databricks");
-    expect(scopeBackendWords({ backend_type: " AZURE_KEYVAULT" })?.short).toBe("AZURE_KEYVAULT");
+    // Spaces at either end are kept and quoted, so the invalid value doesn't look like the valid one.
+    expect(scopeBackendWords({ backend_type: " AZURE_KEYVAULT" })?.short).toBe('" AZURE_KEYVAULT"');
+    expect(scopeBackendWords({ backend_type: "DATABRICKS " })?.short).toBe('"DATABRICKS "');
+    expect(scopeBackendWords({ backend_type: "   " })?.short).toBe('"   "');
+    expect(scopeBackendWords({ backend_type: "" })).toBeUndefined();
   });
 });
