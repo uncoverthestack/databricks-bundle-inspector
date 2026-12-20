@@ -20,7 +20,7 @@ import {
   type BundleOverview,
   type OverviewItem,
 } from "../../../bundle/bundleOverview.js";
-import { typeWords } from "../../../webview/lib/overviewView.js";
+import { itemNote, typeWords } from "../../../webview/lib/overviewView.js";
 
 const BUNDLE_YAML = `bundle:
   name: overview
@@ -42,6 +42,10 @@ resources:
   secret_scopes:
     app_secrets:
       name: app-secrets
+      backend_type: AZURE_KEYVAULT
+      keyvault_metadata:
+        dns_name: https://app-vault.vault.azure.net/
+        resource_id: /subscriptions/x/resourceGroups/y/providers/Microsoft.KeyVault/vaults/app-vault
   schemas:
     sales:
       catalog_name: main
@@ -175,6 +179,14 @@ describe("buildBundleOverview", () => {
       ["secret:team-secrets", "uses", ["ingest", "etl"]],
       ["warehouse:reporting_wh", "uses", ["refresh"]],
     ]);
+  });
+
+  test("a Key Vault scope says where its secrets are, on the box and in its details (#571)", () => {
+    const scope = item("resources.secret_scopes.app_secrets")!;
+    expect(scope.trigger).toEqual({ label: "Stored in", short: "Azure Key Vault", full: "Azure Key Vault", detail: ["https://app-vault.vault.azure.net/"] });
+    expect(itemNote(overview, scope)).toBe("secret scope · Azure Key Vault · 1 task");
+    // A scope outside the bundle: how it is stored can't be known.
+    expect(item("secret:team-secrets")?.trigger).toBeUndefined();
   });
 
   test("a job that runs another job points at it", () => {

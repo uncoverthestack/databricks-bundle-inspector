@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { jobTriggerWords } from "../../../bundle/jobTrigger.js";
+import { jobTriggerWords, scopeBackendWords } from "../../../bundle/jobTrigger.js";
 
 const short = (job: Parameters<typeof jobTriggerWords>[0]) => jobTriggerWords(job)?.short;
 
@@ -71,5 +71,29 @@ describe("jobTriggerWords (#733)", () => {
     expect(jobTriggerWords({ schedule: { quartz_cron_expression: "  " } })).toBeUndefined();
     expect(jobTriggerWords({ trigger: { pause_status: "PAUSED" } })).toBeUndefined();
     expect(jobTriggerWords({ continuous: "yes" })).toBeUndefined();
+  });
+});
+
+describe("scopeBackendWords (#571)", () => {
+  test("Databricks, none or a variable shows nothing; another value shows as written, in quotes", () => {
+    expect(scopeBackendWords({ backend_type: "DATABRICKS" })).toBeUndefined();
+    expect(scopeBackendWords({})).toBeUndefined();
+    expect(scopeBackendWords({ backend_type: "${var.backend}" })).toBeUndefined();
+    expect(scopeBackendWords({ backend_type: "AZURE_KEYVAULT" })).toEqual({ label: "Stored in", short: "Azure Key Vault", full: "Azure Key Vault" });
+    expect(scopeBackendWords({ backend_type: "NEW_STORE" })?.short).toBe('"NEW_STORE"');
+    // Near miss: the CLI matches enum values exactly, so other cases are not given a name.
+    expect(scopeBackendWords({ backend_type: "azure_keyvault" })?.short).toBe('"azure_keyvault"');
+    expect(scopeBackendWords({ backend_type: "databricks" })?.short).toBe('"databricks"');
+    // The quotes keep an invalid value written as our own name apart from the valid one.
+    expect(scopeBackendWords({ backend_type: "Azure Key Vault" })?.short).toBe('"Azure Key Vault"');
+    // Spaces at either end are kept, so the invalid value doesn't look like the valid one.
+    expect(scopeBackendWords({ backend_type: " AZURE_KEYVAULT" })?.short).toBe('" AZURE_KEYVAULT"');
+    expect(scopeBackendWords({ backend_type: "DATABRICKS " })?.short).toBe('"DATABRICKS "');
+    expect(scopeBackendWords({ backend_type: "   " })?.short).toBe('"   "');
+    expect(scopeBackendWords({ backend_type: "" })).toBeUndefined();
+    // Names that every object has are shown as written, not looked up (a crash for __proto__).
+    for (const value of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
+      expect(scopeBackendWords({ backend_type: value })).toEqual({ label: "Stored in", short: `"${value}"`, full: `"${value}"` });
+    }
   });
 });
