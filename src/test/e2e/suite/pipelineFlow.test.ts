@@ -159,7 +159,11 @@ export function pipelineFlowSuite() {
       }
       for (const box of boxes) assert.ok(box.kindWidth > 20 && box.kindText.trim(), `${box.id} shows its type: ${JSON.stringify(box)}`);
       const long = boxes.find((box: any) => box.id === "dataset:orders_by_region_with_a_long_descriptive_name");
-      assert.equal(long?.link, "line 3", "a file named after its table links as just its line");
+      // The file is always named (#883), also when it is named after its table.
+      assert.equal(long?.link, "orders_by_region_with_a_long_descriptive_name.sql · line 3");
+      assert.match(await evaluate(`document.querySelector("[data-data-flow-summary]")?.textContent ?? ""`), /tables and views · .* SQL files?/);
+      const headings = JSON.parse(await evaluate(`JSON.stringify([...document.querySelectorAll("[data-data-flow-heading]")].map((h) => h.textContent))`));
+      assert.ok(headings.includes("Step 1") && headings.every((h: string) => h === "Outside sources" || /^Step \d+$/.test(h)), `columns are headed: ${JSON.stringify(headings)}`);
       // The table whose only read could not be read says so on its own box.
       assert.match(await evaluate(`document.querySelector('[data-data-flow-node="dataset:orders_audit"] [data-data-flow-unread-into]')?.textContent ?? ""`), /^1 read could not be read$/);
       await screenshot("pipeline-flow");

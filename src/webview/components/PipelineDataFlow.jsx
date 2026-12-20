@@ -1,6 +1,6 @@
 // @ts-check
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { dataFlowColumns } from "../../bundle/pipelineDataFlow";
+import { dataFlowColumnHeadings, dataFlowColumns, dataFlowSummary } from "../../bundle/pipelineDataFlow";
 import { UI_COLOR } from "../lib/vscodeTheme";
 
 /** @typedef {import("../../bundle/pipelineDataFlow").DataFlowNode} DataFlowNode */
@@ -12,19 +12,17 @@ const KIND_WORDS = {
   view: "view",
   table: "table",
   flow_target: "written by a flow",
-  outside: "not in this pipeline",
+  outside: "outside this pipeline",
   files: "files",
 };
 const UNREAD_SHOWN = 5;
 
 const baseName = (/** @type {string} */ file) => file.split(/[\\/]/).pop() ?? file;
 
-/** "line 5" when the file is named after the table (it would repeat the name), else "file.sql:5". */
+/** "silver.sql · line 4": the file is always named (issue 883). */
 /** @param {DataFlowNode} node */
 function fileLinkText(node) {
-  const file = baseName(node.file);
-  const stem = file.replace(/\.[^.]+$/, "");
-  return stem.toLowerCase() === node.name.toLowerCase() ? `line ${node.line}` : `${file}:${node.line}`;
+  return `${baseName(node.file)} · line ${node.line}`;
 }
 
 /**
@@ -50,6 +48,7 @@ export default function PipelineDataFlow({ flow, onOpenFile, resolveName }) {
   const rowRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const boxes = useRef(/** @type {Map<string, HTMLElement>} */ (new Map()));
   const columns = useMemo(() => (flow ? dataFlowColumns(flow) : []), [flow]);
+  const headings = useMemo(() => dataFlowColumnHeadings(columns), [columns]);
   // A box can go away while pointed at or focused (a save removed the table); it gets no
   // blur then, so ignore an id the flow no longer has, or every other box would fade.
   const activeId = pointedId && flow?.nodes.some((node) => node.id === pointedId) ? pointedId : null;
@@ -153,6 +152,7 @@ export default function PipelineDataFlow({ flow, onOpenFile, resolveName }) {
         </p>
       ) : (
         <div className="relative">
+          <p className="m-0 mb-2 text-xs text-fg-soft" data-data-flow-summary>{dataFlowSummary(flow, columns)}</p>
           <div
             ref={canvasRef}
             data-data-flow-canvas
@@ -180,6 +180,7 @@ export default function PipelineDataFlow({ flow, onOpenFile, resolveName }) {
               {columns.map((column, index) => (
                 // A column grows to fit its names, up to a limit, before cutting them short.
                 <div key={index} className="flex w-max min-w-56 max-w-[22rem] shrink-0 flex-col gap-3">
+                  <span className="text-[11px] font-medium text-fg-soft" data-data-flow-heading>{headings[index]}</span>
                   {column.map((node) => {
                     const outside = node.kind === "outside" || node.kind === "files";
                     const faded = linked && !linked.has(node.id);

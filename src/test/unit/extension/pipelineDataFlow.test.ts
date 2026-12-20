@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { buildPipelineDataFlow, dataFlowColumns } from "../../../bundle/pipelineDataFlow.js";
+import { buildPipelineDataFlow, dataFlowColumnHeadings, dataFlowColumns, dataFlowSummary } from "../../../bundle/pipelineDataFlow.js";
 import { readPipelineSql } from "../../../bundle/pipelineSql.js";
 
 const flowOf = (files: Record<string, string>, defaults?: { catalog?: string; schema?: string }, notRead: { file: string; reason: string }[] = []) =>
@@ -142,5 +142,35 @@ describe("pipeline data flow: joining a pipeline's SQL files", () => {
     );
     expect(edgeNames(flow)).toEqual(["orders -> report"]);
     expect(flow.nodes.every((node) => node.kind !== "outside")).toBe(true);
+  });
+});
+
+describe("summary line and column headings (#883)", () => {
+  test("a chain from one outside source: sources, then a step per column", () => {
+    const flow = flowOf({
+      "bronze.sql": "CREATE STREAMING TABLE bronze AS SELECT * FROM STREAM(main.raw.events);",
+      "silver.sql": "CREATE MATERIALIZED VIEW silver AS SELECT * FROM bronze;",
+      "gold.sql": "CREATE MATERIALIZED VIEW gold AS SELECT * FROM silver;",
+    });
+    const columns = dataFlowColumns(flow);
+    expect(dataFlowColumnHeadings(columns)).toEqual(["Outside sources", "Step 1", "Step 2", "Step 3"]);
+    expect(dataFlowSummary(flow, columns)).toBe("3 tables and views · 1 outside source · 3 SQL files · 3 steps");
+  });
+
+  test("one table with no outside source: no source count and no step count", () => {
+    const flow = flowOf({ "one.sql": "CREATE MATERIALIZED VIEW one AS SELECT 1;" });
+    const columns = dataFlowColumns(flow);
+    expect(dataFlowColumnHeadings(columns)).toEqual(["Step 1"]);
+    expect(dataFlowSummary(flow, columns)).toBe("1 table or view · 1 SQL file");
+  });
+
+  test("a source read only by a later table shares that table's column, which keeps its step", () => {
+    const flow = flowOf({
+      "a.sql": "CREATE MATERIALIZED VIEW a AS SELECT 1;",
+      "b.sql": "CREATE MATERIALIZED VIEW b AS SELECT * FROM a JOIN main.ref.codes;",
+      "c.sql": "CREATE MATERIALIZED VIEW c AS SELECT * FROM b JOIN main.ref.regions;",
+    });
+    const headings = dataFlowColumnHeadings(dataFlowColumns(flow));
+    expect(headings.filter((h) => h.startsWith("Step"))).toEqual(["Step 1", "Step 2", "Step 3"]);
   });
 });
