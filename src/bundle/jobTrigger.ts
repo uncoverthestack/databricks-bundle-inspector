@@ -165,17 +165,20 @@ function withDetail(words: JobTriggerWords, detail: string[]): JobTriggerWords {
   return detail.length > 0 ? { ...words, detail } : words;
 }
 
-const MODEL_CONDITIONS: Record<string, string> = {
-  MODEL_CREATED: "When a model is created",
-  MODEL_VERSION_READY: "When a model version is ready",
-  MODEL_ALIAS_SET: "When an alias is set on a model version",
-};
+const MODEL_CONDITIONS = new Map<unknown, string>([
+  ["MODEL_CREATED", "When a model is created"],
+  ["MODEL_VERSION_READY", "When a model version is ready"],
+  ["MODEL_ALIAS_SET", "When an alias is set on a model version"],
+]);
 
-const JOB_COMPLETION_STATUS: Record<string, [string, string]> = {
-  SUCCESS: ["succeeds", "succeed"],
-  FAILED: ["fails", "fail"],
-  DONE: ["finishes", "finish"],
-};
+const JOB_COMPLETION_STATUS = new Map<unknown, [string, string]>([
+  ["SUCCESS", ["succeeds", "succeed"]],
+  ["FAILED", ["fails", "fail"]],
+  ["DONE", ["finishes", "finish"]],
+]);
+
+// The CLI's enum validation compares values exactly.
+const PERIODIC_UNITS = new Set(["MINUTES", "HOURS", "DAYS", "WEEKS"]);
 
 function triggerKindWords(trigger: Record<string, unknown>): JobTriggerWords | undefined {
   const isPaused = paused(trigger.pause_status);
@@ -189,9 +192,10 @@ function triggerKindWords(trigger: Record<string, unknown>): JobTriggerWords | u
   }
   if (isObject(trigger.periodic)) {
     const interval = trigger.periodic.interval;
-    const unit = text(trigger.periodic.unit)?.toLowerCase();
-    if (typeof interval === "number" && interval > 0 && unit && !unit.includes("${")) {
-      const words = `Every ${interval === 1 ? unit.replace(/s$/, "") : `${interval} ${unit}`}`;
+    const unit = trigger.periodic.unit;
+    if (typeof interval === "number" && Number.isInteger(interval) && interval > 0 && typeof unit === "string" && PERIODIC_UNITS.has(unit)) {
+      const lower = unit.toLowerCase();
+      const words = `Every ${interval === 1 ? lower.replace(/s$/, "") : `${interval} ${lower}`}`;
       return withPause({ label: "Trigger", short: words, full: words }, isPaused);
     }
     return withPause({ label: "Trigger", short: "Periodic trigger", full: "Periodic trigger (interval or unit unavailable)" }, isPaused);
@@ -200,7 +204,7 @@ function triggerKindWords(trigger: Record<string, unknown>): JobTriggerWords | u
     const config = isObject(trigger.table_update) ? trigger.table_update : (trigger.table as Record<string, unknown>);
     const tables = names(isObject(trigger.table_update) ? trigger.table_update.table_names : undefined);
     const list = tables.length > 0 ? tables : names(isObject(trigger.table) ? trigger.table.table_names : undefined);
-    const condition = text(config.condition)?.toUpperCase();
+    const condition = config.condition;
     const full =
       list.length === 0
         ? "When a table is updated"
@@ -222,7 +226,7 @@ function triggerKindWords(trigger: Record<string, unknown>): JobTriggerWords | u
   }
   if (isObject(trigger.model)) {
     const model = trigger.model;
-    const full = MODEL_CONDITIONS[text(model.condition)?.toUpperCase() ?? ""] ?? "When a model changes";
+    const full = MODEL_CONDITIONS.get(model.condition) ?? "When a model changes";
     const name = text(model.securable_name);
     const aliases = names(model.aliases);
     const detail = [...(name ? [name] : []), ...(aliases.length > 0 ? [`Aliases: ${aliases.join(", ")}`] : []), ...waitLines(model, "model updates")];
@@ -232,7 +236,7 @@ function triggerKindWords(trigger: Record<string, unknown>): JobTriggerWords | u
     const jobs = (Array.isArray(trigger.job_completion.jobs) ? trigger.job_completion.jobs : []).filter(isObject);
     // The CLI schema: "Defaults to SUCCESS."
     const status = trigger.job_completion.if_status;
-    const [one, many] = JOB_COMPLETION_STATUS[status === undefined ? "SUCCESS" : text(status)?.toUpperCase() ?? ""]
+    const [one, many] = JOB_COMPLETION_STATUS.get(status === undefined ? "SUCCESS" : status)
       ?? ["completes with the configured status", "complete with the configured status"];
     const full = jobs.length === 1 ? `When 1 other job ${one}` : jobs.length > 1 ? `When all ${jobs.length} other jobs ${many}` : `When other jobs ${many}`;
     const ids = jobs.flatMap((entry) => {

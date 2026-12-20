@@ -80,7 +80,9 @@ describe("jobTriggerWords: every way a job starts (#261)", () => {
     expect(jobTriggerWords({ trigger: { table_update: { table_names: tables, condition: "ALL_UPDATED" } } })?.full).toBe("When all 2 tables are updated");
     expect(jobTriggerWords({ trigger: { table_update: { table_names: tables, condition: "ANY_UPDATED" } } })?.full).toBe("When any of 2 tables is updated");
     // No condition, or one Databricks doesn't list: the words don't guess.
-    expect(jobTriggerWords({ trigger: { table_update: { table_names: tables, condition: "SOME" } } })?.full).toBe("When 2 tables are updated");
+    for (const condition of ["SOME", "all_updated", " ALL_UPDATED"]) {
+      expect(jobTriggerWords({ trigger: { table_update: { table_names: tables, condition } } })?.full).toBe("When 2 tables are updated");
+    }
     expect(
       jobTriggerWords({ trigger: { table_update: { table_names: ["main.a.one"], wait_after_last_change_seconds: 120, min_time_between_triggers_seconds: 3600 } } })?.detail,
     ).toEqual(["main.a.one", "Waits until no table updates for 2 minutes", "At least 1 hour between trigger firings"]);
@@ -104,7 +106,9 @@ describe("jobTriggerWords: every way a job starts (#261)", () => {
       detail: ["main.ml.churn", "Aliases: champion"],
     });
     expect(jobTriggerWords({ trigger: { model: { securable_name: "main.ml.churn", condition: "MODEL_VERSION_READY" } } })?.full).toBe("When a model version is ready");
-    expect(jobTriggerWords({ trigger: { model: { condition: "OTHER" } } })?.full).toBe("When a model changes");
+    for (const condition of ["OTHER", "model_created", " MODEL_CREATED", "__proto__"]) {
+      expect(jobTriggerWords({ trigger: { model: { condition } } })?.full).toBe("When a model changes");
+    }
   });
 
   test("a job completion trigger: SUCCESS when unset, as the CLI schema says", () => {
@@ -173,8 +177,10 @@ describe("jobTriggerWords: every way a job starts (#261)", () => {
     });
     expect(jobTriggerWords({ triggers: [{ periodic: { interval: "${var.interval}", unit: "DAYS" } }] })?.full)
       .toBe("Periodic trigger (interval or unit unavailable)");
-    expect(jobTriggerWords({ triggers: [{ periodic: { interval: 1, unit: "${var.unit}" } }] })?.full)
-      .toBe("Periodic trigger (interval or unit unavailable)");
+    for (const unit of ["${var.unit}", "days", " DAYS", "SECONDS"]) {
+      expect(jobTriggerWords({ triggers: [{ periodic: { interval: 1, unit } }] })?.full)
+        .toBe("Periodic trigger (interval or unit unavailable)");
+    }
     expect(jobTriggerWords({ triggers: "${var.triggers}" })?.short).toBe("Triggers unresolved");
     expect(jobTriggerWords({ triggers: [] })).toBeUndefined();
   });
@@ -182,8 +188,10 @@ describe("jobTriggerWords: every way a job starts (#261)", () => {
   test("job completion with an explicit unresolved status does not assume SUCCESS", () => {
     expect(jobTriggerWords({ trigger: { job_completion: { if_status: "${var.status}", jobs: [{ job_id: "123" }] } } })?.full)
       .toBe("When 1 other job completes with the configured status");
-    expect(jobTriggerWords({ trigger: { job_completion: { if_status: "UNKNOWN", jobs: [{ job_id: "123" }, { job_id: "456" }] } } })?.full)
-      .toBe("When all 2 other jobs complete with the configured status");
+    for (const if_status of ["UNKNOWN", "success", " SUCCESS", "__proto__"]) {
+      expect(jobTriggerWords({ trigger: { job_completion: { if_status, jobs: [{ job_id: "123" }, { job_id: "456" }] } } })?.full)
+        .toBe("When all 2 other jobs complete with the configured status");
+    }
   });
 
   test("unresolved legacy and nested trigger settings do not look like a manual job", () => {
