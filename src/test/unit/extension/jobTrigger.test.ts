@@ -74,6 +74,138 @@ describe("jobTriggerWords (#733)", () => {
   });
 });
 
+describe("jobTriggerWords: every way a job starts (#261)", () => {
+  test("table update says any or all tables, and its wait times", () => {
+    const tables = ["main.a.one", "main.a.two"];
+    expect(jobTriggerWords({ trigger: { table_update: { table_names: tables, condition: "ALL_UPDATED" } } })?.full).toBe("When all 2 tables are updated");
+    expect(jobTriggerWords({ trigger: { table_update: { table_names: tables, condition: "ANY_UPDATED" } } })?.full).toBe("When any of 2 tables is updated");
+    // No condition, or one Databricks doesn't list: the words don't guess.
+    for (const condition of ["SOME", "all_updated", " ALL_UPDATED"]) {
+      expect(jobTriggerWords({ trigger: { table_update: { table_names: tables, condition } } })?.full).toBe("When 2 tables are updated");
+    }
+    expect(
+      jobTriggerWords({ trigger: { table_update: { table_names: ["main.a.one"], wait_after_last_change_seconds: 120, min_time_between_triggers_seconds: 3600 } } })?.detail,
+    ).toEqual(["main.a.one", "Waits until no table updates for 2 minutes", "At least 1 hour between trigger firings"]);
+  });
+
+  test("file arrival wait times; a zero or text wait adds nothing", () => {
+    expect(jobTriggerWords({ trigger: { file_arrival: { url: "/Volumes/a/b/c/", wait_after_last_change_seconds: 90 } } })?.detail).toEqual([
+      "/Volumes/a/b/c/",
+      "Waits until no file activity for 90 seconds",
+    ]);
+    expect(jobTriggerWords({ trigger: { file_arrival: { url: "/Volumes/a/b/c/", wait_after_last_change_seconds: 0, min_time_between_triggers_seconds: "${var.gap}" } } })?.detail).toEqual([
+      "/Volumes/a/b/c/",
+    ]);
+  });
+
+  test("a model trigger names the model and what it waits for", () => {
+    expect(jobTriggerWords({ trigger: { model: { securable_name: "main.ml.churn", condition: "MODEL_ALIAS_SET", aliases: ["champion"] }, pause_status: "PAUSED" } })).toEqual({
+      label: "Trigger",
+      short: "On model update · Paused",
+      full: "When an alias is set on a model version (paused)",
+      detail: ["main.ml.churn", "Aliases: champion"],
+    });
+    expect(jobTriggerWords({ trigger: { model: { securable_name: "main.ml.churn", condition: "MODEL_VERSION_READY" } } })?.full).toBe("When a model version is ready");
+    for (const condition of ["OTHER", "model_created", " MODEL_CREATED", "__proto__"]) {
+      expect(jobTriggerWords({ trigger: { model: { condition } } })?.full).toBe("When a model changes");
+    }
+  });
+
+  test("a job completion trigger: SUCCESS when unset, as the CLI schema says", () => {
+    expect(jobTriggerWords({ trigger: { job_completion: { jobs: [{ job_id: "123" }] } } })).toEqual({
+      label: "Trigger",
+      short: "After other jobs",
+      full: "When 1 other job succeeds",
+      detail: ["Job 123"],
+    });
+    expect(jobTriggerWords({ trigger: { job_completion: { jobs: [{ job_id: "1" }, { job_id: "2" }], if_status: "DONE" } } })?.full).toBe("When all 2 other jobs finish");
+    expect(jobTriggerWords({ trigger: { job_completion: { jobs: [{ job_id: "1" }], if_status: "FAILED" } } })?.full).toBe("When 1 other job fails");
+  });
+
+  test("a triggers list with one entry reads as that trigger", () => {
+    expect(jobTriggerWords({ triggers: [{ periodic: { interval: 2, unit: "DAYS" }, pause_status: "PAUSED" }] })).toEqual({
+      label: "Trigger",
+      short: "Every 2 days · Paused",
+      full: "Every 2 days (paused)",
+    });
+    expect(jobTriggerWords({ triggers: [{ schedule: { quartz_cron_expression: "0 0 * * * ?" } }] })?.short).toBe("Every hour");
+    expect(jobTriggerWords({ triggers: [{ continuous: {} }] })?.short).toBe("Continuous");
+  });
+
+  test("several triggers: a count on the box, each one in the details", () => {
+    expect(
+      jobTriggerWords({
+        triggers: [
+          { periodic: { interval: 1, unit: "HOURS" }, pause_status: "PAUSED" },
+          { file_arrival: { url: "/Volumes/a/b/c/" }, sql_condition: { sql_query_id: "q1" }, pause_status: "PAUSED" },
+        ],
+      }),
+    ).toEqual({
+      label: "Trigger",
+      short: "2 triggers · Paused",
+      full: "All 2 triggers are paused",
+      detail: ["Every hour (paused)", "When new files arrive (paused) · /Volumes/a/b/c/ · Runs only when query q1 returns rows"],
+    });
+  });
+
+  test("list details keep the settings of each trigger together", () => {
+    const words = jobTriggerWords({
+      triggers: [
+        { file_arrival: { url: "/Volumes/a/b/first/", wait_after_last_change_seconds: 120 } },
+        { file_arrival: { url: "/Volumes/a/b/second/" }, sql_condition: { sql_query_id: "query", warehouse_id: "warehouse" } },
+        { table_update: { table_names: ["main.a.one", "main.a.two"], condition: "ALL_UPDATED", min_time_between_triggers_seconds: 3600 } },
+        { model: { securable_name: "main.ml.churn", aliases: ["champion"], condition: "MODEL_ALIAS_SET" } },
+        { job_completion: { jobs: [{ job_id: "123", workspace_id: "456" }], if_status: "FAILED" } },
+      ],
+    });
+    expect(words?.short).toBe("5 triggers");
+    expect(words?.detail).toEqual([
+      "When new files arrive · /Volumes/a/b/first/ · Waits until no file activity for 2 minutes",
+      "When new files arrive · /Volumes/a/b/second/ · Runs only when query query returns rows · On warehouse warehouse",
+      "When all 2 tables are updated · main.a.one · main.a.two · At least 1 hour between trigger firings",
+      "When an alias is set on a model version · main.ml.churn · Aliases: champion",
+      "When 1 other job fails · Job 123 (workspace 456)",
+    ]);
+  });
+
+  test("preserves the count and position of unresolved entries", () => {
+    const words = jobTriggerWords({ triggers: [{ periodic: { interval: 1, unit: "DAYS" } }, { unknown_kind: {} }, "${var.other_trigger}"] });
+    expect(words?.short).toBe("3 triggers");
+    expect(words?.detail).toEqual(["Every day", "Trigger 2: details unavailable", "Trigger 3: details unavailable"]);
+    expect(jobTriggerWords({ triggers: ["${var.other_trigger}"] })).toEqual({
+      label: "Trigger", short: "1 trigger", full: "1 trigger configured", detail: ["Trigger 1: details unavailable"],
+    });
+    expect(jobTriggerWords({ triggers: [{ periodic: { interval: "${var.interval}", unit: "DAYS" } }] })?.full)
+      .toBe("Periodic trigger (interval or unit unavailable)");
+    for (const unit of ["${var.unit}", "days", " DAYS", "SECONDS"]) {
+      expect(jobTriggerWords({ triggers: [{ periodic: { interval: 1, unit } }] })?.full)
+        .toBe("Periodic trigger (interval or unit unavailable)");
+    }
+    expect(jobTriggerWords({ triggers: "${var.triggers}" })?.short).toBe("Triggers unresolved");
+    expect(jobTriggerWords({ triggers: [] })).toBeUndefined();
+  });
+
+  test("job completion with an explicit unresolved status does not assume SUCCESS", () => {
+    expect(jobTriggerWords({ trigger: { job_completion: { if_status: "${var.status}", jobs: [{ job_id: "123" }] } } })?.full)
+      .toBe("When 1 other job completes with the configured status");
+    for (const if_status of ["UNKNOWN", "success", " SUCCESS", "__proto__"]) {
+      expect(jobTriggerWords({ trigger: { job_completion: { if_status, jobs: [{ job_id: "123" }, { job_id: "456" }] } } })?.full)
+        .toBe("When all 2 other jobs complete with the configured status");
+    }
+  });
+
+  test("unresolved legacy and nested trigger settings do not look like a manual job", () => {
+    expect(jobTriggerWords({ schedule: "${var.schedule}" })?.short).toBe("Schedule unresolved");
+    expect(jobTriggerWords({ continuous: "${var.continuous}" })?.short).toBe("Continuous setting unresolved");
+    expect(jobTriggerWords({ trigger: "${var.trigger}" })?.short).toBe("Trigger unresolved");
+    expect(jobTriggerWords({ triggers: [{ file_arrival: "${var.arrival}", pause_status: "PAUSED" }] })?.short).toBe("Trigger unresolved · Paused");
+  });
+
+  test("the legacy fields still win over triggers", () => {
+    expect(jobTriggerWords({ continuous: {}, triggers: [{ periodic: { interval: 1, unit: "DAYS" } }] })?.short).toBe("Continuous");
+  });
+});
+
 describe("scopeBackendWords (#571)", () => {
   test("Databricks, none or a variable shows nothing; another value shows as written, in quotes", () => {
     expect(scopeBackendWords({ backend_type: "DATABRICKS" })).toBeUndefined();

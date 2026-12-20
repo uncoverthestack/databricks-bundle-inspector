@@ -25,6 +25,8 @@ import {
 type Locate = Map<SourceFile, ReturnType<typeof locator>>;
 
 const TRIGGER_FIELDS = ["schedule", "trigger", "continuous"] as const;
+/** The most entries `triggers` can have: deploy fails with "A job cannot have more than 5 triggers." */
+const MAX_TRIGGERS = 5;
 /** Deploy refuses any other character, letters outside A-Z included ("café" fails). */
 const TASK_KEY = /^[A-Za-z0-9_-]+$/;
 const PARAMETER_NAME = /^[A-Za-z0-9_.-]+$/;
@@ -636,6 +638,44 @@ export function findJobSettingProblems(
       fixHint: "Keep one type inside trigger. Validate, deploy and manual runs can succeed while another trigger is silently dropped.",
       ...located(jobFieldLocation(files, locate, jobKey, "trigger", options)?.location),
     });}
+
+    // The `triggers` list (beta, issue 261). Each rule passes validate and fails deploy with
+    // the Jobs service's message, checked live on CLI v1.32.0. A list from a variable is not
+    // judged: the preview can't tell how many entries it has.
+    const triggerList = settings.triggers;
+    if (Array.isArray(triggerList) && triggerList.length > 0) {
+      const at = located(jobFieldLocation(files, locate, jobKey, "triggers", options)?.location);
+      if (triggers.length > 0) {
+        findings.push({
+          kind: "triggers_with_legacy_trigger",
+          jobKey,
+          subject: triggers.join("+"),
+          title: `Use either triggers or ${triggers.join(", ")} on job "${jobKey}": a job can't have both, so deploy may fail.`,
+          fixHint: `Deploy fails with "The 'triggers' field cannot be set together with any of 'schedule', 'trigger', or 'continuous'." Convert the legacy settings to triggers entries (with pause_status and sql_condition on the entry), or remove triggers.`,
+          ...at,
+        });
+      }
+      if (triggerList.length > 1 && triggerList.some((entry) => isMap(record(entry).continuous))) {
+        findings.push({
+          kind: "continuous_trigger_combined",
+          jobKey,
+          subject: "continuous",
+          title: `Keep the continuous trigger alone in triggers on job "${jobKey}": it can't be combined, so deploy may fail.`,
+          fixHint: `Deploy fails with "A continuous trigger cannot be combined with any other trigger in 'triggers'." Remove the other triggers, or the continuous one.`,
+          ...at,
+        });
+      }
+      if (triggerList.length > MAX_TRIGGERS) {
+        findings.push({
+          kind: "too_many_triggers",
+          jobKey,
+          subject: String(triggerList.length),
+          title: `Job "${jobKey}" has ${triggerList.length} triggers: a job can have at most ${MAX_TRIGGERS}, so deploy may fail.`,
+          fixHint: `Deploy fails with "A job cannot have more than ${MAX_TRIGGERS} triggers." Remove triggers until ${MAX_TRIGGERS} are left.`,
+          ...at,
+        });
+      }
+    }
 
     const reportedNames = new Set<string>();
     for (const parameter of list(settings.parameters)) {

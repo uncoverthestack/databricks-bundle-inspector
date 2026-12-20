@@ -1376,3 +1376,43 @@ describe("condition op and operands in the preview", () => {
     expect(check(job("{ op: EQUALS }"), { targets })).toEqual([]);
   });
 });
+
+describe("the triggers list (#261)", () => {
+  const PERIODIC = "- periodic: { interval: 1, unit: DAYS }";
+  const job = (lines: string[]) => check(`resources:\n  jobs:\n    j:\n${lines.map((l) => `      ${l}\n`).join("")}`);
+  const list = (entries: string[]) => ["triggers:", ...entries.map((entry) => `  ${entry}`)];
+
+  test("triggers beside schedule fails deploy, pointing at triggers", () => {
+    const findings = job([SCHEDULE, ...list([PERIODIC])]);
+    expect(summary(findings)).toEqual([
+      `triggers_with_legacy_trigger @5: Use either triggers or schedule on job "j": a job can't have both, so deploy may fail.`,
+    ]);
+    expect(findings[0]!.fixHint).toContain("The 'triggers' field cannot be set together with any of 'schedule', 'trigger', or 'continuous'.");
+  });
+
+  test("a continuous entry with another one fails deploy", () => {
+    expect(kinds(job(list(["- continuous: {}", PERIODIC])))).toEqual(["continuous_trigger_combined"]);
+  });
+
+  test("six entries fail deploy; the title says how many", () => {
+    expect(summary(job(list(Array(6).fill(PERIODIC))))).toEqual([
+      'too_many_triggers @4: Job "j" has 6 triggers: a job can have at most 5, so deploy may fail.',
+    ]);
+  });
+
+  test("near miss (too_many_triggers): five entries are not reported", () => {
+    expect(job(list(Array(5).fill(PERIODIC)))).toEqual([]);
+  });
+
+  test("near miss (continuous_trigger_combined): a continuous entry alone is not reported", () => {
+    expect(job(list(["- continuous: {}"]))).toEqual([]);
+  });
+
+  test.each([
+    ["an empty list beside a schedule", [SCHEDULE, "triggers: []"]],
+    ["a list from a variable beside a schedule", [SCHEDULE, "triggers: ${var.triggers}"]],
+    ["two periodic entries alone (deployed live as the control)", list([PERIODIC, PERIODIC])],
+  ])("near miss (triggers_with_legacy_trigger): %s is not reported", (_case, lines) => {
+    expect(job(lines)).toEqual([]);
+  });
+});

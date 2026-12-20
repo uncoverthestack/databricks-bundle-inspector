@@ -152,6 +152,23 @@ describe("extractBundleGraph", () => {
     expect(resourceNode?.kind).toBe("pipeline");
   });
 
+  test("includes the pause status and waits of legacy file triggers in the graph", async () => {
+    const graph = await extractBundleGraph({ bundle: { name: "demo" }, resources: { jobs: {
+      nightly: { trigger: { file_arrival: { url: "/Volumes/a/b/c", wait_after_last_change_seconds: 120 }, pause_status: "PAUSED" }, tasks: [] },
+    } } }, "/tmp/bundle-root");
+    const job = graph.nodes.find((node) => node.id === "resources.jobs.nightly");
+    expect(job?.trigger).toBe("When new files arrive (paused) · /Volumes/a/b/c · Waits until no file activity for 2 minutes");
+  });
+
+  test("preserves the singular legacy periodic format in the exported graph", async () => {
+    const graph = await extractBundleGraph({ bundle: { name: "demo" }, resources: { jobs: {
+      nightly: { trigger: { periodic: { interval: 1, unit: "DAYS" }, pause_status: "PAUSED" }, tasks: [] },
+    } } }, "/tmp/bundle-root");
+    const job = graph.nodes.find((node) => node.id === "resources.jobs.nightly");
+    expect(job?.trigger).toBe("Every 1 day (paused)");
+    expect(job?.triggerWords?.short).toBe("Every day · Paused");
+  });
+
   test("includes schedule pause status in job trigger summary", async () => {
     const graph = await extractBundleGraph({
       bundle: {
@@ -942,13 +959,14 @@ describe("extractBundleGraph: unusual but valid bundles", () => {
       },
     } as unknown as ParsedBundleConfig, "/tmp/bundle-root");
     const job = graph.nodes.find((node) => node.id === "resources.jobs.vars");
-    expect(job?.trigger).toBe("Not specified");
+    // A table update trigger with its tables in a variable is still one (#261).
+    expect(job?.trigger).toBe("When a table is updated");
     expect(job?.parameters).toEqual([]);
     const task = (key: string) => graph.nodes.find((node) => node.id === `resources.jobs.vars.tasks.${key}`);
     expect(task("dbt")).toMatchObject({ taskTypeLabel: "dbt" });
     expect(task("dbt")?.subtitle).toBeUndefined();
     expect(task("submit")).toMatchObject({ taskTypeLabel: "Spark Submit" });
-    expect(graph.nodes.find((node) => node.id === "resources.jobs.old_trigger")?.trigger).toBe("Not specified");
+    expect(graph.nodes.find((node) => node.id === "resources.jobs.old_trigger")?.trigger).toBe("When a table is updated");
   });
 });
 

@@ -33,6 +33,13 @@ describe("job SQL conditions (#737)", () => {
     ]);
   });
 
+  test("a SQL file condition names the file and its actual trigger mode", () => {
+    const file = { path: "/Workspace/conditions/ready.sql" };
+    const words = (mode: string) => jobTriggerWords({ triggers: [{ periodic: { interval: 1, unit: "DAYS" }, sql_condition: { file, trigger_mode: mode } }] })?.condition;
+    expect(words("RESULT_VALUE_CHANGES")).toEqual(["Runs only when SQL file /Workspace/conditions/ready.sql's value changes"]);
+    expect(words("${var.mode}")).toEqual(["Runs only when SQL file /Workspace/conditions/ready.sql meets the configured SQL condition"]);
+  });
+
   test("near miss: a condition on the field not in use, or not an object, is not said", () => {
     // The schedule wins, so a condition on the trigger is not the one that applies.
     expect(jobTriggerWords({ schedule: { quartz_cron_expression: "0 0 * * * ?" }, trigger: { sql_condition: { sql_query_id: "q" } } })?.condition).toBeUndefined();

@@ -448,6 +448,25 @@ describe("buildInspectorIssues", () => {
     ]);
   });
 
+  test("an old CLI's unknown triggers on a job says the job may deploy with no triggers (#261)", () => {
+    const graph: BundleGraph = { nodes: [], edges: [] };
+    const parsedBundle: ParsedBundleConfig = { bundle: { name: "demo" } };
+    // As CLI 0.299.0 to 1.12.1 print it.
+    const issuesFor = (message: string, yamlPath: string) =>
+      buildInspectorIssues(graph, parsedBundle, [
+        { code: "BUNDLE_DIAGNOSTICS", message: "Databricks CLI reported bundle diagnostics.", diagnostics: [{ severity: "warning", message, yamlPath }] },
+      ], "/workspace/demo");
+    expect(issuesFor("unknown field: triggers", "resources.jobs.nightly")[0]).toMatchObject({
+      kind: "unknown_or_deprecated_field",
+      title: 'Job "nightly" may deploy with no triggers: this Databricks CLI doesn\'t know "triggers".',
+    });
+    expect(issuesFor("unknown field: triggers", "resources.jobs.nightly")[0]?.fixHint).toContain("A job with no legacy trigger settings");
+    expect(issuesFor("deprecated field: triggers", "resources.jobs.nightly")[0]?.title).toBe("Unknown or deprecated field");
+    // near miss: a `triggers` field anywhere else keeps the CLI's wording.
+    expect(issuesFor("unknown field: triggers", "resources.pipelines.p")[0]?.title).toBe("Unknown or deprecated field");
+    expect(issuesFor("unknown field: trigger_x", "resources.jobs.nightly")[0]?.title).toBe("Unknown or deprecated field");
+  });
+
   test("keeps validation diagnostic locations", () => {
     const graph: BundleGraph = { nodes: [], edges: [] };
     const validationIssues: ValidationIssue[] = [

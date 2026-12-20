@@ -1,0 +1,17 @@
+{
+  "check": "triggers_with_legacy_trigger",
+  "issue": 261,
+  "note": "docs/checks.md#triggers_with_legacy_trigger: deploy fails (CLI v1.32.0).",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "'triggers' field cannot be set together"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}
