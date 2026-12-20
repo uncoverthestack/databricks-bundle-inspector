@@ -25,7 +25,24 @@ export type TaskBoxData = {
   branchExits?: { other: boolean; otherIsError: boolean } | undefined;
   issueCounts: TaskProblemCounts;
   problemTone: TaskProblemTone;
+  /** `disabled: true` in the bundle (#930). */
+  disabled?: boolean | undefined;
+  /** A `run_if` other than the default ALL_SUCCESS, as Databricks names it (#930). */
+  runIf?: string | undefined;
 };
+
+/** The run_if values Databricks keeps; any other is replaced with ALL_SUCCESS at deploy (#645). */
+const RUN_IF_SHOWN = new Set(["ALL_DONE", "NONE_FAILED", "AT_LEAST_ONE_SUCCESS", "ALL_FAILED", "AT_LEAST_ONE_FAILED"]);
+
+/** A task's `disabled` and `run_if` when they change what runs (#930); nothing for the defaults. */
+export function taskRunSettings(task: object): Pick<TaskBoxData, "disabled" | "runIf"> {
+  const data = (task as { data?: { disabled?: unknown; run_if?: unknown } }).data;
+  const runIf = typeof data?.run_if === "string" ? data.run_if.trim() : "";
+  return {
+    ...(data?.disabled === true ? { disabled: true } : {}),
+    ...(RUN_IF_SHOWN.has(runIf) ? { runIf } : {}),
+  };
+}
 
 export const NODE_W = 260;
 export const NODE_H = 48;
@@ -216,6 +233,7 @@ export function buildDagFlow(
           ...(splitEntry.has(task.id) ? { splitEntry: true } : {}),
           ...(isCondition ? { branchExits: { other: needsOtherExit.has(task.id), otherIsError: exitsInError.has(task.id) } } : {}),
           ...taskBoxProblems(task, problemsByTask),
+          ...taskRunSettings(task),
         } satisfies TaskBoxData,
       });
     });

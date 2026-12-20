@@ -60,7 +60,7 @@ export default function TaskNode({ data, selected }) {
       <TypeDot kind={data.kind} dot />
       <div className="flex-1 min-w-0">
         <div className="text-[13px] font-medium text-fg truncate leading-none mb-0.5">
-          <span title={data.fullName ?? data.name}>{data.name}</span>
+          <span title={data.fullName ?? data.name} style={data.disabled ? { textDecoration: "line-through" } : undefined}>{data.name}</span>
         </div>
         {secondLine && (
           <div className="text-[11px] text-muted truncate leading-none">
@@ -68,6 +68,9 @@ export default function TaskNode({ data, selected }) {
           </div>
         )}
       </div>
+      {/* Grey tags, never faded: a dimmed box already means "not selected" (issue 930). */}
+      {data.disabled && <RunTag text="DISABLED" title="disabled: true" />}
+      {data.runIf && <RunTag text={data.runIf} title={`run_if: ${data.runIf}`} />}
       {issueCount > 0 && (
         <ProblemBadge
           count={issueCount}
@@ -108,5 +111,14 @@ export default function TaskNode({ data, selected }) {
         <Handle type="source" position={Position.Right} style={{ opacity: 0 }} />
       )}
     </div>
+  );
+}
+
+/** @param {{ text: string, title: string }} props */
+function RunTag({ text, title }) {
+  return (
+    <span data-task-run-tag={text} title={title} className="shrink-0 rounded border border-line px-1 text-[10px] font-semibold leading-4 text-fg-soft">
+      {text}
+    </span>
   );
 }
