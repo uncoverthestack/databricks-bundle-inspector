@@ -45,12 +45,22 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          # The merge commit and its parents, for the base below.
+          fetch-depth: 2
+
+      # The base is the main the merge commit was built on: its first parent. The event's
+      # base.sha can be an older main, so a change merged since would count as this pull
+      # request's (#1100).
+      - name: Find the base
+        id: base
+        if: github.event_name == 'pull_request'
+        run: echo "sha=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
 
       - name: Checkout the base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || inputs.base }}
+          ref: ${{ github.event_name == 'pull_request' && steps.base.outputs.sha || inputs.base }}
           path: base
 
       - name: Setup Node.js
