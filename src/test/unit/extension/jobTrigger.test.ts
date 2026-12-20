@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { jobTriggerWords } from "../../../bundle/jobTrigger.js";
+import { jobTriggerWords, scopeBackendWords } from "../../../bundle/jobTrigger.js";
 
 const short = (job: Parameters<typeof jobTriggerWords>[0]) => jobTriggerWords(job)?.short;
 
@@ -71,5 +71,15 @@ describe("jobTriggerWords (#733)", () => {
     expect(jobTriggerWords({ schedule: { quartz_cron_expression: "  " } })).toBeUndefined();
     expect(jobTriggerWords({ trigger: { pause_status: "PAUSED" } })).toBeUndefined();
     expect(jobTriggerWords({ continuous: "yes" })).toBeUndefined();
+  });
+});
+
+describe("scopeBackendWords (#571)", () => {
+  test("Databricks, none or a variable shows nothing; another value shows as written", () => {
+    expect(scopeBackendWords({ backend_type: "DATABRICKS" })).toBeUndefined();
+    expect(scopeBackendWords({})).toBeUndefined();
+    expect(scopeBackendWords({ backend_type: "${var.backend}" })).toBeUndefined();
+    expect(scopeBackendWords({ backend_type: "AZURE_KEYVAULT" })).toEqual({ label: "Stored in", short: "Azure Key Vault", full: "Azure Key Vault" });
+    expect(scopeBackendWords({ backend_type: "NEW_STORE" })?.short).toBe("NEW_STORE");
   });
 });

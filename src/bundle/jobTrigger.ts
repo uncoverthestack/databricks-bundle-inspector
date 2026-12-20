@@ -5,8 +5,8 @@ import { describeCronExpression } from "./graph/cronDescription.js";
  * table name, a path or a raw cron. `full` and `detail` are for the job's details.
  */
 export interface JobTriggerWords {
-  /** "Schedule" for `schedule`, else "Trigger". */
-  label: "Schedule" | "Trigger" | "Sync";
+  /** "Schedule" for `schedule`, else "Trigger"; "Stored in" for a secret scope's backend (issue 571). */
+  label: "Schedule" | "Trigger" | "Sync" | "Stored in";
   short: string;
   full: string;
   /** The raw cron, or the tables, when they add to `full`. */
@@ -142,6 +142,22 @@ function triggerWords(job: JobTriggerFields): JobTriggerWords | undefined {
     );
   }
   return undefined;
+}
+
+/** Names for a secret scope's `backend_type`; the CLI schema allows DATABRICKS and AZURE_KEYVAULT. */
+const SCOPE_BACKENDS: Record<string, string> = { AZURE_KEYVAULT: "Azure Key Vault" };
+
+/**
+ * Where a bundle secret scope keeps its secrets (issue 571), when not in Databricks. A value
+ * without a name here shows as written, so a new backend still gets a label. A value the
+ * preview leaves as a variable says nothing.
+ */
+export function scopeBackendWords(scope: { backend_type?: unknown; keyvault_metadata?: unknown }): JobTriggerWords | undefined {
+  const backend = text(scope.backend_type);
+  if (!backend || backend.includes("${") || backend.toUpperCase() === "DATABRICKS") return undefined;
+  const name = SCOPE_BACKENDS[backend.toUpperCase()] ?? backend;
+  const dns = isObject(scope.keyvault_metadata) ? text(scope.keyvault_metadata.dns_name) : undefined;
+  return { label: "Stored in", short: name, full: name, ...(dns && !dns.includes("${") ? { detail: [dns] } : {}) };
 }
 
 /** A synced table's sync mode (issue 737), from the CLI schema's description of scheduling_policy. */
