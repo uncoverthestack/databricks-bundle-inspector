@@ -1,13 +1,13 @@
 {
   "check": "resource_not_included",
   "issue": 650,
-  "note": "Live, Databricks CLI v1.28.0, 2026-11-26, profile with serverless, 3 runs: deploy passes without the job: bundle run says \"resource not found or not yet deployed\" (silent). Control deployed and ran.",
+  "note": "Live, Databricks CLI v1.32.0, 2026-12-21, two serverless workspaces, 2 runs each: deploy passes without the job: bundle run says resource with key \"probe\" not found (silent). Control deployed and ran. CLI v1.28.0 said \"resource not found or not yet deployed\" when nothing is deployed yet.",
   "variants": {
     "broken": {
       "validate": "pass",
       "deploy": "pass",
       "run": "fail",
-      "failsWith": "resource not found or not yet deployed"
+      "failsWith": "resource with key \"probe\" not found"
     },
     "working": {
       "validate": "pass",
