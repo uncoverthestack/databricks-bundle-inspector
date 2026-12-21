@@ -185,7 +185,7 @@ The CLI loads only `databricks.yml` and the files its `include` list selects, an
 An `include` pattern matches no files, and a likely fix exists: a misspelled folder, or `.yml` where the files end in `.yaml`.
 
 - **Severity:** warning.
-- **When it fails:** nothing fails. `bundle deploy` succeeds without the resources in the files the pattern meant, so those jobs are never created, and `bundle run` says "resource not found or not yet deployed" (checked by deploying, Databricks CLI v1.28.0).
+- **When it fails:** nothing fails. `bundle deploy` succeeds without the resources in the files the pattern meant, so those jobs are never created, and `bundle run` says `resource with key "<job>" not found` (checked by deploying, Databricks CLI v1.32.0).
 - **Example:** `include: [resource/*.yml]`, with the files in `resources/`.
 - **Fix:** correct the pattern.
 - **Quick fix:** yes, from the light bulb: `resource/*.yml` becomes `resources/*.yml`.
@@ -196,7 +196,7 @@ An `include` pattern matches no files, and a likely fix exists: a misspelled fol
 A YAML file in the bundle defines resources, but no `include` entry loads it.
 
 - **Severity:** warning.
-- **When it fails:** nothing fails. `bundle deploy` succeeds without that file's resources, so its jobs are never created, and `bundle run` says "resource not found or not yet deployed" (checked by deploying, Databricks CLI v1.28.0).
+- **When it fails:** nothing fails. `bundle deploy` succeeds without that file's resources, so its jobs are never created, and `bundle run` says `resource with key "<job>" not found` (checked by deploying, Databricks CLI v1.32.0).
 - **Example:** `resources/jobs/nightly.yml` with `include: [resources/*.yml]`, as `*` doesn't go into subfolders.
 - **Fix:** add a pattern that covers the file, such as `resources/**/*.yml`, or delete the file if it's unused.
 - **Limits:** a file named in `databricks.yml`, even in a comment, is taken as left out on purpose.

@@ -10,6 +10,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { parse } from "yaml";
 
 export const STEPS = ["validate", "deploy", "run"] as const;
 export type Step = (typeof STEPS)[number];
@@ -134,7 +135,9 @@ export function probeProblems(probe: Probe): string[] {
     }
     const text = readFileSync(bundle, "utf8");
     if (!text.includes("__NAME__")) problems.push(`${probe.id}/${variant}: the bundle name isn't __NAME__`);
-    if (!/^\s+probe:\s*$/m.test(text)) problems.push(`${probe.id}/${variant}: no target or job named probe`);
+    // The runner passes `-t probe`. Read from the YAML: a job named probe is not a target.
+    const targets = (parse(text) as { targets?: Record<string, unknown> } | null)?.targets;
+    if (!Object.hasOwn(targets ?? {}, "probe")) problems.push(`${probe.id}/${variant}: no target named probe`);
     // Steps run in order and stop at the first failure, so nothing may follow a "fail".
     const listed = STEPS.filter((step) => expected[step] !== undefined);
     if (listed.join() !== STEPS.slice(0, listed.length).join()) problems.push(`${probe.id}/${variant}: steps must start at validate with none missing`);

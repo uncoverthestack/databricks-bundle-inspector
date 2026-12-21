@@ -1,4 +1,6 @@
 import { describe, expect, test } from "@jest/globals";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { INSPECTOR_ISSUE_KINDS } from "../../../bundle/issues.js";
 import { forEachIterationProblems, jobSettingsProblems, judge, taskResultProblems, loadProbes, probeProblems, type StepResult } from "../../liveRules/probes.js";
@@ -55,6 +57,22 @@ describe("probe file rules", () => {
   test("a step after a failing one is refused", () => {
     const probe = { ...probes[0]!, variants: { broken: { validate: "fail" as const, deploy: "pass" as const }, working: probes[0]!.variants.working! } };
     expect(probeProblems(probe)).toContain(`${probe.id}/broken: a step follows a failing one`);
+  });
+
+  test("a job named probe doesn't stand in for the target the runner passes", () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), "probe-files-"));
+    try {
+      const write = (variant: string, target: string) => {
+        mkdirSync(path.join(folder, variant));
+        writeFileSync(path.join(folder, variant, "databricks.yml"), `bundle:\n  name: __NAME__\nresources:\n  jobs:\n    probe:\n      name: __NAME__\ntargets:\n  ${target}: {}\n`);
+      };
+      write("broken", "dev");
+      write("working", "probe");
+      const steps = { validate: "pass" } as const;
+      expect(probeProblems({ ...probes[0]!, id: "x", folder, variants: { broken: steps, working: steps } })).toEqual(["x/broken: no target named probe"]);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });
 

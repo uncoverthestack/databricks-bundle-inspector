@@ -25,4 +25,6 @@ resources:
                 job_id: ${resources.jobs.child.id}
 
 targets:
-  dev: {}
+  probe:
+    mode: development
+    default: true
