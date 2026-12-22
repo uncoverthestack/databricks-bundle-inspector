@@ -313,6 +313,15 @@ export function pipelineFlowSuite() {
       // A Python-only pipeline says why it has no data flow, and offers none.
       await evaluate(`document.querySelector('[data-overview-item="resources.pipelines.scores_py"]').click()`);
       await waitFor(async () => await evaluate(`Boolean(${details("scores_py")})`), "scores_py's details");
+      // Compute and Alerts fold; Runs as has one value, so it is on the line (issue 542).
+      const ownSection = (title: string) => `${details("scores_py")}.querySelector('[data-bundle-section="${title}"]')`;
+      assert.match(await evaluate(`${ownSection("Compute")}.innerText`), /2 set/);
+      assert.match(await evaluate(`${ownSection("Runs as")}.innerText`), /sp-scores/);
+      await evaluate(`${ownSection("Compute")}.querySelector("button").click()`);
+      await evaluate(`${ownSection("Alerts")}.querySelector("button").click()`);
+      await waitFor(async () => await evaluate(`${ownSection("Compute")}.innerText.includes("Advanced") && ${ownSection("Alerts")}.innerText.includes("data-team@example.com")`), "compute and alerts opened");
+      await evaluate(`${ownSection("Runs as")}.scrollIntoView({ block: "end" })`);
+      await screenshot("pipeline-compute");
       assert.match(await evaluate(`${details("scores_py")}.querySelector('[data-pipeline-data-flow-summary]').innerText`), /From SQL sources only\. This pipeline's are Python\./);
       assert.equal(await evaluate(`Boolean(document.querySelector('[data-pipeline-open-data-flow]'))`), false);
 

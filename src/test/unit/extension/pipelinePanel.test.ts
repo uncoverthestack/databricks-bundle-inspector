@@ -145,6 +145,14 @@ describe("PipelineDetails own settings (issue 542)", () => {
     expect(html).toMatch(/<button[^>]*data-overview-also-set="root_path"[^>]*title="Open line 9"/);
   });
 
+  test("compute, alerts and run as are one folded line each; run as shows its value", () => {
+    const html = render({ photon: true, notifications: [{ email_recipients: ["a@example.com"], alerts: ["on-flow-failure"] }], run_as: { user_name: "b@example.com" } });
+    expect(html.match(/data-bundle-section="[^"]+"/g)).toEqual(['data-bundle-section="Compute"', 'data-bundle-section="Alerts"', 'data-bundle-section="Runs as"']);
+    expect(html.match(/1 set/g)).toHaveLength(2);
+    expect(html).not.toContain("a@example.com");
+    expect(html).toContain("b@example.com");
+  });
+
   test("nothing is added for a pipeline that sets nothing more", () => {
     expect(renderToStaticMarkup(React.createElement(PipelineDetails, {
       view: view(),

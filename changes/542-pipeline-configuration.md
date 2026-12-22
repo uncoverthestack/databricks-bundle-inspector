@@ -1,3 +1,3 @@
 Added
 
-- **A pipeline's details show its configuration, its channel and what else the bundle sets** ([#542](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/542)). On the bundle overview, **Configuration** is one line that opens to each key and value, **Channel** is under **Settings**, and **Also set** lists every other field, each opening its line in the YAML.
+- **A pipeline's details show its compute, configuration, alerts and who it runs as** ([#542](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/542)). On the bundle overview, **Compute**, **Configuration** and **Alerts** are one line each, and open to their values. **Runs as** is on its line, and **Channel** is under **Settings**. **Also set** lists every other field, each opening its line in the YAML.

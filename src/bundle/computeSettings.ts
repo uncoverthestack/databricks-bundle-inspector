@@ -361,9 +361,84 @@ export function serverlessSettings(jobs: ServerlessJob[], resolve: ResolveSettin
   return { sections, alsoSet: [] };
 }
 
+/** Who a job or pipeline runs as; undefined when the bundle doesn't say, or says it in a variable with no value. */
+function runAsSection(value: unknown, resolve: ResolveSettingValue): SettingSection | undefined {
+  const runAs = objectValue(value, resolve) ?? {};
+  const who =
+    row("Service principal", runAs.service_principal_name, resolve) ?? row("User", runAs.user_name, resolve) ?? row("Group", runAs.group_name, resolve);
+  return who ? { title: "Runs as", rows: [who] } : undefined;
+}
+
 /**
- * A pipeline's own settings for its details on the overview (issue 542): its channel, its
- * `configuration`, and every other field the bundle sets, with its line. What the details
+ * A pipeline's clusters by label. As the Databricks CLI does, one with no label is the
+ * `default` one, and clusters that share a label are one, the later settings winning.
+ * Undefined when they can't all be read, such as a variable with no value for the target.
+ */
+function clustersByLabel(value: unknown, resolve: ResolveSettingValue): Map<string, Record<string, unknown>> | undefined {
+  const list = arrayValue(value, resolve)?.map((entry) => objectValue(entry, resolve));
+  if (!list || list.length === 0) return undefined;
+  const clusters = new Map<string, Record<string, unknown>>();
+  for (const cluster of list) {
+    if (!cluster) return undefined;
+    const label = isSet(cluster.label) ? resolve(String(cluster.label)).toLowerCase() : "default";
+    clusters.set(label, { ...clusters.get(label), ...cluster });
+  }
+  return clusters;
+}
+
+const PIPELINE_CLUSTER_FIELDS = new Set(["label", "node_type_id", "driver_node_type_id", "num_workers", "autoscale"]);
+
+/** One pipeline cluster's rows; `whole` when they say everything the bundle sets on it. */
+function pipelineClusterRows(label: string, cluster: Record<string, unknown>, resolve: ResolveSettingValue): { rows: SettingRow[]; whole: boolean } {
+  // The default cluster's rows need no name; `maintenance` gives "Maintenance workers".
+  const named = (text: string) => (label === "default" ? text : `${words(label)} ${text.toLowerCase()}`);
+  const autoscale = objectValue(cluster.autoscale, resolve);
+  const size = (value: unknown) => (isSet(value) ? resolve(String(value)) : "?");
+  const mode = isSet(autoscale?.mode) ? `${resolve(String(autoscale!.mode)).toLowerCase()} ` : "";
+  const rows = [
+    row(named("Worker type"), cluster.node_type_id, resolve),
+    row(named("Driver type"), cluster.driver_node_type_id, resolve),
+    // With both sizes set, both show: which one Databricks uses for a pipeline isn't tested.
+    row(named("Workers"), cluster.num_workers, resolve),
+    autoscale ? { label: named("Workers"), value: `${size(autoscale.min_workers)} – ${size(autoscale.max_workers)}, ${mode}autoscaling` } : undefined,
+  ].filter((entry): entry is SettingRow => entry !== undefined);
+  const whole = Object.keys(cluster).every((field) => !isSet(cluster[field]) || PIPELINE_CLUSTER_FIELDS.has(field)) && (autoscale !== undefined || !isSet(cluster.autoscale));
+  return { rows, whole };
+}
+
+// The four alerts in the CLI schema's description of notifications (v1.32.0).
+const PIPELINE_ALERTS: Record<string, string> = {
+  "on-update-success": "Update succeeds",
+  "on-update-failure": "Update fails",
+  "on-update-fatal-failure": "Update fails, no retry",
+  "on-flow-failure": "Flow fails",
+};
+
+/** Who is emailed on which event, one row per event; undefined when an entry can't be read in full. */
+function alertRows(value: unknown, resolve: ResolveSettingValue): SettingRow[] | undefined {
+  const emailsByAlert = new Map<string, string[]>();
+  for (const entry of arrayValue(value, resolve) ?? []) {
+    const notification = objectValue(entry, resolve) ?? {};
+    const alerts = arrayValue(notification.alerts, resolve) ?? [];
+    const emails = (arrayValue(notification.email_recipients, resolve) ?? []).filter(isSet).map(String);
+    if (alerts.length === 0 || emails.length === 0) return undefined;
+    for (const alert of alerts) {
+      const name = resolve(String(alert));
+      emailsByAlert.set(name, [...new Set([...(emailsByAlert.get(name) ?? []), ...emails])]);
+    }
+  }
+  return [...emailsByAlert].flatMap(([alert, emails]) => {
+    const label = PIPELINE_ALERTS[alert] ?? alert;
+    if (emails.length === 1) return [row(label, emails[0], resolve)!];
+    const lines = emails.map((email) => resolve(email));
+    return [{ label, value: lines.join(", "), lines }];
+  });
+}
+
+/**
+ * A pipeline's own settings for its details on the overview (issue 542): its channel, compute,
+ * `configuration`, alerts, who it runs as, and every other field the bundle sets, with its line.
+ * A field its section can't show in full is listed too. What the details
  * already say in words (what it writes to, its code, how it runs) is not repeated.
  */
 export function pipelineOwnSettings(
@@ -381,11 +456,21 @@ export function pipelineOwnSettings(
   const sections: SettingSection[] = [];
   const channel = row("Channel", config.channel, resolve, words);
   // A default the YAML doesn't write is not the bundle's setting.
-  const channelAdded = fieldLines !== undefined && !("channel" in fieldLines) && config.channel === "CURRENT";
-  if (channel && !channelAdded) {
+  const addedByCli = (field: string, value: string) => fieldLines !== undefined && !(field in fieldLines) && config[field] === value;
+  if (channel && !addedByCli("channel", "CURRENT")) {
     sections.push({ title: "Settings", rows: [channel] });
     shown.add("channel");
   }
+
+  const clusters = [...(clustersByLabel(config.clusters, resolve) ?? [])].map(([label, cluster]) => pipelineClusterRows(label, cluster, resolve));
+  const edition = addedByCli("edition", "ADVANCED") ? undefined : row("Edition", config.edition, resolve, words);
+  const photon = row("Photon", config.photon, resolve, (text) => (text === "true" ? "On" : text === "false" ? "Off" : text));
+  const compute = [...clusters.flatMap((cluster) => cluster.rows), edition, photon].filter((entry): entry is SettingRow => entry !== undefined);
+  // One row alone, such as "On", would not say what it is: it folds with its label.
+  if (compute.length > 0) sections.push({ title: "Compute", rows: compute, ...(compute.length === 1 ? { keyed: true as const } : {}) });
+  if (clusters.length > 0 && clusters.every((cluster) => cluster.whole)) shown.add("clusters");
+  if (edition) shown.add("edition");
+  if (photon) shown.add("photon");
 
   const configuration = Object.entries(objectValue(config.configuration, resolve) ?? {}).map(
     // An empty value is a real value: show it, not hide the key.
@@ -395,6 +480,18 @@ export function pipelineOwnSettings(
   if (configuration.length > 0) {
     sections.push({ title: "Configuration", rows: configuration, keyed: true });
     shown.add("configuration");
+  }
+
+  const alerts = alertRows(config.notifications, resolve) ?? [];
+  if (alerts.length > 0) {
+    sections.push({ title: "Alerts", rows: alerts, keyed: true });
+    shown.add("notifications");
+  }
+
+  const runAs = runAsSection(config.run_as, resolve);
+  if (runAs) {
+    sections.push(runAs);
+    shown.add("run_as");
   }
 
   return { sections, alsoSet: alsoSet(config, shown, fieldLines), ...(file ? { file } : {}) };
@@ -421,9 +518,8 @@ export function jobOwnSettings(
 ): ComputeSettings {
   const sections: SettingSection[] = [];
 
-  const runAs = record(config.run_as);
-  const runAsRow = row("Service principal", runAs.service_principal_name, resolve) ?? row("User", runAs.user_name, resolve);
-  if (runAsRow) sections.push({ title: "Runs as", rows: [runAsRow] });
+  const runAs = runAsSection(config.run_as, resolve);
+  if (runAs) sections.push(runAs);
 
   const parameters = (Array.isArray(config.parameters) ? config.parameters : []).flatMap((entry) => {
     const parameter = record(entry);
