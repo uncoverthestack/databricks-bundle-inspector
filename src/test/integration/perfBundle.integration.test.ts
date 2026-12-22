@@ -6,6 +6,7 @@ import { inspectorFindings } from "../../bundle/inspectBundle.js";
 import { validateBundle } from "../../bundle/validateBundle.js";
 import { privateBundleTempDir } from "../../databricksCli/restrictedExecution.js";
 import { expectedCounts, generateBundle } from "../perf/generateBundle.js";
+import { cliIsAtLeast } from "./cliVersion.js";
 
 const cli = process.env.SEMANTIC_CLI_COMMAND?.trim() || "databricks";
 const created: string[] = [];
@@ -28,6 +29,9 @@ test("the speed measurement's bundle gives the findings it expects", async () =>
   const counts: Record<string, number> = {};
   for (const { kind } of issues) counts[kind] = (counts[kind] ?? 0) + 1;
   const expected = expectedCounts(size);
-  expect(counts).toEqual(expected.findings);
+  // CLI v1.1.0 is the first to know refresh_selection. An older one drops it with an "unknown
+  // field" warning for each of the two pipeline tasks, so the wrong table name isn't seen.
+  const { pipeline_selection_not_found, ...others } = expected.findings;
+  expect(counts).toEqual(cliIsAtLeast(1, 1, 0) ? { ...others, pipeline_selection_not_found } : { ...others, unknown_or_deprecated_field: 2 });
   expect(graph.nodes.filter((node) => node.nodeType === "task")).toHaveLength(expected.tasks);
 });
