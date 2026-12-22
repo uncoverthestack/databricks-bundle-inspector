@@ -2432,6 +2432,8 @@ export interface PipRequirement {
   path: string;
   line: number;
   file: string;
+  /** Why the local files can't say whether it will be there: the run may create it or look elsewhere. */
+  unsure?: "code" | "unread_run";
 }
 
 /** `-r x`, `-rx`, `--requirement x` or `--requirement=x`, the path with or without quotes. */
@@ -2439,10 +2441,9 @@ const PIP_REQUIREMENT = /(?:^|\s)(?:-r\s*|--requirement(?:\s+|=))("[^"]*"|'[^']*
 
 /**
  * The relative requirements files in this notebook's `%pip install` lines (#937). Left out, as
- * the local files can't tell: absolute paths, URLs and variables; a file whose name other lines
- * mention, since they may write it; and any path when the code changes folder. Notebooks loaded
- * with `%run` share the folder and can write files too, so they count, and nothing is reported
- * when one of them can't be read here.
+ * the local files can't tell: absolute paths, URLs and variables. Marked `unsure`: a file whose
+ * name other lines mention, since they may write it; any path when the code changes folder; and
+ * any path when a notebook loaded with `%run`, which can do both, can't be read here.
  */
 export async function detectPipRequirementsInFile(
   filePath: string,
@@ -2464,8 +2465,11 @@ export async function detectPipRequirementsInFile(
   if (found.length === 0) return [];
   const rest = await codeBesidePipLines(filePath, views, fileTypeHint, rule);
   // pip-compile writes requirements.txt without naming it.
-  if (rest === undefined || /\bchdir\b|%cd\b|\bpip-compile\b/.test(rest)) return [];
-  return found.filter((pip) => !rest.includes(path.posix.basename(pip.path)));
+  const anyFile = rest !== undefined && /\bchdir\b|%cd\b|\bpip-compile\b/.test(rest);
+  return found.map((pip) => {
+    if (rest === undefined) return { ...pip, unsure: "unread_run" };
+    return anyFile || rest.includes(path.posix.basename(pip.path)) ? { ...pip, unsure: "code" } : pip;
+  });
 }
 
 /**

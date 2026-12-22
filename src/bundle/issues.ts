@@ -399,11 +399,27 @@ function pipRequirementIssues(
       };
       const kind = kindOf(file);
       if (kind === "folder") continue;
-      // A build hook or artifact build may write it before deploy uploads files, as for a wheel.
-      if (kind === undefined && mayBeBuilt(file, graph.buildOutputs)) continue;
-      if (kind === "file" && sameCaseOnDisk(pip.file, pip.path, file)) {
-        const exclusion = syncExclusionOf(file);
-        if (exclusion) issues.push({ ...base, severity: "warning", ...syncExclusionIssue(pip.path, exclusion, bundleRoot, file) });
+      const found = kind === "file" && sameCaseOnDisk(pip.file, pip.path, file);
+      const exclusion = found ? syncExclusionOf(file) : undefined;
+      if (found && !exclusion) continue;
+      // Not there now, but it may be when the job runs: say it wasn't checked, not that it's wrong.
+      const reason = pip.unsure === "code"
+        ? "Other code may create it or change folder."
+        : pip.unsure === "unread_run"
+          ? "A notebook loaded with %run couldn't be read, and may create it."
+          : kind === undefined && mayBeBuilt(file, graph.buildOutputs) ? "The bundle's build may create it." : undefined;
+      if (reason) {
+        issues.push({
+          ...base,
+          severity: "info",
+          kind: "check_incomplete",
+          title: `Not checked: requirements file "${pip.path}". ${reason}`,
+          fixHint: "Make sure the file is next to the notebook, at that path, when the job runs. If it isn't, %pip install fails with PipError.",
+        });
+        continue;
+      }
+      if (exclusion) {
+        issues.push({ ...base, severity: "warning", ...syncExclusionIssue(pip.path, exclusion, bundleRoot, file) });
         continue;
       }
       issues.push({
