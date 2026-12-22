@@ -667,7 +667,7 @@ A value in a Run Job task's older `notebook_params` field has a dynamic referenc
 - **Example:** `notebook_params: {env: "{{job.parameters.env}}"}`. Validate passes, then deploy fails with `References can only be used in job parameters.`, even when the reference is correct.
 - **Fix:** move all of the task's `notebook_params` to `job_parameters`. A task can't use both.
 - **Scope:** references that start with `job.`, `task.`, `tasks.` or `workspace.`, and `{{input}}`, alone or inside other text, in a direct Run Job task or a for-each task's inner one. Reported once per task.
-- **Limits:** other text in braces, such as `{{not_a_reference}}`, deploys and is not reported. A misspelled reference (`{{job.nosuch}}`) fails deploy too, with `Invalid reference` instead. Only `notebook_params` is checked: the other older fields (`jar_params`, `python_params`, `spark_submit_params`, `sql_params`) were not tested. When a target sets the task again, it is checked only once that target is picked.
+- **Limits:** other text in braces, such as `{{not_a_reference}}`, deploys and is not reported. A misspelled reference (`{{job.nosuch}}`) fails deploy too, with `Invalid reference` instead. `{{ input }}` with a space before the closing braces was not tested and is not reported. Only `notebook_params` is checked: the other older fields (`jar_params`, `python_params`, `spark_submit_params`, `sql_params`) were not tested. When a target sets the task again, it is checked only once that target is picked.
 - **Checked:** Free Edition, Databricks CLI v1.32.0, 2026-12-22, two deploys for each form. A plain value deployed and ran, and the child notebook read it.
 
 ### `run_job_notebook_params_rejected`
