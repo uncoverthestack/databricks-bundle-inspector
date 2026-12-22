@@ -214,6 +214,8 @@ export default function PipelineDetails({ view, panel, onSelectItem, onOpenFile,
               section={section}
               open={Boolean(openSections?.has(section.title))}
               onToggle={() => onToggleSection?.(section.title)}
+              file={settings.file}
+              onOpenFile={open}
             />
           ))}
           {alsoSet.length > 0 && (

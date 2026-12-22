@@ -111,7 +111,7 @@ describe("PipelineDetails own settings (issue 542)", () => {
       React.createElement(PipelineDetails, {
         view: view(),
         panel: pipelinePanel(view()),
-        settings: pipelineOwnSettings(config, undefined, { root_path: 9 }, "/b/p.yml"),
+        settings: pipelineOwnSettings(config, undefined, { root_path: 9, configuration: 4, run_as: 6 }, "/b/p.yml"),
         openSections,
         onSelectItem: () => {},
         onOpenDataFlow: () => {},
@@ -143,6 +143,13 @@ describe("PipelineDetails own settings (issue 542)", () => {
     const html = render({ channel: "PREVIEW", root_path: "src" });
     expect(html).toContain("Preview");
     expect(html).toMatch(/<button[^>]*data-overview-also-set="root_path"[^>]*title="Open line 9"/);
+  });
+
+  test("a section's YAML link shows once it is open, and run as has its own on the line", () => {
+    const config = { configuration: { a: "1" }, run_as: { user_name: "b@example.com" } };
+    expect(render(config)).not.toContain('title="Open line 4"');
+    expect(render(config, new Set(["Configuration"]))).toContain('title="Open line 4"');
+    expect(render(config)).toContain('title="Open line 6"');
   });
 
   test("compute, alerts and run as are one folded line each; run as shows its value", () => {

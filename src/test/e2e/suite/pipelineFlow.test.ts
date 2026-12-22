@@ -322,6 +322,12 @@ export function pipelineFlowSuite() {
       await waitFor(async () => await evaluate(`${ownSection("Compute")}.innerText.includes("Advanced") && ${ownSection("Alerts")}.innerText.includes("data-team@example.com")`), "compute and alerts opened");
       await evaluate(`${ownSection("Runs as")}.scrollIntoView({ block: "end" })`);
       await screenshot("pipeline-compute");
+      // A section's link opens the YAML on that field's line.
+      await evaluate(`${ownSection("Alerts")}.querySelector('[data-overview-also-set="notifications"]').click()`);
+      await waitFor(async () => {
+        const editor = vscode.window.activeTextEditor;
+        return Boolean(editor?.document.fileName.endsWith("orders.pipeline.yml") && editor.document.lineAt(editor.selection.active.line).text.trim() === "notifications:");
+      }, "the YAML open on notifications");
       assert.match(await evaluate(`${details("scores_py")}.querySelector('[data-pipeline-data-flow-summary]').innerText`), /From SQL sources only\. This pipeline's are Python\./);
       assert.equal(await evaluate(`Boolean(document.querySelector('[data-pipeline-open-data-flow]'))`), false);
 

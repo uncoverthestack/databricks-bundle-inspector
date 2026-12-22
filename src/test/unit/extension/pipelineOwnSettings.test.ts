@@ -131,14 +131,30 @@ describe("pipelineOwnSettings", () => {
     expect(also(pipelineOwnSettings({ run_as: "${var.who}" }))).toEqual(["run_as"]);
   });
 
+  test("each section names the YAML fields it is read from, with their lines", () => {
+    const config = {
+      clusters: [{ num_workers: 1 }], photon: true, configuration: { a: "1" }, run_as: { user_name: "a@example.com" },
+      notifications: [{ email_recipients: ["a@example.com"], alerts: ["on-flow-failure"] }],
+    };
+    const lines = { clusters: 5, photon: 9, configuration: 11, notifications: 13, run_as: 17 };
+    expect(pipelineOwnSettings(config, undefined, lines).sections.map((entry) => [entry.title, entry.fields])).toEqual([
+      ["Compute", [{ field: "clusters", line: 5 }, { field: "photon", line: 9 }]],
+      ["Configuration", [{ field: "configuration", line: 11 }]],
+      ["Alerts", [{ field: "notifications", line: 13 }]],
+      ["Runs as", [{ field: "run_as", line: 17 }]],
+    ]);
+    expect(pipelineOwnSettings(config).sections.every((entry) => entry.fields === undefined)).toBe(true);
+  });
+
   test("reaches the pipeline's box, with a field a target sets in its own file (#777)", () => {
     const node = {
       id: "resources.pipelines.p", kind: "resource", resourceGroup: "pipelines", resourceKey: "p", displayName: "p",
-      data: { configuration: { a: "1" }, root_path: "src" }, sourceFile: "/b/p.yml", fieldLines: { configuration: 3, root_path: 8 }, fieldFiles: { root_path: "/b/dev.yml" },
+      data: { configuration: { a: "1" }, root_path: "src" }, sourceFile: "/b/p.yml", fieldLines: { configuration: 3, root_path: 8 }, fieldFiles: { root_path: "/b/dev.yml", configuration: "/b/dev.yml" },
     };
     const overview = buildBundleOverview({ nodes: [node], edges: [] } as unknown as Parameters<typeof buildBundleOverview>[0], []);
     const item = overview.groups.flatMap((group) => group.items).find((entry) => entry.id === node.id);
     expect(item?.settings?.sections.map((entry) => entry.title)).toEqual(["Configuration"]);
+    expect(item?.settings?.sections[0]?.fields).toEqual([{ field: "configuration", line: 3, file: "/b/dev.yml" }]);
     expect(item?.settings?.alsoSet).toEqual([{ field: "root_path", line: 8, file: "/b/dev.yml" }]);
   });
 });

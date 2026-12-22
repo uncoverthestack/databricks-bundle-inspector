@@ -26,6 +26,8 @@ export interface SettingSection {
   named?: { kind: string; name: string };
   /** The labels are keys the user chose, so a folded section says how many, never one value without its key. */
   keyed?: true;
+  /** The YAML fields the rows come from, each with its line, shown as links (issue 542). */
+  fields?: AlsoSetField[];
 }
 
 export interface AlsoSetField {
@@ -454,6 +456,11 @@ export function pipelineOwnSettings(
   if (config.development === true) shown.add("development");
 
   const sections: SettingSection[] = [];
+  // The fields a section is read from, where their lines are known.
+  const fieldsAt = (...names: string[]): Pick<SettingSection, "fields"> => {
+    const fields = names.flatMap((field) => (fieldLines?.[field] ? [{ field, line: fieldLines[field] }] : []));
+    return fields.length > 0 ? { fields } : {};
+  };
   const channel = row("Channel", config.channel, resolve, words);
   // A default the YAML doesn't write is not the bundle's setting.
   const addedByCli = (field: string, value: string) => fieldLines !== undefined && !(field in fieldLines) && config[field] === value;
@@ -467,7 +474,10 @@ export function pipelineOwnSettings(
   const photon = row("Photon", config.photon, resolve, (text) => (text === "true" ? "On" : text === "false" ? "Off" : text));
   const compute = [...clusters.flatMap((cluster) => cluster.rows), edition, photon].filter((entry): entry is SettingRow => entry !== undefined);
   // One row alone, such as "On", would not say what it is: it folds with its label.
-  if (compute.length > 0) sections.push({ title: "Compute", rows: compute, ...(compute.length === 1 ? { keyed: true as const } : {}) });
+  if (compute.length > 0) {
+    const from = [...(clusters.some((cluster) => cluster.rows.length > 0) ? ["clusters"] : []), ...(edition ? ["edition"] : []), ...(photon ? ["photon"] : [])];
+    sections.push({ title: "Compute", rows: compute, ...(compute.length === 1 ? { keyed: true as const } : {}), ...fieldsAt(...from) });
+  }
   if (clusters.length > 0 && clusters.every((cluster) => cluster.whole)) shown.add("clusters");
   if (edition) shown.add("edition");
   if (photon) shown.add("photon");
@@ -478,19 +488,19 @@ export function pipelineOwnSettings(
       row(key, typeof value === "object" && value !== null ? JSON.stringify(value) : value, resolve) ?? { label: key, value: "Empty" },
   );
   if (configuration.length > 0) {
-    sections.push({ title: "Configuration", rows: configuration, keyed: true });
+    sections.push({ title: "Configuration", rows: configuration, keyed: true, ...fieldsAt("configuration") });
     shown.add("configuration");
   }
 
   const alerts = alertRows(config.notifications, resolve) ?? [];
   if (alerts.length > 0) {
-    sections.push({ title: "Alerts", rows: alerts, keyed: true });
+    sections.push({ title: "Alerts", rows: alerts, keyed: true, ...fieldsAt("notifications") });
     shown.add("notifications");
   }
 
   const runAs = runAsSection(config.run_as, resolve);
   if (runAs) {
-    sections.push(runAs);
+    sections.push({ ...runAs, ...fieldsAt("run_as") });
     shown.add("run_as");
   }
 
