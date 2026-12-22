@@ -19,6 +19,8 @@ resources:
             inputs: "[\"a\"]"
             task:
               task_key: report_inner
+              # One attempt: serverless retries a failed iteration by itself otherwise.
+              disable_auto_optimization: true
               notebook_task:
                 notebook_path: ./show.py
                 base_parameters:

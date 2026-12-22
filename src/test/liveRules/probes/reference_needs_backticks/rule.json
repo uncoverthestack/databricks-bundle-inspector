@@ -1,7 +1,7 @@
 {
   "check": "reference_needs_backticks",
   "issue": 1124,
-  "note": "docs/checks.md#reference_needs_backticks: Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each. On its own the run succeeds with the wrong value: these tasks fail on purpose, with PASSED_ON_AS_TEXT, when they get the text.",
+  "note": "docs/checks.md#reference_needs_backticks: Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each. On its own the run succeeds with the wrong value: these tasks fail on purpose, with PASSED_ON_AS_TEXT, when they get the text. The dbt task's error shows the command it ran, with the text in it.",
   "variants": {
     "broken": {
       "validate": "pass",
@@ -67,7 +67,7 @@
       "validate": "pass",
       "deploy": "pass",
       "run": "fail",
-      "failsWith": "PASSED_ON_AS_TEXT"
+      "failsWith": "\"v\": \"{{tasks.my-load.values.rows}}\""
     },
     "broken_run_job": {
       "validate": "pass",
