@@ -2401,10 +2401,9 @@ export async function runIncludedFiles(
 }
 
 /**
- * Every `%run` and `dbutils.notebook.run` in this notebook. Child notebooks are not
- * scanned: their relative run paths may depend on the calling context, and the
- * run-target check only reports findings in the task's own notebook. Calls on
- * something that isn't traceable to dbutils are left out, as for secrets.
+ * Every `%run` and `dbutils.notebook.run` in this notebook, not in the notebooks it runs:
+ * collectFileFacts adds those. Calls on something that isn't traceable to dbutils are
+ * left out, as for secrets.
  */
 export async function detectRunTargetsInFile(
   filePath: string,
