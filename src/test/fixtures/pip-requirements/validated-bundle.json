@@ -1,0 +1,29 @@
+{
+  "bundle": {
+    "name": "pip_requirements"
+  },
+  "resources": {
+    "jobs": {
+      "j": {
+        "name": "j",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/nb.py"
+            },
+            "task_key": "source"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./src/nb.ipynb"
+            },
+            "task_key": "jupyter"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "default": {}
+  }
+}

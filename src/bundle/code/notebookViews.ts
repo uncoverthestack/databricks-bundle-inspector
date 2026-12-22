@@ -29,11 +29,19 @@ export interface NotebookViews {
   runsOtherNotebooks: boolean;
   /** Each `%run`: the notebook path as written, the `$name="value"` widget values it passes, and its line. */
   runs: readonly NotebookRun[];
+  /** Each `%pip` line in a cell that starts with one, and its line in `document` (#937). */
+  pips: readonly PipLine[];
   /** A notebook's first cell that a SQL warehouse can't run, with its line in `document`. */
   nonSqlCell?: NonSqlCell;
   /** Maps one-based joined source lines to lines in the Jupyter JSON file. */
   sourceLines?: readonly number[];
   sourceSpans?: ReadonlyArray<{ start: number; end: number; line: number }>;
+}
+
+export interface PipLine {
+  /** What follows `%pip`. */
+  text: string;
+  line: number;
 }
 
 export interface NonSqlCell {
@@ -93,7 +101,7 @@ function magicLanguage(magic: string): CellLanguage {
   return MAGIC_LANGUAGE[magic.toLowerCase()] ?? "other";
 }
 
-function buildViews(lines: Line[], runs: NotebookRun[]): NotebookViews {
+function buildViews(lines: Line[], runs: NotebookRun[], pips: PipLine[] = []): NotebookViews {
   const view = (language: CodeLanguage) =>
     lines
       .map((line) =>
@@ -108,6 +116,7 @@ function buildViews(lines: Line[], runs: NotebookRun[]): NotebookViews {
     sql: view("sql"),
     runsOtherNotebooks: runs.length > 0,
     runs,
+    pips,
   };
 }
 
@@ -127,6 +136,8 @@ function sourceNotebookLines(
   // A cell opened by a magic line has `MAGIC` on every line, even `%python` in a
   // Python notebook, which Databricks runs as Python (job run, CLI v1.28.0, #588).
   let magicCell = false;
+  let pipCell = false;
+  const pips: PipLine[] = [];
 
   const header = new RegExp(`^${comment} Databricks notebook source`);
   // A cell's title is not its first line of code: a titled `%sql` cell is still SQL (#934).
@@ -146,6 +157,7 @@ function sourceNotebookLines(
       cellLanguage = language;
       atCellStart = true;
       magicCell = false;
+      pipCell = false;
       continue;
     }
     const magic = magicLine.exec(text);
@@ -156,6 +168,10 @@ function sourceNotebookLines(
     if (magic?.[1]?.toLowerCase() === "run" && (startsCell || cellLanguage === "python")) {
       const run = parseRun(text, lines.length + 1);
       if (run) runs.push(run);
+    }
+    if (startsCell) pipCell = magic?.[1]?.toLowerCase() === "pip";
+    if (pipCell && magic?.[1]?.toLowerCase() === "pip") {
+      pips.push({ text: text.slice(magic.index + magic[0].length), line: lines.length + 1 });
     }
     if (atCellStart && text.trim() !== "") {
       atCellStart = false;
@@ -175,7 +191,7 @@ function sourceNotebookLines(
     if (cellLanguage === "python" && text.slice(markupLength).trim() !== "") nonSqlCell ??= { what: "Python", line: lines.length + 1 };
     lines.push({ text, language: cellLanguage, markupLength });
   }
-  return { ...buildViews(lines, runs), ...(nonSqlCell ? { nonSqlCell } : {}) };
+  return { ...buildViews(lines, runs, pips), ...(nonSqlCell ? { nonSqlCell } : {}) };
 }
 
 const SCALA_MARKUP = /^\/\/ (?:Databricks notebook source|COMMAND -{5,}|MAGIC)/;
@@ -269,6 +285,7 @@ function jupyterLines(raw: string): NotebookViews {
 
   const lines: Line[] = [];
   const runs: NotebookRun[] = [];
+  const pips: PipLine[] = [];
   const sourceLines: number[] = [];
   const sourceSpans: Array<{ start: number; end: number; line: number }> = [];
   let nonSqlCell: NonSqlCell | undefined;
@@ -323,10 +340,12 @@ function jupyterLines(raw: string): NotebookViews {
         ? refusedMagic(magic[1]!, text.slice(magic.index + magic[0].length))
         : language === "python" && text.trim() !== "" ? "Python" : undefined;
       if (what) nonSqlCell ??= { what, line: lines.length + 1 };
+      const pip = magic?.[1]?.toLowerCase() === "pip" ? /^\s*%pip\b(.*)/i.exec(text) : null;
+      if (pip) pips.push({ text: pip[1]!, line: lines.length + 1 });
       lines.push({ text, language: magic && index === 0 ? "other" : language, markupLength: 0 });
     });
   }
-  return { ...buildViews(lines, runs), ...(nonSqlCell ? { nonSqlCell } : {}), sourceLines, sourceSpans };
+  return { ...buildViews(lines, runs, pips), ...(nonSqlCell ? { nonSqlCell } : {}), sourceLines, sourceSpans };
 }
 
 /**

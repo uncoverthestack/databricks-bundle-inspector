@@ -40,7 +40,7 @@ export function unquote(value: string): string {
  * tells `./Helper` and `./helper` apart (`Notebook not found`, checked on a workspace,
  * CLI v1.24.0, 2026-11-06), but macOS and Windows disks find either one.
  */
-function sameCaseOnDisk(fromFile: string, target: string, found: string): boolean {
+export function sameCaseOnDisk(fromFile: string, target: string, found: string): boolean {
   const segments = target.split("/").filter((segment) => segment !== "" && segment !== ".");
   let dir = path.dirname(fromFile);
   for (const [index, segment] of segments.entries()) {
@@ -60,7 +60,7 @@ function sameCaseOnDisk(fromFile: string, target: string, found: string): boolea
   return true;
 }
 
-function kindOf(file: string): "file" | "folder" | undefined {
+export function kindOf(file: string): "file" | "folder" | undefined {
   try {
     const stats = statSync(file);
     return stats.isDirectory() ? "folder" : stats.isFile() ? "file" : undefined;

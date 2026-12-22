@@ -2426,3 +2426,41 @@ export async function detectRunTargetsInFile(
   }
   return found.sort((a, b) => a.line - b.line);
 }
+
+/** A requirements file a notebook installs with `%pip install -r`, as written, and its line. */
+export interface PipRequirement {
+  path: string;
+  line: number;
+  file: string;
+}
+
+/** `-r x`, `-rx`, `--requirement x` or `--requirement=x`, the path with or without quotes. */
+const PIP_REQUIREMENT = /(?:^|\s)(?:-r\s*|--requirement(?:\s+|=))("[^"]*"|'[^']*'|[^\s"']+)/g;
+
+/**
+ * The relative requirements files in this notebook's `%pip install` lines (#937). Left out, as
+ * the local files can't tell: absolute paths, URLs and variables; a file whose name other lines
+ * mention, since they may write it; and any path when the code changes folder.
+ */
+export async function detectPipRequirementsInFile(
+  filePath: string,
+  fileTypeHint?: "sql" | "python" | "notebook",
+): Promise<PipRequirement[]> {
+  const views = viewsFor(filePath, await fs.readFile(filePath, "utf8"), fileTypeHint);
+  if (views.pips.length === 0) return [];
+  const pipLines = new Set(views.pips.map((pip) => pip.line));
+  const rest = views.document.split("\n").filter((_text, index) => !pipLines.has(index + 1)).join("\n");
+  if (/\bchdir\b|%cd\b/.test(rest)) return [];
+  const found: PipRequirement[] = [];
+  for (const pip of views.pips) {
+    const code = pip.text.replace(/\s#.*$/, "");
+    if (!/^\s+install\s/.test(code)) continue;
+    for (const match of code.matchAll(PIP_REQUIREMENT)) {
+      const written = unquote(match[1]!);
+      if (written === "" || /^[/~]|[$`{}\\]|^[a-z][a-z0-9+.-]*:/i.test(written)) continue;
+      if (rest.includes(path.posix.basename(written))) continue;
+      found.push({ path: written, line: sourceLine(views, pip.line), file: path.resolve(filePath) });
+    }
+  }
+  return found;
+}

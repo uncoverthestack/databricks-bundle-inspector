@@ -120,6 +120,7 @@ export function collectWatchSpec(
       const written = unquote(run.target);
       if (written.startsWith("./") || written.startsWith("../")) files.add(join(dirname(run.file), written));
     }
+    for (const pip of node.codeFacts?.pipRequirements ?? []) files.add(join(dirname(pip.file), pip.path));
     for (const ref of node.pipelineLibraries ?? []) {
       if (!ref.checked || !ref.resolvedPath) continue;
       if (ref.kind === "glob") folders.push(ref.resolvedPath);

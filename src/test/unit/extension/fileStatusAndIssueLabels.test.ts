@@ -96,6 +96,7 @@ describe("problem names and Issues groups (#392)", () => {
       "job_parameter_in_default",
       "dollar_job_parameter_reference",
       "run_target_not_found",
+      "pip_requirements_not_found",
       "variable_reference_loop",
       "resource_key_has_dot",
       "internal_resource_set",

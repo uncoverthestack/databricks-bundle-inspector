@@ -1,0 +1,52 @@
+{
+  "check": "pip_requirements_not_found",
+  "issue": 937,
+  "note": "docs/checks.md#pip_requirements_not_found: Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each. broken_bare: the file is in the bundle's top folder, not the notebook's. broken_case: only the letter case differs. ignored: the file exists and .gitignore matches it, which is reported as excluded_from_sync.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "PipError"
+    },
+    "broken_bare": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "PipError"
+    },
+    "broken_case": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "PipError"
+    },
+    "broken_long": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "PipError"
+    },
+    "ignored": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "PipError"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_bare": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_parent": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

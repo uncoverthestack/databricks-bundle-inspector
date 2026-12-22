@@ -1,0 +1,14 @@
+bundle:
+  name: pip_requirements
+
+resources:
+  jobs:
+    j:
+      name: j
+      tasks:
+        - task_key: source
+          notebook_task:
+            notebook_path: ./src/nb.py
+        - task_key: jupyter
+          notebook_task:
+            notebook_path: ./src/nb.ipynb

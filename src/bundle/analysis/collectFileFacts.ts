@@ -12,6 +12,7 @@ import {
   detectQualifiedNamesInFile,
   detectSchemaParametersInFile,
   detectNonSqlCellInFile,
+  detectPipRequirementsInFile,
   detectRunTargetsInFile,
   detectSecretInNotebook,
   detectSqlParameterMarkersInFile,
@@ -141,7 +142,12 @@ export async function collectFileFacts(
       nonSqlCell ??= await detectNonSqlCellInFile(file).catch(() => { failed(file, "notebook cells"); return undefined; });
     }
 
+    const pipRequirements = referenceType === "notebook"
+      ? await detectPipRequirementsInFile(resolvedPath, fileTypeHint).catch(() => { failed(resolvedPath, "%pip lines"); return undefined; })
+      : undefined;
+
     const code: FileCodeFacts = {};
+    if (pipRequirements?.length) code.pipRequirements = pipRequirements;
     if (nonSqlCell) code.nonSqlCell = nonSqlCell;
     if (widgetUsage) code.widgetUsage = widgetUsage;
     if (dynamicWidgetReadLine !== undefined) code.dynamicWidgetReadLine = dynamicWidgetReadLine;

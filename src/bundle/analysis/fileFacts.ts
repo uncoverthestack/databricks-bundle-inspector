@@ -8,6 +8,8 @@ export interface FileCodeFacts {
   dynamicWidgetReadLine?: number;
   taskValueUsage?: import("../taskFileDetections.js").TaskValueUsage;
   runTargets?: import("../taskFileDetections.js").RunTarget[];
+  /** Relative requirements files the notebook installs with `%pip install -r` (#937). */
+  pipRequirements?: import("../taskFileDetections.js").PipRequirement[];
   /** The first cell a SQL warehouse can't run, here or in a notebook run with `%run` (#934). */
   nonSqlCell?: import("../taskFileDetections.js").NonSqlCellFound;
   sqlParameterMarkers?: Array<{ name: string; line: number }>;

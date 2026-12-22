@@ -27,7 +27,7 @@ import { suggestName } from "./nameSuggestion.js";
 import { queryOutputColumns } from "./sqlColumns.js";
 import { splitName } from "./pipelineDataFlow.js";
 import { UNREADABLE_READ_ID } from "./notCheckedFindings.js";
-import { checkRunTarget, unquote } from "./runTargets.js";
+import { checkRunTarget, kindOf, sameCaseOnDisk, unquote } from "./runTargets.js";
 import { findVariableLoops } from "./variableLoops.js";
 import { findWorkspacePathClashes } from "./workspacePathClashes.js";
 import type { VariableSources } from "./variableSources.js";
@@ -361,6 +361,56 @@ function runTargetIssues(
           fixHint: `${how} runs one notebook. ${fix}`,
         });
       }
+    }
+  }
+  return issues;
+}
+
+/**
+ * A `%pip install -r` file that isn't there, or that `bundle deploy` doesn't upload (#937): the
+ * run fails with PipError. The path is read from the notebook's own folder, `./` or not, and
+ * letter case counts (live, CLI v1.32.0). A path out of the bundle folder may be in the workspace.
+ */
+function pipRequirementIssues(
+  graph: BundleGraph,
+  task: BundleGraphNode,
+  taskData: TaskNodeData,
+  syncExclusionOf: (file: string) => SyncExclusion | undefined,
+  bundleRoot: string,
+): InspectorIssue[] {
+  const issues: InspectorIssue[] = [];
+  for (const ref of taskData.fileReferences) {
+    if (ref.referenceType !== "notebook" || ref.source === "GIT" || !ref.exists) continue;
+    const facts = nodeWithId(graph, `file:${ref.resolvedPath ?? ref.path}`)?.codeFacts;
+    // One finding per path, and no line in its id: the id has to outlive edits above it.
+    const reported = new Set<string>();
+    for (const pip of facts?.pipRequirements ?? []) {
+      if (reported.has(pip.path)) continue;
+      reported.add(pip.path);
+      const file = path.resolve(path.dirname(pip.file), pip.path);
+      const inBundle = path.relative(path.resolve(bundleRoot), file);
+      if (inBundle === ".." || inBundle.startsWith(`..${path.sep}`) || path.isAbsolute(inBundle)) continue;
+      const base = {
+        id: `pip-requirements:${task.id}:${pip.file}:${pip.path}`,
+        taskId: task.id,
+        taskName: task.displayName,
+        yamlPath: ref.yamlPath,
+        ...issueLocation(pip.file, pip.line),
+      };
+      const kind = kindOf(file);
+      if (kind === "folder") continue;
+      if (kind === "file" && sameCaseOnDisk(pip.file, pip.path, file)) {
+        const exclusion = syncExclusionOf(file);
+        if (exclusion) issues.push({ ...base, severity: "warning", ...syncExclusionIssue(pip.path, exclusion, bundleRoot, file) });
+        continue;
+      }
+      issues.push({
+        ...base,
+        severity: "error",
+        kind: "pip_requirements_not_found",
+        title: `Requirements file "${pip.path}" may not exist, so %pip install may fail.`,
+        fixHint: "No file is at that path from the notebook's folder, so the run fails with PipError. Upper and lower case count. Correct the path, or add the file to the bundle.",
+      });
     }
   }
   return issues;
@@ -865,6 +915,7 @@ function buildInspectorIssuesIndexed(
         issues.push(...widgetParameterIssues(graph, task, data, jobParameterNames, passedByCallers.get(jobKey ?? "")));
         issues.push(...(sqlAnalysis[taskIndex]?.parts[partIndex]?.findings ?? []));
         issues.push(...runTargetIssues(graph, task, data, syncExclusionOf, bundleRoot));
+        issues.push(...pipRequirementIssues(graph, task, data, syncExclusionOf, bundleRoot));
         const raw = task.data as { for_each_task?: { task?: unknown } } | undefined;
         issues.push(...warehouseCellIssues(graph, task, data, partIndex === 0 ? raw : raw?.for_each_task?.task));
       }
