@@ -317,6 +317,19 @@ function runTargetIssues(
       // Only the task's own notebook: how a notebook reached with %run resolves its
       // own %run paths wasn't tested.
       if (ref.resolvedPath && path.resolve(run.file) !== path.resolve(ref.resolvedPath)) continue;
+      if (run.textBelow !== undefined) {
+        issues.push({
+          id: `run-shares-cell:${task.id}:${run.file}:${run.target}`,
+          severity: "error",
+          kind: "run_shares_cell",
+          title: "This line is in the same cell as the %run above it, so the run may fail.",
+          fixHint: `Put %run ${run.target ?? ""} in a cell by itself. Even a comment or a second %run below it fails the run with "Failed to parse %run command".`,
+          taskId: task.id,
+          taskName: task.displayName,
+          yamlPath: ref.yamlPath,
+          ...issueLocation(run.file, run.textBelow),
+        });
+      }
       const check = checkRunTarget(run.file, run.target, graph.notebookRule, bundleRoot);
       const how = run.kind === "run" ? "%run" : "dbutils.notebook.run";
       const shown = run.target === null ? "" : unquote(run.target);
@@ -519,17 +532,22 @@ function widgetParameterIssues(
       const suggestion = callers ? undefined : suggestName(read.name, unreadParameters);
       if (suggestion) suggested.add(suggestion);
       const called = callers && callerOnlyWidget(read.name, read.language, callers);
+      const lostFrom = defaults.has(read.name) ? undefined : own(usage.lostDefaults ?? {}, read.name);
       issues.push({
         id: `widget-not-passed:${task.id}:${ref.resolvedPath}:${read.name}`,
         severity: "warning",
         kind: "widget_not_set",
-        title: called ? called.title : suggestion
+        title: lostFrom !== undefined
+          ? `Widget "${read.name}" may not be set: the cell with %run ${lostFrom} has other lines above it.`
+          : called ? called.title : suggestion
           ? `Notebook reads widget "${read.name}", which this task may not pass. Did you mean "${suggestion}"?`
           : `Notebook reads widget "${read.name}", which this task may not pass.`,
         taskId: task.id,
         taskName: task.displayName,
         yamlPath: ref.yamlPath,
-        fixHint: called ? called.fixHint : read.beforeCreate
+        fixHint: lostFrom !== undefined
+          ? `Widgets that notebook creates are lost when anything is above %run in its cell, even a comment. Put %run ${lostFrom} in a cell by itself, or pass "${read.name}" in the task's base_parameters or the job's parameters.`
+          : called ? called.fixHint : read.beforeCreate
           ? `The notebook reads this widget before creating it. Move the line that creates it above the read, or pass "${read.name}" in the task's base_parameters or the job's parameters.`
           : `Pass "${read.name}" in the task's base_parameters or the job's parameters, or give the widget a default in the notebook.`,
         ...issueLocation(ref.resolvedPath, read.line),
