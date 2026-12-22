@@ -69,6 +69,13 @@ describe("what a bundle's check found, by level (#957)", () => {
   });
 });
 
+test("one mistake in a notebook three tasks use is one row and counts once (#935)", async () => {
+  const typo = (task: string): issues.InspectorIssue => ({ ...finding("error", 2), id: `run-target:${task}`, kind: "run_target_not_found", title: "same words", taskId: task, taskName: task });
+  await check([typo("a"), typo("b"), typo("c"), finding("warning", 5)]);
+  expect(shown.get(file)?.map((diagnostic) => diagnostic.message)).toEqual(["same words", "warning 5"]);
+  expect(bundleProblemCount(root)).toMatchObject({ problems: 2, errors: 1 });
+});
+
 describe("what wasn't checked is in no count and not in the Problems panel (#979)", () => {
   const notChecked = (kind: issues.InspectorIssue["kind"], line: number): issues.InspectorIssue => ({ ...finding("info", line), id: `${kind}-${line}`, kind });
   const codes = ["path_not_checked", "environments_not_checked", "parameters_not_checked", "check_incomplete", "unknown_task_type"] as const;
