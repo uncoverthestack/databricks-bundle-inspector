@@ -21,6 +21,7 @@ const CLI_RESOURCE_TYPES = [
   "postgres_projects", "postgres_roles", "postgres_snapshot_schedules", "postgres_synced_tables",
   "quality_monitors", "registered_models", "schemas", "secret_scopes", "secrets", "sql_warehouses",
   "synced_database_tables", "vector_search_endpoints", "vector_search_indexes", "volumes",
+  "zero_ops_agents",
 ];
 
 function fixtureConfig(): ParsedBundleConfig {

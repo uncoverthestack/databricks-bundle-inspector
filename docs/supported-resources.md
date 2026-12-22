@@ -22,6 +22,7 @@ These resource groups are in the bundle schema of the latest Databricks CLI, but
 
 | Resource group | In the CLI since |
 | --- | --- |
+| `zero_ops_agents` | v1.33.0 |
 | `genie_agents` | v1.29.0 |
 | `feature_specs` | v1.26.0 |
 | `postgres_data_apis` | v1.25.0 |
