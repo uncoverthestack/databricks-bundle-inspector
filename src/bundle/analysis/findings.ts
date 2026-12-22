@@ -90,6 +90,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "task_value_from_condition_task",
   "task_value_from_disabled_task",
   "task_value_key_not_set",
+  "task_value_not_primitive",
   "secret_scope_name_mismatch",
   "run_target_not_found",
   "warehouse_notebook_not_sql",

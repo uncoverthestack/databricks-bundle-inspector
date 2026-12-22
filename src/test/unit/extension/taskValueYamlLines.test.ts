@@ -168,6 +168,47 @@ describe("task value reads written in YAML: where they are reported", () => {
     expect((await taskValueFindings(conditionJob(upstream, left))).filter((f) => f.startsWith("task_value_from_condition_task"))).toEqual([]);
   });
 
+  const HEADER = "# Databricks notebook source\n";
+  const sets = (value: string) => `dbutils.jobs.taskValues.set(key="ready", value=${value})\n`;
+  const notPrimitive = async (upstream: string, code: string, left = "{{tasks.up.values.ready}}") =>
+    (await taskValueFindings(conditionJob(upstream, left), false, undefined, { "producer.py": HEADER + code }))
+      .filter((f) => f.startsWith("task_value_not_primitive"));
+  const PRODUCER = "notebook_task: { notebook_path: ../src/producer.py }";
+  const LOOP = 'for_each_task: { inputs: "[1, 2]", task: { task_key: inner, notebook_task: { notebook_path: ../src/producer.py } } }';
+
+  test.each([
+    ["a dictionary", PRODUCER, sets('{"rows": 1}')],
+    ["a list", PRODUCER, sets("[1]")],
+    ["a list, by position", PRODUCER, 'dbutils.jobs.taskValues.set("ready", [1])\n'],
+    ["a list in both branches", PRODUCER, `if x:\n    ${sets("[1]")}else:\n    ${sets("[]")}`],
+    ["a single value set inside a loop", LOOP, sets("1"), "{{tasks.inner.values.ready}}"],
+  ])("a condition that reads %s is flagged where it is written (#922)", async (_case, upstream, code, left = "{{tasks.up.values.ready}}") => {
+    expect(await notPrimitive(upstream, code, left)).toEqual(["task_value_not_primitive job.yml:12:19"]);
+  });
+
+  test.each([
+    ["a number", PRODUCER, sets("1")],
+    ["text that holds JSON", PRODUCER, sets("'{\"rows\": 1}'")],
+    ["a value from a variable", PRODUCER, `rows = [1]\n${sets("rows")}`],
+    ["the length of a list", PRODUCER, sets("len([1])")],
+    ["one item of a list", PRODUCER, sets("[1, 2][0]")],
+    ["a list in one branch only", PRODUCER, `if x:\n    ${sets("[1]")}else:\n    ${sets("1")}`],
+    ["another key that is a list", PRODUCER, sets("1") + 'dbutils.jobs.taskValues.set(key="rows", value=[1])\n'],
+    ["a list set in a notebook that also runs another", PRODUCER, `# MAGIC %run ./nb\n# COMMAND ----------\n${sets("[1]")}`],
+    ["a loop's result_state", LOOP, sets("1"), "{{tasks.up.result_state}}"],
+    ["text around the reference", LOOP, sets("1"), "n={{tasks.inner.values.ready}}"],
+  ])("near miss (task_value_not_primitive): %s", async (_case, upstream, code, left = "{{tasks.up.values.ready}}") => {
+    expect(await notPrimitive(upstream, code, left)).toEqual([]);
+  });
+
+  test("near miss (task_value_not_primitive): a list passed to a notebook, not compared", async () => {
+    const yaml = job(`        - task_key: b
+          depends_on: [{ task_key: a }]
+          notebook_task: { notebook_path: ../src/nb.py, base_parameters: { n: "{{tasks.a.values.ready}}" } }
+`);
+    expect(await taskValueFindings(yaml, false, undefined, { "nb.py": HEADER + sets("[1]") })).toEqual([]);
+  });
+
   const disabledJob = (disabled: string, runIf = "") => `resources:
   jobs:
     j:
