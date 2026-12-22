@@ -10,8 +10,8 @@
 
 import type { InspectorIssue } from "./issues.js";
 
-/** Id prefixes of the findings about a path written in a notebook: `%run` and `%pip install -r`. */
-const ABOUT_THE_NOTEBOOK = ["run-target:", "pip-requirements:"];
+/** The id prefix of findings about a path written in a notebook, in `%run` or `dbutils.notebook.run`. */
+const ABOUT_THE_NOTEBOOK = "run-target:";
 
 /** A finding as a list shows it. With several tasks it names them all in `tasks`, and no single one. */
 export type ListedFinding = InspectorIssue & { tasks?: string[] };
@@ -20,7 +20,7 @@ export function oncePerNotebookLine(issues: readonly InspectorIssue[]): ListedFi
   const listed: ListedFinding[] = [];
   const places = new Map<string, number>();
   for (const issue of issues) {
-    const place = issue.file && ABOUT_THE_NOTEBOOK.some((prefix) => issue.id.startsWith(prefix))
+    const place = issue.file && issue.id.startsWith(ABOUT_THE_NOTEBOOK)
       ? JSON.stringify([issue.file, issue.line, issue.column, issue.severity, issue.kind, issue.title])
       : undefined;
     const at = place === undefined ? undefined : places.get(place);
