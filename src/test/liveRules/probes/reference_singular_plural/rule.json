@@ -1,0 +1,77 @@
+{
+  "check": "reference_singular_plural",
+  "issue": 902,
+  "note": "docs/checks.md#reference_singular_plural: Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid reference: 'tasks.load.value.rows'. 'value' is unknown."
+    },
+    "broken_task": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid reference: 'task.load.values.rows'. 'load' is unknown."
+    },
+    "broken_trigger_types": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid reference: 'job.trigger.types'. 'trigger' is unknown."
+    },
+    "broken_output_row": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Actual reference: 'output.row'"
+    },
+    "broken_job_parameter": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid reference: 'job.parameter.source'. 'parameter' is unknown."
+    },
+    "broken_loop": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid reference: 'tasks.load.value.rows'. 'value' is unknown."
+    },
+    "broken_loop_inputs": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid reference: 'tasks.load.value.rows'. 'value' is unknown."
+    },
+    "broken_condition": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid reference: 'tasks.load.value.rows'. 'value' is unknown."
+    },
+    "broken_python": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid reference: 'tasks.load.value.rows'. 'value' is unknown."
+    },
+    "broken_sql": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid reference: 'tasks.load.value.rows'. 'value' is unknown."
+    },
+    "broken_wheel": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid reference: 'tasks.load.value.rows'. 'value' is unknown."
+    },
+    "broken_wheel_named": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid reference: 'tasks.load.value.rows'. 'value' is unknown."
+    },
+    "broken_dbt": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid reference: 'tasks.load.value.rows'. 'value' is unknown."
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

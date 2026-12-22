@@ -1,5 +1,6 @@
 import type { YamlLocation } from "./sourceLocations.js";
 import { suggestName } from "./nameSuggestion.js";
+import { wordFormMistakes, type WordFormMistake } from "./referenceWordForms.js";
 import { TASK_PAYLOAD_KEYS } from "./resources/task.js";
 import {
   dependencyLocation,
@@ -443,6 +444,11 @@ function jobIdProblem(jobId: unknown, jobs: Record<string, unknown>, options: Jo
   const addedElsewhere = options.pythonResources === true || (options.activeTarget === undefined &&
     Object.values(options.targets ?? {}).some((settings) => Object.hasOwn(record(record(record(settings).resources).jobs), key)));
   return addedElsewhere ? undefined : { why: `names no job in this bundle`, error: noSuchNode };
+}
+
+/** `output.row` was only tested on a SQL task's output, so another task's stays quiet (#902). */
+function wordFormTested(mistake: WordFormMistake, keyed: Map<string, Record<string, unknown>>): boolean {
+  return mistake.wrong !== "row" || isMap(keyed.get(mistake.task ?? "")?.sql_task);
 }
 
 /** Names written in backticks, whose dotted form was not tested live: no dot finding for them. */
@@ -1194,6 +1200,26 @@ export function findJobSettingProblems(
             ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "run_job_task", "job_parameters", key], options)),
           });
         }
+        // "value" for "values" and the like, passed to another job: deploy passes, the run fails (#902).
+        for (const [key, value] of Object.entries(record(runJob.job_parameters))) {
+          if (typeof value !== "string") continue;
+          for (const mistake of wordFormMistakes(value)) {
+            // `{{job.parameter.x}}` here is run_job_parameter_singular, above.
+            if (mistake.wrong === "parameter" || !wordFormTested(mistake, keyed)) continue;
+            const identity = `run-job-word\u0000${mistake.written}\u0000${prefix.length}`;
+            if (reported.has(identity)) continue;
+            reported.add(identity);
+            findings.push({
+              kind: "run_job_reference_singular_plural",
+              jobKey,
+              taskKey: graphKey,
+              subject: `${mistake.written}${prefix.length ? "#inner" : ""}`,
+              title: `{{${mistake.written}}} may not exist. Did you mean {{${mistake.corrected}}}?`,
+              fixHint: `Write "${mistake.right}" instead of "${mistake.wrong}". Deploy passes, then task "${inTask}" fails with "${mistake.runError}".`,
+              ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "run_job_task", "job_parameters", key], options)),
+            });
+          }
+        }
         // A dotted name passes deploy here, then the run fails, even when the caller declares it (#939).
         const dottedNames = new Set<string>();
         for (const [key, value] of Object.entries(record(runJob.job_parameters))) {
@@ -1340,6 +1366,24 @@ export function findJobSettingProblems(
                 ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
               });
             }
+          }
+
+          for (const mistake of wordFormMistakes(text)) {
+            // A task that isn't in the job is unknown_task_reference's, above.
+            if (taskNamesKnown && mistake.written.startsWith("tasks.") && !knownTaskNames.has(mistake.task)) continue;
+            if (!wordFormTested(mistake, keyed)) continue;
+            const identity = `word\u0000${mistake.written}\u0000${prefix.length}`;
+            if (reported.has(identity)) continue;
+            reported.add(identity);
+            findings.push({
+              kind: "reference_singular_plural",
+              jobKey,
+              taskKey: graphKey,
+              subject: `${mistake.written}${prefix.length ? "#inner" : ""}`,
+              title: `{{${mistake.written}}} may not exist. Did you mean {{${mistake.corrected}}}?`,
+              fixHint: `Write "${mistake.right}" instead of "${mistake.wrong}". Deploy fails with "${mistake.deployError}"`,
+              ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
+            });
           }
 
           const backticked = backtickedJobParameterReferences(text);

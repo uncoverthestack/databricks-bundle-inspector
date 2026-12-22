@@ -45,6 +45,8 @@ export interface JobStructureFinding {
     | "run_job_parameter_not_declared"
     | "run_job_parameter_singular"
     | "run_job_parameter_reference_with_dot"
+    | "run_job_reference_singular_plural"
+    | "reference_singular_plural"
     | "job_parameter_reference_with_dot"
     | "job_parameter_in_default"
     | "dollar_job_parameter_reference"

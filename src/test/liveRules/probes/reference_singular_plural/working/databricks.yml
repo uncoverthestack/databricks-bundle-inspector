@@ -1,0 +1,107 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+variables:
+  warehouse_id:
+    lookup:
+      warehouse: Serverless Starter Warehouse
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      parameters:
+        - name: source
+          default: parent-sentinel
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: q
+          sql_task:
+            warehouse_id: ${var.warehouse_id}
+            file:
+              path: ./q.sql
+        - task_key: values
+          depends_on:
+            - task_key: load
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.load.values.rows}}"
+        - task_key: trigger_type
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{job.trigger.type}}"
+        - task_key: output_rows
+          depends_on:
+            - task_key: q
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.q.output.rows}}"
+        - task_key: job_parameter
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{job.parameters.source}}"
+        - task_key: task_name
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{task.name}}"
+        - task_key: loop
+          depends_on:
+            - task_key: load
+          for_each_task:
+            inputs: '["a"]'
+            concurrency: 1
+            task:
+              task_key: loop_inner
+              notebook_task:
+                notebook_path: ./show.py
+                base_parameters:
+                  v: "{{tasks.load.values.rows}}"
+        - task_key: loop_inputs
+          depends_on:
+            - task_key: load
+          for_each_task:
+            inputs: "{{tasks.load.values.rows}}"
+            concurrency: 1
+            task:
+              task_key: loop_inputs_inner
+              notebook_task:
+                notebook_path: ./show.py
+                base_parameters:
+                  v: "{{input}}"
+        - task_key: check
+          depends_on:
+            - task_key: load
+          condition_task:
+            left: "{{tasks.load.values.count}}"
+            op: NOT_EQUAL
+            right: ""
+        - task_key: python
+          depends_on:
+            - task_key: load
+          environment_key: default
+          spark_python_task:
+            python_file: ./main.py
+            parameters:
+              - "{{tasks.load.values.rows}}"
+        - task_key: sql
+          depends_on:
+            - task_key: load
+          sql_task:
+            warehouse_id: ${var.warehouse_id}
+            file:
+              path: ./qp.sql
+            parameters:
+              v: "{{tasks.load.values.rows}}"

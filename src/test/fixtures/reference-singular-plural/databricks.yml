@@ -1,0 +1,321 @@
+bundle:
+  name: reference-singular-plural
+resources:
+  jobs:
+    child:
+      name: child
+      parameters:
+        - name: v
+          default: child-default
+      tasks:
+        - task_key: show
+          notebook_task:
+            notebook_path: ./show.py
+    passed_on:
+      name: passed_on
+      parameters:
+        - name: source
+          default: parent-sentinel
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: q
+          sql_task:
+            warehouse_id: "0123456789abcdef"
+            file:
+              path: ./q.sql
+        - task_key: value
+          depends_on:
+            - task_key: load
+            - task_key: q
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{tasks.load.value.rows}}"
+        - task_key: task
+          depends_on:
+            - task_key: load
+            - task_key: q
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{task.load.values.rows}}"
+        - task_key: types
+          depends_on:
+            - task_key: load
+            - task_key: q
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{job.trigger.types}}"
+        - task_key: row
+          depends_on:
+            - task_key: load
+            - task_key: q
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{tasks.q.output.row}}"
+        - task_key: embedded
+          depends_on:
+            - task_key: load
+            - task_key: q
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "n-{{tasks.load.value.rows}}"
+        - task_key: spaced
+          depends_on:
+            - task_key: load
+            - task_key: q
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{ tasks.load.value.rows }}"
+        - task_key: loop
+          depends_on:
+            - task_key: load
+            - task_key: q
+          for_each_task:
+            inputs: '["a"]'
+            task:
+              task_key: loop_inner
+              run_job_task:
+                job_id: ${resources.jobs.child.id}
+                job_parameters:
+                  v: "{{tasks.load.value.rows}}"
+    in_task:
+      name: in_task
+      parameters:
+        - name: source
+          default: parent-sentinel
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: q
+          sql_task:
+            warehouse_id: "0123456789abcdef"
+            file:
+              path: ./q.sql
+        - task_key: value
+          depends_on:
+            - task_key: load
+            - task_key: q
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.load.value.rows}}"
+        - task_key: task
+          depends_on:
+            - task_key: load
+            - task_key: q
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{task.load.values.rows}}"
+        - task_key: types
+          depends_on:
+            - task_key: load
+            - task_key: q
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{job.trigger.types}}"
+        - task_key: row
+          depends_on:
+            - task_key: load
+            - task_key: q
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.q.output.row}}"
+        - task_key: embedded
+          depends_on:
+            - task_key: load
+            - task_key: q
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "n-{{tasks.load.value.rows}}"
+        - task_key: spaced
+          depends_on:
+            - task_key: load
+            - task_key: q
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{ tasks.load.value.rows }}"
+        - task_key: job_parameter
+          depends_on:
+            - task_key: load
+            - task_key: q
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{job.parameter.source}}"
+        - task_key: loop
+          depends_on:
+            - task_key: load
+            - task_key: q
+          for_each_task:
+            inputs: '["a"]'
+            task:
+              task_key: loop_inner
+              notebook_task:
+                notebook_path: ./show.py
+                base_parameters:
+                  v: "{{tasks.load.value.rows}}"
+        - task_key: condition
+          depends_on:
+            - task_key: load
+            - task_key: q
+          condition_task:
+            left: "{{tasks.load.value.rows}}"
+            op: NOT_EQUAL
+            right: ""
+        - task_key: loop_inputs
+          depends_on:
+            - task_key: load
+            - task_key: q
+          for_each_task:
+            inputs: "{{tasks.load.value.rows}}"
+            task:
+              task_key: loop_inputs_inner
+              notebook_task:
+                notebook_path: ./show.py
+    correct:
+      name: correct
+      parameters:
+        - name: source
+          default: parent-sentinel
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: q
+          sql_task:
+            warehouse_id: "0123456789abcdef"
+            file:
+              path: ./q.sql
+        - task_key: passed_value
+          depends_on:
+            - task_key: load
+            - task_key: q
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{tasks.load.values.rows}}"
+        - task_key: passed_types
+          depends_on:
+            - task_key: load
+            - task_key: q
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{job.trigger.type}}"
+        - task_key: passed_row
+          depends_on:
+            - task_key: load
+            - task_key: q
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{tasks.q.output.rows}}"
+        - task_key: passed_first_row
+          depends_on:
+            - task_key: load
+            - task_key: q
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{tasks.q.output.first_row}}"
+        - task_key: passed_name
+          depends_on:
+            - task_key: load
+            - task_key: q
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{task.name}}"
+        - task_key: passed_literal
+          depends_on:
+            - task_key: load
+            - task_key: q
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{not_a_reference}}"
+        - task_key: passed_own_names
+          depends_on:
+            - task_key: load
+            - task_key: q
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{tasks.load.values.value}}"
+        - task_key: in_value
+          depends_on:
+            - task_key: load
+            - task_key: q
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.load.values.rows}}"
+        - task_key: in_types
+          depends_on:
+            - task_key: load
+            - task_key: q
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{job.trigger.type}}"
+        - task_key: in_row
+          depends_on:
+            - task_key: load
+            - task_key: q
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.q.output.rows}}"
+        - task_key: in_first_row
+          depends_on:
+            - task_key: load
+            - task_key: q
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.q.output.first_row}}"
+        - task_key: in_name
+          depends_on:
+            - task_key: load
+            - task_key: q
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{task.name}}"
+        - task_key: in_own_names
+          depends_on:
+            - task_key: load
+            - task_key: q
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.load.values.value}}"
+        - task_key: not_sql_output
+          depends_on:
+            - task_key: load
+            - task_key: q
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.load.output.row}}"
+        - task_key: unknown_task
+          depends_on:
+            - task_key: load
+            - task_key: q
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.laod.value.rows}}"
