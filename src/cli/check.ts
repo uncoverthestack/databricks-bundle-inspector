@@ -16,6 +16,7 @@ import type { BundleSettings } from "../bundle/bundleSettings.js";
 import type { TargetOnlyJob } from "../bundle/targetOnlyJobs.js";
 import { configureCliLookup, projectFolders } from "../databricksCli/cliCandidates.js";
 import { isOlderThanSupported, legacyCliVersion, MIN_SUPPORTED_CLI_VERSION } from "../databricksCli/parsing.js";
+import { VERSION_TIMEOUT_MS } from "../databricksCli/processRunner.js";
 import { databricksCliInstallUrl, resolveDatabricksCli, verifyCliPath } from "../databricksCli/validateDatabricksCli.js";
 import { displayPath } from "./discover.js";
 
@@ -93,6 +94,7 @@ export async function findDatabricksCli(
     // A path given on purpose is used or refused, never swapped for another CLI.
     const candidate = /[\\/]/.test(given) ? path.resolve(cwd, given) : given;
     const verified = await verifyCliPath(candidate);
+    if (!verified.ok && verified.timedOut) return { ok: false, message: noAnswerMessage(candidate) };
     if (!verified.ok) return { ok: false, message: `--databricks-cli ${given} is not a working Databricks CLI.` };
     return checkVersion(verified.candidate, verified.versionOutput);
   }
@@ -100,6 +102,7 @@ export async function findDatabricksCli(
   configureCliLookup({ extraCandidates: () => [], readStoredPath: true, workspaceFolders: () => projectFolders(cwd, homedir()) });
   const found = await resolveDatabricksCli();
   if (found.ok) return checkVersion(found.candidate, found.versionOutput);
+  if (found.problem === "no_answer") return { ok: false, message: noAnswerMessage(found.slowPath ?? "databricks") };
   if (found.problem === "not_databricks_cli") {
     const legacy = legacyCliVersion(found.versionOutput ?? "");
     return {
@@ -117,6 +120,10 @@ export async function findDatabricksCli(
       "No sign-in is needed. Already installed somewhere else? Pass --databricks-cli <path>.",
     ].join("\n"),
   };
+}
+
+function noAnswerMessage(file: string): string {
+  return `Nothing has been checked yet. The Databricks CLI (${file}) took more than ${VERSION_TIMEOUT_MS / 1000} seconds to start. Try again in a moment.`;
 }
 
 function checkVersion(cliPath: string, version: string | undefined) {

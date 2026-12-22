@@ -1245,12 +1245,19 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   }
 
   const LOCATE_CLI = "Locate CLI…";
+  const TRY_AGAIN = "Try Again";
 
   async function showCliNotFound(
     message: string,
     problem: CliProblem | undefined,
     inspectAgain: () => Promise<void>,
   ) {
+    if (problem === "no_answer") {
+      const picked = await vscode.window.showWarningMessage(message, TRY_AGAIN, LOCATE_CLI);
+      if (picked === TRY_AGAIN) await inspectAgain();
+      else if (picked === LOCATE_CLI) await locateCli(inspectAgain);
+      return;
+    }
     const install = "Open Install Guide";
     const settings = "Open Settings";
     const choice = await vscode.window.showErrorMessage(
@@ -1302,9 +1309,13 @@ export function activate(extensionContext: vscode.ExtensionContext) {
           ? `There is no file at ${file}. Pick ${expected}.`
           : printed
             ? `${name} is not the Databricks CLI (it printed "${printed}"). Pick ${expected}.`
-            : `${name} could not be run as the Databricks CLI. Pick ${expected}.`,
+            : cli.timedOut
+              ? `${name} is taking a while to start. Try again in a moment.`
+              : `${name} could not be run as the Databricks CLI. Pick ${expected}.`,
+        ...(cli?.timedOut ? [TRY_AGAIN] : []),
         LOCATE_CLI,
       );
+      if (choice === TRY_AGAIN) await useCliFile(file, inspectAgain);
       if (choice === LOCATE_CLI) await locateCli(inspectAgain);
       return;
     }
@@ -1465,7 +1476,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         logInspect(result.error.errorCode?.toLowerCase() ?? "validation_failed", {
           ...cliVersionProperty,
           has_diagnostics: Boolean(result.error.diagnostics?.length),
-          ...(result.error.cliProblem ? { cli_problem: result.error.cliProblem } : {}),
+          // `no_answer` is not a value telemetry knows, so nothing is sent for it.
+          ...(result.error.cliProblem && result.error.cliProblem !== "no_answer" ? { cli_problem: result.error.cliProblem } : {}),
         });
         // Not the error's text or details, which can carry the CLI's output (#318).
         console.error("[inspectBundle] validation failed", {
@@ -2035,7 +2047,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     const checked = await Promise.all(
       candidates.map(async (candidate) => {
         const result = await verifyCliPath(candidate.path);
-        return { ...candidate, isDatabricksCli: result.ok, version: result.ok ? result.versionOutput : undefined };
+        return { ...candidate, isDatabricksCli: result.ok, slow: !result.ok && result.timedOut === true, version: result.ok ? result.versionOutput : undefined };
       }),
     );
     const inUse = sidebarCli?.ok ? sidebarCli.path : undefined;

@@ -30,6 +30,12 @@ function cliIssueWords(issue: CliIssue | undefined): { text: string; tooltip: st
           tooltip: `The "databricks" command found is not the Databricks CLI. ${unchecked} Click to install the Databricks CLI.`,
         };
   }
+  if (issue?.problem === "no_answer") {
+    return {
+      text: "Databricks CLI is slow to start",
+      tooltip: "This bundle hasn't been checked yet. The Databricks CLI is taking a while to start. Click to try again.",
+    };
+  }
   return {
     text: "Databricks CLI not found",
     tooltip: `${unchecked} Click to install it or locate it.`,
