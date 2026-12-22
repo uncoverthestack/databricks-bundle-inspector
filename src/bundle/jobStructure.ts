@@ -31,6 +31,7 @@ export interface JobStructureFinding {
     | "too_many_triggers"
     | "unknown_task_reference"
     | "task_reference_needs_quotes"
+    | "reference_needs_backticks"
     | "environment_on_legacy_compute"
     | "invalid_job_parameter_name"
     | "invalid_task_key"

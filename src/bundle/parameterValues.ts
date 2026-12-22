@@ -92,7 +92,7 @@ export function effectiveParameters(data: {
     // Without a default, deploy stores `""` and a task value of the same name is not used (#820).
     const text = job.default ?? "";
     // A task value that only points at this parameter is the same value, not one it replaces.
-    const pointsHere = task?.value?.replace(/^\{\{\s*job\.parameters\.(.*?)\s*\}\}$/, "$1") === job.name;
+    const pointsHere = task?.value?.replace(/^\{\{\s*job\.parameters\.(`?)(.*?)\1\s*\}\}$/, "$2") === job.name;
     add(job.name, classifyValue(text), {
       kind: "job",
       jobParameter: job.name,

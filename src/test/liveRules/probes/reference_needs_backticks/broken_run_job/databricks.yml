@@ -1,0 +1,30 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    child:
+      name: __NAME__-child
+      parameters:
+        - name: v
+          default: child-default
+      tasks:
+        - task_key: show
+          notebook_task:
+            notebook_path: ./show.py
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: my-load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: report
+          depends_on:
+            - task_key: my-load
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{tasks.my-load.values.rows}}"

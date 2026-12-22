@@ -42,6 +42,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "too_many_triggers",
   "unknown_task_reference",
   "task_reference_needs_quotes",
+  "reference_needs_backticks",
   "environment_on_legacy_compute",
   "multiple_task_types",
   "serverless_task_libraries",

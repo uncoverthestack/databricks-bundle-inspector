@@ -73,6 +73,7 @@ export const CHECKS = {
   too_many_triggers: { family: "jobs", stops: "deploy" },
   unknown_task_reference: { family: "jobs", stops: "deploy" },
   task_reference_needs_quotes: { family: "jobs", stops: "deploy" },
+  reference_needs_backticks: { family: "jobs", stops: "silent" },
   environment_on_legacy_compute: { family: "jobs", stops: "deploy" },
   multiple_task_types: { family: "jobs", stops: "silent" },
   serverless_task_libraries: { family: "jobs", stops: "deploy" },
