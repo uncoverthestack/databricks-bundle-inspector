@@ -20,6 +20,7 @@ import {
   detectWidgetsInFile,
   detectWidgetUsageInFile,
   runIncludedFiles,
+  unsetNotebookRunWidgets,
   type SecretDetection,
   type WidgetDetection,
 } from "../taskFileDetections.js";
@@ -139,6 +140,10 @@ export async function collectFileFacts(
     // A notebook run with %run is part of this one, so its cells count too (#934).
     for (const { file } of includedSecrets) {
       nonSqlCell ??= await detectNonSqlCellInFile(file).catch(() => { failed(file, "notebook cells"); return undefined; });
+    }
+
+    for (const run of runTargets ?? []) {
+      Object.assign(run, await unsetNotebookRunWidgets(run, options.notebookRule).catch(() => { failed(resolvedPath, "widgets of notebooks it runs"); return {}; }));
     }
 
     const code: FileCodeFacts = {};

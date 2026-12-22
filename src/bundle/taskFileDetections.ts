@@ -2348,6 +2348,60 @@ export interface RunTarget {
   line: number;
   /** The notebook containing the call. */
   file: string;
+  /**
+   * The widget names a `dbutils.notebook.run` call passes, when its arguments are written out
+   * (#936). Not set when they are built at run time, or when a `try` handles the failure.
+   */
+  passes?: string[];
+  /** See {@link unsetNotebookRunWidgets}. */
+  unsetWidgets?: UnsetRunWidget[];
+  /** The notebooks read for {@link unsetWidgets}; watched like {@link WidgetUsage.runFiles}. */
+  childFiles?: string[];
+}
+
+/** A widget the notebook started by a `dbutils.notebook.run` reads, with no value from the call or the notebook. */
+export interface UnsetRunWidget {
+  name: string;
+  beforeCreate?: true;
+}
+
+/**
+ * The widgets a notebook started with `dbutils.notebook.run` reads that the call doesn't pass
+ * and that notebook gives no default (#936). It is a run of its own: it gets no widget or
+ * parameter from the caller. The reads follow the same rules as the task's own notebook.
+ */
+export async function unsetNotebookRunWidgets(
+  run: RunTarget,
+  rule: NotebookHeaderRule = "contains",
+): Promise<Pick<RunTarget, "unsetWidgets" | "childFiles">> {
+  if (run.kind !== "notebook_run" || run.target === null || !run.passes) return {};
+  const target = resolveRunTarget(run.file, run.target, rule);
+  if (!target) return {};
+  const usage = await detectWidgetUsageInFile(target, undefined, undefined, rule);
+  const passed = new Set(run.passes);
+  const unset = new Map<string, UnsetRunWidget>();
+  const add = (read: { name: string; beforeCreate?: true }) => {
+    if (passed.has(read.name) || unset.has(read.name)) return;
+    unset.set(read.name, { name: read.name, ...(read.beforeCreate ? { beforeCreate: true as const } : {}) });
+  };
+  usage.unsetRunReads.forEach(add);
+  // Widgets may come from a %run that can't be followed, or be created by a name we can't know (#767).
+  if (!usage.hasUnresolvedRuns && !usage.hasDynamicCreates) {
+    const defaults = new Set(usage.defaults);
+    for (const read of usage.reads) {
+      if (read.withDefault || read.guarded || (defaults.has(read.name) && !read.beforeCreate)) continue;
+      add(read);
+    }
+  }
+  return { childFiles: [target, ...usage.runFiles], ...(unset.size > 0 ? { unsetWidgets: [...unset.values()] } : {}) };
+}
+
+/** See {@link RunTarget.passes}. No arguments at all passes nothing; after a `*args` or `**kwargs` it isn't known. */
+function passedWidgets(call: PythonFacts["calls"][number]): Pick<RunTarget, "passes"> {
+  if (call.guarded || call.inFalseBranch || call.args.some((arg) => arg.splat)) return {};
+  const passed = argumentFact(call.args, "arguments", 2);
+  if (!passed) return { passes: [] };
+  return passed.keys ? { passes: passed.keys } : {};
 }
 
 /** The first cell a SQL warehouse can't run, in a Python, SQL or Jupyter notebook. */
@@ -2414,15 +2468,16 @@ export async function detectRunTargetsInFile(
   const file = path.resolve(filePath);
   const found: RunTarget[] = views.runs.map((run) => ({ kind: "run", target: run.target, line: sourceLine(views, run.line), file }));
   const facts = await factsFor(filePath, views, fileTypeHint);
-  const runs = facts
+  const runs: Array<{ target: string | null; offset: number; passes?: string[] }> = facts
     ? facts.calls
         .filter((call) => call.known && call.module === "notebook" && call.method === "run")
-        .map((call) => ({ target: argumentFact(call.args, "path", 0)?.value ?? null, offset: call.start }))
+        .map((call) => ({ target: argumentFact(call.args, "path", 0)?.value ?? null, offset: call.start, ...passedWidgets(call) }))
     : dbutilsCalls(tokenizePython(views.python), "notebook", ["run"])
         .filter((c) => c.knownReceiver)
         .map((call) => ({ target: literalValue(argument(call.args, "path", 0)), offset: call.offset }));
   for (const run of runs) {
-    found.push({ kind: "notebook_run", target: run.target, line: sourceLineAt(views, run.offset), file });
+    const { target, offset, passes } = run;
+    found.push({ kind: "notebook_run", target, line: sourceLineAt(views, offset), file, ...(passes ? { passes } : {}) });
   }
   return found.sort((a, b) => a.line - b.line);
 }
