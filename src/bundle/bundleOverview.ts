@@ -5,7 +5,7 @@
  */
 import { featureScheduleWords, scheduleWords, scopeBackendWords, syncModeWords, type JobTriggerWords } from "./jobTrigger.js";
 import { buildJobUses, computeName, jobUsesIndex, type UsesSource } from "./jobUses.js";
-import { clusterSettings, jobOwnSettings, objectValue, serverlessSettings, warehouseSettings, type ComputeSettings } from "./computeSettings.js";
+import { clusterSettings, jobOwnSettings, pipelineOwnSettings, objectValue, serverlessSettings, warehouseSettings, type ComputeSettings } from "./computeSettings.js";
 import { bundleSettings, type BundleSettings, type BundleSettingsSource } from "./bundleSettings.js";
 import { buildLakebaseProjects } from "./lakebaseBranches.js";
 import { issueMessage } from "./issueMessage.js";
@@ -158,7 +158,7 @@ export interface OverviewItem {
   problems: ProblemCounts;
   /** Its errors and warnings in words, errors first, so its details can show them with their fix. */
   problemList: OverviewProblem[];
-  /** A compute box's settings for its details (issue 417), when the bundle sets any. */
+  /** A compute box's, job's or pipeline's settings for its details (issues 417, 735, 542), when the bundle sets any. */
   settings?: ComputeSettings;
   /**
    * Secrets its code reads with a scope set at run time (issue 535). Listed in its details, never a
@@ -613,6 +613,7 @@ export function buildBundleOverview(
       if (item.resourceGroup === "sql_warehouses") return withFieldFiles(warehouseSettings(config, resolve, node?.fieldLines, node?.sourceFile), node);
       if (item.resourceGroup === "clusters") return withFieldFiles(clusterSettings(config, resolve, node?.fieldLines, node?.sourceFile), node);
       if (item.resourceGroup === "jobs") return jobOwnSettings(config, resolve, node?.fieldLines);
+      if (item.resourceGroup === "pipelines") return withFieldFiles(pipelineOwnSettings(config, resolve, node?.fieldLines, node?.sourceFile), node);
       return undefined;
     }
     if (item.source === "job_cluster" && item.definedIn) {
