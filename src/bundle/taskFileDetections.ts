@@ -2440,17 +2440,17 @@ const PIP_REQUIREMENT = /(?:^|\s)(?:-r\s*|--requirement(?:\s+|=))("[^"]*"|'[^']*
 /**
  * The relative requirements files in this notebook's `%pip install` lines (#937). Left out, as
  * the local files can't tell: absolute paths, URLs and variables; a file whose name other lines
- * mention, since they may write it; and any path when the code changes folder.
+ * mention, since they may write it; and any path when the code changes folder. Notebooks loaded
+ * with `%run` share the folder and can write files too, so they count, and nothing is reported
+ * when one of them can't be read here.
  */
 export async function detectPipRequirementsInFile(
   filePath: string,
   fileTypeHint?: "sql" | "python" | "notebook",
+  rule: NotebookHeaderRule = "contains",
 ): Promise<PipRequirement[]> {
   const views = viewsFor(filePath, await fs.readFile(filePath, "utf8"), fileTypeHint);
   if (views.pips.length === 0) return [];
-  const pipLines = new Set(views.pips.map((pip) => pip.line));
-  const rest = views.document.split("\n").filter((_text, index) => !pipLines.has(index + 1)).join("\n");
-  if (/\bchdir\b|%cd\b/.test(rest)) return [];
   const found: PipRequirement[] = [];
   for (const pip of views.pips) {
     const code = pip.text.replace(/\s#.*$/, "");
@@ -2458,9 +2458,38 @@ export async function detectPipRequirementsInFile(
     for (const match of code.matchAll(PIP_REQUIREMENT)) {
       const written = unquote(match[1]!);
       if (written === "" || /^[/~]|[$`{}\\]|^[a-z][a-z0-9+.-]*:/i.test(written)) continue;
-      if (rest.includes(path.posix.basename(written))) continue;
       found.push({ path: written, line: sourceLine(views, pip.line), file: path.resolve(filePath) });
     }
   }
-  return found;
+  if (found.length === 0) return [];
+  const rest = await codeBesidePipLines(filePath, views, fileTypeHint, rule);
+  // pip-compile writes requirements.txt without naming it.
+  if (rest === undefined || /\bchdir\b|%cd\b|\bpip-compile\b/.test(rest)) return [];
+  return found.filter((pip) => !rest.includes(path.posix.basename(pip.path)));
+}
+
+/**
+ * All text of this notebook and the ones it loads with `%run`, without their `%pip` lines, or
+ * undefined when one of them can't be read here (an absolute path, a missing file).
+ */
+async function codeBesidePipLines(
+  filePath: string,
+  views: NotebookViews,
+  fileTypeHint: "sql" | "python" | "notebook" | undefined,
+  rule: NotebookHeaderRule,
+): Promise<string | undefined> {
+  let unread = false;
+  const included = views.runs.length > 0 ? await runIncludedFiles(filePath, fileTypeHint, rule, () => { unread = true; }) : [];
+  const known = new Set([filePath, ...included].map((file) => path.resolve(file)));
+  const texts: string[] = [];
+  for (const file of [filePath, ...included]) {
+    const read = file === filePath ? views : viewsFor(file, await fs.readFile(file, "utf8"));
+    for (const run of read.runs) {
+      const child = resolveRunTarget(file, run.target, rule);
+      if (!child || !known.has(path.resolve(child))) return undefined;
+    }
+    const pipLines = new Set(read.pips.map((pip) => pip.line));
+    texts.push(read.document.split("\n").filter((_text, index) => !pipLines.has(index + 1)).join("\n"));
+  }
+  return unread ? undefined : texts.join("\n");
 }

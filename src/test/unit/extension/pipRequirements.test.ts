@@ -14,14 +14,14 @@ afterEach(() => folders.splice(0).forEach((folder) => rmSync(folder, { recursive
 const source = (...cells: string[]) => `# Databricks notebook source\n${cells.join("\n\n# COMMAND ----------\n\n")}\n`;
 const pip = (rest: string) => `# MAGIC %pip install ${rest}`;
 
-async function findings(notebook: string, files: Record<string, string> = {}, name = "nb.py") {
+async function findings(notebook: string, files: Record<string, string> = {}, name = "nb.py", settings: Partial<ParsedBundleConfig> = {}) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "dbi-pip-")));
   folders.push(root);
   for (const [file, text] of Object.entries({ "databricks.yml": readFileSync(path.join(FIXTURE, "databricks.yml"), "utf8"), [`src/${name}`]: notebook, ...files })) {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     writeFileSync(path.join(root, file), text);
   }
-  const config = JSON.parse(readFileSync(path.join(FIXTURE, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
+  const config = { ...JSON.parse(readFileSync(path.join(FIXTURE, "validated-bundle.json"), "utf8")), ...settings } as ParsedBundleConfig;
   const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
   return buildInspectorIssues(graph, config, [], root)
     .filter((issue) => issue.id.startsWith("pip-requirements:"))
@@ -66,6 +66,23 @@ describe("%pip install -r files (#937)", () => {
     ]);
   });
 
+  test("a loaded notebook that doesn't touch the file changes nothing, also when it installs it", async () => {
+    const files = { "src/setup.py": source("x = 1", pip("-r ./gone.txt")) };
+    expect(await findings(source("# MAGIC %run ./setup", pip("-r ./gone.txt")), files)).toEqual([missing("./gone.txt", 6)]);
+  });
+
+  test.each([
+    ["a prebuild hook", { experimental: { scripts: { prebuild: "uv export -o src/requirements.txt" } } }],
+    ["an artifact with a build", { artifacts: { reqs: { build: "uv export -o src/requirements.txt" } } }],
+  ])("near miss (pip_requirements_not_found): a file %s may create is not reported", async (_case, settings) => {
+    expect(await findings(source(pip("-r ./requirements.txt")), {}, "nb.py", settings as Partial<ParsedBundleConfig>)).toEqual([]);
+  });
+
+  test("a build that writes elsewhere doesn't hide a missing file", async () => {
+    const settings = { artifacts: { pkg: { type: "whl", build: "uv build --wheel" } } } as Partial<ParsedBundleConfig>;
+    expect(await findings(source(pip("-r ./requirements.txt")), {}, "nb.py", settings)).toEqual([missing("./requirements.txt")]);
+  });
+
   test.each([
     ["the file next to the notebook", source(pip("-r ./requirements.txt")), { "src/requirements.txt": "" }],
     ["a bare name next to the notebook", source(pip("-r requirements.txt")), { "src/requirements.txt": "" }],
@@ -76,6 +93,11 @@ describe("%pip install -r files (#937)", () => {
     ["a path out of the bundle folder", source(pip("-r ../../requirements.txt")), {}],
     ["a file the notebook writes first", source('open("made.txt", "w").write("six")', pip("-r ./made.txt")), {}],
     ["code that changes folder", source('import os\nos.chdir("..")', pip("-r ./gone.txt")), {}],
+    ["a file a loaded notebook writes", source("# MAGIC %run ./setup", pip("-r ./made.txt")), { "src/setup.py": source('open("made.txt", "w").write("six")') }],
+    ["a file written two notebooks down", source("# MAGIC %run ./a", pip("-r ./made.txt")), { "src/a.py": source("# MAGIC %run ./b"), "src/b.py": source('open("made.txt", "w").write("six")') }],
+    ["a loaded notebook that changes folder", source("# MAGIC %run ./setup", pip("-r ./gone.txt")), { "src/setup.py": source('import os\nos.chdir("..")') }],
+    ["a loaded notebook in the workspace", source("# MAGIC %run /Shared/setup", pip("-r ./gone.txt")), {}],
+    ["a file pip-compile writes without naming it", source("# MAGIC %sh pip-compile requirements.in", pip("-r ./requirements.txt")), { "src/requirements.in": "six" }],
     ["a comment", source(`${pip("six # -r ./gone.txt")}`), {}],
     ["markdown", source("# MAGIC %md\n# MAGIC %pip install -r ./gone.txt"), {}],
     ["another pip command", source("# MAGIC %pip uninstall -r ./gone.txt"), {}],

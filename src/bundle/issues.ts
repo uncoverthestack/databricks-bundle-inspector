@@ -399,6 +399,8 @@ function pipRequirementIssues(
       };
       const kind = kindOf(file);
       if (kind === "folder") continue;
+      // A build hook or artifact build may write it before deploy uploads files, as for a wheel.
+      if (kind === undefined && mayBeBuilt(file, graph.buildOutputs)) continue;
       if (kind === "file" && sameCaseOnDisk(pip.file, pip.path, file)) {
         const exclusion = syncExclusionOf(file);
         if (exclusion) issues.push({ ...base, severity: "warning", ...syncExclusionIssue(pip.path, exclusion, bundleRoot, file) });

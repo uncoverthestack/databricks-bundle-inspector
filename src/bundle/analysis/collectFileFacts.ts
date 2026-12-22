@@ -143,7 +143,7 @@ export async function collectFileFacts(
     }
 
     const pipRequirements = referenceType === "notebook"
-      ? await detectPipRequirementsInFile(resolvedPath, fileTypeHint).catch(() => { failed(resolvedPath, "%pip lines"); return undefined; })
+      ? await detectPipRequirementsInFile(resolvedPath, fileTypeHint, options.notebookRule).catch(() => { failed(resolvedPath, "%pip lines"); return undefined; })
       : undefined;
 
     const code: FileCodeFacts = {};
