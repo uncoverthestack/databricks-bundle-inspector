@@ -1,6 +1,6 @@
 // @ts-check
 import { BaseEdge } from "@xyflow/react";
-import { CHANGED_COLOR, CHANGED_WORD } from "../lib/changedDrawing";
+import { CHANGED_COLOR, lineWords } from "../lib/changedDrawing";
 import { UI_COLOR } from "../lib/vscodeTheme";
 
 /** @typedef {import("../lib/changedDrawing").LinkChange} LinkChange */
@@ -29,14 +29,18 @@ function Words({ x, y, right, text, color, fill, bold = false }) {
   );
 }
 
-/** What happened to a line, in one word, while the pointer is on it. Drawn over every sign and box, so none covers it. */
-/** @param {{ d: string, change: LinkChange, right: number }} props */
-export function LineWord({ d, change, right }) {
-  if (change.state === "oldName") return null;
-  const color = CHANGED_COLOR[change.state];
+/**
+ * What happened to a line, while the pointer is on it. Drawn over every sign and box, so none covers it.
+ * A line along the edge of a column has other boxes beside its middle, so there the words are beside
+ * the box they are about: the one that uses the other.
+ * @param {{ d: string, change: LinkChange, right: number, isInColumn: boolean }} props
+ */
+export function LineWord({ d, change, right, isInColumn }) {
+  const middle = middleOf(d);
+  const color = change.state === "oldName" ? UI_COLOR.warning : CHANGED_COLOR[change.state];
   return (
     <g data-line-word className="pointer-events-none">
-      <Words {...middleOf(d)} right={right} text={CHANGED_WORD[change.state]} color={color} fill={color} bold />
+      <Words x={middle.x} y={isInColumn ? Number(d.match(/^M\S+ (\S+)/)?.[1]) : middle.y} right={right} text={lineWords(change)} color={color} fill={color} bold />
     </g>
   );
 }
@@ -44,29 +48,21 @@ export function LineWord({ d, change, right }) {
 /**
  * The sign of one changed line on the overview: + or −. A line that is left on an old name says so
  * all the time, where it has the room: between the two columns.
- * @param {{ d: string, change: LinkChange, faded: boolean, right: number, hasRoom: boolean, onPoint: (isOn: boolean) => void }} props
+ * @param {{ d: string, line: string, change: LinkChange, faded: boolean, right: number, hasRoom: boolean }} props
  */
-export function LineSign({ d, change, faded, right, hasRoom, onPoint }) {
+export function LineSign({ d, line, change, faded, right, hasRoom }) {
   const { x, y } = middleOf(d);
-  if (change.state === "oldName") {
-    const { oldName } = change;
-    if (!hasRoom) return null;
-    return (
-      <g opacity={faded ? 0.3 : 1} data-line-change="oldName" style={{ pointerEvents: "all" }}>
-        <title>{`Still uses the old name ${oldName}`}</title>
-        <Words x={x} y={y} right={right} text={oldName.length > 7 ? "uses old name" : `still uses ${oldName}`} color={UI_COLOR.warning} fill={UI_COLOR.fg} />
-      </g>
-    );
-  }
-  const color = CHANGED_COLOR[change.state];
+  if (change.state === "oldName" && !hasRoom) return null;
   return (
-    <g opacity={faded ? 0.3 : 1} data-line-change={change.state} onMouseEnter={() => onPoint(true)} onMouseLeave={() => onPoint(false)}>
-      {/* A wide, unseen line under the pointer: the drawn one is too thin to hit. */}
-      <path d={d} fill="none" stroke="transparent" strokeWidth="12" style={{ pointerEvents: "stroke" }} />
-      <g style={{ pointerEvents: "all" }}>
-        <circle cx={x} cy={y} r="7" fill={UI_COLOR.surface} stroke={color} />
-        <path d={`M${x - 3.5} ${y} h7${change.state === "added" ? ` M${x} ${y - 3.5} v7` : ""}`} stroke={color} strokeWidth="1.6" />
-      </g>
+    <g opacity={faded ? 0.3 : 1} data-line-change={change.state} data-line={line} style={{ pointerEvents: "all" }}>
+      {change.state === "oldName" ? (
+        <Words x={x} y={y} right={right} text={change.oldName.length > 7 ? "uses old name" : `still uses ${change.oldName}`} color={UI_COLOR.warning} fill={UI_COLOR.fg} />
+      ) : (
+        <>
+          <circle cx={x} cy={y} r="7" fill={UI_COLOR.surface} stroke={CHANGED_COLOR[change.state]} />
+          <path d={`M${x - 3.5} ${y} h7${change.state === "added" ? ` M${x} ${y - 3.5} v7` : ""}`} stroke={CHANGED_COLOR[change.state]} strokeWidth="1.6" />
+        </>
+      )}
     </g>
   );
 }

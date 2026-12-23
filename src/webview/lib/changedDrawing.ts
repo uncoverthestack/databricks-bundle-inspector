@@ -22,6 +22,40 @@ export interface ChangedOverview {
   links: Map<string, LinkChange>;
 }
 
+/** How near a line the pointer must be to mean it, in pixels. */
+const NEAR = 8;
+const STEPS = 32;
+
+/**
+ * The line the pointer means: the nearest one, not the first one under it. Two lines along the edge
+ * of a column can be 4 pixels apart, where the wrong one's word would be untrue.
+ * Each `d` is one curve, `M x y C x y x y x y`.
+ */
+export function nearestLine<Line extends { d: string }>(lines: readonly Line[], x: number, y: number): Line | undefined {
+  let nearest: Line | undefined;
+  let least = NEAR;
+  for (const line of lines) {
+    const n = (line.d.match(/-?[\d.]+/g) ?? []).map(Number);
+    if (n.length !== 8) continue;
+    const at = (i: number, t: number) => (1 - t) ** 3 * n[i]! + 3 * (1 - t) ** 2 * t * n[i + 2]! + 3 * (1 - t) * t ** 2 * n[i + 4]! + t ** 3 * n[i + 6]!;
+    for (let step = 0; step < STEPS; step++) {
+      const [ax, ay, bx, by] = [at(0, step / STEPS), at(1, step / STEPS), at(0, (step + 1) / STEPS), at(1, (step + 1) / STEPS)];
+      const length = (bx - ax) ** 2 + (by - ay) ** 2;
+      const along = length === 0 ? 0 : Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / length));
+      const away = Math.hypot(x - ax - along * (bx - ax), y - ay - along * (by - ay));
+      if (away < least) [nearest, least] = [line, away];
+    }
+  }
+  return nearest;
+}
+
+/** What a line says while the pointer is on it. */
+export function lineWords(change: LinkChange): string {
+  if (change.state !== "oldName") return CHANGED_WORD[change.state];
+  const name = change.oldName.length > 28 ? `${change.oldName.slice(0, 27)}…` : change.oldName;
+  return `Still uses the old name ${name}`;
+}
+
 export const linkKey = ({ from, to }: { from: string; to: string }): string => `${from}->${to}`;
 
 const itemsOf = (overview: BundleOverview): OverviewItem[] => overview.groups.flatMap(({ items }) => items);

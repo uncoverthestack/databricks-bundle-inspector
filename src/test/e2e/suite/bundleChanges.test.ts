@@ -46,7 +46,7 @@ export function bundleChangesSuite() {
     const text = (selector = "body") => evaluate(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? ""`) as Promise<string>;
     const says = (words: string, selector?: string) => until(async () => (await text(selector)).includes(words), `"${words}" in ${selector ?? "the tab"}`);
     const click = async (selector: string) =>
-      assert.equal(await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el?.click(); return Boolean(el); })()`), true, `${selector} is there to click`);
+      assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector)}) !== null && (document.querySelector(${JSON.stringify(selector)}).click(), true)`), true, `${selector} is there to click`);
     /** Picks an entry of one of the header's menus, as a person would. */
     const pick = (menu: string, value: string) =>
       evaluate(`(() => {
@@ -177,33 +177,44 @@ export function bundleChangesSuite() {
       await screenshot("tab");
     });
 
-    it("a changed line says what happened to it while a real pointer is on it", async () => {
-      // On the line itself, off its sign and off the boxes.
-      const spot = (await evaluate(`(() => {
-        for (const line of document.querySelectorAll('[data-line-change="removed"] > path, [data-line-change="added"] > path')) {
-          for (let part = 0.1; part < 0.95; part += 0.05) {
-            const { x, y } = line.getPointAtLength(line.getTotalLength() * part).matrixTransform(line.getScreenCTM());
-            if (document.elementFromPoint(x, y) === line) return { x, y };
+    it("each changed line says what happened to it while a real pointer is on it, and never another line's word", async () => {
+      // On the line itself, off its sign and off the boxes. Where two lines meet, neither is meant.
+      const spots = (await evaluate(`(() => {
+        const at = (line, part) => line.getPointAtLength(line.getTotalLength() * part).matrixTransform(line.getScreenCTM());
+        const changed = [...document.querySelectorAll("[data-overview-link]")].filter((line) => /warning|added|gone/.test(line.getAttribute("stroke")));
+        const canvas = document.querySelector("[data-overview-canvas]");
+        return changed.map((line) => {
+          const kind = /added/.test(line.getAttribute("stroke")) ? "Added" : /gone/.test(line.getAttribute("stroke")) ? "Removed" : "Still uses the old name sales";
+          for (let part = 0.5; part > 0.05; part -= 0.03) {
+            for (const { x, y } of [at(line, part), at(line, 1 - part)]) {
+              const isFree = canvas.contains(document.elementFromPoint(x, y)) && !document.elementFromPoint(x, y).closest("[data-overview-item], [data-line]");
+              if (isFree) return { key: line.dataset.overviewLink, kind, x, y };
+            }
           }
-        }
-        return null;
-      })()`)) as { x: number; y: number } | null;
-      assert.ok(spot, "a changed line can be reached");
-      await browser.call("Input.dispatchMouseEvent", { type: "mouseMoved", ...spot }, frame.sessionId);
-      await until(async () => /^(Added|Removed)$/.test(String(await evaluate(`document.querySelector("[data-line-word] text")?.textContent`))), "the word on the line");
-      await screenshot("line-hover");
-      const cut = await evaluate(`[...document.querySelectorAll("[data-line-word] rect, [data-line-change] rect")].filter((word) => word.getBoundingClientRect().right > document.querySelector("[data-overview-canvas]").getBoundingClientRect().right).length`);
-      assert.equal(cut, 0, "the whole word is in view");
-      const covered = await evaluate(`(() => {
-        const word = document.querySelector("[data-line-word]");
-        const { left, right, y, height } = word.querySelector("rect").getBoundingClientRect();
-        // The pointer goes through it, so it is made solid to ask what is on top.
-        word.style.pointerEvents = "all";
-        const on = [left + 6, (left + right) / 2, right - 6].map((x) => word.contains(document.elementFromPoint(x, y + height / 2)));
-        word.style.pointerEvents = "";
-        return on.includes(false);
-      })()`);
-      assert.equal(covered, false, "nothing covers the word");
+          return { key: line.dataset.overviewLink, kind };
+        });
+      })()`)) as { key: string; kind: string; x?: number; y?: number }[];
+      assert.deepEqual([...new Set(spots.map(({ kind }) => kind))].sort(), ["Removed", "Still uses the old name sales"], JSON.stringify(spots));
+      const inColumn = spots.find(({ key }) => key === "resources.volumes.exports->resources.schemas.sales");
+      assert.ok(inColumn, "the yellow line along the edge of the column");
+      for (const { key, kind, x, y } of spots) {
+        assert.ok(x !== undefined && y !== undefined, `${key} can be reached`);
+        await browser.call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, frame.sessionId);
+        await until(async () => (await evaluate(`document.querySelector("[data-line-word] text")?.textContent`)) === kind, `${key} says ${kind}`);
+        await screenshot(`line-hover-${key.replace(/resources\.\w+\.|\W+/g, "-")}`);
+        const cut = await evaluate(`[...document.querySelectorAll("[data-line-word] rect, [data-line-change] rect")].filter((word) => word.getBoundingClientRect().right > document.querySelector("[data-overview-canvas]").getBoundingClientRect().right).length`);
+        assert.equal(cut, 0, "the whole word is in view");
+        const covered = await evaluate(`(() => {
+          const word = document.querySelector("[data-line-word]");
+          const { left, right, y, height } = word.querySelector("rect").getBoundingClientRect();
+          // The pointer goes through it, so it is made solid to ask what is on top.
+          word.style.pointerEvents = "all";
+          const on = [left + 6, (left + right) / 2, right - 6].map((x) => word.contains(document.elementFromPoint(x, y + height / 2)));
+          word.style.pointerEvents = "";
+          return on.includes(false);
+        })()`);
+        assert.equal(covered, false, "nothing covers the word");
+      }
       await browser.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5 }, frame.sessionId);
     });
 
@@ -249,7 +260,7 @@ export function bundleChangesSuite() {
       await screenshot("diff");
       await backToTab();
       await says("src/summary.ipynb", "[data-not-compared]");
-      const openCode = (name: string) => evaluate(`[...document.querySelectorAll("[data-changed-file]")].find((link) => link.textContent.includes(${JSON.stringify(name)})).click()`);
+      const openCode = (name: string) => click(`[data-changed-file][title$="${name}"]`);
       await openCode("summary.ipynb");
       await until(() => activeTab()?.input instanceof vscode.TabInputNotebookDiff, "the notebook diff");
       await sleep(800);

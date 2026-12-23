@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { markWaits } from "../../../webview/lib/changedDrawing.js";
+import { lineWords, markWaits, nearestLine } from "../../../webview/lib/changedDrawing.js";
 import { changedBundle } from "../../changedBundle.js";
 
 const TARGETS = "targets: { dev: {} }\n";
@@ -107,5 +107,37 @@ describe("the job graph of both versions", () => {
     const flow = (label?: string) => markWaits([{ id: edge!.id, source: edge!.source, target: edge!.target, style: { strokeWidth: 2 }, ...(label ? { label } : {}) }, { id: "other" }], graph, new Set([id("a"), id("b")]));
     expect(flow()).toEqual([expect.objectContaining({ label: "+", data: { changed: "added" }, ariaLabel: "Added: task b waits for task a", style: { strokeWidth: 2, stroke: "var(--ui-added)" } }), { id: "other" }]);
     expect(flow("Invalid: x")[0]).toMatchObject({ label: "+ Invalid: x" });
+  });
+});
+
+describe("pointing at a changed line", () => {
+  // As drawn along the right edge of a column: 4 pixels apart at the middle, from one shared box.
+  const near = { key: "exports->sales", d: "M400 148 C425.76 148 425.76 100 400 100" };
+  const far = { key: "raw_files->sales", d: "M400 196 C431.52 196 431.52 100 400 100" };
+
+  test("the nearest line answers, not the first one under the pointer", () => {
+    for (const lines of [[near, far], [far, near]]) {
+      expect(nearestLine(lines, 419.3, 124)?.key).toBe("exports->sales");
+      expect(nearestLine(lines, 423.6, 148)?.key).toBe("raw_files->sales");
+    }
+  });
+
+  test("nothing answers when the pointer is on no line", () => {
+    expect(nearestLine([near, far], 300, 148)).toBeUndefined();
+    expect(nearestLine([near], 419.3, 160)).toBeUndefined();
+    expect(nearestLine([], 0, 0)).toBeUndefined();
+  });
+
+  test("a straight line is found all along it", () => {
+    const line = { d: "M0 50 C56 50 56 50 112 50" };
+    for (const x of [0, 30, 56, 90, 112]) expect(nearestLine([line], x, 55)).toBe(line);
+    expect(nearestLine([line], 56, 59)).toBeUndefined();
+  });
+
+  test("a line on an old name says which name, and a long one is cut", () => {
+    expect(lineWords({ state: "removed" })).toBe("Removed");
+    expect(lineWords({ state: "added" })).toBe("Added");
+    expect(lineWords({ state: "oldName", oldName: "sales" })).toBe("Still uses the old name sales");
+    expect(lineWords({ state: "oldName", oldName: "a".repeat(40) })).toBe(`Still uses the old name ${"a".repeat(27)}…`);
   });
 });

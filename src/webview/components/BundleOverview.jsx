@@ -9,7 +9,7 @@ import SeverityIcon from "./SeverityIcon";
 import SettingsList from "./SettingsList";
 import TypeDot from "./TypeDot";
 import { problemTone, problemWords as wordsForProblems } from "../lib/taskProblems";
-import { CHANGED_COLOR, linkKey } from "../lib/changedDrawing";
+import { CHANGED_COLOR, linkKey, nearestLine } from "../lib/changedDrawing";
 import {
   contextOf,
   findMatches,
@@ -538,7 +538,7 @@ export default function BundleOverview({
   const [paths, setPaths] = useState(/** @type {LinkPath[]} */ ([]));
   const [canvasWidth, setCanvasWidth] = useState(0);
   // The changed line under the pointer, on the Bundle Changes tab.
-  const [pointedLine, setPointedLine] = useState(/** @type {string | null} */ (null));
+  const [pointedKey, setPointedKey] = useState(/** @type {string | null} */ (null));
   const canvasRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const rowElements = useRef(/** @type {Map<string, HTMLElement>} */ (new Map()));
 
@@ -648,6 +648,8 @@ export default function BundleOverview({
   /** @type {(item: OverviewItem) => RowState} */
   const stateOf = (item) => {
     if (selected?.id === item.id) return "selected";
+    // The two boxes of the line under the pointer.
+    if (item.id === pointed?.from || item.id === pointed?.to) return "related";
     // While a search is typed it decides what is lit; pointing at a box still lights its links.
     if (foundLit && !hovered) return foundLit.has(item.id) ? "plain" : "dimmed";
     if (!activeId) return "plain";
@@ -661,6 +663,19 @@ export default function BundleOverview({
     if (activeId !== null || matches) return !active;
     // One kind of change is picked: only the lines between its boxes stay lit.
     return Boolean(changes?.lit) && !(changes?.boxes.has(path.from) && changes.boxes.has(path.to));
+  };
+
+  // A faded line doesn't answer the pointer: the lit ones are what the user is looking at.
+  const canPoint = (/** @type {LinkPath} */ path) => Boolean(changes?.links.has(path.key)) && !isFaded(path, isActive(path));
+  const pointed = paths.find((path) => path.key === pointedKey && canPoint(path));
+  const pointAt = (/** @type {import("react").MouseEvent} */ event) => {
+    const target = /** @type {Element} */ (event.target);
+    const { left, top } = event.currentTarget.getBoundingClientRect();
+    const onSign = target.closest("[data-line]")?.getAttribute("data-line");
+    const line = target.closest("[data-overview-item]")
+      ? undefined
+      : (paths.find((path) => path.key === onSign && canPoint(path)) ?? nearestLine(paths.filter(canPoint), event.clientX - left, event.clientY - top));
+    setPointedKey(line?.key ?? null);
   };
 
   const toggle = (/** @type {string} */ id) => setSelectedId(selectedId === id ? null : id);
@@ -712,7 +727,12 @@ export default function BundleOverview({
         }}
         className="min-h-0 flex-1 overflow-auto"
       >
-        <div ref={canvasRef} data-overview-canvas className="relative grid grid-cols-1 gap-x-28 gap-y-8 px-4 py-6 @3xl:grid-cols-2 @3xl:px-10">
+        <div
+          ref={canvasRef}
+          data-overview-canvas
+          {...(changes ? { onMouseMove: pointAt, onMouseLeave: () => setPointedKey(null) } : {})}
+          className="relative grid grid-cols-1 gap-x-28 gap-y-8 px-4 py-6 @3xl:grid-cols-2 @3xl:px-10"
+        >
           <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full">
             <defs>
               <marker id="overview-runs" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
@@ -741,7 +761,7 @@ export default function BundleOverview({
             {/* In a pass of its own, so no line is drawn over a sign. */}
             {changes && paths.map((path) => {
               const change = changes.links.get(path.key);
-              return change && <LineSign key={path.key} d={path.d} change={change} faded={isFaded(path, isActive(path))} right={canvasWidth} hasRoom={!path.isInColumn} onPoint={(isOn) => setPointedLine(isOn ? path.key : null)} />;
+              return change && <LineSign key={path.key} d={path.d} line={path.key} change={change} faded={isFaded(path, isActive(path))} right={canvasWidth} hasRoom={!path.isInColumn} />;
             })}
           </svg>
           {COLUMNS.map((column) => {
@@ -827,10 +847,9 @@ export default function BundleOverview({
           {changes && (
             // Over the boxes, which would cover the start of a word beside them.
             <svg aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 h-full w-full">
-              {paths.filter(({ key }) => key === pointedLine).map(({ key, d }) => {
-                const change = changes.links.get(key);
-                return change && <LineWord key={key} d={d} change={change} right={canvasWidth} />;
-              })}
+              {pointed && changes.links.has(pointed.key) && (
+                <LineWord d={pointed.d} change={/** @type {import("../lib/changedDrawing").LinkChange} */ (changes.links.get(pointed.key))} right={canvasWidth} isInColumn={pointed.isInColumn} />
+              )}
             </svg>
           )}
         </div>
