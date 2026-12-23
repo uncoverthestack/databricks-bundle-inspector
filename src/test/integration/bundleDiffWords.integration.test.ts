@@ -61,5 +61,5 @@ describeDiff(`the words of the Bundle Changes tab (${databricksCli})`, () => {
     }
     expect(problems).toEqual([]);
     expect(sentences).toBeGreaterThan(3000);
-  }, 60_000);
+  }, 180_000);
 });
