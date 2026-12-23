@@ -140,6 +140,7 @@ const DATABRICKS_RESOURCE_GROUPS = new Set([
   "database_catalogs", "synced_database_tables", "postgres_projects", "postgres_branches",
   "postgres_endpoints", "genie_spaces", "genie_agents", "vector_search_endpoints", "vector_search_indexes",
   "model_services", "model_provider_services", "mcp_services", "data_quality_monitors",
+  "zero_ops_agents",
 ]);
 
 /** Only the root file's includes load config; nested include fields can leak into CLI JSON. */

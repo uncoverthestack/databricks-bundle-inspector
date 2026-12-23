@@ -47,3 +47,13 @@ resources:
       min_idle_instances: 0
       max_capacity: 5
       idle_instance_autotermination_minutes: 60
+
+  zero_ops_agents:
+    bundle_monitor:
+      zero_ops_agent_id: bundle-monitor
+      display_name: bundle monitor
+      run_as:
+        user_name: someone@example.com
+      automatic_maintenance:
+        mode: NO_AUTOMATIC_MAINTENANCE
+      pause_status: PAUSED

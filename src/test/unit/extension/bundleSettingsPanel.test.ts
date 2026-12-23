@@ -224,6 +224,16 @@ describe("BundleOverview with the bundle settings card", () => {
     expect(html).toContain("2 resources with no problems");
   });
 
+  test("the thank-you card shows only while it can be closed, and not over a selected box (#1132)", () => {
+    const onCloseThanks = () => {};
+
+    expect(renderOverview({})).not.toContain("data-thanks-card");
+    const html = renderOverview({ onCloseThanks });
+    expect(html).toContain("Thanks for using Bundle Inspector in 2026.");
+    expect(html).toContain('aria-label="Close the thank-you note"');
+    expect(renderOverview({ onCloseThanks, selectedId: "resources.jobs.daily" })).not.toContain("data-thanks-card");
+  });
+
   test("an overview without a bundle shows neither card nor back link", () => {
     const full = makeOverview();
     const partial = { groups: full.groups, links: full.links, bundleWide: full.bundleWide } as unknown as BundleOverview;

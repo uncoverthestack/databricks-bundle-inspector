@@ -15,6 +15,7 @@ import { issueDocsUrl } from "../bundle/issueDocs.js";
 import type { InspectorIssueKind } from "../bundle/issues.js";
 import { BundleRequestOwners, type RequestCheck } from "./requestOwnership.js";
 import { isNote, normalizeSeverity } from "../bundle/issueSeverity.js";
+import { oncePerNotebookLine } from "../bundle/repeatedFindings.js";
 
 // The installed version, so a code links to the docs of the behaviour the user has.
 let docsVersion: string | undefined;
@@ -395,7 +396,7 @@ export async function updateBundleDiagnostics(
         bundleRoot,
       );
       // What wasn't checked is not a problem in the bundle: no row in the Problems panel (#979).
-      const problems = inspectorIssues.filter((issue) => !isNotChecked(issue));
+      const problems = oncePerNotebookLine(inspectorIssues.filter((issue) => !isNotChecked(issue)));
       // The structural preview: a job only a target writes is in no finding, as in the graph.
       const targetOnly = (graph.targetOnlyJobs ?? []).map(() => ({ kind: "job_only_in_target" }));
       notChecked = countNotChecked([...inspectorIssues, ...targetOnly], false);

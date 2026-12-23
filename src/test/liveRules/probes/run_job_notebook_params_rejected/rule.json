@@ -1,0 +1,35 @@
+{
+  "check": "run_job_notebook_params_rejected",
+  "issue": 940,
+  "note": "docs/checks.md#run_job_notebook_params_rejected: Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each. broken: the child declares job parameters. broken_both: job_parameters and notebook_params on one task. broken_loop: a for-each inner task. working_empty: an empty notebook_params is accepted.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Cannot use legacy parameters"
+    },
+    "broken_both": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "can not be used in combination with notebook_params"
+    },
+    "broken_loop": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Some iterations failed"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_empty": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

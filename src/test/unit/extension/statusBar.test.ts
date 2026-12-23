@@ -149,6 +149,13 @@ describe("statusBarView, one bundle", () => {
   });
 });
 
+test("a CLI that is only slow is not called missing, and nothing says to install it (#1075)", () => {
+  const view = one("cli_missing", none, { cliIssue: { problem: "no_answer" } });
+  expect(view?.text).toBe("$(warning) Databricks CLI is slow to start");
+  expect(view?.tooltip).toContain("Click to try again");
+  expect(view?.tooltip).not.toMatch(/install|not found/i);
+});
+
 describe("statusBarView, several bundles", () => {
   const bundle = (name: string, state: BundleCheckState | undefined, count: BundleCount = none): BundleStatus => ({
     name,

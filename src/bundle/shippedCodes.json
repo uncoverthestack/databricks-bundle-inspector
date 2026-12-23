@@ -106,5 +106,8 @@
   "continuous_trigger_combined": "0.13.0",
   "too_many_triggers": "0.13.0",
   "input_key_not_in_loop_items": "0.13.0",
-  "wheel_artifact_without_build": "0.13.0"
+  "wheel_artifact_without_build": "0.13.0",
+  "environment_on_run_job_task": "0.14.0",
+  "run_job_notebook_params_reference": "0.14.0",
+  "run_job_notebook_params_rejected": "0.14.0"
 }

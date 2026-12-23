@@ -314,10 +314,9 @@ function runTargetIssues(
     const fileNode = nodeWithId(graph, `file:${ref.resolvedPath ?? ref.path}`);
     const runs = fileNode?.codeFacts?.runTargets ?? [];
     for (const run of runs) {
-      // Only the task's own notebook: how a notebook reached with %run resolves its
-      // own %run paths wasn't tested.
-      if (ref.resolvedPath && path.resolve(run.file) !== path.resolve(ref.resolvedPath)) continue;
-      if (run.textBelow !== undefined) {
+      // Only the task's own notebook: the shared cell wasn't tested in notebooks reached with %run.
+      const ownNotebook = !ref.resolvedPath || path.resolve(run.file) === path.resolve(ref.resolvedPath);
+      if (ownNotebook && run.textBelow !== undefined) {
         issues.push({
           id: `run-shares-cell:${task.id}:${run.file}:${run.target}`,
           severity: "error",

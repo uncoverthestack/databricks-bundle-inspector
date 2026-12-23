@@ -25,6 +25,8 @@ export interface PythonArgumentFact {
   value: string | null;
   /** The value is the literal `None`. */
   isNone: boolean;
+  /** The value is a dictionary or list written in the call, `{...}` or `[...]` (#922). Set for `taskValues.set` only. */
+  collection?: "dictionary" | "list";
   /** `*args` or `**kwargs`: the positions of later arguments are not known. */
   splat?: true;
   /**
@@ -831,6 +833,8 @@ function readFacts(root: SyntaxNode): PythonFacts {
   };
   for (const call of calls) {
     call.args.forEach((arg, index) => {
+      const type = call.argNodes[index]?.type;
+      if (call.module === "jobs.taskValues" && (type === "dictionary" || type === "list")) arg.collection = type;
       const read = widgetReadOf(call.argNodes[index] ?? null);
       if (read) arg.widgetRead = read;
     });
@@ -883,12 +887,13 @@ const HANDED_ON = new Set(["argument_list", "keyword_argument", "return_statemen
 function passesWidgetsOffset(root: SyntaxNode, resolve: (node: SyntaxNode) => Value, module = "widgets"): number | undefined {
   const candidates = root.descendantsOfType(["identifier", "attribute", "call"]).filter((node): node is SyntaxNode => node !== null);
   for (const node of candidates) {
-    if (inFalseBranch(node)) continue;
     const parent = node.parent;
     if (!parent || !HANDED_ON.has(parent.type)) continue;
     // `f(name=value)`: the value, not the keyword.
     if (parent.type === "keyword_argument" && child(parent, "value")?.id !== node.id) continue;
     if (parent.type === "pair" && child(parent, "value")?.id !== node.id) continue;
+    // Last of the skips: it walks every ancestor, which is slow on large files (#857).
+    if (inFalseBranch(node)) continue;
     const value = resolve(node);
     if (value.kind === "dbutils" || (value.kind === "module" && (value.module === module || (module === "jobs.taskValues" && value.module === "jobs"))) || (value.kind === "method" && value.module === module)) {
       return node.startIndex;

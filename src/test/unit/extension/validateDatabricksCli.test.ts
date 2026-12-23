@@ -431,3 +431,73 @@ describe("resolveCurrentDatabricksCli asks the cached CLI for its version at eac
     });
   });
 });
+
+describe("a CLI that is there but slow is not called missing (#1075)", () => {
+  /** What `execFile` rejects with when its timeout stops the program. */
+  const stopped = () => Object.assign(new Error("Command failed"), { killed: true, signal: "SIGTERM", code: null });
+  const TWO = { pathValue: "/a:/b", files: ["/a/databricks", "/b/databricks"] };
+  beforeEach(() => {
+    invalidateDatabricksCliCache();
+    mockRunVersionCommand.mockReset();
+  });
+
+  function answers(byFile: Record<string, "slow" | { stdout: string; stderr: string }>) {
+    mockRunVersionCommand.mockImplementation(async (file) => {
+      const answer = byFile[file];
+      if (answer === "slow") throw stopped();
+      if (!answer) throw new Error(`spawn ${file} ENOENT`);
+      return answer;
+    });
+  }
+
+  test("the only one on the PATH", async () => {
+    answers({ "/usr/local/bin/databricks": "slow" });
+    await expect(resolveDatabricksCli(undefined, machine(ON_PATH))).resolves.toEqual({
+      ok: false,
+      problem: "no_answer",
+      slowPath: "/usr/local/bin/databricks",
+    });
+  });
+
+  test("the one the cliPath setting names", async () => {
+    answers({ "/opt/databricks": "slow" });
+    await expect(resolveDatabricksCli("/opt/databricks", machine())).resolves.toEqual({
+      ok: false,
+      problem: "no_answer",
+      slowPath: "/opt/databricks",
+    });
+  });
+
+  test("a later one, after the legacy pip CLI", async () => {
+    answers({ "/a/databricks": PIP_CLI, "/b/databricks": "slow" });
+    await expect(resolveDatabricksCli(undefined, machine(TWO))).resolves.toMatchObject({ problem: "no_answer", slowPath: "/b/databricks" });
+  });
+
+  test("another one that works is still used", async () => {
+    answers({ "/a/databricks": "slow", "/b/databricks": NEW_CLI });
+    await expect(resolveDatabricksCli(undefined, machine(TWO))).resolves.toMatchObject({ ok: true, candidate: "/b/databricks" });
+  });
+
+  test("the next check asks again, so a slow start doesn't stick", async () => {
+    answers({ "/usr/local/bin/databricks": "slow" });
+    await resolveDatabricksCli(undefined, machine(ON_PATH));
+    answers({ "/usr/local/bin/databricks": NEW_CLI });
+    await expect(resolveDatabricksCli(undefined, machine(ON_PATH))).resolves.toMatchObject({ ok: true });
+  });
+
+  test("one that worked before is still used, with the version it gave, and asked again next time", async () => {
+    answers({ "/usr/local/bin/databricks": NEW_CLI });
+    await resolveCurrentDatabricksCli(undefined, machine(ON_PATH));
+    answers({ "/usr/local/bin/databricks": "slow" });
+    await expect(resolveCurrentDatabricksCli(undefined, machine(ON_PATH))).resolves.toMatchObject({ ok: true, versionOutput: "v0.299.0" });
+    answers({ "/usr/local/bin/databricks": { stdout: "Databricks CLI v1.32.0", stderr: "" } });
+    await expect(resolveCurrentDatabricksCli(undefined, machine(ON_PATH))).resolves.toMatchObject({ ok: true, versionOutput: "v1.32.0" });
+  });
+
+  test("a program stopped for printing too much is not a slow one", async () => {
+    mockRunVersionCommand.mockRejectedValue(
+      Object.assign(new RangeError("stdout maxBuffer length exceeded"), { killed: true, code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }),
+    );
+    await expect(resolveDatabricksCli(undefined, machine(ON_PATH))).resolves.toEqual({ ok: false, problem: "not_installed" });
+  });
+});

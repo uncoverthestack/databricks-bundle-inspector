@@ -71,7 +71,9 @@ export interface BundleData {
 export type ExtensionMessage =
   | ({ type: "bundleData" } & BundleData)
   | { type: "signIn"; signIn: SignInBanner | null }
-  | { type: "focusIssues"; focusList?: "notChecked" };
+  | { type: "focusIssues"; focusList?: "notChecked" }
+  /** Show the year-end thank-you card (#1132). Sent only while there is one to show. */
+  | { type: "showThanks" };
 
 /** Webview to extension. */
 export type WebviewMessage =
@@ -86,6 +88,7 @@ export type WebviewMessage =
   | { type: "copyReviewReport"; jobKey?: string | undefined }
   | { type: "copyReviewSummary"; markdown: string }
   | { type: "contextMenuSelection"; text: string }
+  | { type: "closeThanks" }
   | { type: "telemetry"; event: string; properties?: Record<string, unknown> | undefined };
 
 /**

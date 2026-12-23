@@ -92,6 +92,23 @@ describe("%run and dbutils.notebook.run targets", () => {
     expect(finding("run_bundle_top_missing")).toEqual([["run_target_not_found", '%run target "../../missing_top" may not exist.']]);
   });
 
+  test.each([
+    ["nested_typo", "helper_typo", '%run target "./nested_utill" may not exist. Did you mean "./nested_util"?'],
+    ["nested_two_deep", "helper_typo", '%run target "./nested_utill" may not exist. Did you mean "./nested_util"?'],
+    ["nested_caller_folder", "helper_caller_folder", '%run target "./child_nb" may not exist.'],
+    ["nested_plain_file", "helper_plain_run", '%run target "./plain" may be a file, not a notebook.'],
+  ])("%s: a wrong %%run in a loaded notebook is reported there (#935)", (task, helper, title) => {
+    expect(finding(task)).toEqual([["run_target_not_found", title]]);
+    const issue = issues.find((found) => found.taskName === task)!;
+    expect([issue.file, issue.line]).toEqual([path.join(bundleRoot, `src/lib/${helper}.py`), 2]);
+  });
+
+  test("near miss (#935): a loaded notebook's own neighbour, its notebook.run and paths out of the bundle are not reported", () => {
+    for (const task of ["nested_ok", "nested_notebook_run", "nested_outside"]) {
+      expect({ task, found: finding(task) }).toEqual({ task, found: [] });
+    }
+  });
+
   test("the finding is at the line in the notebook, with the task", () => {
     const [issue] = issues.filter((i) => i.taskName === "run_missing");
     expect(issue).toMatchObject({ severity: "error", file: path.join(jobs, "run_missing.py"), line: 2 });

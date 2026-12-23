@@ -2,6 +2,7 @@
 import { useState } from "react";
 import SettingsList, { SettingRows } from "./SettingsList";
 import SeverityIcon from "./SeverityIcon";
+import ThanksCard from "./ThanksCard";
 
 /** @typedef {import("../../bundle/computeSettings").SettingSection} SettingSection */
 
@@ -43,9 +44,10 @@ export function BundleProblemIcon({ problems }) {
  *   onOpenFile?: ((file: string, line?: number | null, column?: number | null, resourceType?: string) => void) | undefined,
  *   openSections?: Set<string> | undefined,
  *   onToggleSection?: ((title: string) => void) | undefined,
+ *   onCloseThanks?: (() => void) | undefined,
  * }} props
  */
-export default function BundleSettingsPanel({ bundle, hasTarget = false, onOpenFile, openSections, onToggleSection }) {
+export default function BundleSettingsPanel({ bundle, hasTarget = false, onOpenFile, openSections, onToggleSection, onCloseThanks }) {
   const [narrowOpen, setNarrowOpen] = useState(false);
   const file = bundle.settings.file;
   const fileName = file ? file.split(/[\\/]/).pop() : "";
@@ -61,6 +63,7 @@ export default function BundleSettingsPanel({ bundle, hasTarget = false, onOpenF
       data-bundle-settings-panel=""
       className={`flex min-h-0 shrink-0 flex-col border-t border-line bg-panel @5xl:max-h-none @5xl:w-80 @5xl:border-l @5xl:border-t-0 ${narrowOpen ? "max-h-[45%]" : ""}`}
     >
+      {onCloseThanks && <ThanksCard onClose={onCloseThanks} />}
       <button
         type="button"
         data-bundle-settings-toggle

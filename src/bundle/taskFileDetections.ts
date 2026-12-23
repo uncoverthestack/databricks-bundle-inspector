@@ -2230,7 +2230,8 @@ export async function detectWidgetUsageInFile(
  * A `null` key or task key is not a string literal.
  */
 export interface TaskValueUsage {
-  sets: Array<{ key: string | null; line: number }>;
+  /** `collection`: the value is a dictionary or list written in the call (#922). */
+  sets: Array<{ key: string | null; line: number; collection?: "dictionary" | "list" }>;
   gets: Array<{ taskKey: string | null; key: string | null; hasDefault: boolean; line: number }>;
   /** A `%run`, which can set task values in a notebook the scan doesn't cover. */
   runsOtherNotebooks: boolean;
@@ -2290,9 +2291,10 @@ export async function detectTaskValuesInFile(
   const calls = facts
     ? facts.calls
         .filter((call) => call.module === "jobs.taskValues" && !call.inFalseBranch && (call.method === "set" || call.method === "get"))
-        .map((call) => ({ method: call.method, offset: call.start, knownReceiver: call.known, arg: (keyword: string, position: number) => argumentFact(call.args, keyword, position) }))
+        .map((call) => ({ method: call.method, offset: call.start, knownReceiver: call.known, collection: argumentFact(call.args, "value", 1)?.collection, arg: (keyword: string, position: number) => argumentFact(call.args, keyword, position) }))
     : taskValueCalls(tokenizePython(views.python)).map((call) => ({
         ...call,
+        collection: undefined,
         arg: (keyword: string, position: number) => tokenArgument(argument(call.args, keyword, position)),
       }));
   for (const call of calls) {
@@ -2300,7 +2302,8 @@ export async function detectTaskValuesInFile(
     if (call.method === "set") {
       // A set on an unknown receiver makes the task's keys unknown, which only
       // suppresses warnings.
-      usage.sets.push({ key: call.knownReceiver ? (call.arg("key", 0)?.value ?? null) : null, line });
+      const collection = call.knownReceiver ? call.collection : undefined;
+      usage.sets.push({ key: call.knownReceiver ? (call.arg("key", 0)?.value ?? null) : null, line, ...(collection ? { collection } : {}) });
     } else if (call.knownReceiver) {
       const fallback = call.arg("default", 2);
       usage.gets.push({
@@ -2414,10 +2417,9 @@ export async function runIncludedFiles(
 }
 
 /**
- * Every `%run` and `dbutils.notebook.run` in this notebook. Child notebooks are not
- * scanned: their relative run paths may depend on the calling context, and the
- * run-target check only reports findings in the task's own notebook. Calls on
- * something that isn't traceable to dbutils are left out, as for secrets.
+ * Every `%run` and `dbutils.notebook.run` in this notebook, not in the notebooks it runs:
+ * collectFileFacts adds those. Calls on something that isn't traceable to dbutils are
+ * left out, as for secrets.
  */
 export async function detectRunTargetsInFile(
   filePath: string,
