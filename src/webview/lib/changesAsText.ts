@@ -16,6 +16,9 @@ export interface ChangesInView {
   noChanges: string;
 }
 
+/** The stars a secret in a name is shown as, which Markdown would read as bold. In code they are plain text already. */
+const withPlainStars = (text: string): string => text.replace(/`[^`]*`|\*{4}/g, (found) => (found === "****" ? "\\*\\*\\*\\*" : found));
+
 export function changesAsText({ bundleName, comparedWith, target, allTargets, changes, more, notes, noChanges }: ChangesInView): string {
   const { folds, rest } = foldAlike(changes);
   const folded = folds.map(({ list }) => {
@@ -35,7 +38,7 @@ export function changesAsText({ bundleName, comparedWith, target, allTargets, ch
   return [
     `**Changes in ${bundleName}**, ${target === null ? "structural preview" : `target ${target}`}, compared with ${comparedWith}:`,
     "",
-    ...(changes.length > 0 ? [...folded, ...single] : [`- ${noChanges}`]),
+    ...(changes.length > 0 ? [...folded, ...single].map(withPlainStars) : [`- ${noChanges}`]),
     ...more.map((item) => `- Target ${item.target} has ${plural(item.changes.length, "more change")}`),
     ...(notCompared.length > 0 ? ["", "Not compared:", "", ...notCompared] : []),
   ].join("\n");
