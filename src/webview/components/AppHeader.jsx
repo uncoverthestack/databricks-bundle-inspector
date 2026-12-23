@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronDown, ClipboardCopy } from "lucide-react";
 import GraphModeToggle from "./GraphModeToggle";
 import SearchBox from "./SearchBox";
-import { comparedWithLabel } from "../lib/compareWords";
+import { comparedWithLabel } from "../../shared/comparedWith";
 import { UI_COLOR } from "../lib/vscodeTheme";
 import { WAITING_VALUE } from "../lib/waitingTarget";
 

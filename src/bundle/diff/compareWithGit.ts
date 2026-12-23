@@ -55,6 +55,8 @@ export interface Compared {
   versions?: Record<DiffVersion, BundleVersion>;
   /** As the CLI prints it: what a notebook is depends on it. */
   cliVersion?: string;
+  /** The commit the old version is from, once it is found: also when the two couldn't be compared. */
+  oldCommit?: string;
 }
 
 /** Stops the comparison with the reason, from any depth. */
@@ -104,14 +106,15 @@ async function copyFolder(temp: string, name: string): Promise<string> {
   return folder;
 }
 
-async function compare(options: CompareOptions, temp: string): Promise<Compared> {
+async function compare(options: CompareOptions, temp: string, onOldCommit: (commit: string) => void): Promise<Compared> {
   const { bundleRoot } = options;
+  // Before Git is asked: in a folder that is gone, starting any program fails as if it weren't installed.
+  const rootFile = rootFileIn((name) => existsSync(path.join(bundleRoot, name)));
+  if (!rootFile) throw new Stop({ code: "noBundle", version: "new" });
   const cli = await findCli(options.cliPath);
   const [root, folder] = await Promise.all([repositoryRoot(bundleRoot), folderInRepository(bundleRoot)]);
   const base = await findOldCommit(bundleRoot, options);
-
-  const rootFile = rootFileIn((name) => existsSync(path.join(bundleRoot, name)));
-  if (!rootFile) throw new Stop({ code: "noBundle", version: "new" });
+  onOldCommit(base.commit);
 
   const [oldFiles, tracked, onDisk] = await Promise.all([
     readOldFiles(root, base.commit),
@@ -157,6 +160,7 @@ async function compare(options: CompareOptions, temp: string): Promise<Compared>
     diff: { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "compared", base, ...compared },
     versions: { old: old.version, new: now.version },
     ...(cli.versionOutput !== undefined ? { cliVersion: cli.versionOutput } : {}),
+    oldCommit: base.commit,
   };
 }
 
@@ -172,10 +176,14 @@ export async function compareWithGit(options: CompareOptions): Promise<BundleDif
 
 /** The same, with the two versions a view needs to draw what changed (`versionToDraw`). They hold secrets: never send them on. */
 export async function compareToDraw(options: CompareOptions): Promise<Compared> {
-  const cannotCompare = (reason: CannotCompare): Compared => ({ diff: { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "cannotCompare", reason } });
+  let oldCommit: string | undefined;
+  const cannotCompare = (reason: CannotCompare): Compared => ({
+    diff: { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "cannotCompare", reason },
+    ...(oldCommit !== undefined ? { oldCommit } : {}),
+  });
   const temp = await mkdtemp(path.join(os.tmpdir(), "databricks-bundle-inspector-diff-"));
   try {
-    return await compare(options, temp);
+    return await compare(options, temp, (commit) => (oldCommit = commit));
   } catch (error) {
     if (error instanceof Stop) return cannotCompare(error.reason);
     if (error instanceof GitError) return cannotCompare({ code: "noGit", message: error.message });

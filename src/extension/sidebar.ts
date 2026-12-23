@@ -1,8 +1,10 @@
 import { notCheckedLine } from "../bundle/notCheckedFindings.js";
 import path from "path";
 import { LineCounter, parseDocument } from "yaml";
+import type { BranchStart } from "../bundle/diff/gitVersions.js";
 import { anchorsOf, entries } from "../bundle/variableSources.js";
 import { isOlderThanSupported, legacyCliVersion, MIN_SUPPORTED_CLI_VERSION } from "../databricksCli/parsing.js";
+import { comparedWithLabel, oldVersionWords } from "../shared/comparedWith.js";
 import {
   bundleSummary,
   describeContents,
@@ -180,6 +182,12 @@ function signInRow(target: string, signIn: NonNullable<NonNullable<SidebarBundle
 export function graphRowOffersSignIn(bundle: SidebarBundle): boolean {
   const signIn = bundle.graphTarget?.signIn;
   return signIn?.stage === "needed" && !signIn.blockedReason;
+}
+
+/** The row that opens the Bundle Changes tab (#1145). It counts nothing: comparing takes the CLI, and nobody asked yet. */
+export function changesRow({ branch, leftIt }: BranchStart): { label: string; tooltip: string } {
+  const comparedWith = { choice: "start" as const, leftIt, ...(branch !== undefined ? { branch } : {}) };
+  return { label: comparedWithLabel(comparedWith), tooltip: `Compares this bundle with ${oldVersionWords(comparedWith)}. Click to see what changed.` };
 }
 
 export interface ProblemsRow extends ChildRow {

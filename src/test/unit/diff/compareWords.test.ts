@@ -1,6 +1,7 @@
 import { describe, expect, test } from "@jest/globals";
 import type { CannotCompare, NotAnalyzed } from "../../../bundle/diff/bundleDiff.js";
-import { cannotCompareWords, comparedWithLabel, listed, noChangesWords, notComparedNotes, oldVersionWords } from "../../../webview/lib/compareWords.js";
+import { comparedWithLabel, oldVersionWords } from "../../../shared/comparedWith.js";
+import { cannotCompareWords, listed, noChangesWords, notComparedNotes } from "../../../webview/lib/compareWords.js";
 import type { ComparedWith } from "../../../shared/changesMessages.js";
 
 const FROM_MAIN: ComparedWith = { choice: "start", branch: "main", leftIt: true };

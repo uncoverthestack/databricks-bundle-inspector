@@ -6,25 +6,14 @@
 import type { CannotCompare, DiffLocation, DiffResource, DiffVersion, FileReason, NotAnalyzed } from "../../bundle/diff/bundleDiff.js";
 import type { Layer } from "../../bundle/diff/layers.js";
 import type { ComparedWith, CompareChoice } from "../../shared/changesMessages.js";
+import { oldVersionWords } from "../../shared/comparedWith.js";
 import { plural } from "./changeWords.js";
 import { resourceGroupWords } from "./overviewView.js";
-
-/** Where the old version is from, to stand after "compared with". */
-export function oldVersionWords({ choice, branch, leftIt }: ComparedWith): string {
-  if (choice === "lastCommit") return "your last commit";
-  if (branch === undefined) return "where your branch started";
-  return leftIt ? `where your branch left ${branch}` : `the last commit shared with ${branch}`;
-}
 
 const inOldVersion = (comparedWith: ComparedWith) => {
   const words = oldVersionWords(comparedWith);
   return words.startsWith("where") ? words : `in ${words}`;
 };
-
-/** The menu's own entry, such as `Changes vs main`. */
-export function comparedWithLabel({ choice, branch }: ComparedWith): string {
-  return choice === "lastCommit" ? "Changes vs last commit" : branch === undefined ? "Changes on this branch" : `Changes vs ${branch}`;
-}
 
 const FILE_REASONS: Readonly<Record<FileReason, string>> = {
   ignoredByGit: "Git ignores it, so it has no old version",

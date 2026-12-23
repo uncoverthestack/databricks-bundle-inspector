@@ -18,7 +18,7 @@ jest.mock("../../../bundle/validateBundle.js", () => ({
 }));
 
 import { BundleDiffSchema } from "../../../bundle/diff/bundleDiff.js";
-import { compareWithGit, type CompareOptions } from "../../../bundle/diff/compareWithGit.js";
+import { compareToDraw, compareWithGit, type CompareOptions } from "../../../bundle/diff/compareWithGit.js";
 import { GitRepository, useEmptyGitSettings, type Files } from "../../gitRepository.js";
 import { signedOutConfigIn } from "../../signedOutCli.js";
 
@@ -239,6 +239,8 @@ describe("when there is nothing to compare, the reason", () => {
   test("no bundle in one version", async () => {
     expect(names(await compare(await branch({ "README.md": "x" })))).toEqual({ code: "noBundle", version: "old" });
     expect(names(await compare(await branch(BEFORE, { "databricks.yml": null })))).toEqual({ code: "noBundle", version: "new" });
+    // A program started in a folder that is gone fails as if it weren't installed.
+    expect(names(await compare(new GitRepository(path.join(folder, "gone"))))).toEqual({ code: "noBundle", version: "new" });
   });
 
   test("YAML the CLI can't load, without the folder of our copy in its message", async () => {
@@ -246,6 +248,13 @@ describe("when there is nothing to compare, the reason", () => {
     const reason = names(await compare(await branch(broken)));
     expect(reason).toMatchObject({ code: "notLoaded", version: "old", message: expect.stringMatching(/^databricks\.yml: /) });
     expect(names(await compare(await branch(BEFORE, broken)))).toMatchObject({ code: "notLoaded", version: "new" });
+  });
+
+  test("with the commit of the old version, once there is one, so its line can still be opened", async () => {
+    const broken = await branch({ "databricks.yml": "resources: [" }, MINE);
+    const { diff, oldCommit } = await compareToDraw({ bundleRoot: broken.root });
+    expect([diff.status, oldCommit]).toEqual(["cannotCompare", await broken.git("rev-parse", "main")]);
+    expect(await compareToDraw({ bundleRoot: broken.root, branch: "nope" })).not.toHaveProperty("oldCommit");
   });
 
   test("a preinit script, when files are included", async () => {

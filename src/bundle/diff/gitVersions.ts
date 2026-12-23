@@ -155,6 +155,60 @@ export async function startingPoint(folder: string, chosen?: string): Promise<St
   return {};
 }
 
+export interface BranchStart {
+  /** The branch the work started from, as people say it: `main` for `origin/main`. Not known in a repository with one odd branch. */
+  branch?: string;
+  /** The same as Git says it. */
+  ref?: string;
+  /** The checked-out branch was made from it. Not so on that branch itself, or with no branch checked out. */
+  leftIt: boolean;
+}
+
+/** What `startingPoint` compares with, in the words a menu needs. */
+export async function branchStart(folder: string): Promise<BranchStart> {
+  const [{ branch: ref }, current, remotes] = await Promise.all([startingPoint(folder), ask(folder, "symbolic-ref", "-q", "--short", "HEAD"), ask(folder, "remote")]);
+  if (ref === undefined) return { leftIt: false };
+  const remote = remotes?.split("\n").find((name) => ref.startsWith(`${name}/`));
+  const short = remote === undefined ? ref : ref.slice(remote.length + 1);
+  // On `main`, `origin/main` is another thing: what isn't pushed yet is the difference.
+  return { branch: short === current ? ref : short, ref, leftIt: current !== undefined && current !== short };
+}
+
+export interface Branch {
+  /** `develop`, or `origin/develop` for the one on the server. */
+  name: string;
+  /** Its full name in Git, which no tag can share. */
+  ref: string;
+  isOnServer: boolean;
+}
+
+/** Every branch but the one checked out, the last one worked on first. */
+export async function otherBranches(folder: string): Promise<Branch[]> {
+  const current = await ask(folder, "symbolic-ref", "-q", "HEAD");
+  const found = (await ask(folder, "for-each-ref", "--sort=-committerdate", "--format=%(refname)%00%(symref)", "refs/heads", "refs/remotes")) ?? "";
+  return found.split("\n").flatMap((line) => {
+    const [ref = "", pointsTo] = line.split("\0");
+    // `origin/HEAD` is another name for one of the others.
+    return ref === "" || pointsTo || ref === current ? [] : [{ name: ref.replace(/^refs\/(?:heads|remotes)\//, ""), ref, isOnServer: ref.startsWith("refs/remotes/") }];
+  });
+}
+
+/** Git's own log of what was checked out here: it grows with every commit, switch, merge and pull. */
+export async function headLog(folder: string): Promise<string | undefined> {
+  const file = await ask(folder, "rev-parse", "--git-path", "logs/HEAD");
+  return file === undefined ? undefined : path.resolve(folder, file);
+}
+
+/** A file as one commit has it, from the bundle folder. Nothing when it wasn't there. */
+export async function oldFile(folder: string, commit: string, file: string): Promise<Buffer | undefined> {
+  const name = path.posix.join(await folderInRepository(folder), file);
+  if (name === ".." || name.startsWith("../")) return undefined;
+  const output = await must(folder, ["cat-file", "--batch", "--follow-symlinks"], `${commit}:${name}\n`);
+  const end = output.indexOf(0x0a);
+  const size = / blob (\d+)$/.exec(output.subarray(0, end).toString("utf8"))?.[1];
+  return size === undefined ? undefined : output.subarray(end + 1, end + 1 + Number(size));
+}
+
 interface OldFile {
   /** From the repository's top, with `/`. */
   name: string;

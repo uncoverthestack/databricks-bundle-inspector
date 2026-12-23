@@ -1,5 +1,6 @@
 // @ts-check
-import { cannotCompareWords, oldVersionWords } from "../lib/compareWords";
+import { oldVersionWords } from "../../shared/comparedWith";
+import { cannotCompareWords } from "../lib/compareWords";
 
 /** @typedef {import("../../shared/changesMessages").ChangesMessage} ChangesMessage */
 /** @typedef {import("../../shared/changesMessages").CompareChoice} CompareChoice */

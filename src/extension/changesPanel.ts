@@ -1,0 +1,188 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+import * as vscode from "vscode";
+import type { DiffLocation } from "../bundle/diff/bundleDiff.js";
+import { compareToDraw } from "../bundle/diff/compareWithGit.js";
+import { drawChanges } from "../bundle/diff/drawChanges.js";
+import { headLog, oldFile, otherBranches, type Branch, type BranchStart } from "../bundle/diff/gitVersions.js";
+import type { ChangesMessage, CompareChoice } from "../shared/changesMessages.js";
+import { routeChangesRequest } from "./changesRequestRouter.js";
+import { ChangesSession } from "./changesSession.js";
+import { OLD_VERSION_SCHEME, OldVersionFiles, oldVersionUri } from "./oldVersionFiles.js";
+import { openFileFromPanel, showFile } from "./openFile.js";
+import { getWebviewContent, getWebviewPaths } from "./webviewPanel.js";
+
+/** Git writes several files for one commit or switch. */
+const GIT_DEBOUNCE_MS = 300;
+
+export interface ChangesPanelParts {
+  extensionUri: vscode.Uri;
+  cliPath(): string | undefined;
+  branchStart(bundleRoot: string): Promise<BranchStart | undefined>;
+  /** Text selected in the tab when it was right-clicked, for the menu's Copy. */
+  onSelection(text: string): void;
+}
+
+/** The Bundle Changes tab (#1145): one tab, for the bundle it was last opened on. It opens only when asked. */
+export class ChangesPanel implements vscode.Disposable {
+  private panel: vscode.WebviewPanel | undefined;
+  private readonly session: ChangesSession;
+  private readonly oldFiles = vscode.workspace.registerFileSystemProvider(OLD_VERSION_SCHEME, new OldVersionFiles(), { isReadonly: true, isCaseSensitive: true });
+  private gitWatcher: { bundleRoot: string; dispose(): void } | undefined;
+  /** What the tab was last sent, for the end-to-end tests. */
+  lastSent: ChangesMessage | undefined;
+
+  constructor(private readonly parts: ChangesPanelParts) {
+    this.session = new ChangesSession({
+      compare: compareToDraw,
+      draw: drawChanges,
+      branchStart: parts.branchStart,
+      cliPath: parts.cliPath,
+      publish: (message) => {
+        this.lastSent = message;
+        void this.panel?.webview.postMessage(message);
+      },
+    });
+  }
+
+  async open(bundleRoot: string): Promise<void> {
+    const { panel } = this;
+    // A hidden tab compares again when it shows.
+    if (!panel || panel.visible || this.session.bundleRoot !== bundleRoot) void this.session.open(bundleRoot);
+    this.watchGit(bundleRoot);
+    if (panel) panel.reveal();
+    else await this.create();
+  }
+
+  /** A file of the bundle changed, or the CLI did. While the tab is hidden, nothing is run for it. */
+  bundleChanged(bundleRoot?: string): void {
+    if (this.panel?.visible && (bundleRoot === undefined || bundleRoot === this.session.bundleRoot)) void this.session.compareAgain();
+  }
+
+  selectTarget(target: string | null): Promise<void> {
+    return this.session.selectTarget(target);
+  }
+
+  async compareWith(choice: CompareChoice): Promise<void> {
+    if (choice !== "branch") return this.session.compareWith({ choice });
+    const { bundleRoot } = this.session;
+    if (bundleRoot === undefined) return;
+    const branch = await pickBranch(bundleRoot);
+    if (branch && this.session.bundleRoot === bundleRoot) await this.session.compareWith({ choice, branch });
+  }
+
+  /** Either version's line. The old version opens read-only, and its tab says that it is the old one. */
+  openLocation(location: DiffLocation): void {
+    const place = this.session.placeOf(location);
+    if (!place) return;
+    const { bundleRoot, file, oldCommit } = place;
+    if (oldCommit === undefined) showFile(onDisk(bundleRoot, file), location.line, location.column);
+    else showFile(oldVersionUri(bundleRoot, oldCommit, file), location.line, location.column, oldLabel(file));
+  }
+
+  /** Both versions of a file side by side, or the one there is when it is new or gone. */
+  async openDiff(name: string): Promise<void> {
+    const place = this.session.diffOf(name);
+    if (!place) return;
+    const { bundleRoot, file, oldCommit } = place;
+    const now = onDisk(bundleRoot, file);
+    const old = oldVersionUri(bundleRoot, oldCommit, file);
+    const hadIt = (await oldFile(bundleRoot, oldCommit, file)) !== undefined;
+    if (!hadIt) showFile(now, undefined, undefined);
+    else if (!existsSync(now.fsPath)) showFile(old, undefined, undefined, oldLabel(file));
+    else await vscode.commands.executeCommand("vscode.diff", old, now, `${path.basename(file)} (old version ↔ now)`);
+  }
+
+  dispose(): void {
+    this.gitWatcher?.dispose();
+    this.oldFiles.dispose();
+    this.panel?.dispose();
+  }
+
+  private async create(): Promise<void> {
+    const panel = vscode.window.createWebviewPanel("bundleChanges", "Bundle Changes", vscode.ViewColumn.One, {
+      enableScripts: true,
+      localResourceRoots: [getWebviewPaths(this.parts.extensionUri).webviewRoot],
+      retainContextWhenHidden: true,
+    });
+    this.panel = panel;
+    panel.onDidDispose(() => {
+      if (this.panel !== panel) return;
+      this.panel = undefined;
+      this.lastSent = undefined;
+      this.session.close();
+      this.gitWatcher?.dispose();
+      this.gitWatcher = undefined;
+    });
+    let wasVisible = panel.visible;
+    panel.onDidChangeViewState(() => {
+      if (panel.visible && !wasVisible) void this.session.compareAgain();
+      wasVisible = panel.visible;
+    });
+    panel.webview.onDidReceiveMessage((message: unknown) =>
+      routeChangesRequest(message, {
+        webviewReady: () => this.session.replay(),
+        selectTarget: ({ target }) => void this.selectTarget(target),
+        compareWith: ({ choice }) => void this.compareWith(choice).catch(sayWhy("list the branches")),
+        compareAgain: () => void this.session.compareAgain(),
+        openFile: (request) => void openFileFromPanel(request, this.session.bundleRoot),
+        openLocation: ({ location }) => this.openLocation(location),
+        openDiff: ({ file }) => void this.openDiff(file).catch(sayWhy("open the two versions")),
+        copyChanges: ({ markdown }) =>
+          void vscode.env.clipboard.writeText(markdown).then(() => vscode.window.showInformationMessage("Changes copied as Markdown."), sayWhy("copy the changes")),
+        contextMenuSelection: ({ text }) => this.parts.onSelection(text),
+      }),
+    );
+    const html = await getWebviewContent(panel.webview, this.parts.extensionUri);
+    // Closed while its page was read.
+    if (this.panel === panel) panel.webview.html = html;
+  }
+
+  /** A commit, a switch or a pull can change the answer without touching a file of the bundle. */
+  private watchGit(bundleRoot: string): void {
+    if (this.gitWatcher?.bundleRoot === bundleRoot) return;
+    this.gitWatcher?.dispose();
+    let watcher: vscode.FileSystemWatcher | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let isDisposed = false;
+    this.gitWatcher = {
+      bundleRoot,
+      dispose: () => {
+        isDisposed = true;
+        clearTimeout(timer);
+        watcher?.dispose();
+      },
+    };
+    void headLog(bundleRoot).then(
+      (file) => {
+        if (file === undefined || isDisposed) return;
+        watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(path.dirname(file)), path.basename(file)));
+        const onEvent = () => {
+          clearTimeout(timer);
+          timer = setTimeout(() => this.bundleChanged(bundleRoot), GIT_DEBOUNCE_MS);
+        };
+        watcher.onDidCreate(onEvent);
+        watcher.onDidChange(onEvent);
+      },
+      // No Git here: the tab itself says so.
+      () => undefined,
+    );
+  }
+}
+
+const onDisk = (bundleRoot: string, file: string) => vscode.Uri.file(path.join(bundleRoot, ...file.split("/")));
+const oldLabel = (file: string) => `${path.basename(file)} (old version)`;
+
+const sayWhy = (what: string) => (error: unknown) =>
+  void vscode.window.showWarningMessage(`Could not ${what}: ${error instanceof Error ? error.message : String(error)}`);
+
+async function pickBranch(bundleRoot: string): Promise<Branch | undefined> {
+  const items = otherBranches(bundleRoot).then((branches) =>
+    branches.map((branch) => ({ label: branch.name, description: branch.isOnServer ? "remote" : "local", iconPath: new vscode.ThemeIcon("git-branch"), branch })),
+  );
+  const picked = await vscode.window.showQuickPick(items, {
+    title: "Compare with another branch",
+    placeHolder: "Changes are counted from the last commit you share with it",
+  });
+  return picked?.branch;
+}

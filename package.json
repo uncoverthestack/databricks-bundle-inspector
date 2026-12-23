@@ -120,6 +120,15 @@
         "title": "Open Bundle Issues"
       },
       {
+        "command": "databricksBundleInspector.openChanges",
+        "title": "Open Bundle Changes",
+        "category": "Databricks Bundle Inspector"
+      },
+      {
+        "command": "databricksBundleInspector.sidebar.openChanges",
+        "title": "Open Bundle Changes"
+      },
+      {
         "command": "databricksBundleInspector.chooseProfile",
         "title": "Choose Databricks Login Profile",
         "icon": "$(edit)"
@@ -283,7 +292,7 @@
         {
           "command": "databricksBundleInspector.copySelection",
           "group": "5_cutcopypaste",
-          "when": "webviewId == 'bundleInspector' && bundleInspectorHasSelection"
+          "when": "(webviewId == 'bundleInspector' || webviewId == 'bundleChanges') && bundleInspectorHasSelection"
         }
       ],
       "commandPalette": [
@@ -293,6 +302,10 @@
         },
         {
           "command": "databricksBundleInspector.sidebar.inspect",
+          "when": "false"
+        },
+        {
+          "command": "databricksBundleInspector.sidebar.openChanges",
           "when": "false"
         },
         {

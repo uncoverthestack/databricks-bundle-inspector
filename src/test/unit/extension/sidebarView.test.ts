@@ -56,6 +56,7 @@ describe("BundlesTreeProvider", () => {
         return roots.map(bundle);
       },
       { light: {} as never, dark: {} as never },
+      () => ({ branch: "main", leftIt: true }),
     );
     const render = () => {
       const top = tree.getChildren();
@@ -74,12 +75,32 @@ describe("BundlesTreeProvider", () => {
 
   test("a render after a refresh shows the bundles as they are now", () => {
     let roots = ["/w/a"];
-    const tree = new BundlesTreeProvider(() => roots.map(bundle), { light: {} as never, dark: {} as never });
+    const tree = new BundlesTreeProvider(() => roots.map(bundle), { light: {} as never, dark: {} as never }, () => undefined);
     expect(tree.getChildren()).toHaveLength(1);
     roots = ["/w/a", "/w/b"];
     tree.refresh();
     const top = tree.getChildren();
     expect(top.map((element) => element.root)).toEqual(["/w/a", "/w/b"]);
     expect(tree.getTreeItem(top[1]!).label).toBe("b");
+  });
+
+  test("a bundle in a Git repository has a row that opens its changes, and only an open bundle asks for its branch", () => {
+    const asked: string[] = [];
+    const tree = new BundlesTreeProvider(() => ["/w/a", "/w/b", "/w/plain"].map(bundle), { light: {} as never, dark: {} as never }, (root) => {
+      asked.push(root);
+      return root === "/w/plain" ? undefined : { branch: "main", leftIt: true };
+    });
+    const [a, , plain] = tree.getChildren();
+    for (const element of tree.getChildren()) tree.getTreeItem(element);
+    expect(asked).toEqual([]);
+    expect(tree.getChildren(a).map(({ kind }) => kind)).toEqual(["graph", "changes", "problems", "targets"]);
+    expect(tree.getChildren(plain).map(({ kind }) => kind)).toEqual(["graph", "problems", "targets"]);
+    expect(asked).not.toContain("/w/b");
+    const row = tree.getTreeItem(tree.element("changes", "/w/a"));
+    expect(row).toMatchObject({
+      label: "Changes vs main",
+      tooltip: "Compares this bundle with where your branch left main. Click to see what changed.",
+      command: { command: "databricksBundleInspector.sidebar.openChanges", arguments: [{ kind: "changes", root: "/w/a" }] },
+    });
   });
 });
