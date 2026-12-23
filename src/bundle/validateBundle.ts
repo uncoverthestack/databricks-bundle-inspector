@@ -26,7 +26,7 @@ export type { BundleDiagnostic } from "./parseBundleDiagnostics.js";
 
 export const BUNDLE_PROBE_TARGET = "__bundle_inspector_probe__";
 
-const execFileAsync = promisify(execFile);
+export const execFileAsync = promisify(execFile);
 
 type ExecFileResult = {
   stdout: string;
@@ -68,6 +68,8 @@ interface ValidateBundleDependencies {
   >;
   /** How long a real target may take: shorter in tests, longer for the command-line tool. */
   realTargetTimeoutMs?: number;
+  /** The folder for the CLI's working files, when the caller made one of its own. */
+  tempDir?: string;
 }
 
 export interface BundleError {
@@ -167,7 +169,7 @@ function parseBundleConfig(
   return { ok: true, data: { ...(raw as Record<string, unknown>), bundle: result.data.bundle } as ParsedBundleConfig };
 }
 
-function cliNotFoundMessage(failure: CliResolutionFailure): string {
+export function cliNotFoundMessage(failure: CliResolutionFailure): string {
   switch (failure.problem) {
     case "configured_path_invalid":
       return `The databricksBundleInspector.cliPath setting ("${failure.configuredPath}") is not a working Databricks CLI, and none was found on your PATH. Fix the setting or install the Databricks CLI.`;
@@ -359,7 +361,7 @@ export async function validateBundleWithDependencies(
       maxBuffer: MAX_CLI_OUTPUT_BYTES,
       // Never let the CLI run scripts or Python that the bundle defines, or write
       // its working files into the bundle folder.
-      env: bundleCliEnv(resolvedBundleDir, process.env, privateBundleTempDir(resolvedBundleDir)),
+      env: bundleCliEnv(resolvedBundleDir, process.env, dependencies.tempDir ?? privateBundleTempDir(resolvedBundleDir)),
     });
 
     const parsed = parseBundleConfig(JSON.parse(stdout));

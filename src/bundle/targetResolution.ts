@@ -103,7 +103,7 @@ function sameValue(a: unknown, b: unknown): boolean {
 }
 
 /** The value at a path, or `found: false` when the path is not in it. */
-function valueAtPath(value: unknown, path: (string | number)[]): { found: boolean; value?: unknown } {
+export function valueAtPath(value: unknown, path: (string | number)[]): { found: boolean; value?: unknown } {
   let current = value;
   for (const key of path) {
     if (Array.isArray(current) && typeof key === "number" && key < current.length) {
@@ -115,6 +115,31 @@ function valueAtPath(value: unknown, path: (string | number)[]): { found: boolea
     }
   }
   return { found: true, value: current };
+}
+
+/**
+ * What the files set a variable to for one target, before references in it are filled in: the
+ * target's own value or `lookup`, else the variable's. Nothing when neither sets one.
+ */
+export function writtenVariable(
+  bundle: ParsedBundleConfig,
+  name: string,
+  target: string | undefined,
+): { value?: unknown; lookup?: Record<string, unknown> } | undefined {
+  const read = (definition: Record<string, unknown>) => {
+    const lookup = definition.lookup;
+    if (isRecord(lookup)) return { lookup };
+    const value = definition.value ?? definition.default;
+    return value === undefined || value === null ? undefined : { value };
+  };
+  const variables = target === undefined ? undefined : own(bundle.targets, target)?.variables;
+  if (variables && hasOwnKey(variables, name)) {
+    const override = variables[name];
+    const written = isFullFormOverride(override) ? read(override) : override === null ? undefined : { value: override };
+    if (written) return written;
+  }
+  const definition = own(bundle.variables, name);
+  return isRecord(definition) ? read(definition) : undefined;
 }
 
 export function resolveVariableForTarget(
