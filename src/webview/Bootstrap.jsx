@@ -51,6 +51,8 @@ export default function Bootstrap() {
   const [focusIssuesNonce, setFocusIssuesNonce] = useState(/** @type {number | null} */ (null));
   // Which list a focus request opens: Issues, or what wasn't checked (issue 979).
   const [focusList, setFocusList] = useState(/** @type {"notChecked" | null} */ (null));
+  // The year-end thank-you card (issue 1132); kept here, since App starts afresh for each bundle.
+  const [showThanks, setShowThanks] = useState(false);
   const [initialResource, setInitialResource] = useState(/** @type {(import("../bundle/resourceFiles").GraphResource & { nonce: number, bundleRoot: string | undefined }) | null} */ (null));
 
   useEffect(() => {
@@ -138,6 +140,7 @@ export default function Bootstrap() {
       if (data.type === "signIn") {
         setSignIn(validSignIn(data.signIn));
       }
+      if (data.type === "showThanks") setShowThanks(true);
       if (data.type === "focusIssues") {
         setFocusList(data.focusList === "notChecked" ? "notChecked" : null);
         setFocusIssuesNonce(Date.now());
@@ -205,6 +208,11 @@ export default function Bootstrap() {
     vscodeApi?.postMessage({ type: "checkTargetAgain", target });
   }
 
+  function handleCloseThanks() {
+    setShowThanks(false);
+    vscodeApi?.postMessage({ type: "closeThanks" });
+  }
+
   function handleOpenSignInGuide() {
     vscodeApi?.postMessage({ type: "openSignInGuide" });
   }
@@ -270,6 +278,7 @@ export default function Bootstrap() {
       onCopyReviewSummary={handleCopyReviewSummary}
       onCopyReviewReport={handleCopyReviewReport}
       onTelemetry={handleTelemetry}
+      onCloseThanks={showThanks ? handleCloseThanks : undefined}
     />
   );
 }
