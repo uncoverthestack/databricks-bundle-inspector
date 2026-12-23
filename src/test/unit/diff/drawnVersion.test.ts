@@ -5,7 +5,8 @@ import path from "node:path";
 import { drawChanges } from "../../../bundle/diff/drawChanges.js";
 import { versionToDraw } from "../../../bundle/diff/drawnVersion.js";
 import { withHiddenValues } from "../../../bundle/diff/hiddenValues.js";
-import { VariableFiller } from "../../../bundle/diff/resolvedResources.js";
+import { VariableFiller, type BundleVersion } from "../../../bundle/diff/resolvedResources.js";
+import { SecretNames, secretTexts } from "../../../bundle/diff/secretNames.js";
 import { WrittenBundle } from "../../../bundle/diff/writtenBundle.js";
 import { extractBundleGraph } from "../../../bundle/graph/bundleGraph.js";
 import { signedOutConfig } from "../../signedOutCli.js";
@@ -21,6 +22,8 @@ function version(files: Record<string, string>, include?: string[]) {
   const config = withHiddenValues(signedOutConfig(Object.values(files), include), written);
   return { config, written };
 }
+
+const draw = (bundle: BundleVersion, target: string | undefined) => versionToDraw(bundle, target, new SecretNames(secretTexts({ old: bundle, new: bundle })));
 
 describe("a version as the graph reads it", () => {
   const FILES = {
@@ -52,7 +55,7 @@ targets:
     const bundle = version(FILES, ["resources/jobs.yml"]);
     /** Each task's path, and whether the graph finds the file on disk. */
     const filesOf = async (target: string | undefined) => {
-      const drawn = versionToDraw(bundle, target);
+      const drawn = draw(bundle, target);
       const { nodes } = await extractBundleGraph(drawn, root, target ? { target } : {});
       const found = new Map(nodes.map((node) => [node.id, node.taskData?.fileReferences?.every((ref) => ref.exists)]));
       return Object.entries(drawn.resources?.jobs ?? {}).flatMap(([job, { tasks }]) =>
@@ -69,19 +72,19 @@ targets:
       ["nightly.archive", "../src/archive.py", true],
       ["only_prod.t", "src/only.py", true],
     ]);
-    expect(versionToDraw(bundle, "prod").resources?.jobs?.nightly?.tasks?.[0]).toMatchObject({ max_retries: 5 });
+    expect(draw(bundle, "prod").resources?.jobs?.nightly?.tasks?.[0]).toMatchObject({ max_retries: 5 });
   });
 
   test("without a target it is what the CLI printed, as the inspector's structural preview", () => {
     const bundle = version(FILES, ["resources/jobs.yml"]);
-    expect(versionToDraw(bundle, undefined)).toEqual(bundle.config);
+    expect(draw(bundle, undefined)).toEqual(bundle.config);
   });
 
   test("a path outside the bundle folder, a workspace path and a value the workspace fills in stay right", () => {
     const paths = ["../shared/a.py", "/Workspace/b", "\${workspace.root_path}/c", "~/d"];
     const tasks = `[${paths.map((file, index) => `{ task_key: t${index}, notebook_task: { notebook_path: "${file}" } }`).join(", ")}]`;
     const bundle = version({ "databricks.yml": `targets: { dev: { resources: { jobs: { a: { tasks: ${tasks} } } } } }\n`, "in/two/a.yml": "resources: { jobs: { a: { name: x } } }\n" }, ["in/two/a.yml"]);
-    const drawn = versionToDraw(bundle, "dev").resources?.jobs?.a?.tasks?.map((task) => task.notebook_task?.notebook_path);
+    const drawn = draw(bundle, "dev").resources?.jobs?.a?.tasks?.map((task) => task.notebook_task?.notebook_path);
     expect(drawn).toEqual(["../../../shared/a.py", ...paths.slice(1)]);
   });
 
@@ -90,7 +93,7 @@ targets:
 resources: { jobs: { a: { max_concurrent_runs: "\${var.id}", tasks: [{ task_key: "\${var.id}", sql_task: { warehouse_id: "\${var.id}" } }] } } }
 targets: { dev: {} }
 `;
-    const drawn = versionToDraw(version({ "databricks.yml": text }), "dev").resources?.jobs?.a;
+    const drawn = draw(version({ "databricks.yml": text }), "dev").resources?.jobs?.a;
     expect(drawn).toEqual({ max_concurrent_runs: 1234567890, tasks: [{ task_key: "1234567890", sql_task: { warehouse_id: "1234567890" } }] });
   });
 
@@ -105,8 +108,8 @@ targets:
 `;
     const bundle = version({ "databricks.yml": text });
     expect(JSON.stringify(bundle.config)).toContain("hunter");
-    for (const target of [undefined, "dev", "prod"]) expect(JSON.stringify(versionToDraw(bundle, target))).not.toContain("hunter");
-    expect(versionToDraw(bundle, "dev").resources?.jobs?.a?.name).toBe("x [redacted] shown");
+    for (const target of [undefined, "dev", "prod"]) expect(JSON.stringify(draw(bundle, target))).not.toContain("hunter");
+    expect(draw(bundle, "dev").resources?.jobs?.a?.name).toBe("x hidden_4 shown");
   });
 });
 

@@ -4,7 +4,8 @@ import { compareVersions } from "../../bundle/diff/compareVersions.js";
 import { WrittenBundle } from "../../bundle/diff/writtenBundle.js";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
 import { changeAsText, placeChanges, scopeOf } from "../../webview/lib/bundleChanges.js";
-import { OWN_NAMES, sentenceOf } from "../../webview/lib/changeWords.js";
+import { OWN_NAMES } from "../../bundle/diff/ownNames.js";
+import { sentenceOf } from "../../webview/lib/changeWords.js";
 import { BundleSchema, databricksCli, inParallel, valuePairs } from "./bundleSchemaSettings.js";
 import { cliIsAtLeast } from "./cliVersion.js";
 

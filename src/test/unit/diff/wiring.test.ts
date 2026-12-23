@@ -207,6 +207,19 @@ describe("what still has the old name", () => {
     expect(leftIn(resources(`${schema("sales")}\n${pipeline("sales")}`), resources(`${schema("Sales")}\n${pipeline("sales")}`))).toEqual([]);
   });
 
+  test("a catalog, schema or volume written in other capitals is the same one", () => {
+    const text = (catalog: string) => resources(`catalogs: { c: { name: ${catalog} } }\nschemas: { s: { name: Orders, catalog_name: SALES } }\npipelines: { p: { catalog: Sales, schema: ORDERS } }`);
+    expect(wiresOf(text("sales"))).toEqual(["c > p", "c > s", "s > p"]);
+    expect(leftIn(text("sales"), text("sales_v2"))).toEqual(["c: s catalog_name line 4", "c: p catalog line 5"]);
+    expect(leftIn(text("sales"), text("SALES"))).toEqual([]);
+  });
+
+  test("near miss: names the CLI compares as written still need the same capitals", () => {
+    const text = (instance: string) => resources(`database_instances: { d: { name: main } }\napps: { a: { name: a, resources: [{ name: r, database: { instance_name: ${instance}, database_name: x } }] } }`);
+    expect(wiresOf(text("main"))).toEqual(["d > a"]);
+    expect(wiresOf(text("MAIN"))).toEqual([]);
+  });
+
   test("a reference or a variable takes the new name by itself", () => {
     const named = (name: string) => resources(`${schema("\"${var.n}\"")}\n${pipeline("\"${var.n}\"")}\nvolumes: { v: { name: v, catalog_name: main, schema_name: "\${resources.schemas.s.name}" } }`, `variables: { n: { default: ${name} } }\n${TARGETS}`);
     expect(leftIn(named("sales"), named("sales_v2"))).toEqual([]);

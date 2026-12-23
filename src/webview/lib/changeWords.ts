@@ -4,6 +4,7 @@
  */
 import type { BundleChange, PathPart } from "../../bundle/diff/bundleDiff.js";
 import type { Layer } from "../../bundle/diff/layers.js";
+import { OWN_NAMES } from "../../bundle/diff/ownNames.js";
 import { resourceGroupWords } from "./overviewView.js";
 
 /** The kinds of change, as the row of chips names them. */
@@ -17,21 +18,6 @@ export const LAYER_WORDS: Readonly<Record<Layer, string>> = {
   access: "Access",
   other: "Other",
 };
-
-/** Settings whose names people choose themselves. A test reads the CLI's schema and fails when one is missing. */
-export const OWN_NAMES: Readonly<Record<string, string>> = Object.fromEntries(
-  Object.entries({
-    parameter: "base_parameters job_parameters named_parameters notebook_base_parameters notebook_params parameters python_named_params sql_params",
-    tag: "custom_tags tags",
-    "environment variable": "environment_vars spark_env_vars variables",
-    "Spark setting": "spark_conf",
-    "Postgres setting": "pg_settings",
-    property: "properties table_properties",
-    option: "client_config configs format_options options",
-    configuration: "configuration",
-    filter: "filters",
-  }).flatMap(([word, settings]) => settings.split(" ").map((setting) => [setting, word])),
-);
 
 export const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
 

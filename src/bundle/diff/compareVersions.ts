@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import type { ParsedBundleConfig } from "../graph/bundleGraph.js";
 import type { BundleDiagnostic } from "../parseBundleDiagnostics.js";
 import { own } from "../ownKeys.js";
@@ -9,6 +10,7 @@ import { mayBeDeleted, mayBeRecreated } from "./deployWarnings.js";
 import { layerOf } from "./layers.js";
 import { RESOURCE_NAMES } from "../resources/resourceNames.js";
 import { isRecord, resolveResources, VariableFiller, withOverride, writtenOut, type Body, type BundleVersion, type ResolvedResources } from "./resolvedResources.js";
+import { SecretNames, secretTexts } from "./secretNames.js";
 import { joinWires, lostItsName, stillOnOldName, wiringOf, type Wiring } from "./wiring.js";
 
 /** One version to compare, with the values the CLI hides put back (`withHiddenValues`), and what it said while loading it. */
@@ -92,34 +94,19 @@ function sideOf(version: VersionToCompare, target: string | undefined): Side {
   return { ...resolved, secrets, wiring: wiringOf(resolved, target) };
 }
 
-/** Every value a secret has in either version, and every variable marked sensitive, so none reaches the output. */
-function secretTexts(sides: readonly Side[], versions: VersionsToCompare, targets: readonly (string | undefined)[]): string[] {
-  const texts = new Set<string>();
-  const add = (value: unknown): void => {
-    if (Array.isArray(value)) value.forEach(add);
-    else if (isRecord(value)) Object.values(value).forEach(add);
-    else if (value !== undefined && value !== null && String(value) !== "" && !String(value).includes("${")) texts.add(String(value));
-  };
-  for (const side of sides) for (const text of side.secrets.values()) add(text);
-  for (const { config } of [versions.old, versions.new]) {
-    for (const [name, definition] of Object.entries(config.variables ?? {})) {
-      if (!isRecord(definition) || definition.sensitive !== true) continue;
-      for (const target of targets) add(new VariableFiller(config, target).text(`\${var.${name}}`));
-    }
-  }
-  return [...texts];
-}
-
 /** Whether a target gives a preset a value of its own. For the structural preview, whether any target does. */
 function hasPreset({ config }: VersionToCompare, target: string | undefined, preset: string): boolean {
   const shared = (config as { presets?: unknown }).presets;
-  const scopes = target === undefined ? Object.values(config.targets ?? {}) : [own(config.targets, target)];
+  const targets = Object.values(config.targets ?? {});
+  const scopes = target !== undefined ? [own(config.targets, target)] : targets.length > 0 ? targets : [undefined];
+  const modeOf = (block: unknown) => (isRecord(block) ? block.mode : undefined);
   const isSet = (presets: unknown) => isRecord(presets) && (own(presets, preset) ?? null) !== null;
   return (
     isSet(shared) ||
     scopes.some((scope) => {
-      const { mode, presets } = (scope ?? {}) as { mode?: unknown; presets?: unknown };
-      return isSet(presets) || (mode ?? "production") !== "production";
+      const { mode, presets, bundle } = (scope ?? {}) as { mode?: unknown; presets?: unknown; bundle?: unknown };
+      // A target's own `mode` comes first, then its `bundle.mode`, then the bundle's.
+      return isSet(presets) || (mode ?? modeOf(bundle) ?? modeOf(config.bundle) ?? "production") !== "production";
     })
   );
 }
@@ -222,6 +209,16 @@ function settingChange(
   };
 }
 
+/** Where one target writes a change that another target has too. */
+function addPlace(earlier: BundleChange, { location, variables }: Omit<BundleChange, "targets">, target: string): void {
+  const placeOf = (place: Pick<BundleChange, "location" | "variables">) => JSON.stringify([place.location, place.variables]);
+  const place = { ...(location ? { location } : {}), ...(variables ? { variables } : {}) };
+  if (placeOf(earlier) === placeOf(place)) return;
+  const known = earlier.writtenAt?.find((other) => placeOf(other) === placeOf(place));
+  if (known) known.targets.push(target);
+  else (earlier.writtenAt ??= []).push({ targets: [target], ...place });
+}
+
 /** One entry for the same change in several targets. */
 function joinTargets(perTarget: readonly { target: string | undefined; changes: Omit<BundleChange, "targets">[] }[]): BundleChange[] {
   const joined = new Map<string, BundleChange>();
@@ -237,6 +234,7 @@ function joinTargets(perTarget: readonly { target: string | undefined; changes: 
       const earlier = joined.get(id);
       if (earlier) {
         earlier.targets.push(target!);
+        addPlace(earlier, change, target!);
         // The same settings in one target and others in another: they are not the same.
         if (earlier.sameSettingsAs !== change.sameSettingsAs) delete earlier.sameSettingsAs;
       } else joined.set(id, { ...change, targets: target === undefined ? [] : [target] });
@@ -245,7 +243,25 @@ function joinTargets(perTarget: readonly { target: string | undefined; changes: 
   return [...joined.values()];
 }
 
-function withoutSecrets(change: BundleChange, secrets: readonly string[]): BundleChange {
+/** The part of a job, with a stand-in for a name that has a secret in it. */
+function hideInPart<Part extends JobPart | NonNullable<Wire["from"]["part"]>>(part: Part, names: SecretNames): Part {
+  if (part.kind === "task") return { ...part, task: names.hide(part.task) };
+  if (part.kind === "edge") return { ...part, from: names.hide(part.from), to: names.hide(part.to) };
+  return part.kind === "shared" && part.name !== undefined ? { ...part, name: names.hide(part.name) } : part;
+}
+
+function hideInWire(wire: Wire, names: SecretNames): Wire {
+  const hide = (end: Wire["from"]) => (end.part ? { ...end, part: hideInPart(end.part, names) } : end);
+  return { ...wire, from: hide(wire.from), to: hide(wire.to) };
+}
+
+function withoutSecrets(given: BundleChange, secrets: readonly string[], names: SecretNames): BundleChange {
+  const change: BundleChange = {
+    ...given,
+    path: names.hidePath(given.path),
+    ...(given.jobPart ? { jobPart: hideInPart(given.jobPart, names) } : {}),
+    ...(given.oldNameIn ? { oldNameIn: given.oldNameIn.map((place) => ({ ...place, path: names.hidePath(place.path) })) } : {}),
+  };
   const isSecret = change.resource.type === "secrets" && change.path[0] === "value";
   if (!isSecret && !holdsSecret(change.before, secrets) && !holdsSecret(change.after, secrets)) return change;
   const { before: _before, after: _after, ...rest } = change;
@@ -337,9 +353,10 @@ function changedPythonFiles(changed: readonly ChangedFile[], modules: readonly s
 /** The changed code, and every changed file in an app's folder: an app runs more kinds of file than the list has. */
 function changedCode(changed: readonly ChangedFile[], sides: readonly Side[], listed: readonly string[]): ChangedFile[] {
   const appFolders = sides.flatMap((side) => [...(side.resources.get("apps")?.values() ?? [])]).flatMap(({ source_code_path: folder }) =>
-    typeof folder === "string" && folder !== "" && !folder.startsWith("/") && !folder.includes("${") ? [folder] : [],
+    // As Git names them: no `./`, and nothing at all for the bundle's own folder.
+    typeof folder === "string" && folder !== "" && !folder.startsWith("/") && !folder.includes("${") ? [posix.join(folder, "/").replace(/^\.\//, "")] : [],
   );
-  return changed.filter(({ file }) => !listed.includes(file) && (CODE_FILE.test(file) || appFolders.some((folder) => file.startsWith(`${folder}/`))));
+  return changed.filter(({ file }) => !listed.includes(file) && (CODE_FILE.test(file) || appFolders.some((folder) => file.startsWith(folder))));
 }
 
 const ORDER: readonly DiffVersion[] = ["old", "new"];
@@ -362,12 +379,13 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
   const bothSides = (target: string | undefined) => ({ target, old: sideOf(versions.old, target), new: sideOf(versions.new, target) });
   const previewSides = bothSides(undefined);
   const targetSides = targets.map(bothSides);
-  const secrets = secretTexts([previewSides, ...targetSides].flatMap((side) => [side.old, side.new]), versions, [undefined, ...targets]);
+  const secrets = secretTexts(versions);
+  const names = new SecretNames(secrets);
   const scopeOf = (compared: readonly (typeof previewSides)[]): ComparedScope => ({
     changes: joinTargets(compared.map((side) => ({ target: side.target, changes: resourceChanges(versions, side.target, side.old, side.new) }))).map((change) =>
-      withoutSecrets(change, secrets),
+      withoutSecrets(change, secrets, names),
     ),
-    wires: joinWires(compared.map((side) => ({ target: side.target, old: side.old.wiring, new: side.new.wiring }))),
+    wires: joinWires(compared.map((side) => ({ target: side.target, old: side.old.wiring, new: side.new.wiring }))).map((wire) => hideInWire(wire, names)),
   });
   // What isn't compared is about what is deployed. With no target in common, only the preview is left.
   const sides = targets.length > 0 ? targetSides : [previewSides];
