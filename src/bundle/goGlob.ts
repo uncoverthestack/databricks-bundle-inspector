@@ -1,11 +1,11 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 
-// The Databricks CLI expands `include` entries with Go's `filepath.Glob`, not with
-// .gitignore rules as its documentation says. `*` stays inside one folder, `**` is
-// just `*` again, and `{a,b}` is not supported. This mirrors those rules so the
-// inspector can tell when an entry matches nothing; a match is checked against the
-// real CLI in the tests.
+// The Databricks CLI expands `include` entries with Go's `filepath.Glob`, not with the
+// .gitignore rules `sync.include` follows. `*` stays inside one folder, `**` is just `*`
+// again (guarded by the include-double-star fixture), and `{a,b}` is not supported. This
+// mirrors those rules so the inspector can tell when an entry matches nothing; a match is
+// checked against the real CLI in the tests.
 
 type Term =
   | { kind: "star" }
