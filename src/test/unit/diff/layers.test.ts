@@ -11,7 +11,7 @@ function version(name: "old" | "new", text: string): VersionToCompare {
 }
 /** The layer and mark of each change, by its setting. */
 function layers(old: string, now: string): Record<string, string> {
-  const { changes } = compareVersions({ old: version("old", old), new: version("new", now), cliVersion: "v1.33.0" });
+  const { preview: { changes } } = compareVersions({ old: version("old", old), new: version("new", now), cliVersion: "v1.33.0" });
   return Object.fromEntries(
     changes.map(({ resource, path, layer, warning }) => [
       [resource.key, ...path.map((part) => (typeof part === "string" ? part : part.value))].join("."),

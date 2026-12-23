@@ -10,12 +10,13 @@ import {
   BUNDLE_DIFF_SCHEMA_VERSION,
   type BundleDiff,
   type CannotCompare,
+  type DiffVersion,
   type FileReason,
 } from "./bundleDiff.js";
-import { compareVersions, pythonModules } from "./compareVersions.js";
+import { compareVersions } from "./compareVersions.js";
 import {
   bundleFilesOnDisk,
-  changedPythonFiles,
+  changedFiles,
   commitOf,
   copyFilesOnDisk,
   folderInRepository,
@@ -29,6 +30,7 @@ import {
   writeOldFiles,
 } from "./gitVersions.js";
 import { loadVersion, rootFileIn } from "./loadVersion.js";
+import type { BundleVersion } from "./resolvedResources.js";
 
 /**
  * From v1.20.0 there is no Terraform engine, so one way of deploying to describe. From v1.26.0 the
@@ -45,6 +47,12 @@ export interface CompareOptions {
   commit?: string;
   /** The `cliPath` setting. */
   cliPath?: string;
+}
+
+export interface Compared {
+  diff: BundleDiff;
+  /** Only when they were compared. */
+  versions?: Record<DiffVersion, BundleVersion>;
 }
 
 /** Stops the comparison with the reason, from any depth. */
@@ -94,7 +102,7 @@ async function copyFolder(temp: string, name: string): Promise<string> {
   return folder;
 }
 
-async function compare(options: CompareOptions, temp: string): Promise<BundleDiff> {
+async function compare(options: CompareOptions, temp: string): Promise<Compared> {
   const { bundleRoot } = options;
   const cli = await findCli(options.cliPath);
   const [root, folder] = await Promise.all([repositoryRoot(bundleRoot), folderInRepository(bundleRoot)]);
@@ -136,15 +144,14 @@ async function compare(options: CompareOptions, temp: string): Promise<BundleDif
   }
   if (!now.ok) throw new Stop(now.reason);
 
-  const modules = [...new Set([...pythonModules(old.version.config), ...pythonModules(now.version.config)])];
   const compared = compareVersions({
     old: old.version,
     new: now.version,
     cliVersion: cli.versionOutput !== undefined && !DEVELOPMENT_BUILD.test(cli.versionOutput) ? cli.versionOutput : undefined,
     leftOut: [...offLimits].filter(([file]) => used.has(file)).map(([file, reason]) => ({ file, reason })),
-    changedPythonFiles: await changedPythonFiles(bundleRoot, base.commit, modules),
+    changedFiles: (await changedFiles(bundleRoot, base.commit)).filter(({ file }) => !used.has(fromTop(folder, file))),
   });
-  return { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "compared", base, ...compared };
+  return { diff: { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "compared", base, ...compared }, versions: { old: old.version, new: now.version } };
 }
 
 /**
@@ -154,14 +161,18 @@ async function compare(options: CompareOptions, temp: string): Promise<BundleDif
  * downloaded, no code in the bundle runs, and no sign-in is needed.
  */
 export async function compareWithGit(options: CompareOptions): Promise<BundleDiff> {
+  return (await compareToDraw(options)).diff;
+}
+
+/** The same, with the two versions a view needs to draw what changed (`versionToDraw`). They hold secrets: never send them on. */
+export async function compareToDraw(options: CompareOptions): Promise<Compared> {
+  const cannotCompare = (reason: CannotCompare): Compared => ({ diff: { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "cannotCompare", reason } });
   const temp = await mkdtemp(path.join(os.tmpdir(), "databricks-bundle-inspector-diff-"));
   try {
     return await compare(options, temp);
   } catch (error) {
-    if (error instanceof Stop) return { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "cannotCompare", reason: error.reason };
-    if (error instanceof GitError) {
-      return { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "cannotCompare", reason: { code: "noGit", message: error.message } };
-    }
+    if (error instanceof Stop) return cannotCompare(error.reason);
+    if (error instanceof GitError) return cannotCompare({ code: "noGit", message: error.message });
     throw error;
   } finally {
     await rm(temp, { recursive: true, force: true });

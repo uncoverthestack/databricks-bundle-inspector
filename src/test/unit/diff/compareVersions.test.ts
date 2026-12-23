@@ -1,7 +1,7 @@
 import { describe, expect, test } from "@jest/globals";
 import { parse } from "yaml";
 import { BundleDiffSchema, type BundleChange } from "../../../bundle/diff/bundleDiff.js";
-import { compareVersions, pythonModules, type VersionsToCompare, type VersionToCompare } from "../../../bundle/diff/compareVersions.js";
+import { compareVersions, type VersionsToCompare, type VersionToCompare } from "../../../bundle/diff/compareVersions.js";
 import { withHiddenValues } from "../../../bundle/diff/hiddenValues.js";
 import { VariableFiller } from "../../../bundle/diff/resolvedResources.js";
 import { WrittenBundle } from "../../../bundle/diff/writtenBundle.js";
@@ -26,6 +26,7 @@ const lines = (changes: readonly BundleChange[]) =>
   changes.map((each) => `${{ added: "+", removed: "-", changed: "~" }[each.change]} ${settingOf(each) || each.resource.key}: ${[each.before, each.after].filter((value) => value !== undefined).map((value) => (typeof value === "object" ? JSON.stringify(value) : value)).join(" > ")}`);
 
 const TARGETS = "targets: { dev: {}, prod: {} }\n";
+const changed = (...files: string[]) => files.map((file) => ({ file, change: "changed" as const }));
 const job = (settings: string, more = TARGETS) => `resources:\n  jobs:\n    a:\n${settings.split("\n").map((line) => `      ${line}`).join("\n")}\n${more}`;
 
 describe("the part of a job a change belongs to", () => {
@@ -126,7 +127,7 @@ describe("what the CLI fills in or renames by itself", () => {
     expect(written(targets("{ presets: { name_prefix: x } }"))).toEqual([]);
     expect(written(targets("{}", "presets: { trigger_pause_status: PAUSED }\n"))).toEqual([["dev", "live", "prod"]]);
     // With no target in common, any target's mode counts.
-    const renamed = (mode: string) => compare(job(schedule(), `targets: { dev: { mode: ${mode} } }\n`), job(schedule(", pause_status: UNPAUSED"), "targets: { test: {} }\n")).changes;
+    const renamed = (mode: string) => compare(job(schedule(), `targets: { dev: { mode: ${mode} } }\n`), job(schedule(", pause_status: UNPAUSED"), "targets: { test: {} }\n")).preview.changes;
     expect(renamed("development")).toHaveLength(1);
     expect(renamed("production")).toEqual([]);
   });
@@ -207,11 +208,68 @@ describe("a target's own settings", () => {
     expect(compare(cluster("num_workers: 1"), cluster("num_workers: 1, driver_instance_pool_id: p")).changes).toEqual([]);
   });
 
-  test("no target in common: what they all share is compared, and each target is listed", () => {
-    const { targets, changes, notAnalyzed } = compare(job("name: one", "targets: { dev: {} }\n"), job("name: two", "targets: { test: {} }\n"));
+  test("no target in common: only the preview is compared, and each target is listed", () => {
+    const { targets, changes, preview, notAnalyzed } = compare(job("name: one", "targets: { dev: {} }\n"), job("name: two", "targets: { test: {} }\n"));
     expect(targets).toEqual([]);
-    expect(changes).toMatchObject([{ change: "changed", targets: [] }]);
+    expect(changes).toEqual([]);
+    expect(preview.changes).toMatchObject([{ change: "changed", targets: [] }]);
     expect(notAnalyzed).toMatchObject([{ code: "target", target: "dev", version: "old" }, { code: "target", target: "test", version: "new" }]);
+  });
+});
+
+describe("a resource that is gone and a new one", () => {
+  const jobs = (all: Record<string, string>, more = TARGETS) => `resources: { jobs: { ${Object.entries(all).map(([key, settings]) => `${key}: { ${settings} }`).join(", ")} } }\n${more}`;
+  const twins = (old: string, now: string) => compare(old, now).changes.map(({ resource, sameSettingsAs }) => [resource.key, sameSettingsAs]);
+
+  test("each names the other when their settings are the very same", () => {
+    expect(twins(jobs({ a: "name: x, tasks: [{ task_key: t }]" }), jobs({ b: "tasks: [{ task_key: t }], name: x" }))).toEqual([["a", "b"], ["b", "a"]]);
+  });
+
+  test("not when a setting differs, when two could be meant, or when there is nothing in them", () => {
+    expect(twins(jobs({ a: "name: x" }), jobs({ b: "name: y" }))).toEqual([["a", undefined], ["b", undefined]]);
+    expect(twins(jobs({ a: "name: x" }), jobs({ b: "name: x", c: "name: x" }))).toEqual([["a", undefined], ["b", undefined], ["c", undefined]]);
+    expect(twins(jobs({ a: "" }), jobs({ b: "" }))).toEqual([["a", undefined], ["b", undefined]]);
+  });
+
+  test("not when they differ in one of the targets", () => {
+    const prod = "targets: { dev: {}, prod: { resources: { jobs: { b: { max_concurrent_runs: 9 } } } } }\n";
+    const { changes, preview } = compare(jobs({ a: "name: x" }), jobs({ b: "name: x" }, prod));
+    expect(changes.map(({ resource, targets, sameSettingsAs }) => [resource.key, targets, sameSettingsAs])).toEqual([["a", ["dev", "prod"], undefined], ["b", ["dev", "prod"], undefined]]);
+    expect(preview.changes.map(({ sameSettingsAs }) => sameSettingsAs)).toEqual(["b", "a"]);
+  });
+});
+
+describe("the structural preview", () => {
+  const workers = (shared: number, prod: number, dev = "{}") =>
+    `resources: { jobs: { a: { name: x, max_concurrent_runs: ${shared} } } }\ntargets:\n  dev: ${dev}\n  prod: { resources: { jobs: { a: { max_concurrent_runs: ${prod} } } } }\n`;
+  const found = (changes: readonly BundleChange[]) => changes.map(({ before, after, targets }) => [before, after, targets]);
+
+  test("has its own changes, with the values no target changes", () => {
+    const { changes, preview } = compare(workers(2, 10), workers(3, 20));
+    expect(found(preview.changes)).toEqual([[2, 3, []]]);
+    expect(found(changes)).toEqual([[2, 3, ["dev"]], [10, 20, ["prod"]]]);
+  });
+
+  test("a change every target hides is in the preview alone, and a target's own change is not in it", () => {
+    const own = "{ resources: { jobs: { a: { max_concurrent_runs: 7 } } } }";
+    const hidden = compare(workers(2, 10, own), workers(3, 10, own));
+    expect([found(hidden.preview.changes), hidden.changes]).toEqual([[[2, 3, []]], []]);
+    const only = compare(workers(2, 10), workers(2, 20));
+    expect([only.preview.changes, found(only.changes)]).toEqual([[], [[10, 20, ["prod"]]]]);
+  });
+
+  test("a variable has its default there, and the value each target sets in the targets", () => {
+    const bundle = (shared: string, prod: string) => `variables: { v: { default: ${shared} } }\nresources: { jobs: { a: { name: "x-\${var.v}" } } }\ntargets: { dev: {}, prod: { variables: { v: ${prod} } } }\n`;
+    const { changes, preview } = compare(bundle("one", "live"), bundle("two", "live"));
+    expect(preview.changes).toMatchObject([{ before: "x-one", after: "x-two", variables: [{ name: "v" }] }]);
+    expect(found(changes)).toEqual([["x-one", "x-two", ["dev"]]]);
+  });
+
+  test("a secret only a target writes down is hidden in the preview too", () => {
+    const bundle = (name: string) => `resources: { jobs: { a: { name: ${name} } }, secrets: { s: { scope: k, key: s } } }\ntargets: { dev: { resources: { secrets: { s: { value: ${name}-key } } } } }\n`;
+    const text = JSON.stringify(compare(bundle("token"), bundle("token").replace("name: token ", "name: token-key ")).preview.changes);
+    expect(text).toContain("valueHidden");
+    expect(text).not.toContain("token-key");
   });
 });
 
@@ -357,12 +415,28 @@ describe("what is not compared is listed", () => {
 
   test("the bundle's Python code, in either section it can be written in", () => {
     const python = 'python: { resources: ["resources:load", "more.jobs:load"], mutators: ["change:all"] }\n';
-    expect(pythonModules(parse(python))).toEqual(["resources", "more.jobs", "change"]);
-    expect(pythonModules(parse(`experimental: { ${python.trim()} }`))).toEqual(["resources", "more.jobs", "change"]);
-    expect(pythonModules(parse('python: { resources: ["--output=x:y", 3] }'))).toEqual([]);
-    expect(compare(TARGETS, `${TARGETS}${python}`, { changedPythonFiles: ["resources/__init__.py"] }).notAnalyzed).toEqual([
-      { code: "pythonCode", changedFiles: ["resources/__init__.py"], versions: ["new"] },
+    const named = ["change.py", "more/jobs.py", "resources/__init__.py", "src/resources/a/b.py"];
+    const others = ["jobs.py", "resources.txt", "resources2.py"];
+    const files = changed(...named, ...others);
+    for (const section of [python, `experimental: { ${python.trim()} }\n`]) {
+      expect(compare(TARGETS, `${TARGETS}${section}`, { changedFiles: files }).notAnalyzed).toEqual([
+        { code: "pythonCode", changedFiles: named, versions: ["new"] },
+        { code: "codeFiles", files: changed("jobs.py", "resources2.py") },
+      ]);
+    }
+    expect(compare(TARGETS, `${TARGETS}python: { resources: ["--output=x:y", 3] }\n`, { changedFiles: changed("x.py") }).notAnalyzed).toMatchObject([
+      { code: "pythonCode", changedFiles: [] },
+      { code: "codeFiles" },
     ]);
+  });
+
+  test("changed code files, and everything in an app's folder, but no other file", () => {
+    const app = `${TARGETS}resources: { apps: { a: { name: a, source_code_path: ./web } } }\n`;
+    const code = ["a.ipynb", "etl/b.SQL", "init.sh", "sales.lvdash.json", "web/app.yaml", "web/static/x.js"];
+    expect(compare(app, app, { changedFiles: changed("README.md", ...code, "other/x.js", "package.json") }).notAnalyzed).toEqual([{ code: "codeFiles", files: changed(...code) }]);
+    const removed = [{ file: "web/app.yaml", change: "removed" as const }];
+    expect(compare(app, TARGETS, { changedFiles: removed }).notAnalyzed).toContainEqual({ code: "codeFiles", files: removed });
+    expect(compare(app, app, { changedFiles: changed("README.md") }).notAnalyzed).toEqual([]);
   });
 
   test("files left out come first", () => {

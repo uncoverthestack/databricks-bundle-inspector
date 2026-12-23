@@ -129,10 +129,10 @@ jobs: { j: { job_clusters: x, tasks: [null, 5, { depends_on: x }, { task_key: t,
 
   test("two versions without a target in common still have wires", () => {
     const text = (target: string) => resources(SHOP, `targets: { ${target}: {} }\n`);
-    const { targets, wires } = compare(text("one"), text("two"));
-    expect(targets).toEqual([]);
-    expect(wires).toHaveLength(8);
-    expect(wires[0]).toMatchObject({ old: [], new: [] });
+    const { targets, wires, preview } = compare(text("one"), text("two"));
+    expect([targets, wires]).toEqual([[], []]);
+    expect(preview.wires).toHaveLength(8);
+    expect(preview.wires[0]).toMatchObject({ old: [], new: [] });
   });
 });
 

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { FileReason } from "./bundleDiff.js";
+import type { ChangedFile, FileReason } from "./bundleDiff.js";
 
 /** The kinds of file a bundle's configuration can be written in. */
 const BUNDLE_YAML = ["*.yml", "*.yaml", "*.json"];
@@ -309,17 +309,31 @@ export async function bundleFilesOnDisk(root: string): Promise<string[]> {
   );
 }
 
-/** The changed and new Python files among some files and folders, from the bundle folder. */
-export async function changedPythonFiles(bundleRoot: string, commit: string, modules: readonly string[]): Promise<string[]> {
-  if (modules.length === 0) return [];
-  // The module as a file or a folder, at the bundle's top or in `src`.
-  const places = modules.flatMap((module) => {
-    const name = module.replaceAll(".", "/");
-    return [`${name}.py`, name, `src/${name}.py`, `src/${name}`];
-  });
-  const [changed, added] = await Promise.all([
-    must(bundleRoot, ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--relative", "--name-only", "-z", commit, "--", ...places]),
-    must(bundleRoot, ["--literal-pathspecs", "ls-files", "-z", "--others", "--exclude-standard", "--", ...places]),
+/**
+ * Every file in the bundle folder that changed since a commit, new ones too, apart from what Git
+ * ignores. To read a file stored through a filter (Git LFS), `git diff` starts the program the
+ * settings name for it: that is switched off, and such a file counts when its committed or staged
+ * version changed.
+ */
+export async function changedFiles(bundleRoot: string, commit: string): Promise<ChangedFile[]> {
+  const names = (await ask(bundleRoot, "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|smudge|process|required)$"))?.split("\n") ?? [];
+  const withoutFilters = names.flatMap((name) => ["-c", `${name}=${name.endsWith(".required") ? "false" : ""}`]);
+  const diff = async (...options: string[]) =>
+    list(await must(bundleRoot, [...withoutFilters, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--relative", "--name-status", "-z", ...options, commit, "--", "."]));
+  const [onDisk, staged, untracked] = await Promise.all([
+    diff(),
+    diff("--cached"),
+    must(bundleRoot, ["ls-files", "-z", "--others", "--exclude-standard", "--", "."]).then(list),
   ]);
-  return [...new Set([...list(changed), ...list(added)])].filter((name) => name.endsWith(".py")).sort();
+  const KINDS: Record<string, ChangedFile["change"]> = { A: "added", D: "removed" };
+  const read = (fields: string[]) => new Map(fields.flatMap((name, index) => (index % 2 === 1 ? [[name, KINDS[fields[index - 1]![0]!] ?? "changed"] as const] : [])));
+  const [found, inIndex] = [read(onDisk), read(staged)];
+  for (const name of await filtered(bundleRoot, [...found.keys()])) {
+    const change = inIndex.get(name);
+    if (change) found.set(name, change);
+    else found.delete(name);
+  }
+  // Taken out of Git but still on disk: it has both versions.
+  for (const name of untracked) found.set(name, found.has(name) ? "changed" : "added");
+  return [...found].map(([file, change]) => ({ file, change })).sort((a, b) => (a.file < b.file ? -1 : 1));
 }

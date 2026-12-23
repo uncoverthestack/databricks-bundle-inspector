@@ -117,7 +117,51 @@ describe("a branch compared with where it started", () => {
   test("changed Python files, for a bundle that has some", async () => {
     const python = 'python: { resources: ["resources:load", "gone:load"] }\n';
     const repository = await branch({ "databricks.yml": bundle({}, python), "resources/__init__.py": "x = 1\n", "other.py": "" }, { "resources/__init__.py": "x = 2\n", "resources/new.py": "", "other.py": "x" });
-    expect(await compare(repository)).toMatchObject({ notAnalyzed: [{ code: "pythonCode", changedFiles: ["resources/__init__.py", "resources/new.py"] }] });
+    expect(await compare(repository)).toMatchObject({
+      notAnalyzed: [
+        { code: "pythonCode", changedFiles: ["resources/__init__.py", "resources/new.py"] },
+        { code: "codeFiles", files: [{ file: "other.py", change: "changed" }] },
+      ],
+    });
+  });
+});
+
+describe("code files, which aren't compared", () => {
+  const codeIn = async (repository: GitRepository, options: Partial<CompareOptions> = {}) => {
+    const diff = await compare(repository, options);
+    return diff.status === "compared" ? diff.notAnalyzed.flatMap((entry) => (entry.code === "codeFiles" ? entry.files.map(({ file, change }) => `${change} ${file}`) : [])) : diff.reason;
+  };
+
+  test("changed, new, gone and moved, committed or not, but not ignored ones or a README", async () => {
+    const repository = await branch({ ...BEFORE, "src/a.py": "1\n", "src/b.sql": "1\n", "src/c.py": "long enough to be found again\n", "src/same.py": "1\n", ".gitignore": "*.tmp.py\n" });
+    await repository.commit({ "src/a.py": "2\n" });
+    await repository.git("mv", "src/c.py", "src/d.py");
+    await repository.git("rm", "-q", "src/b.sql");
+    await repository.git("rm", "-q", "--cached", "src/same.py");
+    await repository.write({ "src/new é.py": "1\n", "src/x.tmp.py": "1\n", "README.md": "1\n" });
+    expect(await codeIn(repository)).toEqual(["changed src/a.py", "removed src/b.sql", "removed src/c.py", "added src/d.py", "added src/new é.py", "changed src/same.py"]);
+  });
+
+  test("only the bundle's own folder", async () => {
+    const repository = await branch({ "one/databricks.yml": bundle({ a: "one" }), "one/a.py": "1\n", "two/b.py": "1\n" }, { "one/a.py": "2\n", "two/b.py": "2\n" });
+    expect(await codeIn(repository, { bundleRoot: path.join(repository.root, "one") })).toEqual(["changed a.py"]);
+  });
+
+  test("a file stored through a filter counts once it is staged, and the filter's program is not started", async () => {
+    const repository = await branch({ ...BEFORE, "a.py": "1\n", "b.py": "1\n", ".gitattributes": "*.py filter=mine\n" });
+    const started = path.join(repository.root, "started");
+    for (const kind of ["clean", "smudge", "process"]) await repository.git("config", `filter.mine.${kind}`, `node -e "require('fs').writeFileSync(${JSON.stringify(started).replaceAll('"', "'")}, '')"`);
+    await repository.git("config", "filter.mine.required", "true");
+    await repository.write({ "a.py": "2\n" });
+    expect(await codeIn(repository)).toEqual([]);
+    expect(await readdir(repository.root)).not.toContain("started");
+    await repository.git("-c", "filter.mine.clean=", "-c", "filter.mine.process=", "-c", "filter.mine.required=false", "add", "a.py");
+    expect(await codeIn(repository)).toEqual(["changed a.py"]);
+    expect(await readdir(repository.root)).not.toContain("started");
+    // Git itself does start it, so the lines above can fail.
+    await repository.write({ "a.py": "3\n" });
+    await repository.gitMayStop("diff", "--name-only", "HEAD");
+    expect(await readdir(repository.root)).toContain("started");
   });
 });
 

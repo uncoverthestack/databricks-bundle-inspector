@@ -2,7 +2,7 @@ import type { ParsedBundleConfig } from "../graph/bundleGraph.js";
 import type { BundleDiagnostic } from "../parseBundleDiagnostics.js";
 import { own } from "../ownKeys.js";
 import { splitVariableReference, writtenVariable } from "../targetResolution.js";
-import type { BundleChange, DiffLocation, DiffResource, DiffVersion, FileReason, JobPart, NotAnalyzed, PathPart, Wire } from "./bundleDiff.js";
+import type { BundleChange, ChangedFile, DiffLocation, DiffResource, DiffVersion, FileReason, JobPart, NotAnalyzed, PathPart, Wire } from "./bundleDiff.js";
 import { isCliDefault, withNewServingNames, withOldServingNames } from "./cliRewrites.js";
 import { compareValues, sameValue, type SameValue, type ValueChange } from "./compareValues.js";
 import { mayBeDeleted, mayBeRecreated } from "./deployWarnings.js";
@@ -23,8 +23,8 @@ export interface VersionsToCompare {
   cliVersion?: string | undefined;
   /** Files left out of both versions, and why. */
   leftOut?: readonly { file: string; reason: FileReason }[];
-  /** The files that changed among the ones the `python` section names. */
-  changedPythonFiles?: readonly string[];
+  /** Every file of the bundle folder that changed, bundle files too. */
+  changedFiles?: readonly ChangedFile[];
 }
 
 /** Sections compared as resources, or listed on their own. Every other section is named when it changed (#1136). */
@@ -110,7 +110,7 @@ function secretTexts(sides: readonly Side[], versions: VersionsToCompare, target
   return [...texts];
 }
 
-/** Whether a target gives a preset a value of its own. Without a target in common, whether any target does. */
+/** Whether a target gives a preset a value of its own. For the structural preview, whether any target does. */
 function hasPreset({ config }: VersionToCompare, target: string | undefined, preset: string): boolean {
   const shared = (config as { presets?: unknown }).presets;
   const scopes = target === undefined ? Object.values(config.targets ?? {}) : [own(config.targets, target)];
@@ -133,6 +133,7 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
   for (const type of new Set([...old.resources.keys(), ...now.resources.keys()])) {
     const [before, after] = [old.resources.get(type), now.resources.get(type)];
     const same: SameValue = (a, b, setting) => writtenOut(a, type, setting, old, target) === writtenOut(b, type, setting, now, target);
+    const twins = sameSettings(before, after, same);
     for (const key of new Set([...(before?.keys() ?? []), ...(after?.keys() ?? [])])) {
       const resource = { type, key };
       const leftBehind = stillOnOldName(resource, old.wiring, now.wiring).map((place) => ({
@@ -148,6 +149,7 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
           path: [],
           ...withLocation(written.setting(type, key, [], target)?.location),
           ...(oldBody && mayBeDeleted(type) ? { warning: "mayBeDeleted" as const } : {}),
+          ...(twins.has(key) ? { sameSettingsAs: twins.get(key)! } : {}),
           ...oldNameIn,
         });
         continue;
@@ -167,6 +169,15 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
     }
   }
   return changes;
+}
+
+/** Each resource only one version has, with the only one on the other side that has the very same settings. */
+function sameSettings(before: Map<string, Body> | undefined, after: Map<string, Body> | undefined, same: SameValue): Map<string, string> {
+  const gone = [...(before ?? [])].filter(([key, body]) => !after?.has(key) && Object.keys(body).length > 0);
+  const added = [...(after ?? [])].filter(([key]) => !before?.has(key));
+  const pairs = gone.flatMap(([old, body]) => added.filter(([, other]) => sameValue(body, other, "", same)).map(([now]) => [old, now] as const));
+  const once = pairs.filter(([old, now]) => pairs.filter((pair) => pair[0] === old || pair[1] === now).length === 1);
+  return new Map(once.flatMap(([old, now]) => [[old, now], [now, old]]));
 }
 
 /** Whether a setting is part of the name others know the resource by, such as a schema's `catalog_name`. */
@@ -203,6 +214,7 @@ function settingChange(
     path,
     ...(before !== undefined ? { before: before as BundleChange["before"] } : {}),
     ...(after !== undefined ? { after: after as BundleChange["after"] } : {}),
+    ...(item ? { listItem: true as const } : {}),
     ...(type === "jobs" ? { jobPart: jobPart(path, after ?? before) } : {}),
     ...withLocation(place?.location),
     ...(variables.length > 0 ? { variables } : {}),
@@ -223,8 +235,11 @@ function joinTargets(perTarget: readonly { target: string | undefined; changes: 
       repeats.set(what, repeat + 1);
       const id = `${what}${repeat}`;
       const earlier = joined.get(id);
-      if (earlier) earlier.targets.push(target!);
-      else joined.set(id, { ...change, targets: target === undefined ? [] : [target] });
+      if (earlier) {
+        earlier.targets.push(target!);
+        // The same settings in one target and others in another: they are not the same.
+        if (earlier.sameSettingsAs !== change.sameSettingsAs) delete earlier.sameSettingsAs;
+      } else joined.set(id, { ...change, targets: target === undefined ? [] : [target] });
     }
   }
   return [...joined.values()];
@@ -302,7 +317,7 @@ function pythonSection(config: ParsedBundleConfig): unknown {
 }
 
 /** The Python modules the bundle's `python` section names, such as `resources` from `resources:load_resources`. */
-export function pythonModules(config: ParsedBundleConfig): string[] {
+function pythonModules(config: ParsedBundleConfig): string[] {
   const section = pythonSection(config);
   if (!isRecord(section)) return [];
   return [section.resources, section.mutators]
@@ -310,22 +325,52 @@ export function pythonModules(config: ParsedBundleConfig): string[] {
     .flatMap((entry) => (typeof entry === "string" && /^[\w.]+:\w+$/.test(entry) ? [entry.split(":")[0]!] : []));
 }
 
+/** Code, by the kinds of file Databricks runs or shows. Other files that changed, such as a README, are not listed. */
+const CODE_FILE = /\.(?:py|ipynb|sql|scala|r|sh|lvdash\.json|geniespace\.json)$/i;
+
+/** The changed files the `python` section names: each module as a file or a folder, at the bundle's top or in `src`. */
+function changedPythonFiles(changed: readonly ChangedFile[], modules: readonly string[]): string[] {
+  const places = modules.flatMap((module) => [module.replaceAll(".", "/"), `src/${module.replaceAll(".", "/")}`]);
+  return changed.map(({ file }) => file).filter((file) => file.endsWith(".py") && places.some((place) => file === `${place}.py` || file.startsWith(`${place}/`)));
+}
+
+/** The changed code, and every changed file in an app's folder: an app runs more kinds of file than the list has. */
+function changedCode(changed: readonly ChangedFile[], sides: readonly Side[], listed: readonly string[]): ChangedFile[] {
+  const appFolders = sides.flatMap((side) => [...(side.resources.get("apps")?.values() ?? [])]).flatMap(({ source_code_path: folder }) =>
+    typeof folder === "string" && folder !== "" && !folder.startsWith("/") && !folder.includes("${") ? [folder] : [],
+  );
+  return changed.filter(({ file }) => !listed.includes(file) && (CODE_FILE.test(file) || appFolders.some((folder) => file.startsWith(`${folder}/`))));
+}
+
 const ORDER: readonly DiffVersion[] = ["old", "new"];
 
+/** The changes and wires of some targets, or of the structural preview. */
+export interface ComparedScope {
+  changes: BundleChange[];
+  wires: Wire[];
+}
+
 /**
- * Compares two versions of a bundle: every resource of every type, for each target both have.
- * Pure: the versions are already read. What it can't compare is listed, never left out.
+ * Compares two versions of a bundle: every resource of every type, for each target both have, and
+ * on its own the structural preview, which has no target applied. Pure: the versions are already
+ * read. What it can't compare is listed, never left out.
  */
-export function compareVersions(versions: VersionsToCompare): { targets: string[]; changes: BundleChange[]; wires: Wire[]; notAnalyzed: NotAnalyzed[] } {
+export function compareVersions(versions: VersionsToCompare): { targets: string[]; preview: ComparedScope; notAnalyzed: NotAnalyzed[] } & ComparedScope {
   const targetsOf = ({ config }: VersionToCompare) => Object.keys(config.targets ?? {});
   const [oldTargets, newTargets] = [targetsOf(versions.old), targetsOf(versions.new)];
   const targets = newTargets.filter((target) => oldTargets.includes(target));
-  // With no target in common, what every target shares can still be compared.
-  const scopes = targets.length > 0 ? targets : [undefined];
-
-  const sides = scopes.map((target) => ({ target, old: sideOf(versions.old, target), new: sideOf(versions.new, target) }));
-  const secrets = secretTexts(sides.flatMap((side) => [side.old, side.new]), versions, scopes);
-  const changes = joinTargets(sides.map((side) => ({ target: side.target, changes: resourceChanges(versions, side.target, side.old, side.new) })));
+  const bothSides = (target: string | undefined) => ({ target, old: sideOf(versions.old, target), new: sideOf(versions.new, target) });
+  const previewSides = bothSides(undefined);
+  const targetSides = targets.map(bothSides);
+  const secrets = secretTexts([previewSides, ...targetSides].flatMap((side) => [side.old, side.new]), versions, [undefined, ...targets]);
+  const scopeOf = (compared: readonly (typeof previewSides)[]): ComparedScope => ({
+    changes: joinTargets(compared.map((side) => ({ target: side.target, changes: resourceChanges(versions, side.target, side.old, side.new) }))).map((change) =>
+      withoutSecrets(change, secrets),
+    ),
+    wires: joinWires(compared.map((side) => ({ target: side.target, old: side.old.wiring, new: side.new.wiring }))),
+  });
+  // What isn't compared is about what is deployed. With no target in common, only the preview is left.
+  const sides = targets.length > 0 ? targetSides : [previewSides];
 
   const lostNames = new Map<string, DiffResource>();
   for (const { old, new: now } of sides) {
@@ -345,6 +390,9 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
     }
   }
 
+  const changed = versions.changedFiles ?? [];
+  const pythonFiles = changedPythonFiles(changed, [...new Set(ORDER.flatMap((version) => pythonModules(versions[version].config)))]);
+  const codeFiles = changedCode(changed, sides.flatMap((side) => [side.old, side.new]), pythonFiles);
   const pythonIn = ORDER.filter((version) => pythonSection(versions[version].config) !== undefined);
   const onlyIn = (names: string[], others: string[], version: DiffVersion): NotAnalyzed[] =>
     names
@@ -353,18 +401,19 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
 
   return {
     targets,
-    changes: changes.map((change) => withoutSecrets(change, secrets)),
-    wires: joinWires(sides.map((side) => ({ target: side.target, old: side.old.wiring, new: side.new.wiring }))),
+    ...scopeOf(targetSides),
+    preview: scopeOf([previewSides]),
     notAnalyzed: [
       ...(versions.leftOut ?? []).map(({ file, reason }): NotAnalyzed => ({ code: "file", file, reason })),
       ...droppedByCli(versions, secrets),
       ...(pythonIn.length > 0
-        ? [{ code: "pythonCode" as const, changedFiles: [...(versions.changedPythonFiles ?? [])], versions: pythonIn }]
+        ? [{ code: "pythonCode" as const, changedFiles: pythonFiles, versions: pythonIn }]
         : []),
+      ...(codeFiles.length > 0 ? [{ code: "codeFiles" as const, files: codeFiles }] : []),
       ...(lostNames.size > 0 ? [{ code: "oldNameInCode" as const, resources: [...lostNames.values()] }] : []),
       ...onlyIn(oldTargets, newTargets, "old"),
       ...onlyIn(newTargets, oldTargets, "new"),
-      ...changedSections(versions, scopes),
+      ...changedSections(versions, sides.map((side) => side.target)),
       ...[...unknownSecrets].map((key): NotAnalyzed => ({ code: "secretValue", resource: { type: "secrets", key } })),
       ...[...signIn].map(([reference, uses]): NotAnalyzed => ({ code: "needsSignIn", reference, resources: [...uses.values()] })),
     ],

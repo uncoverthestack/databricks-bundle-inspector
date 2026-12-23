@@ -233,31 +233,51 @@ export function writtenOut(value: unknown, type: string, setting: string, { reso
   return FOLDER_WITH_PREFIX.has(`${type}.${setting}`) && /^\/(?:Users|Shared)\//.test(text) ? `/Workspace${text}` : text;
 }
 
-/** A path from the bundle folder. Workspace, volume and cloud paths stay as they are. */
-function fromBundleFolder(text: string, folder: string): string {
-  if (text === "" || text.startsWith("/") || text.startsWith("~") || text.startsWith("${") || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(text)) return text;
+/** Rewrites a path written in a file of `folder` so that it counts from somewhere else. */
+type Place = (text: string, folder: string) => string;
+
+/** Not a workspace, volume or cloud path, nor a reference that isn't filled in. */
+const isLocalPath = (text: string) => text !== "" && !/^(?:[/~]|\$\{|[A-Za-z][A-Za-z0-9+.-]*:)/.test(text);
+
+/** A path from the bundle folder. */
+const fromBundleFolder: Place = (text, folder) => {
+  if (!isLocalPath(text)) return text;
   const joined = posix.join(folder, text);
   return joined.length > 1 ? joined.replace(/\/$/, "") : joined;
+};
+
+/** A path from the file a resource is written in, as that file would write it. */
+function fromFileIn(own: string): Place {
+  // Far enough down that a path outside the bundle folder still has its `../`.
+  const at = (path: string) => posix.join("/", "_/".repeat(12), path);
+  return (text, folder) => {
+    if (folder === own || !isLocalPath(text)) return text;
+    const path = posix.relative(at(own), at(fromBundleFolder(text, folder)));
+    return path.startsWith("../") ? path : `./${path}`;
+  };
 }
 
 const PIP_FILE_OPTION = /^(-r|--requirement|-e|--editable|-c|--constraint)(\s+|=)(.+)$/;
 
-function dependencyFromBundleFolder(text: string, folder: string): string {
+function dependencyFrom(place: Place, text: string, folder: string): string {
   const option = PIP_FILE_OPTION.exec(text);
   const file = option ? option[3]! : text;
   if (!/^\.\.?\//.test(file)) return text;
-  const from = `./${fromBundleFolder(file, folder)}`;
+  const path = place(file, folder);
+  const from = /^\.\.?\//.test(path) ? path : `./${path}`;
   return option ? `${option[1]} ${from}` : from;
 }
 
 /**
  * The resources one target deploys. The signed-out CLI merges the files, but neither applies a
- * target's overrides nor fills in variables, so both are done here by the CLI's own rules.
+ * target's overrides nor fills in variables, so both are done here by the CLI's own rules. Paths
+ * are from the bundle folder, or from the file each resource is written in, as the graph reads them.
  */
-export function resolveResources(version: BundleVersion, target: string | undefined): ResolvedResources {
+export function resolveResources(version: BundleVersion, target: string | undefined, pathsFrom: "bundle" | "file" = "bundle"): ResolvedResources {
   const { config, written } = version;
   const signIn = new Map<string, DiffResource[]>();
   let current: DiffResource = { type: "", key: "" };
+  let place = fromBundleFolder;
   const filler = new VariableFiller(config, target, (reference) => {
     const uses = signIn.get(reference) ?? [];
     if (uses.at(-1) !== current) uses.push(current);
@@ -282,7 +302,7 @@ export function resolveResources(version: BundleVersion, target: string | undefi
     if (typeof text !== "string" || !pathsAreLocal) return text;
     const kind = pathKind(type, setting);
     if (kind === undefined) return text;
-    return kind === "path" ? fromBundleFolder(text, folder()) : dependencyFromBundleFolder(text, folder());
+    return kind === "path" ? place(text, folder()) : dependencyFrom(place, text, folder());
   };
 
   const resources = new Map<string, Map<string, Body>>();
@@ -297,6 +317,7 @@ export function resolveResources(version: BundleVersion, target: string | undefi
     const group = new Map<string, Body>();
     for (const key of new Set([...Object.keys(base), ...Object.keys(override)])) {
       current = { type, key };
+      if (pathsFrom === "file") place = fromFileIn(written.resourceFolder(type, key, undefined));
       const own1 = own(base, key);
       const own2 = own(override, key);
       // A job that runs code from a Git repository has paths in that repository, not in the bundle.

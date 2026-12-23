@@ -108,6 +108,8 @@ function inWords(item: NotAnalyzed): string {
       return `bundleSettings ${item.section}`;
     case "pythonCode":
       return `pythonCode ${item.changedFiles.join(", ")}`;
+    case "codeFiles":
+      return `codeFiles ${item.files.map(({ file, change }) => `${change} ${file}`).join(", ")}`;
     case "secretValue":
       return `secretValue ${item.resource.key}`;
     case "needsSignIn":
