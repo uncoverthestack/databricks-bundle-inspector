@@ -55,7 +55,18 @@ export interface NotebookRun {
   target: string;
   args: Record<string, string>;
   line: number;
+  /** The first line with text below a `%run` that starts its cell: the run fails there (#935). */
+  textBelow?: number;
+  /** A `%run` with text above it in its cell, even a comment: widgets the notebook it runs creates are lost (#935). */
+  textAbove?: true;
 }
+
+/**
+ * Whether a line below a `%run` in its cell fails the run (#935). Databricks reads the whole
+ * cell as the `%run` command, so a comment or a second `%run` fails too (live, CLI v1.32.0,
+ * 2026-12-22). Its error says a `$name` may follow, so a line that starts with one is left alone.
+ */
+const failsBelowRun = (text: string): boolean => /^\s*[^\s$]/.test(text);
 
 /**
  * Reads a `%run` line: `%run ./shared $env="dev" $limit=10`
@@ -127,6 +138,8 @@ function sourceNotebookLines(
   // A cell opened by a magic line has `MAGIC` on every line, even `%python` in a
   // Python notebook, which Databricks runs as Python (job run, CLI v1.28.0, #588).
   let magicCell = false;
+  // What the cell holds so far, for a %run that shares it with other text (#935).
+  let runStartingCell: NotebookRun | undefined;
 
   const header = new RegExp(`^${comment} Databricks notebook source`);
   // A cell's title is not its first line of code: a titled `%sql` cell is still SQL (#934).
@@ -146,6 +159,7 @@ function sourceNotebookLines(
       cellLanguage = language;
       atCellStart = true;
       magicCell = false;
+      runStartingCell = undefined;
       continue;
     }
     const magic = magicLine.exec(text);
@@ -155,7 +169,13 @@ function sourceNotebookLines(
     const startsCell = atCellStart && text.trim() !== "";
     if (magic?.[1]?.toLowerCase() === "run" && (startsCell || cellLanguage === "python")) {
       const run = parseRun(text, lines.length + 1);
-      if (run) runs.push(run);
+      if (run) {
+        runs.push(run);
+        if (startsCell) runStartingCell = run;
+        else run.textAbove = true;
+      }
+    } else if (runStartingCell && language === "python" && failsBelowRun(text.replace(magicPrefix, ""))) {
+      runStartingCell.textBelow ??= lines.length + 1;
     }
     if (atCellStart && text.trim() !== "") {
       atCellStart = false;
@@ -316,6 +336,8 @@ function jupyterLines(raw: string): NotebookViews {
     if (magic?.[1]?.toLowerCase() === "run") {
       const run = parseRun(cellLines[0] ?? "", lines.length + 1);
       if (run) runs.push(run);
+      const below = cellLines.findIndex((text, index) => index > 0 && failsBelowRun(text));
+      if (run && below !== -1 && notebookLanguage === "python") run.textBelow = lines.length + 1 + below;
     }
     const language: CellLanguage = !isCode ? "other" : magic ? magicLanguage(magic[1]!) : notebookLanguage;
     cellLines.forEach((text, index) => {

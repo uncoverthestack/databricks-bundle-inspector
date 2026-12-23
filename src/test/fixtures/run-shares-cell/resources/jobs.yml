@@ -1,0 +1,106 @@
+resources:
+  jobs:
+    code_below:
+      name: code_below
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/code_below.py
+    magic_code_below:
+      name: magic_code_below
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/magic_code_below.py
+    code_below_after_comment:
+      name: code_below_after_comment
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/code_below_after_comment.py
+    widget_code_above:
+      name: widget_code_above
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/widget_code_above.py
+    own_cell:
+      name: own_cell
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/own_cell.py
+    comment_below:
+      name: comment_below
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/comment_below.py
+    blank_below:
+      name: blank_below
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/blank_below.py
+    two_runs:
+      name: two_runs
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/two_runs.py
+    code_in_next_cell:
+      name: code_in_next_cell
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/code_in_next_cell.py
+    comment_above:
+      name: comment_above
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/comment_above.py
+    code_above_no_widget:
+      name: code_above_no_widget
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/code_above_no_widget.py
+    widget_passed:
+      name: widget_passed
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/widget_passed.py
+            base_parameters:
+              w: "b"
+    also_in_own_cell:
+      name: also_in_own_cell
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/also_in_own_cell.py
+    text_cell:
+      name: text_cell
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/text_cell.py
+    jupyter_code_below:
+      name: jupyter_code_below
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/jupyter_code_below.ipynb
+    jupyter_own_cell:
+      name: jupyter_own_cell
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/jupyter_own_cell.ipynb
+    value_below:
+      name: value_below
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/value_below.py

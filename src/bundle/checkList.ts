@@ -73,6 +73,7 @@ export const CHECKS = {
   too_many_triggers: { family: "jobs", stops: "deploy" },
   unknown_task_reference: { family: "jobs", stops: "deploy" },
   task_reference_needs_quotes: { family: "jobs", stops: "deploy" },
+  reference_needs_backticks: { family: "jobs", stops: "silent" },
   environment_on_legacy_compute: { family: "jobs", stops: "deploy" },
   environment_on_run_job_task: { family: "jobs", stops: "deploy" },
   multiple_task_types: { family: "jobs", stops: "silent" },
@@ -129,6 +130,7 @@ export const CHECKS = {
   task_value_not_primitive: { family: "code", stops: "run" },
   secret_scope_name_mismatch: { family: "code", stops: "run" },
   run_target_not_found: { family: "code", stops: "run" },
+  run_shares_cell: { family: "code", stops: "run" },
   warehouse_notebook_not_sql: { family: "code", stops: "run" },
   // Bundle configuration
   missing_bundle_name: { family: "configuration", stops: "deploy" },

@@ -1867,6 +1867,11 @@ export interface WidgetUsage {
   importedReadNames: string[];
   /** The module files read for {@link importedReadNames}; watched like {@link runFiles}. */
   importFiles?: string[];
+  /**
+   * Widgets created only by a notebook whose `%run` has text above it in its cell, with that
+   * path (#935): the next cell can't read them.
+   */
+  lostDefaults?: Record<string, string>;
   /** Widget names read by notebooks this one runs with `%run`. */
   runReadNames: string[];
   /**
@@ -2146,9 +2151,15 @@ export async function detectWidgetUsageInFile(
       usage.hasUnresolvedRuns = true;
       continue;
     }
-    runCreates.push({ line: run.line, creates: new Set(child.defaults) });
-    // Widgets the run notebook defines exist for this notebook too.
-    usage.defaults.push(...child.defaults);
+    // Widgets the run notebook defines exist for this notebook too, unless text is above the
+    // %run in its cell (#935). Only a .py notebook was tested, so others count as before.
+    if (run.textAbove && path.extname(target).toLowerCase() === ".py") {
+      const lost = (usage.lostDefaults ??= emptyRecord<string>());
+      for (const name of child.defaults) lost[name] ??= unquote(run.target);
+    } else {
+      runCreates.push({ line: run.line, creates: new Set(child.defaults) });
+      usage.defaults.push(...child.defaults);
+    }
     usage.hasDynamicReads ||= child.hasDynamicReads;
     if (!usage.unreadableRead && child.unreadableRead) usage.unreadableRead = child.unreadableRead;
     // A widget the run notebook creates by an unknown name exists for this notebook too.
@@ -2351,6 +2362,8 @@ export interface RunTarget {
   line: number;
   /** The notebook containing the call. */
   file: string;
+  /** The first line with text below a `%run` that starts its cell (#935). */
+  textBelow?: number;
 }
 
 /** The first cell a SQL warehouse can't run, in a Python, SQL or Jupyter notebook. */
@@ -2414,7 +2427,10 @@ export async function detectRunTargetsInFile(
 ): Promise<RunTarget[]> {
   const views = viewsFor(filePath, await fs.readFile(filePath, "utf8"), fileTypeHint);
   const file = path.resolve(filePath);
-  const found: RunTarget[] = views.runs.map((run) => ({ kind: "run", target: run.target, line: sourceLine(views, run.line), file }));
+  const found: RunTarget[] = views.runs.map((run) => ({
+    kind: "run", target: run.target, line: sourceLine(views, run.line), file,
+    ...(run.textBelow ? { textBelow: sourceLine(views, run.textBelow) } : {}),
+  }));
   const facts = await factsFor(filePath, views, fileTypeHint);
   const runs = facts
     ? facts.calls

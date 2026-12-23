@@ -1,0 +1,34 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+artifacts:
+  probe:
+    type: whl
+    path: .
+    build: python3 -m pip wheel . --no-deps -q -w dist
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
+      tasks:
+        - task_key: my-load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: report
+          depends_on:
+            - task_key: my-load
+          environment_key: default
+          python_wheel_task:
+            package_name: probe
+            entry_point: main
+            named_parameters:
+              v: "{{tasks.my-load.values.rows}}"

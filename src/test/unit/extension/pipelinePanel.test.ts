@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { pipelineOwnSettings } from "../../../bundle/computeSettings.js";
 import { hasDataFlowPage, pipelinePanel, type PipelineViewModel } from "../../../webview/lib/pipelineView.js";
 
 // Hand-worked cases on the model the panel shows (issue 436). The facts they start from (the
@@ -102,6 +103,58 @@ function loadWebviewComponent(relativePath: string) {
   fn(req, mod, mod.exports);
   return mod.exports.default!;
 }
+
+describe("PipelineDetails own settings (issue 542)", () => {
+  const PipelineDetails = loadWebviewComponent("src/webview/components/PipelineDetails.jsx");
+  const render = (config: Record<string, unknown>, openSections = new Set<string>()) =>
+    renderToStaticMarkup(
+      React.createElement(PipelineDetails, {
+        view: view(),
+        panel: pipelinePanel(view()),
+        settings: pipelineOwnSettings(config, undefined, { root_path: 9 }, "/b/p.yml"),
+        openSections,
+        onSelectItem: () => {},
+        onOpenDataFlow: () => {},
+      }),
+    );
+
+  test("configuration starts folded, says how many, and opens to its values", () => {
+    const config = { configuration: { env: "dev", source_schema: "raw_orders" } };
+    expect(render(config)).toContain("2 set");
+    expect(render(config)).not.toContain("raw_orders");
+    expect(render(config, new Set(["Configuration"]))).toContain("raw_orders");
+  });
+
+  test("one configuration value still folds, since a value alone does not say its key", () => {
+    const config = { configuration: { env: "dev-only" } };
+    expect(render(config)).toContain("1 set");
+    expect(render(config)).not.toContain("dev-only");
+  });
+
+  test("a long configuration opens to five rows and says how many more", () => {
+    const configuration = Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`key_${i}`, `value_${i}`]));
+    const html = render({ configuration }, new Set(["Configuration"]));
+    expect(html).toContain("value_4");
+    expect(html).not.toContain("value_5");
+    expect(html).toContain("Show 2 more");
+  });
+
+  test("the channel sits under Settings, and other fields are links to their line", () => {
+    const html = render({ channel: "PREVIEW", root_path: "src" });
+    expect(html).toContain("Preview");
+    expect(html).toMatch(/<button[^>]*data-overview-also-set="root_path"[^>]*title="Open line 9"/);
+  });
+
+  test("nothing is added for a pipeline that sets nothing more", () => {
+    expect(renderToStaticMarkup(React.createElement(PipelineDetails, {
+      view: view(),
+      panel: pipelinePanel(view()),
+      settings: pipelineOwnSettings({ name: "bronze", libraries: [] }),
+      onSelectItem: () => {},
+      onOpenDataFlow: () => {},
+    }))).not.toContain("data-pipeline-own-settings");
+  });
+});
 
 describe("PipelineDetails & BundleOverview runtime secrets (#605)", () => {
   test("PipelineDetails renders Runtime secrets with file:line navigation only when present", () => {
