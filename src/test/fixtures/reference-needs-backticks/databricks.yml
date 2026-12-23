@@ -1,0 +1,466 @@
+# Hyphenated names without backticks in {{...}} references (#1124). See README.md.
+bundle:
+  name: reference-needs-backticks
+targets:
+  dev:
+    default: true
+resources:
+  jobs:
+    child:
+      name: child
+      parameters:
+        - name: v
+          default: none
+      tasks:
+        - task_key: show
+          notebook_task:
+            notebook_path: ./show.py
+    passed_as_text:
+      name: passed_as_text
+      parameters:
+        - name: my-name
+          default: a
+        - name: my-list
+          default: '["a"]'
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+      tasks:
+        - task_key: my-load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: my-sql
+          sql_task:
+            warehouse_id: abc123
+            file:
+              path: ./q.sql
+        - task_key: notebook
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.my-load.values.rows}}"
+        - task_key: embedded
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "n-{{tasks.my-load.values.rows}}"
+        - task_key: spaced
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{ tasks.my-load.values.rows }}"
+        - task_key: value_key
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.load.values.my-key}}"
+        - task_key: both_names
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.my-load.values.my-key}}"
+        - task_key: half_quoted
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.`my-load`.values.my-key}}"
+        - task_key: job_parameter
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{job.parameters.my-name}}"
+        - task_key: undeclared
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{job.parameters.no-such}}"
+        - task_key: result_state
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.my-load.result_state}}"
+        - task_key: sql_rows
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.my-sql.output.rows}}"
+        - task_key: python
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          environment_key: default
+          spark_python_task:
+            python_file: ./main.py
+            parameters:
+              - "{{tasks.my-load.values.rows}}"
+        - task_key: sql
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          sql_task:
+            warehouse_id: abc123
+            file:
+              path: ./qp.sql
+            parameters:
+              v: "{{tasks.my-load.values.rows}}"
+        - task_key: run_job
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{tasks.my-load.values.rows}}"
+        - task_key: run_job_parameter
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{job.parameters.my-name}}"
+        - task_key: loop
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          for_each_task:
+            inputs: "[\"a\"]"
+            task:
+              task_key: loop_inner
+              notebook_task:
+                notebook_path: ./show.py
+                base_parameters:
+                  v: "{{tasks.my-load.values.rows}}"
+        - task_key: input_key
+          depends_on:
+            - task_key: my-load
+          for_each_task:
+            inputs: '[{"my-key": "a"}]'
+            task:
+              task_key: input_key_inner
+              notebook_task:
+                notebook_path: ./show.py
+                base_parameters:
+                  v: "{{input.my-key}}"
+    refused:
+      name: refused
+      parameters:
+        - name: my-name
+          default: a
+        - name: my-list
+          default: '["a"]'
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+      tasks:
+        - task_key: my-load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: my-sql
+          sql_task:
+            warehouse_id: abc123
+            file:
+              path: ./q.sql
+        - task_key: condition
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          condition_task:
+            op: EQUAL_TO
+            left: "{{tasks.my-load.values.rows}}"
+            right: x
+        - task_key: inputs
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          for_each_task:
+            inputs: "{{tasks.my-load.values.list}}"
+            task:
+              task_key: inputs_inner
+              notebook_task:
+                notebook_path: ./show.py
+                base_parameters:
+                  v: "{{input}}"
+        - task_key: inputs_key
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          for_each_task:
+            inputs: "{{tasks.load.values.my-list}}"
+            task:
+              task_key: inputs_key_inner
+              notebook_task:
+                notebook_path: ./show.py
+                base_parameters:
+                  v: "{{input}}"
+        - task_key: inputs_parameter
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          for_each_task:
+            inputs: "{{job.parameters.my-list}}"
+            task:
+              task_key: inputs_parameter_inner
+              notebook_task:
+                notebook_path: ./show.py
+                base_parameters:
+                  v: "{{input}}"
+    correct:
+      name: correct
+      parameters:
+        - name: my-name
+          default: a
+        - name: my-list
+          default: '["a"]'
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+      tasks:
+        - task_key: my-load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: my-sql
+          sql_task:
+            warehouse_id: abc123
+            file:
+              path: ./q.sql
+        - task_key: task_key
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.`my-load`.values.rows}}"
+        - task_key: embedded
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "my-{{tasks.`my-load`.values.rows}}-text"
+        - task_key: spaced
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{ tasks.`my-load`.values.rows }}"
+        - task_key: value_key
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.load.values.`my-key`}}"
+        - task_key: both_names
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.`my-load`.values.`my-key`}}"
+        - task_key: job_parameter
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{job.parameters.`my-name`}}"
+        - task_key: result_state
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.`my-load`.result_state}}"
+        - task_key: sql_rows
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.`my-sql`.output.rows}}"
+        - task_key: no_hyphen
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "my-{{tasks.load.values.rows}}"
+        - task_key: other_text
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{my-text}} tasks.my-load.values.rows"
+        - task_key: python
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          environment_key: default
+          spark_python_task:
+            python_file: ./main.py
+            parameters:
+              - "{{tasks.`my-load`.values.rows}}"
+        - task_key: sql
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          sql_task:
+            warehouse_id: abc123
+            file:
+              path: ./qp.sql
+            parameters:
+              v: "{{tasks.`my-load`.values.rows}}"
+        - task_key: run_job
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{tasks.`my-load`.values.rows}}"
+        - task_key: condition
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          condition_task:
+            op: EQUAL_TO
+            left: "{{tasks.`my-load`.values.rows}}"
+            right: x
+        - task_key: inputs
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+            - task_key: my-sql
+          for_each_task:
+            inputs: "{{tasks.`my-load`.values.list}}"
+            task:
+              task_key: inputs_inner
+              notebook_task:
+                notebook_path: ./show.py
+                base_parameters:
+                  v: "my-{{input}}"
+        - task_key: input_key
+          depends_on:
+            - task_key: my-load
+          for_each_task:
+            inputs: '[{"my-key": "a"}]'
+            task:
+              task_key: input_key_inner
+              notebook_task:
+                notebook_path: ./show.py
+                base_parameters:
+                  v: "{{input.`my-key`}}"
+    replaced:
+      name: replaced
+      parameters:
+        - name: v
+          default: a
+        - name: my-name
+          default: b
+      tasks:
+        - task_key: my-load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: notebook
+          depends_on:
+            - task_key: my-load
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.my-load.values.rows}}"
+              my-name: "{{job.parameters.my-name}}"
+        - task_key: run_job
+          depends_on:
+            - task_key: my-load
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{tasks.my-load.values.rows}}"
