@@ -96,6 +96,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "task_value_not_primitive",
   "secret_scope_name_mismatch",
   "run_target_not_found",
+  "run_shares_cell",
   "warehouse_notebook_not_sql",
   "missing_bundle_name",
   "empty_bundle_name_in_root_path",
