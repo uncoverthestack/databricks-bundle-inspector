@@ -412,13 +412,20 @@ function factCreatesDynamicWidget(facts: PythonFacts): boolean {
  * Widgets created with a default, from facts. Only on `dbutils` itself: an unknown object's
  * `.widgets.text("a")` makes no widget (#602). A widget removed with `remove("a")` or
  * `removeAll()` and then read is left out, as the read fails (live, CLI v1.28.0: "No input
- * widget named needed is defined"); one read before it is removed keeps its default.
+ * widget named needed is defined"); one read before it is removed keeps its default, and so does
+ * one that a call in between may have created again.
  */
 function factWidgetDefaults(facts: PythonFacts): string[] {
   const created: string[] = [];
   const live = new Set<string>();
   const readAfterRemove = new Set<string>();
+  const outOfSight = [...(facts.mayCreateWidgets ?? [])];
   for (const call of [...facts.calls].sort((a, b) => (a.executedAt ?? a.start) - (b.executedAt ?? b.start))) {
+    // A helper that creates a widget and reads it is one call.
+    while (outOfSight.length > 0 && outOfSight[0]! <= (call.executedAt ?? call.start)) {
+      outOfSight.shift();
+      for (const name of created) live.add(name);
+    }
     if (call.inFalseBranch || call.module !== "widgets" || !call.known) continue;
     const name = argumentFact(call.args, "name", 0)?.value ?? null;
     if (WIDGET_CREATE_METHODS.has(call.method)) {
@@ -470,9 +477,10 @@ function readsRemovedInCell(facts: PythonFacts, views: NotebookViews): Set<numbe
   const events = [
     ...facts.calls
       .filter((call) => call.module === "widgets" && !call.inFalseBranch)
-      .map((call) => ({ call, line: getStartLine(views.document, call.start) })),
-    ...views.runs.map((run) => ({ call: undefined, line: run.line })),
-  ].sort((a, b) => a.line - b.line || (a.call?.start ?? 0) - (b.call?.start ?? 0));
+      .map((call) => ({ call, line: getStartLine(views.document, call.start), start: call.start })),
+    ...views.runs.map((run) => ({ call: undefined, line: run.line, start: 0 })),
+    ...(facts.mayCreateWidgets ?? []).map((start) => ({ call: undefined, line: getStartLine(views.document, start), start })),
+  ].sort((a, b) => a.line - b.line || a.start - b.start);
   const found = new Set<number>();
   let cell = -1;
   let all = false;
@@ -480,7 +488,7 @@ function readsRemovedInCell(facts: PythonFacts, views: NotebookViews): Set<numbe
   const forget = () => { all = false; removed.clear(); };
   const kept = new Set<string>();
   for (const { call, line } of events) {
-    // A %run can create any widget.
+    // A %run can create any widget, and so can a helper or a query out of sight.
     if (cellOf(line) !== cell || !call) forget();
     if (cellOf(line) !== cell || !call) kept.clear();
     cell = cellOf(line);

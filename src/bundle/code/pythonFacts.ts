@@ -79,6 +79,11 @@ export interface PythonFacts {
    * argument, a list, a `return`), which may read widgets by names the inspector can't see.
    */
   passesWidgets: boolean;
+  /**
+   * Offsets of calls that may create widgets out of sight, in a file that removes some: a helper
+   * that creates one or that this file only imports, and `spark.sql("CREATE WIDGET ...")`.
+   */
+  mayCreateWidgets?: number[];
   /** dbutils or its task-values API handed to code this file cannot inspect. */
   passesTaskValues?: true;
   /** Offset in the Python view of the first expression counted by `passesWidgets`. */
@@ -277,6 +282,89 @@ function stringValue(node: SyntaxNode): string | null {
 }
 
 const WIDGET_REMOVALS = new Set(["remove", "removeAll"]);
+const WIDGET_CREATES = new Set(["text", "dropdown", "combobox", "multiselect"]);
+
+/** Functions every notebook has that create no widget. Any other name the file doesn't define can come from a `%run`. */
+const HARMLESS_FUNCTIONS = new Set(
+  `abs all any bool bytes dict dir display displayHTML enumerate filter float format frozenset getArgument getattr hasattr hash id input int isinstance issubclass iter
+len list map max min next object open ord pow print range repr reversed round set setattr slice sorted str sum super tuple type vars zip`.split(/\s+/),
+);
+/** Modules that know nothing of widgets. A helper of one's own is in any other. */
+const HARMLESS_MODULES = new Set("collections datetime decimal delta functools itertools json logging math numpy os pandas pathlib pyspark random re requests string sys time typing uuid".split(" "));
+
+/** Whether a query may create a widget: it says so, or its first words are only known at run time. */
+function queryMayCreateWidget(query: SyntaxNode | null, bindings: ReadonlyMap<string, Binding[]>, depth = 0): boolean {
+  if (!query) return false;
+  if (query.type === "identifier") {
+    const [binding, ...others] = bindings.get(query.text) ?? [];
+    return binding?.how !== "assign" || others.length > 0 || depth > 5 || queryMayCreateWidget(binding.value, bindings, depth + 1);
+  }
+  return /\bcreate\s+(?:widget\b|["'{])/i.test(query.text) || !/^\(*\s*[a-z]*(?:"{3}|'{3}|"|')\s*[^\s{"']/i.test(query.text);
+}
+
+/** See {@link PythonFacts.mayCreateWidgets}. */
+function widgetCreatingCalls(root: SyntaxNode, bindings: ReadonlyMap<string, Binding[]>, resolve: (node: SyntaxNode) => Value): number[] {
+  const callsIn = (node: SyntaxNode) => node.descendantsOfType("call").filter((call): call is SyntaxNode => call !== null && !inFalseBranch(call));
+  const definitions = new Map<string, SyntaxNode[]>();
+  for (const node of root.descendantsOfType(["function_definition", "class_definition"])) {
+    const name = node && child(node, "name")?.text;
+    if (name) definitions.set(name, [...(definitions.get(name) ?? []), node]);
+  }
+  const harmlessImports = new Set<string>();
+  for (const node of root.descendantsOfType(["import_from_statement", "import_statement"])) {
+    if (!node) continue;
+    const from = child(node, "module_name")?.text;
+    for (const name of node.childrenForFieldName("name")) {
+      if (!name) continue;
+      const imported = name.type === "aliased_import" ? (child(name, "name")?.text ?? "") : name.text;
+      if (!HARMLESS_MODULES.has((from ?? imported).split(".")[0]!)) continue;
+      harmlessImports.add(name.type === "aliased_import" ? (child(name, "alias")?.text ?? "") : from === undefined ? imported.split(".")[0]! : imported);
+    }
+  }
+  const known = new Map<string, boolean>();
+  const definitionMayCreate = (name: string): boolean => {
+    const answer = known.get(name);
+    if (answer !== undefined) return answer;
+    // Until it is known, for one that calls itself.
+    known.set(name, false);
+    const creates = definitions.get(name)!.some((definition) => callsIn(definition).some((call) => mayCreate(call)));
+    known.set(name, creates);
+    return creates;
+  };
+  const mayCreate = (call: SyntaxNode): boolean => {
+    const callee = child(call, "function");
+    if (!callee) return false;
+    const value = resolve(callee);
+    if (value.kind === "method") return value.module === "widgets" && WIDGET_CREATES.has(value.method);
+    if (value.kind !== "unknown") return false;
+    if (callee.type === "identifier") {
+      if (definitions.has(callee.text)) return definitionMayCreate(callee.text);
+      return !harmlessImports.has(callee.text) && (bindings.has(callee.text) || !HARMLESS_FUNCTIONS.has(callee.text));
+    }
+    if (callee.type !== "attribute") return true;
+    const method = child(callee, "attribute")?.text ?? "";
+    const args = child(call, "arguments");
+    const given = args ? namedChildren(args).filter(({ type }) => type !== "comment").map((arg) => (arg.type === "keyword_argument" ? child(arg, "value") : arg)) : [];
+    if (method === "sql") return queryMayCreateWidget(given[0] ?? null, bindings);
+    if (given.some((arg) => arg && resolve(arg).kind !== "unknown")) return true;
+    if (definitions.has(method) && definitionMayCreate(method)) return true;
+    // `helpers.setup()`, on a module the file imports.
+    const owner = callee.text.split(".")[0]!;
+    return importedModules.has(owner) && !harmlessImports.has(owner);
+  };
+  const importedModules = new Set(
+    root.descendantsOfType(["import_from_statement", "import_statement"]).flatMap((node) =>
+      node ? node.childrenForFieldName("name").flatMap((name) => (name ? [name.type === "aliased_import" ? (child(name, "alias")?.text ?? "") : name.text.split(".")[0]!] : [])) : [],
+    ),
+  );
+  return callsIn(root).filter((call) => {
+    // What a function does happens where it is called.
+    for (let scope = call.parent; scope; scope = scope.parent) if (scope.type === "function_definition") return false;
+    const value = resolve(child(call, "function") ?? call);
+    // One written out is a call the file shows, with its name.
+    return value.kind !== "method" && mayCreate(call);
+  }).map(({ startIndex }) => startIndex);
+}
 const WIDGET_READS = new Set(["get", "getArgument"]);
 
 /** Parents under which a call still runs as soon as the file reaches it. */
@@ -861,11 +949,14 @@ function readFacts(root: SyntaxNode): PythonFacts {
     });
   }
 
+  const removesWidgets = calls.some((call) => call.module === "widgets" && WIDGET_REMOVALS.has(call.method));
+  const mayCreateWidgets = removesWidgets ? widgetCreatingCalls(root, bindings, resolve) : [];
   const widgetPassOffset = passesWidgetsOffset(root, resolve);
   const taskValuePassOffset = passesWidgetsOffset(root, resolve, "jobs.taskValues");
   return {
     calls: calls.map(({ node: _node, argNodes: _argNodes, ...fact }) => fact),
     passesWidgets: widgetPassOffset !== undefined,
+    ...(mayCreateWidgets.length > 0 ? { mayCreateWidgets } : {}),
     ...(taskValuePassOffset !== undefined ? { passesTaskValues: true as const } : {}),
     ...(widgetPassOffset !== undefined ? { passesWidgetsOffset: widgetPassOffset } : {}),
     ...importsOf(root),
