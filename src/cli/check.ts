@@ -11,6 +11,7 @@ import { issueDocsUrl } from "../bundle/issueDocs.js";
 import { CHECK_WITH_TARGET_CLI, issueMessage, PICK_TARGET_IN_GRAPH, type InspectorIssue, type InspectorIssueKind } from "../bundle/issues.js";
 import { validateBundle, type BundleResult } from "../bundle/validateBundle.js";
 import { notCheckedIn, type NotChecked, type NotCheckedReason } from "../bundle/notChecked.js";
+import { oncePerNotebookLine, type ListedFinding } from "../bundle/repeatedFindings.js";
 import type { BundleGraph } from "../bundle/graph/bundleGraph.js";
 import type { BundleSettings } from "../bundle/bundleSettings.js";
 import type { TargetOnlyJob } from "../bundle/targetOnlyJobs.js";
@@ -32,6 +33,8 @@ export interface Finding {
   line?: number;
   column?: number;
   task?: string;
+  /** Every task it affects, instead of `task`, when several run the notebook it is in. */
+  tasks?: string[];
   /** The resource the finding is about, such as `resources.jobs.nightly`. */
   resource?: string;
   /** How to fix it, as the extension shows it. Absent when there is no advice of its own. */
@@ -196,7 +199,7 @@ export function pythonResourcesNotChecked(bundle: object | undefined): NotChecke
 /** The generic hint on a CLI diagnostic the inspector has no advice for: it adds nothing to the message. */
 const GENERIC_FIX_HINT = "Review the Databricks CLI validation diagnostic.";
 
-export function findingFromIssue(issue: InspectorIssue, cwd: string, version: string): Finding {
+export function findingFromIssue(issue: ListedFinding, cwd: string, version: string): Finding {
   const title = cliTitle(issue);
   const fix = issue.fixHint?.trim();
   return {
@@ -207,6 +210,7 @@ export function findingFromIssue(issue: InspectorIssue, cwd: string, version: st
     ...(issue.file && issue.line !== undefined ? { line: issue.line } : {}),
     ...(issue.file && issue.column !== undefined ? { column: issue.column } : {}),
     ...(issue.taskName ? { task: issue.taskName } : {}),
+    ...(issue.tasks ? { tasks: issue.tasks } : {}),
     ...(issue.resourceId ? { resource: issue.resourceId } : {}),
     ...(fix && fix !== GENERIC_FIX_HINT ? { fix: fix.replace(PICK_TARGET_IN_GRAPH, CHECK_WITH_TARGET_CLI) } : {}),
     docs: issueDocsUrl(issue.kind, version),
@@ -297,7 +301,7 @@ export async function checkBundles(
         ...base,
         validated: true,
         findings: [
-          ...issues.map((issue) => findingFromIssue(issue, cwd, version)),
+          ...oncePerNotebookLine(issues).map((issue) => findingFromIssue(issue, cwd, version)),
           ...targetOnlyJobFindings(graph.targetOnlyJobs, cwd, version),
         ],
         notChecked: [...pythonResourcesNotChecked(preview.data), ...notCheckedEntries(graph, cwd)],
@@ -346,7 +350,7 @@ export async function checkBundles(
     bundles.push({
       ...base,
       validated: true,
-      findings: issues.map((issue) => findingFromIssue(issue, cwd, version)),
+      findings: oncePerNotebookLine(issues).map((issue) => findingFromIssue(issue, cwd, version)),
       notChecked: [...pythonResourcesNotChecked(atTarget.data), ...notCheckedEntries(graph, cwd)],
       ...(settings ? { settings } : {}),
     });

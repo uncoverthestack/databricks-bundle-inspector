@@ -3,7 +3,7 @@
  * defines and which tables each one reads (issue 398). Never guesses: a statement or a name
  * it cannot read is reported as such, with its line.
  *
- * Syntax from the Databricks pipeline SQL reference (checked 2026-12-01):
+ * Syntax from the Databricks pipeline SQL reference (checked 2026-12-22):
  * https://docs.databricks.com/aws/en/ldp/developer/sql-ref
  * and names set by parameters: https://docs.databricks.com/aws/en/ldp/parameters
  * Comments (nested block comments allowed) and common table expressions follow the

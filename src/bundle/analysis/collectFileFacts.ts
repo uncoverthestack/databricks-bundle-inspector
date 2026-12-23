@@ -20,6 +20,7 @@ import {
   detectWidgetsInFile,
   detectWidgetUsageInFile,
   runIncludedFiles,
+  type RunTarget,
   type SecretDetection,
   type WidgetDetection,
 } from "../taskFileDetections.js";
@@ -119,10 +120,14 @@ export async function collectFileFacts(
         ...(detection.scopeParameter ? { parameter: detection.scopeParameter } : {}),
       }));
 
+    // A helper's own %run lines run too, each read from the helper's folder (live, CLI v1.32.0,
+    // #935). Its dbutils.notebook.run calls are left out: where those start wasn't tested.
+    const nestedRuns: RunTarget[] = [];
     const includedSecrets: Array<{ file: string; secrets: SecretDetection[] }> = [];
     if (runTargets?.some((run) => run.kind === "run")) {
       const unread = (file: string) => failed(file, "secrets");
       for (const file of await runIncludedFiles(resolvedPath, fileTypeHint, options.notebookRule ?? "contains", unread)) {
+        nestedRuns.push(...(await detectRunTargetsInFile(file).catch(() => [])).filter((run) => run.kind === "run"));
         const reads = await detectSecretInNotebook(file).catch(() => { unread(file); return []; });
         includedSecrets.push({ file, secrets: reads });
         runtimeSecrets.push(
@@ -146,7 +151,7 @@ export async function collectFileFacts(
     if (widgetUsage) code.widgetUsage = widgetUsage;
     if (dynamicWidgetReadLine !== undefined) code.dynamicWidgetReadLine = dynamicWidgetReadLine;
     if (taskValueUsage) code.taskValueUsage = taskValueUsage;
-    if (runTargets?.length) code.runTargets = runTargets;
+    if (runTargets?.length) code.runTargets = [...runTargets, ...nestedRuns];
     if (sqlParameterMarkers?.length) code.sqlParameterMarkers = sqlParameterMarkers;
     if (sqlTextParameters?.length) code.sqlTextParameters = sqlTextParameters;
     if (qualifiedNames?.length) code.qualifiedNames = qualifiedNames;

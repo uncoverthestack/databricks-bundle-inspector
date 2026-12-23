@@ -21,6 +21,18 @@ The run results come from deploying this layout to a serverless workspace and ru
 | `nbrun_missing` | `dbutils.notebook.run("./missing_child", 300)` | fails: `Unable to access the notebook` | `run_target_not_found` |
 | `nbrun_plain_file` | `dbutils.notebook.run("./helper_plain", 300)` | fails: `Unable to access the notebook` | `run_target_not_found` |
 
+Notebooks loaded with `%run` (#935). These four failures were run as the live probe `run_target_not_found_nested` (Databricks CLI v1.32.0, 2026-12-22, two runs each):
+
+| Task | Code in the notebook it loads | Run | Inspector |
+|---|---|---|---|
+| `nested_ok` | `%run ./nested_util`, next to the loaded notebook | ok | nothing |
+| `nested_typo` | `%run ./nested_utill` | fails: `Notebook not found` | `run_target_not_found` |
+| `nested_caller_folder` | `%run ./child_nb`, which is only in the first notebook's folder | fails: `Notebook not found` | `run_target_not_found` |
+| `nested_plain_file` | `%run ./plain` (no notebook header) | fails: `Notebook not found` | `run_target_not_found` |
+| `nested_two_deep` | `%run ./helper_typo`, which has the typo | fails: `Notebook not found` | `run_target_not_found` |
+
+`nested_notebook_run` (a `dbutils.notebook.run` in the loaded notebook) and `nested_outside` (a path out of the bundle) are not checked and were not run.
+
 Not run, the inspector's own cases: `run_typo` (a close name gets "Did you mean"), `run_quoted` and `run_quoted_missing` (`%run "./path"`, as Databricks' own solution notebooks write it), `nbrun_keyword` (`path=`), and the ones it doesn't check: `run_absolute`, `run_bare`, `run_commented` (a comment and a string), `nbrun_dynamic` (an f-string), `nbrun_other_object` (not `dbutils`), and paths that leave the bundle folder (#768): `run_outside_bundle`, `nbrun_outside_bundle` and `run_outside_on_disk` (a folder that exists outside it). `run_bundle_top_missing` is the near miss: a missing notebook in the bundle's top folder, still reported. The live probe `run_target_outside_bundle` runs a `%run` out of the bundle.
 
 Test: `src/test/unit/extension/runTargets.test.ts`.
