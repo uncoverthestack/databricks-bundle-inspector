@@ -1,0 +1,112 @@
+import { describe, expect, test } from "@jest/globals";
+import type { CannotCompare, NotAnalyzed } from "../../../bundle/diff/bundleDiff.js";
+import { cannotCompareWords, comparedWithLabel, listed, noChangesWords, notComparedNotes, oldVersionWords } from "../../../webview/lib/compareWords.js";
+import type { ComparedWith } from "../../../shared/changesMessages.js";
+
+const FROM_MAIN: ComparedWith = { choice: "start", branch: "main", leftIt: true };
+
+describe("what the bundle is compared with", () => {
+  test.each<[ComparedWith, string, string]>([
+    [FROM_MAIN, "Changes vs main", "where your branch left main"],
+    [{ choice: "branch", branch: "develop", leftIt: true }, "Changes vs develop", "where your branch left develop"],
+    // On main itself, or with no branch checked out.
+    [{ choice: "start", branch: "origin/main" }, "Changes vs origin/main", "the last commit shared with origin/main"],
+    [{ choice: "lastCommit" }, "Changes vs last commit", "your last commit"],
+    [{ choice: "start" }, "Changes on this branch", "where your branch started"],
+  ])("%j", (comparedWith, label, words) => {
+    expect([comparedWithLabel(comparedWith), oldVersionWords(comparedWith)]).toEqual([label, words]);
+  });
+});
+
+describe("why nothing could be compared", () => {
+  const REASONS: CannotCompare[] = [
+    { code: "noCli", message: "Not found. Install it." },
+    { code: "cliTooOld", version: "v1.22.0", needed: "v1.26.0" },
+    { code: "cliTooOld", needed: "v1.26.0" },
+    { code: "noGit", message: "fatal: not a git repository" },
+    { code: "noCommits" },
+    { code: "noBranch", lastCommit: "c" },
+    { code: "noBranch", branch: "develop", lastCommit: "c" },
+    { code: "noCommonCommit", branch: "main", lastCommit: "c" },
+    { code: "noBundle", version: "old" },
+    { code: "noBundle", version: "new" },
+    { code: "file", file: "databricks.yml", reason: "ignoredByGit" },
+    { code: "notLoaded", version: "new", message: "yaml: line 3", location: { version: "new", file: "a.yml", line: 3, column: 1 } },
+    { code: "notLoaded", version: "old", message: "yaml: line 3" },
+    { code: "preinitScript", version: "new" },
+    { code: "preinitScript", version: "old" },
+  ];
+
+  test.each(REASONS.map((reason) => [reason] as const))("%j says what happened and what to do", (reason) => {
+    for (const comparedWith of [FROM_MAIN, { choice: "lastCommit" } as const, { choice: "start" } as const]) {
+      const { title, next, offers } = cannotCompareWords(reason, comparedWith);
+      for (const text of [title, next]) {
+        expect(text).toMatch(/^(?:[A-Z]|databricks\.yml ).*[.]$/s);
+        expect(text).not.toMatch(/undefined|\bin where\b|\.\.|[—–]/);
+      }
+      // What was just tried is not offered again; another branch always can be.
+      expect(offers.filter((choice) => choice !== "branch")).not.toContain(comparedWith.choice);
+    }
+  });
+
+  test("something else is offered only when it can help", () => {
+    const offersOf = (reason: CannotCompare) => cannotCompareWords(reason, FROM_MAIN).offers;
+    expect(REASONS.filter((reason) => offersOf(reason).length > 0).map((reason) => ("version" in reason ? `${reason.code} ${reason.version}` : reason.code))).toEqual([
+      "noBranch", "noBranch", "noCommonCommit", "noBundle old", "notLoaded old", "preinitScript old",
+    ]);
+  });
+
+  test("a new bundle is said to be new, with where it wasn't", () => {
+    expect(cannotCompareWords({ code: "noBundle", version: "old" }, FROM_MAIN).next).toBe("There was no databricks.yml where your branch left main, so everything in it is added.");
+    expect(cannotCompareWords({ code: "noBundle", version: "old" }, { choice: "lastCommit" }).next).toBe("There was no databricks.yml in your last commit, so everything in it is added.");
+  });
+});
+
+describe("what was not compared", () => {
+  const ALL: NotAnalyzed[] = [
+    { code: "codeFiles", files: [{ file: "src/a.py", change: "changed" }, { file: "src/b.py", change: "removed" }] },
+    { code: "oldNameInCode", resources: [{ type: "schemas", key: "raw" }] },
+    { code: "pythonCode", changedFiles: ["resources/x.py"], versions: ["old", "new"] },
+    { code: "bundleSettings", section: "presets", targets: ["dev"], location: { version: "new", file: "databricks.yml", line: 4, column: 1 } },
+    { code: "target", target: "qa", version: "new" },
+    { code: "file", file: "big.yml", reason: "tooLarge" },
+    { code: "cliWarning", message: "unknown field: tsks", versions: ["old"] },
+    { code: "secretValue", resource: { type: "secrets", key: "k" } },
+    { code: "needsSignIn", reference: "${workspace.current_user.short_name}", resources: [{ type: "jobs", key: "a" }] },
+    { code: "needsSignIn", reference: "${var.warehouse}", resources: [{ type: "jobs", key: "a" }] },
+  ];
+  const texts = (...given: Parameters<typeof notComparedNotes>) => notComparedNotes(...given).map(({ text }) => text);
+
+  test("each has a line, and values that need a sign-in share one", () => {
+    expect(texts(ALL, null, ["dev", "prod"])).toEqual([
+      "2 code files changed:",
+      "Notebooks and other files may still use the old name of schema raw. Search for it there.",
+      "Resources this bundle defines in Python are not shown. Its Python changed:",
+      "The bundle's presets setting changed (dev only). What that does to each resource is not shown.",
+      "Target qa is new, so there is nothing to compare it with.",
+      "big.yml: it is too large.",
+      "The Databricks CLI left a setting out of the old version: unknown field: tsks",
+      "Only known at deploy: the value of secret k.",
+      "Only known after signing in: ${workspace.current_user.short_name} and ${var.warehouse}.",
+    ]);
+  });
+
+  test("a setting of another target isn't listed, and one kind of change lists only its own", () => {
+    expect(texts(ALL, "prod", ["dev", "prod"]).some((text) => text.includes("presets"))).toBe(false);
+    expect(texts(ALL, "dev", ["dev", "prod"], "code")).toEqual(["2 code files changed:"]);
+    expect(texts(ALL, "dev", ["dev", "prod"], "names")).toHaveLength(1);
+    expect(texts(ALL, "dev", ["dev", "prod"], "compute")).toEqual([]);
+  });
+
+  test("nothing changed is only said when nothing can have", () => {
+    expect(noChangesWords([], false)).toBe("No settings changed");
+    expect(noChangesWords(ALL.slice(0, 2), false)).toBe("No settings changed");
+    expect(noChangesWords(ALL.slice(7), false)).toBe("No settings changed");
+    for (const entry of ALL.slice(2, 7)) expect(noChangesWords([entry], false)).toBe("No changes found in what was compared");
+    expect(noChangesWords([], true)).toBe("No changes here");
+  });
+
+  test("a long list of names is cut", () => {
+    expect([[], ["a"], ["a", "b"], ["a", "b", "c", "d"], ["a", "b", "c", "d", "e"]].map((names) => listed(names, "and"))).toEqual(["", "a", "a and b", "a, b, c and d", "a, b, c and 2 more"]);
+  });
+});

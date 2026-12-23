@@ -2,7 +2,7 @@ import { describe, expect, test } from "@jest/globals";
 import { BundleDiffSchema, type Wire, type WireEnd } from "../../../bundle/diff/bundleDiff.js";
 import { compareVersions, type VersionToCompare } from "../../../bundle/diff/compareVersions.js";
 import { VariableFiller } from "../../../bundle/diff/resolvedResources.js";
-import { startOf, wireFollower } from "../../../bundle/diff/wiring.js";
+import { startOf, wireFollower } from "../../../bundle/diff/followWires.js";
 import { WrittenBundle } from "../../../bundle/diff/writtenBundle.js";
 import { signedOutConfig } from "../../signedOutCli.js";
 

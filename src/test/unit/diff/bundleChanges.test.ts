@@ -1,0 +1,263 @@
+import { describe, expect, test } from "@jest/globals";
+import { changeAsText, foldAlike, markOf, moreIn, onlyWords, reachOf, scopeOf, type PlacedChange } from "../../../webview/lib/bundleChanges.js";
+import { changesAsText } from "../../../webview/lib/changesAsText.js";
+import { shortened, valueText } from "../../../webview/lib/changeWords.js";
+import { notComparedNotes } from "../../../webview/lib/compareWords.js";
+import { changedBundle } from "../../changedBundle.js";
+
+/** Each change as `where: sentence`, as the tab says it. */
+const said = (changes: readonly PlacedChange[], targets = 1) =>
+  changes.map((change) => `${change.whole && !change.taskId ? "" : `${change.ownerKind} ${change.ownerKey}${change.where ? `, ${change.whereKind} ${change.where}` : ""}: `}${changeAsText(change, targets)}`);
+
+const TARGETS = "targets: { dev: {}, prod: {} }\n";
+const job = (settings: string, more = TARGETS) => `resources: { jobs: { nightly: { ${settings} } } }\n${more}`;
+
+describe("a change says what it is about", () => {
+  test("every form a change can have", async () => {
+    const old = `resources:
+  jobs:
+    nightly:
+      name: Nightly
+      job_clusters: [{ job_cluster_key: main, new_cluster: { num_workers: 1, spark_conf: { spark.sql.shuffle.partitions: 8 } } }]
+      permissions: [{ user_name: a@b.c, level: CAN_VIEW }]
+      tasks:
+        - { task_key: load, job_cluster_key: main, notebook_task: { notebook_path: load.py, base_parameters: { country: de } }, libraries: [{ pypi: { package: pandas==2.1 } }, { whl: ./a.whl }] }
+        - { task_key: check, condition_task: { op: EQUAL_TO, left: a, right: b } }
+        - { task_key: clean, depends_on: [{ task_key: load }, { task_key: check, outcome: "true" }] }
+        - { task_key: export_csv, notebook_task: { notebook_path: e.py } }
+  schemas: { raw: { name: raw, catalog_name: main } }
+${TARGETS}`;
+    const now = `resources:
+  jobs:
+    nightly:
+      name: Nightly run
+      job_clusters: [{ job_cluster_key: main, new_cluster: { num_workers: 4, spark_conf: { spark.sql.shuffle.partitions: 16 } } }, { job_cluster_key: small, new_cluster: { num_workers: 1 } }]
+      permissions: [{ user_name: a@b.c, level: CAN_MANAGE }]
+      tasks:
+        - { task_key: load, job_cluster_key: main, notebook_task: { notebook_path: load.py, base_parameters: { country: all } }, libraries: [{ pypi: { package: Pandas==2.2 } }, { whl: ./a.whl }, { jar: b.jar }] }
+        - { task_key: check, condition_task: { op: EQUAL_TO, left: a, right: b } }
+        - { task_key: clean, depends_on: [{ task_key: check, outcome: "false" }] }
+        - { task_key: report, notebook_task: { notebook_path: r.py }, depends_on: [{ task_key: clean }] }
+  schemas: { sales: { name: sales, catalog_name: main } }
+${TARGETS}`;
+    const { changes } = await changedBundle(old, now);
+    expect(said(changes, 2).sort()).toEqual([
+      "job nightly, cluster main: Spark setting spark.sql.shuffle.partitions changed: ~~8~~ → 16",
+      "job nightly, cluster main: num_workers changed: ~~1~~ → 4",
+      "job nightly, task clean: no longer waits for task ~~load~~",
+      "job nightly, task clean: outcome of task check changed: ~~true~~ → false",
+      "job nightly, task load: added to libraries: b.jar",
+      "job nightly, task load: package pandas changed: ~~pandas==2.1~~ → Pandas==2.2",
+      "job nightly, task load: parameter country changed: ~~de~~ → all",
+      "job nightly: cluster small added",
+      "job nightly: name changed: ~~Nightly~~ → Nightly run",
+      "job nightly: permission a@b.c changed: ~~CAN_VIEW~~ → CAN_MANAGE",
+      "job nightly: task report added",
+      "job nightly: task ~~export_csv~~ removed",
+      "schema sales added",
+      "schema ~~raw~~ removed",
+    ]);
+    expect(changes.every(({ owner, box }) => owner !== "" && box !== "")).toBe(true);
+    expect(changes.find(({ name }) => name === "num_workers")?.box).toBe("resources.jobs.nightly.job_clusters.main");
+  });
+
+  test("the old and the new item are one change only when there is one of each", async () => {
+    const libraries = (...items: string[]) => job(`tasks: [{ task_key: t, libraries: [{ whl: a.whl }, ${items.join(", ")}] }]`);
+    const pypi = (name: string) => `{ pypi: { package: "${name}" } }`;
+    const words = async (old: string, now: string) => said((await changedBundle(old, now)).changes, 2).map((line) => line.replace(/^job nightly(?:, task t)?: /, ""));
+    expect(await words(libraries(pypi("scikit-learn[x]==1.0")), libraries(pypi("scikit_learn[x]>=2")))).toEqual(["package scikit-learn changed: ~~scikit-learn[x]==1.0~~ → scikit_learn[x]>=2"]);
+    expect(await words(libraries(pypi("a==1")), libraries(pypi("a==2"), pypi("a==3")))).toEqual(["removed from libraries: ~~a==1~~", "added to libraries: a==2", "added to libraries: a==3"]);
+    expect(await words(libraries("{ whl: b-1.whl }"), libraries("{ whl: b-2.whl }"))).toEqual(["removed from libraries: ~~b-1.whl~~", "added to libraries: b-2.whl"]);
+
+    const permissions = (...items: string[]) => job(`permissions: [{ group_name: all, level: CAN_VIEW }, ${items.join(", ")}]`);
+    expect(await words(permissions("{ user_name: a@b.c, level: CAN_VIEW }"), permissions("{ service_principal_name: a@b.c, level: IS_OWNER }", "{ user_name: d@b.c, level: CAN_VIEW }"))).toEqual([
+      "permission a@b.c changed: ~~CAN_VIEW~~ → IS_OWNER",
+      "added to permissions: user_name: d@b.c, level: CAN_VIEW",
+    ]);
+  });
+
+  test("of a list of plain values, only what differs is said", async () => {
+    const words = async (old: string, now: string) => said((await changedBundle(job(`tasks: [{ task_key: t, spark_python_task: { python_file: a.py, parameters: ${old} } }]`), job(`tasks: [{ task_key: t, spark_python_task: { python_file: a.py, parameters: ${now} } }]`))).changes, 2).map((line) => line.replace("job nightly, task t: ", ""));
+    expect(await words("[--env, dev, --n, '1']", "[--env, prod, --n, '1']")).toEqual(["parameters changed: ~~dev~~ → prod"]);
+    expect(await words("[a, b]", "[a, b, b, c]")).toEqual(["added to parameters: b, c"]);
+    expect(await words("[a, b]", "[a]")).toEqual(["removed from parameters: ~~b~~"]);
+    expect(await words("[a, b]", "[b, a]")).toEqual(["parameters changed: ~~a, b~~ → b, a"]);
+  });
+
+  test("a secret's value is never in the words", async () => {
+    const secret = (value: string) => `resources: { secrets: { key: { scope: s, key: key, value: ${value} } } }\n${TARGETS}`;
+    const { changes } = await changedBundle(secret("hunter-1"), secret("hunter-2"));
+    expect(said(changes, 2)).toEqual(["secret key: value changed: (value hidden)"]);
+    expect(JSON.stringify(changes)).not.toContain("hunter");
+  });
+
+  test("a long text starts just before the first place it differs", () => {
+    const text = (word: string) => `${"a".repeat(300)} ${word} ${"b".repeat(300)}`;
+    const [before, after] = shortened(text("old"), text("new"));
+    expect(before).toMatch(/^…a{39} old b+…$/);
+    expect(after).toMatch(/^…a{39} new b+…$/);
+    expect(shortened("short", undefined)).toEqual(["short", undefined]);
+    // One only added is cut at its end.
+    expect(shortened(undefined, "c".repeat(200))).toEqual([undefined, `${"c".repeat(160)}…`]);
+  });
+
+  test("a block is told by its settings, whatever is in it", () => {
+    expect(valueText({ quartz_cron_expression: "0 0 6 * * ?", timezone_id: "UTC" })).toBe("quartz_cron_expression: 0 0 6 * * ?, timezone_id: UTC");
+    expect(valueText({ name: "p", default: "x" })).toBe("x");
+    expect(valueText({ pypi: null, a: { b: [1, { c: 2 }] } })).toBe("pypi: null, a.b: 1, c: 2");
+    // What is inside keeps the names of the blocks it is in.
+    expect(valueText({ table: { source_table: "t", options: { keys: ["a", "b"], none: {} } } })).toBe("table.source_table: t, table.options.keys: a, b, table.options.none: {}");
+    expect([null, false, 0, [], {}, ""].map(valueText)).toEqual(["null", "false", "0", "[]", "{}", '""']);
+  });
+});
+
+describe("targets", () => {
+  const old = `variables: { size: { default: 1 } }
+${job("max_concurrent_runs: 1, tasks: [{ task_key: t, max_retries: 1 }]", "targets:\n  dev: {}\n  prod: { resources: { jobs: { nightly: { timeout_seconds: 10 } } } }\n")}`;
+  const now = `variables: { size: { default: 1 } }
+${job("max_concurrent_runs: 2, tasks: [{ task_key: t, max_retries: 2 }]", "targets:\n  dev: { resources: { jobs: { nightly: { max_concurrent_runs: 3 } } } }\n  prod: { resources: { jobs: { nightly: { timeout_seconds: 20 } } } }\n")}`;
+
+  test("each target has its own changes, and the preview says where another value is", async () => {
+    const { place } = await changedBundle(old, now);
+    expect(said(place(null), 2)).toEqual([
+      "job nightly: max_concurrent_runs changed: ~~1~~ → 2 (differs in dev)",
+      "job nightly, task t: max_retries changed: ~~1~~ → 2",
+    ]);
+    expect(said(place("dev"), 2)).toEqual([
+      "job nightly: max_concurrent_runs changed: ~~1~~ → 3 (differs in prod)",
+      "job nightly, task t: max_retries changed: ~~1~~ → 2",
+    ]);
+    const more = moreIn(place(null), ["dev", "prod"].map((target) => ({ target, changes: place(target) })));
+    expect(more.map(({ target, changes }) => [target, said(changes, 2)])).toEqual([["prod", ["job nightly: timeout_seconds changed: ~~10~~ → 20 (prod only)"]]]);
+  });
+
+  test("a value still written as a variable is the same edit in the targets that fill it in", async () => {
+    const named = (name: string) => `variables: { size: { description: x } }\n${job(`name: ${name}`, "targets: { dev: { variables: { size: 1 } }, prod: { variables: { size: 2 } } }\n")}`;
+    const { diff, changes } = await changedBundle(named("a"), named('"b ${var.size}"'));
+    expect(diff.changes.map(({ after }) => after)).toEqual(["b 1", "b 2"]);
+    expect(changes).toMatchObject([{ after: "b ${var.size}", targets: ["dev", "prod"], differsIn: [] }]);
+  });
+
+  test("the words for a change that isn't in every target", () => {
+    expect(onlyWords({ targets: ["dev"], differsIn: [] }, 2)).toBe("dev only");
+    expect(onlyWords({ targets: ["dev", "prod"], differsIn: [] }, 2)).toBe("");
+    // Every target has its own value for it.
+    expect(onlyWords({ targets: [], differsIn: [] }, 2)).toBe("in no target");
+    // A bundle without targets in common has only the preview.
+    expect(onlyWords({ targets: [], differsIn: [] }, 0)).toBe("");
+  });
+
+  test("two items added to one list are two places", async () => {
+    const jars = (...names: string[]) => job(`tasks: [{ task_key: t, libraries: [${names.map((name) => `{ jar: ${name} }`).join(", ")}] }]`);
+    const { diff } = await changedBundle(jars("a.jar"), jars("a.jar", "b.jar", "c.jar"));
+    expect(scopeOf(diff, null).changes.map(({ targets, differsIn }) => [targets, differsIn])).toEqual([[["dev", "prod"], []], [["dev", "prod"], []]]);
+  });
+});
+
+describe("what to check before a deploy", () => {
+  const pipeline = (schema: string) => `clean: { catalog: main, schema: ${schema}, name: clean }`;
+  const bundle = (schemas: string, pipelines: string) => `resources:\n  schemas: { ${schemas} }\n  pipelines: { ${pipelines} }\n${TARGETS}`;
+
+  test("a removed schema may be deleted, and the same one under a new key may be a rename", async () => {
+    const { changes } = await changedBundle(bundle("raw: { name: raw, catalog_name: main }", ""), bundle("landing: { name: raw, catalog_name: main }", ""));
+    const [removed, added] = [changes.find(({ change }) => change === "removed"), changes.find(({ change }) => change === "added")];
+    expect(removed?.check).toEqual({
+      tag: "may be deleted",
+      text: "The next deploy may delete this schema. landing has the same settings, so this may be a rename. To keep the same schema, keep the key raw.",
+      places: [],
+    });
+    expect(added?.note).toBe("Same settings as raw.");
+  });
+
+  test("a setting that is the old name alone gets the line to write there", async () => {
+    const { changes } = await changedBundle(bundle("raw: { name: raw, catalog_name: main }", pipeline("raw")), bundle("raw: { name: landing, catalog_name: main }", pipeline("raw")));
+    const { check } = changes.find(({ renames }) => renames)!;
+    expect(check?.text).toBe("clean still uses the old name. To follow the rename, write:");
+    expect(check?.places).toEqual([{ box: "resources.pipelines.clean", label: "clean", location: expect.objectContaining({ version: "new", file: "databricks.yml" }), code: "schema: ${resources.schemas.raw.name}" }]);
+  });
+
+  test("a longer text with the old name in it only gets its line", async () => {
+    const volume = (schema: string, name: string) => `resources:
+  schemas: { raw: { name: ${name}, catalog_name: main } }
+  apps: { shop: { name: shop, source_code_path: ./app, resources: [{ name: t, uc_securable: { securable_full_name: main.${schema}.t, securable_type: TABLE, permission: SELECT } }] } }
+${TARGETS}`;
+    const { changes } = await changedBundle(volume("raw", "raw"), volume("raw", "landing"));
+    const places = changes.flatMap(({ check }) => check?.places ?? []);
+    for (const place of places) expect(place.code).toBeUndefined();
+  });
+});
+
+describe("one edit in many places", () => {
+  test("alike changes in three resources, or from one variable, are one row", async () => {
+    const jobs = (retries: number, size: number) => `variables: { size: { default: ${size} } }
+resources: { jobs: { ${["a", "b", "c"].map((key) => `${key}: { max_concurrent_runs: ${retries}, tasks: [{ task_key: t, new_cluster: { num_workers: "\${var.size}" } }] }`).join(", ")} } }
+targets: { dev: {} }
+`;
+    const { place } = await changedBundle(jobs(1, 1), jobs(2, 5));
+    const { folds, rest } = foldAlike(place("dev"));
+    expect(rest).toEqual([]);
+    expect(folds.map(({ list, boxes }) => [list[0]!.variable?.name, boxes.length, changeAsText(list[0]!, 1)])).toEqual([
+      [undefined, 3, "max_concurrent_runs changed: ~~1~~ → 2"],
+      ["size", 3, "num_workers changed: ~~1~~ → 5"],
+    ]);
+  });
+
+  test("new resources are never one row", async () => {
+    const schemas = (...keys: string[]) => `resources: { schemas: { ${keys.map((key) => `${key}: { name: ${key}, catalog_name: main }`).join(", ")} } }\n${TARGETS}`;
+    const { changes } = await changedBundle(schemas("a"), schemas("a", "b", "c", "d"));
+    expect(foldAlike(changes)).toMatchObject({ folds: [], rest: [{}, {}, {}] });
+  });
+});
+
+describe("what a change is connected to", () => {
+  const bundle = (schema: string) => `resources:
+  schemas: { raw: { name: ${schema}, catalog_name: main } }
+  pipelines: { clean: { catalog: main, schema: "\${resources.schemas.raw.name}" } }
+  jobs: { nightly: { tasks: [{ task_key: refresh, pipeline_task: { pipeline_id: "\${resources.pipelines.clean.id}" } }, { task_key: report, depends_on: [{ task_key: refresh }] }] } }
+${TARGETS}`;
+
+  test("resources further along, with the tasks that are reached", async () => {
+    const { changes, diff } = await changedBundle(bundle("raw"), bundle("landing"));
+    const renamed = changes.filter(({ renames }) => renames);
+    expect(reachOf(renamed, diff.preview.wires, null)).toEqual([
+      { box: "resources.pipelines.clean", label: "clean", kind: "pipeline", tasks: [] },
+      { box: "resources.jobs.nightly", label: "nightly", kind: "job", tasks: ["refresh", "report"] },
+    ]);
+    expect(reachOf(renamed, diff.wires, "dev")).toHaveLength(2);
+    expect(reachOf(renamed, diff.wires, "gone")).toEqual([]);
+  });
+
+  test("a mark has its count, its tag and whether the box is new or gone", async () => {
+    const { changes } = await changedBundle(bundle("raw"), bundle("landing"));
+    const mine = changes.filter(({ owner }) => owner === "resources.schemas.raw");
+    expect(markOf(changes, mine, "resources.schemas.raw")).toEqual({ count: 1, rename: { before: "raw", after: "landing" }, isNew: false, gone: false });
+    expect(markOf(changes, [], "resources.jobs.nightly")).toEqual({ count: 0, isNew: false, gone: false });
+  });
+});
+
+test("the copied text has every change once, what to do, and what wasn't compared", async () => {
+  const bundle = (schema: string, retries: number, warehouse: string) => `variables: { w: { default: ${warehouse} } }
+resources:
+  schemas: { raw: { name: ${schema}, catalog_name: main } }
+  pipelines: { clean: { catalog: main, schema: raw } }
+  jobs: { ${["a", "b", "c"].map((key) => `${key}: { max_concurrent_runs: ${retries}, tasks: [{ task_key: q, sql_task: { warehouse_id: "\${var.w}" } }] }`).join(", ")} }
+targets: { dev: {}, prod: { resources: { jobs: { a: { timeout_seconds: ${retries} } } } } }
+`;
+  const { place, diff } = await changedBundle(bundle("raw", 1, "one"), bundle("landing", 2, "two"), { target: "dev", changedFiles: [{ file: "src/a.py", change: "changed" }, { file: "src/b.py", change: "removed" }] });
+  const changes = place("dev");
+  const text = changesAsText({
+    bundleName: "shop", comparedWith: "where your branch left main", target: "dev", allTargets: 2, changes,
+    more: moreIn(changes, [{ target: "prod", changes: place("prod") }]), notes: notComparedNotes(diff.notAnalyzed, "dev", diff.targets), noChanges: "No settings changed",
+  });
+  expect(text).toBe(`**Changes in shop**, target dev, compared with where your branch left main:
+
+- 3 jobs (a, b, c): max_concurrent_runs changed: ~~1~~ → 2
+- variable w: warehouse_id changed: ~~one~~ → two, in 3 settings of 3 resources
+- schema raw: name changed: ~~raw~~ → landing. clean still uses the old name. To follow the rename, write: \`schema: \${resources.schemas.raw.name}\`
+- Target prod has 1 more change
+
+Not compared:
+
+- 2 code files changed: src/a.py, ~~src/b.py~~
+- Notebooks and other files may still use the old name of schema raw. Search for it there.`);
+});

@@ -10,5 +10,6 @@ module.exports = {
     "<rootDir>/src/test/integration/bundleDiffTargets.integration.test.ts",
     "<rootDir>/src/test/integration/bundleDiffLayers.integration.test.ts",
     "<rootDir>/src/test/integration/bundleDiffDrawn.integration.test.ts",
+    "<rootDir>/src/test/integration/bundleDiffWords.integration.test.ts",
   ],
 };
