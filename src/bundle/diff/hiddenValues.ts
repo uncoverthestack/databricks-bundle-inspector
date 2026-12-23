@@ -13,7 +13,7 @@ function putBack(block: unknown, setting: string, written: () => unknown): unkno
   return value === undefined || value === null ? rest : { ...rest, [setting]: value };
 }
 
-function eachEntry(section: unknown, change: (entry: unknown, name: string) => unknown): unknown {
+export function eachEntry(section: unknown, change: (entry: unknown, name: string) => unknown): unknown {
   return isRecord(section) ? Object.fromEntries(Object.entries(section).map(([name, entry]) => [name, change(entry, name)])) : section;
 }
 

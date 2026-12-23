@@ -28,6 +28,10 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 /** The fields that name an item of a list, best first. */
 export const ITEM_NAMES = ["task_key", "job_cluster_key", "environment_key", "label", "name", "principal", "feature_name", "key"] as const;
 
+/** The settings that name a list item, or point at one by its name. The CLI reads them as text, and a variable can hold a number. */
+const IDENTITY = new RegExp(String.raw`(?:^|\.)(?:task_key|job_cluster_key|environment_key)$|\.\[\]\.(?:${ITEM_NAMES.join("|")})$`);
+const asIdentity = (value: unknown, setting: string): unknown => ((typeof value === "number" || typeof value === "boolean") && IDENTITY.test(setting) ? String(value) : value);
+
 /** How the CLI joins the list items a target repeats, by resource type and list. Any other list only grows. */
 const JOINED_LISTS: Readonly<Record<string, Readonly<Record<string, { name: string; replace?: true }>>>> = {
   jobs: { tasks: { name: "task_key" }, job_clusters: { name: "job_cluster_key" }, parameters: { name: "name" } },
@@ -297,11 +301,11 @@ export function resolveResources(version: BundleVersion, target: string | undefi
       }
       return out;
     }
-    if (typeof value !== "string") return value;
+    if (typeof value !== "string") return asIdentity(value, setting);
     const block = depth < 11 ? filler.block(value) : undefined;
     // The CLI counts paths inside a block variable from the file that sets the variable.
     if (block) return resolve(block.value, type, setting, () => written.variableFolder(block.name, target), pathsAreLocal, depth + 1);
-    const text = filler.text(value);
+    const text = asIdentity(filler.text(value), setting);
     if (typeof text !== "string" || !pathsAreLocal) return text;
     const kind = pathKind(type, setting);
     if (kind === undefined) return text;

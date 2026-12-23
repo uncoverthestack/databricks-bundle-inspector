@@ -5,6 +5,7 @@ import path from "node:path";
 import { buildBundleOverview } from "../../bundle/bundleOverview.js";
 import { compareVersions } from "../../bundle/diff/compareVersions.js";
 import { versionToDraw } from "../../bundle/diff/drawnVersion.js";
+import { SecretNames } from "../../bundle/diff/secretNames.js";
 import { WrittenBundle } from "../../bundle/diff/writtenBundle.js";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
 import { buildJobUses } from "../../bundle/jobUses.js";
@@ -49,7 +50,7 @@ test("every text setting can be compared and drawn with a variable of another ki
     try {
       const [old, now] = [version("old", config(schema.resourceWith(setting))), version("new", config(schema.resourceWith(setting, { value: "${var.n}" })))];
       compareVersions({ old, new: now });
-      const drawn = versionToDraw(now, "dev");
+      const drawn = versionToDraw(now, "dev", new SecretNames([]));
       const show = (text: string) => String(displayResolvedValue(text, drawn, "dev"));
       const graph = await extractBundleGraph(drawn, empty, { target: "dev" });
       const overview = buildBundleOverview(graph, [], show);

@@ -83,8 +83,13 @@ export interface Wiring {
   namedIn: Map<string, PlainName[]>;
 }
 
-/** Scope names ignore case (#605); the CLI compares the others as they are written. */
-const nameId = (type: string, name: string) => id(type, type === "secret_scopes" ? name.toLowerCase() : name);
+/**
+ * Names Databricks reads whatever their capitals: secret scopes (#605), and catalogs, schemas and
+ * volumes (live, CLI v1.33.0, 2026-12-23). The CLI compares the others as they are written.
+ */
+const IGNORES_CAPITALS: ReadonlySet<string> = new Set(["secret_scopes", "catalogs", "schemas", "volumes"]);
+
+const nameId = (type: string, name: string) => id(type, IGNORES_CAPITALS.has(type) ? name.toLowerCase() : name);
 
 const isName = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
 
@@ -149,7 +154,9 @@ function plainNames(type: string, body: Body, inFull: (text: string) => string):
     for (const { value, path } of blocksAt(body, block.split("."))) {
       if (!isRecord(value) || !isName(value[catalog])) continue;
       const catalogName = inFull(value[catalog]);
-      add("catalogs", catalogName, [...path, catalog]);
+      // A pipeline's catalog goes with its `schema` and with the older `target`: once is enough.
+      const at = [...path, catalog];
+      if (!found.some((other) => other.type === "catalogs" && JSON.stringify(other.path) === JSON.stringify(at))) add("catalogs", catalogName, at);
       if (isName(value[schema])) add("schemas", `${catalogName}.${inFull(value[schema])}`, [...path, schema]);
     }
   }

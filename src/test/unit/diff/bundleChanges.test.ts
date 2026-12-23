@@ -70,7 +70,7 @@ ${TARGETS}`;
     expect(await words(libraries("{ whl: b-1.whl }"), libraries("{ whl: b-2.whl }"))).toEqual(["removed from libraries: ~~b-1.whl~~", "added to libraries: b-2.whl"]);
 
     const permissions = (...items: string[]) => job(`permissions: [{ group_name: all, level: CAN_VIEW }, ${items.join(", ")}]`);
-    expect(await words(permissions("{ user_name: a@b.c, level: CAN_VIEW }"), permissions("{ service_principal_name: a@b.c, level: IS_OWNER }", "{ user_name: d@b.c, level: CAN_VIEW }"))).toEqual([
+    expect(await words(permissions("{ user_name: a@b.c, level: CAN_VIEW }"), permissions("{ user_name: a@b.c, level: IS_OWNER }", "{ user_name: d@b.c, level: CAN_VIEW }"))).toEqual([
       "permission a@b.c changed: ~~CAN_VIEW~~ → IS_OWNER",
       "added to permissions: user_name: d@b.c, level: CAN_VIEW",
     ]);
@@ -295,4 +295,83 @@ targets: { dev: {} }
     expect(boxMark(changes, changes, "resources.jobs.nightly.job_clusters.extra")).toMatchObject({ count: 0, gone: true });
     expect(boxMark(changes, changes, "resources.jobs.nightly")).toMatchObject({ count: 2, gone: false });
   });
+});
+
+test("a permission that goes from a group to a service principal of the same name is one taken away and one given", async () => {
+  const permissions = (who: string, level: string) => job(`permissions: [{ ${who}: ops, level: ${level} }]`);
+  const rows = async (old: string, now: string) => said((await changedBundle(old, now)).changes, 2);
+  expect(await rows(permissions("group_name", "CAN_VIEW"), permissions("service_principal_name", "CAN_VIEW"))).toEqual([
+    "job nightly: removed from permissions: ~~group_name: ops, level: CAN_VIEW~~",
+    "job nightly: added to permissions: service_principal_name: ops, level: CAN_VIEW",
+  ]);
+  expect(await rows(permissions("group_name", "CAN_VIEW"), permissions("group_name", "CAN_MANAGE"))).toEqual(["job nightly: permission ops changed: ~~CAN_VIEW~~ → CAN_MANAGE"]);
+});
+
+test("a list whose order counts is told as a whole, in both versions", async () => {
+  const task = (list: string) => job(`tasks: [{ task_key: t, spark_python_task: { python_file: a.py, parameters: ${list} } }]`);
+  const words = async (old: string, now: string) => said((await changedBundle(task(old), task(now))).changes, 2);
+  const row = (text: string) => [`job nightly, task t: parameters changed: ${text}`];
+  expect(await words("[--mode, fast]", "[fast, --mode]")).toEqual(row("~~--mode, fast~~ → fast, --mode"));
+  expect(await words("[--mode, fast]", "[fast, --mode, --verbose]")).toEqual(row("~~--mode, fast~~ → fast, --mode, --verbose"));
+  expect(await words("[-v, a]", "[-v, -v, a]")).toEqual(row("~~-v, a~~ → -v, -v, a"));
+  expect(await words("[--mode, fast]", "[slow, --mode]")).toEqual(row("~~--mode, fast~~ → slow, --mode"));
+  expect(await words("[a, b]", "[b]")).toEqual(row("~~a, b~~ → b"));
+});
+
+test("an environment with a cluster's name marks the job, not the cluster", async () => {
+  const text = (dependency: string, workers = 1) => job(`job_clusters: [{ job_cluster_key: shared, new_cluster: { num_workers: ${workers} } }], environments: [{ environment_key: shared, spec: { dependencies: [${dependency}] } }], tasks: [{ task_key: t, job_cluster_key: shared, notebook_task: { notebook_path: n } }]`);
+  const cluster = "resources.jobs.nightly.job_clusters.shared";
+  const { changes } = await changedBundle(text("a==1"), text("a==2"));
+  expect(changes.map(({ box, whereKind, where }) => [box, whereKind, where])).toEqual([["resources.jobs.nightly", "environment", "shared"]]);
+  expect(changesOn(changes, cluster).own).toEqual([]);
+  expect(boxMark(changes, changes, cluster)).toMatchObject({ count: 0, isNew: false, gone: false });
+  expect((await changedBundle(text("a==1"), text("a==1", 2))).changes.map(({ box }) => box)).toEqual([cluster]);
+});
+
+test("a removed task, or a removed cluster, is followed to what used it, and an added one to what uses it now", async () => {
+  const [one, both] = [
+    job("tasks: [{ task_key: b, notebook_task: { notebook_path: n } }]"),
+    job("job_clusters: [{ job_cluster_key: c, new_cluster: { num_workers: 1 } }], tasks: [{ task_key: a, notebook_task: { notebook_path: n } }, { task_key: b, job_cluster_key: c, depends_on: [{ task_key: a }], notebook_task: { notebook_path: n } }]"),
+  ];
+  for (const [old, now] of [[both, one], [one, both]] as const) {
+    const { changes, diff } = await changedBundle(old, now, { target: "dev" });
+    const whole = changes.filter(({ form }) => form === "whole");
+    expect(whole).toHaveLength(2);
+    for (const change of whole) expect(reachOf([change], diff.wires, "dev", true)).toMatchObject([{ label: "nightly", tasks: ["b"] }]);
+  }
+});
+
+test("each target's change opens its own line", async () => {
+  const text = (value: number) => `resources:
+  jobs:
+    a: { max_concurrent_runs: ${value} }
+targets:
+  dev: {}
+  prod:
+    resources: { jobs: { a: { max_concurrent_runs: ${value} } } }
+`;
+  const at = async (target: string) => (await changedBundle(text(2), text(3), { target })).changes.map(({ location, differsIn, targets }) => [location?.line, differsIn, targets]);
+  expect(await at("dev")).toEqual([[3, [], ["dev", "prod"]]]);
+  expect(await at("prod")).toEqual([[7, [], ["dev", "prod"]]]);
+});
+
+test.each([null, "dev"])("a secret in a name is in no word, drawing or copied text, and its task is still joined (target %s)", async (target) => {
+  const bundle = (secret: string) => `variables: { key: { default: ${secret}, sensitive: true } }
+resources:
+  jobs:
+    nightly:
+      name: ${secret}
+      tasks: [{ task_key: "${secret}", notebook_task: { notebook_path: n } }, { task_key: b, depends_on: [{ task_key: "${secret}" }], notebook_task: { notebook_path: n } }]
+    other: { tasks: [{ task_key: "t-\${var.key}", notebook_task: { notebook_path: n } }, { task_key: c, depends_on: [{ task_key: "t-\${var.key}" }], notebook_task: { notebook_path: n } }] }
+${TARGETS}`;
+  const { diff, drawn, changes, graph, overview } = await changedBundle(bundle("sentinel-old"), bundle("sentinel-new"), { target });
+  const text = changesAsText({ bundleName: "b", comparedWith: "main", target, allTargets: 2, changes, more: [], notes: [], noChanges: "" });
+  expect(JSON.stringify([diff, drawn, changes, graph, text, [...overview.links], overview.overview])).not.toMatch(/sentinel/);
+  const tasks = changes.filter(({ whole, taskId }) => whole && taskId?.startsWith("resources.jobs.nightly."));
+  expect(tasks.map(({ change }) => change)).toEqual(["removed", "added"]);
+  for (const { taskId, change } of tasks) {
+    expect(graph.graph.nodes.map(({ id }) => id)).toContain(taskId);
+    const wait = graph.graph.edges.find(({ source, target: to }) => source === taskId && to === "resources.jobs.nightly.tasks.b");
+    expect(wait && graph.stateOf(wait.id)).toBe(change);
+  }
 });

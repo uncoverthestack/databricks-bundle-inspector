@@ -1,6 +1,6 @@
 import type { ParsedBundleConfig } from "../graph/bundleGraph.js";
-import { withSecretsHidden } from "./hiddenValues.js";
 import { isRecord, resolveResources, type BundleVersion } from "./resolvedResources.js";
+import type { SecretNames } from "./secretNames.js";
 
 /**
  * Settings the graph reads as text. The CLI prints them as text whatever they are written as, but a
@@ -20,12 +20,12 @@ function asTheCliPrints(value: unknown, setting = ""): unknown {
 /**
  * One version of the bundle as the graph reads it, so a view can draw what the comparison compared.
  * Without a target it is the inspector's own structural preview. With one, that target's overrides
- * and variables are filled in by the engine's rules, without signing in. No secret's value is in it.
+ * and variables are filled in by the engine's rules, without signing in. No secret's value is in it:
+ * they are hidden last, so a name with one in it is the same here as in the comparison.
  */
-export function versionToDraw({ config, written }: BundleVersion, target: string | undefined): ParsedBundleConfig {
-  const shown = withSecretsHidden(config);
-  if (target === undefined) return shown;
-  const { resources } = resolveResources({ config: shown, written }, target, "file");
+export function versionToDraw(version: BundleVersion, target: string | undefined, secrets: SecretNames): ParsedBundleConfig {
+  if (target === undefined) return secrets.hideInConfig(version.config);
+  const { resources } = resolveResources(version, target, "file");
   const drawn = [...resources].map(([type, group]) => [type, Object.fromEntries([...group].map(([key, body]) => [key, asTheCliPrints(body)]))]);
-  return { ...shown, resources: Object.fromEntries(drawn) } as ParsedBundleConfig;
+  return secrets.hideInConfig({ ...version.config, resources: Object.fromEntries(drawn) } as ParsedBundleConfig);
 }

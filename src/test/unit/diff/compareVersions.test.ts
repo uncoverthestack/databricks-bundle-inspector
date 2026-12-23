@@ -2,6 +2,7 @@ import { describe, expect, test } from "@jest/globals";
 import { parse } from "yaml";
 import { BundleDiffSchema, type BundleChange } from "../../../bundle/diff/bundleDiff.js";
 import { compareVersions, type VersionsToCompare, type VersionToCompare } from "../../../bundle/diff/compareVersions.js";
+import { compareValues, sameValue } from "../../../bundle/diff/compareValues.js";
 import { withHiddenValues } from "../../../bundle/diff/hiddenValues.js";
 import { VariableFiller } from "../../../bundle/diff/resolvedResources.js";
 import { WrittenBundle } from "../../../bundle/diff/writtenBundle.js";
@@ -441,5 +442,146 @@ describe("what is not compared is listed", () => {
 
   test("files left out come first", () => {
     expect(compare(TARGETS, TARGETS, { leftOut: [{ file: "me.yml", reason: "ignoredByGit" }] }).notAnalyzed).toEqual([{ code: "file", file: "me.yml", reason: "ignoredByGit" }]);
+  });
+});
+
+describe("values that look alike as text", () => {
+  const VALUES: unknown[] = [undefined, null, "", "undefined", "null", 0, false];
+  const same = () => false;
+
+  test("missing, null, empty and the words for them are all different, both ways, and each equals itself", () => {
+    for (const before of VALUES) {
+      for (const after of VALUES) {
+        const isOne = before === after;
+        expect([before, after, compareValues(before, after, same).length]).toEqual([before, after, isOne ? 0 : 1]);
+        expect([before, after, sameValue({ a: before }, { a: after }, "", same)]).toEqual([before, after, isOne]);
+      }
+    }
+    expect(compareValues([null], [null], same)).toEqual([]);
+    // The rule for a reference and the name it stands for is never asked about nothing.
+    expect(sameValue(undefined, "undefined", "", (a, b) => String(a) === String(b))).toBe(false);
+    expect(sameValue(1200, "1200", "", same)).toBe(true);
+  });
+
+  test("a description that is the word undefined, added and removed", () => {
+    expect(lines(compare(job("name: n"), job('name: n\ndescription: "undefined"')).changes)).toEqual(["+ description: undefined"]);
+    expect(lines(compare(job('name: n\ndescription: "undefined"'), job("name: n")).changes)).toEqual(["- description: undefined"]);
+  });
+});
+
+test("a name that a variable holds as a number names the same task, cluster and environment", () => {
+  const settings = (path: string, workers: number, wheel: string) =>
+    job(
+      `job_clusters: [{ job_cluster_key: "\${var.k}", new_cluster: { num_workers: ${workers} } }]
+environments: [{ environment_key: "\${var.k}", spec: { dependencies: [${wheel}] } }]
+tasks:
+  - { task_key: "\${var.k}", job_cluster_key: "\${var.k}", notebook_task: { notebook_path: ${path} } }
+  - { task_key: next, environment_key: "\${var.k}", depends_on: [{ task_key: "\${var.k}" }], notebook_task: { notebook_path: n } }`,
+      `variables: { k: { default: 123 } }\n${TARGETS}`,
+    );
+  const { changes, wires } = compare(settings("one", 1, "a"), settings("two", 2, "b"));
+  expect(changes.map((change) => [settingOf(change), change.jobPart])).toEqual([
+    ["job_clusters.[123].new_cluster.num_workers", { kind: "shared", list: "job_clusters", name: "123" }],
+    ["environments.[123].spec.dependencies", { kind: "shared", list: "environments", name: "123" }],
+    ["tasks.[123].notebook_task.notebook_path", { kind: "task", task: "123" }],
+  ]);
+  expect(wires.map(({ from, to, kind }) => [from.part, to.part, kind].map((part) => (typeof part === "object" ? Object.values(part).at(-1) : part)).join(" "))).toEqual([
+    "123 123 uses",
+    "123 next runsAfter",
+    "123 next uses",
+  ]);
+  // Another setting keeps the kind of value it has.
+  const retries = (value: number) => job('max_concurrent_runs: "${var.r}"', `variables: { r: { default: ${value} } }\n${TARGETS}`);
+  expect(compare(retries(2), retries(3)).changes).toMatchObject([{ before: 2, after: 3 }]);
+});
+
+describe("a list that is written but empty", () => {
+  test("its last item is removed as from any list, and the first one added", () => {
+    const [none, empty, one] = [job("name: n"), job("name: n\ntasks: []"), job("name: n\ntasks: [{ task_key: t, max_retries: 1 }]")];
+    for (const without of [none, empty]) {
+      expect(compare(one, without).changes).toMatchObject([{ change: "removed", path: ["tasks", { key: "task_key", value: "t" }], jobPart: { kind: "task", task: "t" }, layer: "addedOrRemoved", location: { version: "old" } }]);
+      expect(compare(without, one).changes).toMatchObject([{ change: "added", path: ["tasks", { key: "task_key", value: "t" }], location: { version: "new" } }]);
+    }
+  });
+
+  test("a pipeline's last wheel is a package, not code", () => {
+    const pipeline = (libraries: string) => `resources: { pipelines: { p: { name: p, libraries: ${libraries} } } }\n${TARGETS}`;
+    expect(compare(pipeline("[{ whl: a.whl }]"), pipeline("[]")).changes).toMatchObject([{ change: "removed", listItem: true, layer: "compute", before: { whl: "a.whl" } }]);
+  });
+});
+
+test("a bundle whose own mode is development changes the defaults too, unless the target says otherwise", () => {
+  const before = (more: string) => job("schedule: { quartz_cron_expression: 0 0 1 * * ?, timezone_id: UTC }", more);
+  const after = (more: string) => job("schedule: { quartz_cron_expression: 0 0 1 * * ?, timezone_id: UTC, pause_status: UNPAUSED }\nmax_concurrent_runs: 1", more);
+  const found = (more: string) => {
+    const { changes, preview } = compare(before(more), after(more));
+    return [changes.map((change) => [settingOf(change), change.targets]), preview.changes.length];
+  };
+  const both = (...targets: string[]) => [["max_concurrent_runs", targets], ["schedule.pause_status", targets]];
+  const root = "bundle: { name: b, mode: development }\n";
+  const [everywhere, inDev, nowhere] = [both("dev", "prod"), both("dev"), []];
+  const sorted = ([changes, preview]: unknown[]) => [[...(changes as unknown[][])].sort(), preview];
+  expect(sorted(found(root + TARGETS))).toEqual([everywhere, 2]);
+  expect(sorted(found(`${root}targets: { dev: {}, prod: { mode: production } }\n`))).toEqual([inDev, 2]);
+  expect(sorted(found(`${root}targets: { dev: { bundle: { mode: development } }, prod: { bundle: { mode: production } } }\n`))).toEqual([inDev, 2]);
+  expect(sorted(found(`bundle: { name: b, mode: production }\n${TARGETS}`))).toEqual([nowhere, 0]);
+});
+
+test("the same change written in two places keeps each target's own line", () => {
+  const text = (value: number) => `variables: { r: { default: ${value} } }
+${job(`max_concurrent_runs: ${value}`, "")}targets:
+  dev: {}
+  prod:
+    resources: { jobs: { a: { max_concurrent_runs: ${value} } } }
+`;
+  const [change, ...others] = compare(text(2), text(3)).changes;
+  expect(others).toEqual([]);
+  expect(change).toMatchObject({ targets: ["dev", "prod"], location: { version: "new", line: 5 }, writtenAt: [{ targets: ["prod"], location: { version: "new", line: 9 } }] });
+  const gone = compare(text(2), text(2).replaceAll(/ +max_concurrent_runs: 2\n/g, "").replace("max_concurrent_runs: 2 ", ""));
+  expect(gone.changes.filter(({ change: kind }) => kind === "removed")).toMatchObject([{ targets: ["dev", "prod"], location: { version: "old", line: 5 }, writtenAt: [{ targets: ["prod"], location: { version: "old", line: 9 } }] }]);
+});
+
+describe("the changed files of an app", () => {
+  const app = (folder: string) => `resources: { apps: { a: { name: a, source_code_path: "${folder}" } } }\n${TARGETS}`;
+  const filesOf = (folder: string, ...files: string[]) =>
+    compare(app(folder), app(folder), { changedFiles: changed(...files) }).notAnalyzed.flatMap((entry) => (entry.code === "codeFiles" ? entry.files.map(({ file }) => file) : []));
+
+  test("at the bundle's top, in a folder, and never in one with a name that starts alike", () => {
+    for (const top of [".", "./"]) expect(filesOf(top, "app.js", "static/style.css")).toEqual(["app.js", "static/style.css"]);
+    for (const inside of ["web/app", "./web/app", "./web/app/", "web/./app"]) {
+      expect(filesOf(inside, "web/app/main.js", "web/app/css/a.css", "web/application/b.js", "web/c.css")).toEqual(["web/app/main.js", "web/app/css/a.css"]);
+    }
+  });
+});
+
+describe("a secret that is part of a name", () => {
+  const text = (secret: string) => `variables: { key: { default: ${secret}, sensitive: true } }
+resources:
+  jobs:
+    a:
+      name: ${secret}
+      tags: { ${secret}: x }
+      job_clusters: [{ job_cluster_key: "c-\${var.key}", new_cluster: { num_workers: 1 } }]
+      tasks:
+        - { task_key: "t-\${var.key}", job_cluster_key: "c-\${var.key}", max_retries: 1 }
+        - { task_key: next, depends_on: [{ task_key: "t-\${var.key}" }] }
+${TARGETS}`;
+
+  test("is nowhere in the answer, and what it names is still joined", () => {
+    const compared = compare(text("sentinel-old"), text("sentinel-new"));
+    expect(JSON.stringify(compared)).not.toMatch(/sentinel/);
+    const tasks = compared.changes.flatMap(({ change, jobPart, path }) => (jobPart?.kind === "task" && path.length === 2 ? [[change, jobPart.task]] : []));
+    expect(tasks.map(([change]) => change)).toEqual(["removed", "added"]);
+    const [[, old], [, now]] = tasks as [[string, string], [string, string]];
+    expect(old).not.toBe(now);
+    const waits = compared.wires.filter(({ kind }) => kind === "runsAfter").map(({ from, old: before, new: after }) => [from.part?.kind === "task" && from.part.task, before !== undefined, after !== undefined]);
+    expect(waits).toEqual([[old, true, false], [now, false, true]]);
+  });
+
+  test("with a part only the workspace knows, it is hidden too", () => {
+    const partly = (secret: string) => job('name: "${var.key}"', `variables: { key: { default: "${secret}-\${workspace.current_user.id}", sensitive: true } }\n${TARGETS}`);
+    const compared = compare(partly("sentinel-old"), partly("sentinel-new"));
+    expect(compared.changes).toMatchObject([{ path: ["name"], valueHidden: true }]);
+    expect(JSON.stringify(compared)).not.toMatch(/sentinel/);
   });
 });

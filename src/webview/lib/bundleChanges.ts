@@ -15,7 +15,7 @@ const lastSetting = (path: readonly PathPart[]): string => path.filter((part) =>
 const PRINCIPALS = ["user_name", "group_name", "service_principal_name"];
 
 /** What an item of an unnamed list is about, for the lists where that is certain, and the part of it that can change. */
-function subjectOf(list: string, item: unknown): { kind: string; name: string; value: unknown } | undefined {
+function subjectOf(list: string, item: unknown): { kind: string; name: string; value: unknown; field?: string } | undefined {
   if (typeof item !== "object" || item === null) return undefined;
   const block = item as Record<string, unknown>;
   if (list === "libraries") {
@@ -25,8 +25,8 @@ function subjectOf(list: string, item: unknown): { kind: string; name: string; v
     return name === undefined ? undefined : { kind: "package", name, value: item };
   }
   if (list !== "permissions" || Object.keys(block).length !== 2) return undefined;
-  const principal = PRINCIPALS.map((field) => block[field]).find((name) => typeof name === "string");
-  return typeof principal === "string" && block.level !== undefined ? { kind: "permission", name: principal, value: block.level } : undefined;
+  const field = PRINCIPALS.find((name) => typeof block[name] === "string");
+  return field !== undefined && block.level !== undefined ? { kind: "permission", name: block[field] as string, value: block.level, field } : undefined;
 }
 
 /**
@@ -38,7 +38,8 @@ function joinItems(changes: readonly ScopedChange[]): ScopedChange[] {
   for (const change of changes) {
     const subject = change.listItem ? subjectOf(lastSetting(change.path), change.before ?? change.after) : undefined;
     if (!subject) continue;
-    const key = JSON.stringify([change.resource, change.path, change.targets, subject.name]);
+    // A group and a service principal can have one name: two different principals.
+    const key = JSON.stringify([change.resource, change.path, change.targets, subject.field, subject.name]);
     bySubject.set(key, [...(bySubject.get(key) ?? []), change]);
   }
   const joined = new Map<ScopedChange, ScopedChange | undefined>();
@@ -51,10 +52,27 @@ function joinItems(changes: readonly ScopedChange[]): ScopedChange[] {
   return changes.flatMap((change) => (joined.has(change) ? (joined.get(change) ?? []) : change));
 }
 
-/** Of two lists of plain values, only the values that differ. Nothing when just their order does. */
-function listDifference(before: unknown, after: unknown): { before: unknown[]; after: unknown[] } | undefined {
+/** Lists of plain values whose order says nothing, such as whom to email. In any other, such as a program's arguments, it can. */
+const UNORDERED = new Set(
+  `alerts columns_to_sync dependencies destination_ids destination_user_ids email_addresses email_recipients exclude_columns excluded_table_full_names exclusions
+include_columns on_duration_warning_threshold_exceeded on_failure on_maintenance_complete on_maintenance_start on_start on_streaming_backlog_exceeded on_success
+on_update_failure on_update_success privileges ssh_public_keys synonyms table_names user_api_scopes`.split(/\s+/),
+);
+
+/** Of two lists of plain values, only the values that differ. Nothing when that would hide a change of order. */
+function listDifference(before: unknown, after: unknown, setting: string): { before: unknown[]; after: unknown[] } | undefined {
   const isPlain = (value: unknown): value is unknown[] => Array.isArray(value) && value.every((item) => typeof item !== "object" || item === null);
   if (!isPlain(before) || !isPlain(after)) return undefined;
+  if (!UNORDERED.has(setting)) {
+    // Values replaced where they stood, or more or fewer at the end. Anything else moves the others.
+    const shared = Math.min(before.length, after.length);
+    const changed = Array.from({ length: shared }, (_, index) => index).filter((index) => before[index] !== after[index]);
+    if (changed.length > 0 && before.length !== after.length) return undefined;
+    if (changed.some((index) => after.includes(before[index]) || before.includes(after[index]))) return undefined;
+    const difference = (list: unknown[]) => (changed.length > 0 ? changed.map((index) => list[index]) : list.slice(shared));
+    const [removed, added] = [difference(before), difference(after)];
+    return removed.length + added.length > 0 ? { before: removed, after: added } : undefined;
+  }
   const added = [...after];
   const removed = before.filter((item) => {
     const match = added.indexOf(item);
@@ -78,6 +96,14 @@ export interface Scope {
 const placeOf = ({ resource, path, change, listItem, before, after }: BundleChange): string =>
   JSON.stringify([resource.type, resource.key, path, change, ...(listItem ? [before ?? after] : [])]);
 
+/** The change with the line and the variables this target has it from. */
+function asWrittenIn(change: BundleChange, target: string): BundleChange {
+  const here = change.writtenAt?.find(({ targets }) => targets.includes(target));
+  if (!here) return change;
+  const { location: _location, variables: _variables, ...rest } = change;
+  return { ...rest, ...(here.location ? { location: here.location } : {}), ...(here.variables ? { variables: here.variables } : {}) };
+}
+
 /**
  * What one choice in the target menu shows: that target's own changes, or, without one, the
  * structural preview compared with itself. The list and the drawing are always of the same bundle.
@@ -92,7 +118,7 @@ export function scopeOf(diff: ComparedDiff, target: string | null): Scope {
   if (target !== null) {
     const changes = diff.changes
       .filter(({ targets }) => targets.includes(target))
-      .map((change) => ({ ...change, differsIn: targetsOf(inTargets.get(placeOf(change))!.filter((other) => other !== change)) }));
+      .map((change) => ({ ...asWrittenIn(change, target), differsIn: targetsOf(inTargets.get(placeOf(change))!.filter((other) => other !== change)) }));
     return { changes, wires: diff.wires };
   }
   const valuesOf = ({ before, after }: BundleChange) => JSON.stringify([before, after]);
@@ -192,11 +218,11 @@ function placeChange(change: ScopedChange, id: number, hasBox: (id: string) => b
   const { resource, path, jobPart: part, listItem } = change;
   const owner = boxOf(resource);
   const ownerKind = resourceGroupWords(resource.type);
-  const cluster = part?.kind === "shared" && part.name !== undefined ? `${owner}.job_clusters.${part.name}` : undefined;
+  const cluster = part?.kind === "shared" && part.list === "job_clusters" && part.name !== undefined ? `${owner}.job_clusters.${part.name}` : undefined;
   const task = part?.kind === "task" ? part.task : part?.kind === "edge" ? part.to : undefined;
   const sharedKind = part?.kind === "shared" ? (part.list === "environments" ? "environment" : "cluster") : "";
   const subject = listItem && change.change === "changed" ? subjectOf(lastSetting(path), change.after) : undefined;
-  const items = listDifference(change.before, change.after);
+  const items = listDifference(change.before, change.after, lastSetting(path));
   const text = (value: unknown[] | undefined, whole: unknown) => (items ? (value?.length ? valueText(value) : undefined) : valueText(whole));
   const [before, after] = subject
     ? [valueText(subjectOf(lastSetting(path), change.before)?.value), valueText(subject.value)]
@@ -204,6 +230,8 @@ function placeChange(change: ScopedChange, id: number, hasBox: (id: string) => b
   // Only some items came, or only some went: said like one item of a list.
   const onlyOneWay = items && (before === undefined || after === undefined);
   const check = checkOf(change, ownerKind, now);
+  // The resource, or one task or shared compute of a job. What used one that is gone is joined to it only in the old version.
+  const isWhole = path.length === 0 || (path.length === 2 && (part?.kind === "task" || part?.kind === "shared"));
   const placed: PlacedChange = {
     ...settingWords(path),
     id,
@@ -230,7 +258,7 @@ function placeChange(change: ScopedChange, id: number, hasBox: (id: string) => b
     ...(check ? { check } : {}),
     ...(!check?.tag && change.sameSettingsAs !== undefined ? { note: `Same settings as ${change.sameSettingsAs}.` } : {}),
     start: startOf(change),
-    version: change.layer === "names" || (path.length === 0 && change.change === "removed") ? "old" : "new",
+    version: change.layer === "names" || (isWhole && change.change === "removed") ? "old" : "new",
   };
   /** The whole thing stands in the sentence by its name, never by its settings. */
   const wholeThing = (kind: string, name: string, more: Partial<PlacedChange>): PlacedChange => {

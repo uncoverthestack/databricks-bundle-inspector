@@ -5,6 +5,7 @@ import type { BundleGraph, ParsedBundleConfig } from "../graph/bundleGraph.js";
 import { checkedGraphOf } from "../inspectBundle.js";
 import type { Compared } from "./compareWithGit.js";
 import { versionToDraw } from "./drawnVersion.js";
+import { SecretNames, secretTexts } from "./secretNames.js";
 
 /** What a view draws for one target, or for the structural preview. No secret's value is in it. */
 export interface DrawnChanges {
@@ -26,7 +27,8 @@ export async function drawChanges({ versions, cliVersion }: Required<Pick<Compar
     // Far enough down that `../` in a path finds nothing either.
     const empty = path.join(temp, ...Array.from({ length: 12 }, () => "_"));
     await mkdir(empty, { recursive: true });
-    const [now, old] = [versionToDraw(versions.new, target), versionToDraw(versions.old, target)];
+    const secrets = new SecretNames(secretTexts(versions));
+    const [now, old] = [versionToDraw(versions.new, target, secrets), versionToDraw(versions.old, target, secrets)];
     const [graph, nowGraph, oldGraph] = await Promise.all([graphOf(now, bundleRoot), graphOf(now, empty), graphOf(old, empty)]);
     return { now: { config: now, graph }, settingsOnly: { now: nowGraph, old: oldGraph }, old };
   } finally {
