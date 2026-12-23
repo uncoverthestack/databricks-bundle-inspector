@@ -1,6 +1,6 @@
 // @ts-check
 import { useState } from "react";
-import { SettingRows } from "./SettingsList";
+import { FieldLink, SettingRows } from "./SettingsList";
 import MoreToggle from "./MoreToggle";
 
 /** @typedef {import("../../bundle/computeSettings").SettingSection} SettingSection */
@@ -23,9 +23,16 @@ function sectionSummary(section) {
 /**
  * One section of settings as a line that opens on click, so many settings do not fill the
  * panel (issues 903, 542). A section with one plain value shows it and does not open.
- * @param {{ section: SettingSection, open: boolean, onToggle: () => void }} props
+ * Its YAML fields, when given, are links to their lines: under the rows, or on the line itself.
+ * @param {{
+ *   section: SettingSection,
+ *   open: boolean,
+ *   onToggle: () => void,
+ *   file?: string | undefined,
+ *   onOpenFile?: ((file: string | undefined, line?: number) => void) | undefined,
+ * }} props
  */
-export default function FoldedSection({ section, open: wantsOpen, onToggle }) {
+export default function FoldedSection({ section, open: wantsOpen, onToggle, file, onOpenFile }) {
   const [allRows, setAllRows] = useState(false);
   const summary = sectionSummary(section);
   const open = summary.opens && wantsOpen;
@@ -47,6 +54,7 @@ export default function FoldedSection({ section, open: wantsOpen, onToggle }) {
       {value}
     </>
   );
+  const links = section.fields?.map((field) => <FieldLink key={field.field} field={field} file={file} onOpenFile={onOpenFile} />);
   return (
     <div data-bundle-section={section.title} className="border-t border-line">
       {summary.opens ? (
@@ -64,6 +72,7 @@ export default function FoldedSection({ section, open: wantsOpen, onToggle }) {
       ) : (
         <div className="flex items-center gap-2 py-2" title={section.rows[0] ? `${section.rows[0].label}: ${section.rows[0].value}` : undefined} data-yaml-path={section.rows[0]?.yamlPath}>
           {line}
+          {links && <span className="shrink-0">{links}</span>}
         </div>
       )}
       {open && (
@@ -74,6 +83,7 @@ export default function FoldedSection({ section, open: wantsOpen, onToggle }) {
               {allRows ? "Show fewer" : `Show ${hidden} more`}
             </MoreToggle>
           )}
+          {links && <div className="mt-1.5 flex flex-wrap gap-x-2.5 gap-y-1">{links}</div>}
         </div>
       )}
     </div>

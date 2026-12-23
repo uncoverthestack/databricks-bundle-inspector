@@ -5,7 +5,7 @@
  */
 import { featureScheduleWords, scheduleWords, scopeBackendWords, syncModeWords, type JobTriggerWords } from "./jobTrigger.js";
 import { buildJobUses, computeName, jobUsesIndex, type UsesSource } from "./jobUses.js";
-import { clusterSettings, jobOwnSettings, pipelineOwnSettings, objectValue, serverlessSettings, warehouseSettings, type ComputeSettings } from "./computeSettings.js";
+import { clusterSettings, jobOwnSettings, pipelineOwnSettings, objectValue, serverlessSettings, warehouseSettings, type AlsoSetField, type ComputeSettings } from "./computeSettings.js";
 import { bundleSettings, type BundleSettings, type BundleSettingsSource } from "./bundleSettings.js";
 import { buildLakebaseProjects } from "./lakebaseBranches.js";
 import { issueMessage } from "./issueMessage.js";
@@ -594,16 +594,18 @@ export function buildBundleOverview(
     const settings = settingsOf(item);
     if (settings && (settings.sections.length > 0 || settings.alsoSet.length > 0)) item.settings = settings;
   }
-  /** Each "Also set" field in the file a picked target writes it in, when that's another file (#777). */
+  /** Each linked field in the file a picked target writes it in, when that's another file (#777). */
   function withFieldFiles(settings: ComputeSettings | undefined, node: GraphNode | undefined, prefix = ""): ComputeSettings | undefined {
     const files = node?.fieldFiles;
     if (!settings || !files) return settings;
+    const inItsFile = (field: AlsoSetField): AlsoSetField => {
+      const file = files[`${prefix}${field.field}`];
+      return file ? { ...field, file } : field;
+    };
     return {
       ...settings,
-      alsoSet: settings.alsoSet.map((field) => {
-        const file = files[`${prefix}${field.field}`];
-        return file ? { ...field, file } : field;
-      }),
+      sections: settings.sections.map((section) => (section.fields ? { ...section, fields: section.fields.map(inItsFile) } : section)),
+      alsoSet: settings.alsoSet.map(inItsFile),
     };
   }
   function settingsOf(item: OverviewItem): ComputeSettings | undefined {
