@@ -92,7 +92,7 @@ A target that can't be checked is never replaced by the preview: no sign-in, a p
 | `-p, --profile <name>` | the CLI's default | The `~/.databrickscfg` profile for `--target` |
 | `--no-color` | | Plain text. Also when `NO_COLOR` is set or the output isn't a terminal |
 
-`--format json` has a `schemaVersion`, so scripts can rely on its shape. New fields can be added under the same version; a field that is removed or changes meaning raises it. Each bundle lists its findings in `findings` (with `fix`, how to fix it, when the check has advice) and what the checks couldn't look at in `notChecked` (`reason`, `message`, and `file`, `line`, `task` when known).
+`--format json` has a `schemaVersion`, so scripts can rely on its shape. New fields can be added under the same version; a field that is removed or changes meaning raises it. Each bundle lists its findings in `findings` (with `fix`, how to fix it, when the check has advice, and `tasks` in place of `task` when several tasks run the notebook with the mistake) and what the checks couldn't look at in `notChecked` (`reason`, `message`, and `file`, `line`, `task` when known).
 
 ## Exit codes
 

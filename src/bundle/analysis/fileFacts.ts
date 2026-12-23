@@ -7,6 +7,7 @@ export interface FileCodeFacts {
   /** First line where the file reads widgets dynamically or passes dbutils.widgets (Item 8). */
   dynamicWidgetReadLine?: number;
   taskValueUsage?: import("../taskFileDetections.js").TaskValueUsage;
+  /** This notebook's `%run` and `dbutils.notebook.run`, then the `%run` lines of the notebooks it loads. */
   runTargets?: import("../taskFileDetections.js").RunTarget[];
   /** The first cell a SQL warehouse can't run, here or in a notebook run with `%run` (#934). */
   nonSqlCell?: import("../taskFileDetections.js").NonSqlCellFound;
