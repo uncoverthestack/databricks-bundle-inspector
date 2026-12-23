@@ -109,6 +109,23 @@ The search box in the header says **Find a resource** on the overview: type part
 
 A group marked **not checked yet** holds resource types the inspector shows but has no checks for yet; see [Supported resources](supported-resources.md). `databricks bundle validate` still checks their settings. A bundle with more than 15 boxes folds those groups to one line each, and draws lines only for the box you point at or select. In a narrow panel the two columns stack and no lines are drawn. The header gives up space in a fixed order: the search box shrinks to its icon (click it to type), then **Copy review** keeps only its icon, then the bundle name and the job picker shorten, and then the tools move to a second row. The target always shows in full.
 
+## Bundle changes
+
+The **Bundle Changes** tab shows what you changed in a bundle, on the same overview and job graph as **Open Graph**. Open it from the **Changes** row in the sidebar, or with **Open Bundle Changes** in the Command Palette. It never opens by itself, and nothing in it is counted in the Problems panel or the status bar.
+
+It compares the files on your disk, saved but not necessarily committed, with where your branch started, and compares again when you save, commit or switch branches. It reads Git and runs the Databricks CLI signed out: it never fetches, never writes to the repository, and runs no code from the bundle.
+
+- **What to compare with** is the first menu. It starts with the branch Git recorded yours was made from, whatever it is called. When Git has no record, it is `main`, or else `master`. When there is neither, the tab asks you to pick one of the branches you have. Your pick is remembered for that bundle. **vs last commit** shows only what you haven't committed. On a branch made from no other, such as `main` itself, it compares with that branch on the server, or with your last commit when there is no server.
+- **Target** starts at the structural preview, as in the graph. The panel says which one you are looking at, and which other targets have more changes.
+- **Marks on the drawing**: old and removed text is red and struck through, new text is green. Point at a changed line to see whether it was added or removed.
+- **Check before you deploy**, at the top of the panel, lists removed resources that a deploy may delete, settings that may make it delete and create a resource again, and names that something else in the bundle still uses in their old form.
+- Click a file and line to open it. A line that is gone opens in the old version, which is read-only. For notebooks and other code files the tab only says that they changed; **Open diff** shows how.
+- **Copy changes** copies what is in view as Markdown.
+
+What couldn't be compared is listed at the end of the panel, such as resources defined in Python. It needs Git and Databricks CLI `v1.26.0` or newer.
+
+Git has no record of where a colleague's branch started when you only checked it out. If it was made from `develop` and there is also a `main`, pick `develop` in the first menu, or other people's work on `develop` shows as well.
+
 ## Sidebar
 
 The **Databricks Bundle Inspector** icon in the Activity Bar (a cube with a magnifier) opens a sidebar with two sections.
@@ -118,6 +135,7 @@ The **Databricks Bundle Inspector** icon in the Activity Bar (a cube with a magn
 Under each bundle (open already when the folder has only one):
 
 - **Open Graph** shows what the last check covered (`3 jobs · 11 tasks`), or the target picked in the graph. Click it to open the graph; a graph already open on that bundle comes to the front as it is, with its target. A target the CLI couldn't check shows as `<target> couldn't be checked`, and the graph shows the structural preview.
+- **Changes**, for a bundle in a Git repository, opens the [Bundle Changes](#bundle-changes) tab. Beside it is what the bundle is compared with, such as `vs main` or `vs last commit`, or `pick a branch` when that isn't known. Hover it for a button that lists your branches.
 - **Problems** shows how many problems the last check found, and that they come from the structural preview: your bundle with no target applied, checked without signing in (`2 · structural preview`). When it found none, it says what was checked (`none found · 21 tasks, 19 files`). When the check found only notes, it says how many (`1 note · structural preview`) and lists those. Click it to open the problem where it is, in your YAML or notebook, with its explanation below the line, as F8 does. With several, often in several files, it first lists them all under their file names, each with its task (`fanout_b · File not found: …`) and line: move through the list to see each one in the editor, and pick one to open it. The icons show the most severe problem: red when there is an error. Problems with no line in a file are listed too, and open the graph. A target can still have its own problems: pick it in the graph to check it.
 - **Not checked** is shown only when the last check couldn't look at something, such as a path set by a variable. It is not a problem in the bundle, so it has no warning colour and is in no count. It says `Pick a target to check 2 more` when picking a target would check them, or `1 can't be checked here` when nothing can be done in the editor. Click it to see the list in the graph. See [Not checked](checks.md).
 - **Target definitions** lists the targets the bundle's last check found, by name. Click one to open where it is defined, in the bundle file or a file its `include` loads. The one the graph uses says `graph in use`.
@@ -188,6 +206,7 @@ Nothing is written into your bundle folder. For a real target the CLI would norm
 | Command ID | Title | When available |
 | --- | --- | --- |
 | `databricksBundleInspector.inspectBundle` | Open Graph | Active file is `databricks.yml` or `databricks.yaml`, or a file the bundle's `include` loads |
+| `databricksBundleInspector.openChanges` | Open Bundle Changes | Command Palette; what changed in the bundle of the open file, or in the one you pick |
 | `databricksBundleInspector.openBundleIssues` | Open Bundle Issues | Command Palette; focuses issues for the active inspector bundle |
 | `databricksBundleInspector.chooseProfile` | Choose Databricks Login Profile | Command Palette; lists the profiles in `~/.databrickscfg` and saves the one used when you pick a target |
 | `databricksBundleInspector.checkAllBundles` | Check All Databricks Bundles Again | Command Palette and the sidebar's Bundles section; checks every bundle in the open folders, one at a time |
