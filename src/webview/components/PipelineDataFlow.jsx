@@ -2,6 +2,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { dataFlowColumnHeadings, dataFlowColumns, dataFlowSummary } from "../../bundle/pipelineDataFlow";
 import { UI_COLOR } from "../lib/vscodeTheme";
+import MoreToggle from "./MoreToggle";
 
 /** @type {Record<import("../../bundle/pipelineDataFlow").DataFlowNodeKind, string>} */
 const KIND_WORDS = {
@@ -36,6 +37,7 @@ export default function PipelineDataFlow({ flow, onOpenFile, resolveName }) {
   // Boxes cut off at the right edge. A narrow panel scrolls the flow sideways, and macOS
   // hides the scrollbar until you scroll, so a fade and a count say there is more (issue 550).
   const [hiddenRight, setHiddenRight] = useState(0);
+  const [allUnread, setAllUnread] = useState(false);
   const canvasRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const rowRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const boxes = useRef(/** @type {Map<string, HTMLElement>} */ (new Map()));
@@ -258,7 +260,7 @@ export default function PipelineDataFlow({ flow, onOpenFile, resolveName }) {
           <span className="font-medium text-fg">
             {flow.unread.length} {flow.unread.length === 1 ? "name" : "names"} could not be read
           </span>
-          {flow.unread.slice(0, UNREAD_SHOWN).map((item) => (
+          {(allUnread ? flow.unread : flow.unread.slice(0, UNREAD_SHOWN)).map((item) => (
             <button
               key={`${item.file}:${item.line}:${item.reason}`}
               type="button"
@@ -271,7 +273,11 @@ export default function PipelineDataFlow({ flow, onOpenFile, resolveName }) {
               <span className="min-w-0 truncate">{item.reason}</span>
             </button>
           ))}
-          {flow.unread.length > UNREAD_SHOWN && <span className="text-muted">and {flow.unread.length - UNREAD_SHOWN} more</span>}
+          {flow.unread.length > UNREAD_SHOWN && (
+            <MoreToggle open={allUnread} onToggle={() => setAllUnread((all) => !all)} className="self-start">
+              {allUnread ? "Show fewer" : `Show ${flow.unread.length - UNREAD_SHOWN} more`}
+            </MoreToggle>
+          )}
         </div>
       )}
       {notReadWords && (

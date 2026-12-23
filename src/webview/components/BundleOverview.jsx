@@ -26,6 +26,7 @@ import {
 } from "../lib/overviewView";
 import { hasTextSelection } from "../lib/textSelection";
 import { UI_COLOR } from "../lib/vscodeTheme";
+import MoreToggle from "./MoreToggle";
 
 /**
  * The overview's bare background: the scroll area, the grid, a column, or the space inside a
@@ -338,15 +339,9 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
             </div>
           ))}
           {foldedProblems > 0 && (
-            <button
-              type="button"
-              data-overview-more-problems
-              aria-expanded={allProblems}
-              onClick={() => setAllProblems((open) => !open)}
-              className="self-start text-left text-[11px] text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
+            <MoreToggle data-overview-more-problems open={allProblems} onToggle={() => setAllProblems((open) => !open)} className="self-start">
               {allProblems ? "Show fewer" : `Show ${foldedProblems} more`}
-            </button>
+            </MoreToggle>
           )}
         </div>
       )}

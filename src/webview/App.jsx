@@ -61,6 +61,7 @@ import { problemTone } from "./lib/taskProblems";
 import { waitingTargetLabel } from "./lib/waitingTarget";
 import { UI_COLOR, colorModeForThemeKind, currentThemeKind } from "./lib/vscodeTheme";
 import "@xyflow/react/dist/style.css";
+import MoreToggle from "./components/MoreToggle";
 
 const nodeTypes = { task: TaskNode };
 
@@ -786,18 +787,9 @@ function ParameterFlowSection({ flows, onOpenFile }) {
           </div>
         ))}
         {hiddenCount > 0 && (
-          <button
-            type="button"
-            onClick={() =>
-              setExpandedState({
-                flowKey,
-                expanded: true,
-              })
-            }
-            className="w-full px-3 py-2 text-left text-[11px] text-muted outline-none hover:bg-hover hover:text-fg-soft focus:ring-1 focus:ring-accent"
-          >
+          <MoreToggle open={false} onToggle={() => setExpandedState({ flowKey, expanded: true })} className="w-full px-3 py-2 hover:bg-hover">
             Show {hiddenCount} more link{hiddenCount === 1 ? "" : "s"}
-          </button>
+          </MoreToggle>
         )}
       </div>
     </section>

@@ -1,6 +1,7 @@
 // @ts-check
 import { useState } from "react";
 import { SettingRows } from "./SettingsList";
+import MoreToggle from "./MoreToggle";
 
 /** @typedef {import("../../bundle/computeSettings").SettingSection} SettingSection */
 
@@ -69,15 +70,9 @@ export default function FoldedSection({ section, open: wantsOpen, onToggle }) {
         <div className="pb-2">
           <SettingRows rows={hidden > 0 && !allRows ? section.rows.slice(0, MAX_KEYED_ROWS) : section.rows} />
           {hidden > 0 && (
-            <button
-              type="button"
-              data-section-more
-              aria-expanded={allRows}
-              onClick={() => setAllRows((all) => !all)}
-              className="mt-1 text-left text-[11px] text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
+            <MoreToggle data-section-more open={allRows} onToggle={() => setAllRows((all) => !all)} className="mt-1">
               {allRows ? "Show fewer" : `Show ${hidden} more`}
-            </button>
+            </MoreToggle>
           )}
         </div>
       )}

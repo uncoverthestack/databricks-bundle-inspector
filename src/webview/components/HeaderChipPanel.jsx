@@ -1,11 +1,12 @@
 // @ts-check
 import { useState } from "react";
-import { ChevronDown, ChevronRight, X } from "lucide-react";
+import { X } from "lucide-react";
 import { alikeRuns } from "../lib/alikeFindings";
 import { kindMeta } from "../lib/kindMeta";
 import { issueAndNoteWords, severityMeta, splitNotes } from "../lib/issueSeverity";
 import { hasTextSelection } from "../lib/textSelection";
 import SeverityIcon from "./SeverityIcon";
+import MoreToggle from "./MoreToggle";
 
 /**
  * A row in the panel: a task, file or other item (no source location), or an issue.
@@ -128,15 +129,9 @@ export default function HeaderChipPanel({ title, items, onClose, onSelectItem })
                   <div key={run.first.id}>
                     {row(run.first)}
                     {run.rest.length > 0 && (
-                      <button
-                        type="button"
-                        aria-expanded={open}
-                        onClick={() => toggleRun(run.first.id)}
-                        className="flex w-full items-center gap-1 py-1.5 pl-8 pr-3 text-left text-xs font-medium text-link outline-none hover:bg-hover hover:text-link-active focus:bg-hover focus:ring-1 focus:ring-accent"
-                      >
-                        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                      <MoreToggle open={open} onToggle={() => toggleRun(run.first.id)} className="w-full py-1.5 pl-8 pr-3 hover:bg-hover">
                         {open ? "Show fewer" : `${run.rest.length} more like this`}
-                      </button>
+                      </MoreToggle>
                     )}
                     {open && run.rest.map(row)}
                   </div>
