@@ -1,0 +1,113 @@
+{
+  "check": "widget_not_set",
+  "issue": 936,
+  "note": "docs/checks.md#widget_not_set: Databricks CLI v1.32.0, 2026-12-22, Free Edition, two runs per variant. A notebook started with dbutils.notebook.run gets no widget or parameter from its caller: not the task's, the job's, or a widget the caller created. The calling task's error only says the notebook it started failed; that notebook's own run (jobs list-runs --run-type WORKFLOW_RUN) has the reason, read for every broken variant: InputWidgetNotDefined, or UNBOUND_SQL_PARAMETER for the SQL one. Run few variants at once: each starts a second run, and a workspace at its limit of active runs fails it for that reason instead. The removed and created_again variants: Databricks CLI v1.33.0, 2026-12-23, two or more runs each, on Free Edition and a trial workspace.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "NotebookExecutionException: FAILED: Workload failed"
+    },
+    "broken_no_arguments": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "NotebookExecutionException: FAILED: Workload failed"
+    },
+    "broken_task_parameter": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "NotebookExecutionException: FAILED: Workload failed"
+    },
+    "broken_job_parameter": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "NotebookExecutionException: FAILED: Workload failed"
+    },
+    "broken_caller_widget": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "NotebookExecutionException: FAILED: Workload failed"
+    },
+    "broken_letter_case": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "NotebookExecutionException: FAILED: Workload failed"
+    },
+    "broken_sql_child": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "NotebookExecutionException: FAILED: Workload failed"
+    },
+    "broken_child_run": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "NotebookExecutionException: FAILED: Workload failed"
+    },
+    "broken_read_before_create": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "NotebookExecutionException: FAILED: Workload failed"
+    },
+    "broken_removed_same_cell": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "NotebookExecutionException: FAILED: Workload failed"
+    },
+    "broken_all_removed_same_cell": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "NotebookExecutionException: FAILED: Workload failed"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_child_default": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_caught": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_read_before_removed": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_created_again": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_removed_in_earlier_cell": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_all_removed_in_earlier_cell": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_created_again_same_cell": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

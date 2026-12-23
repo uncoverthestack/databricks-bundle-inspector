@@ -1,0 +1,2 @@
+# Databricks notebook source
+dbutils.notebook.run("./child_removed_then_created", 600, {"x": "1"})

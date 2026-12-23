@@ -1,0 +1,398 @@
+{
+  "bundle": {
+    "name": "notebook-run-widgets"
+  },
+  "include": [
+    "resources/notebook_run_widgets.job.yml"
+  ],
+  "resources": {
+    "jobs": {
+      "all_removed_earlier_cell": {
+        "name": "all_removed_earlier_cell",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/all_removed_earlier_cell.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "all_removed_same_cell": {
+        "name": "all_removed_same_cell",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/all_removed_same_cell.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "arguments_key_variable": {
+        "name": "arguments_key_variable",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/arguments_key_variable.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "arguments_splat": {
+        "name": "arguments_splat",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/arguments_splat.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "arguments_spread": {
+        "name": "arguments_spread",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/arguments_spread.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "arguments_variable": {
+        "name": "arguments_variable",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/arguments_variable.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "caller_widget": {
+        "name": "caller_widget",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/caller_widget.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "caught": {
+        "name": "caught",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/caught.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "default_in_child": {
+        "name": "default_in_child",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/default_in_child.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "dynamic_create_in_child": {
+        "name": "dynamic_create_in_child",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/dynamic_create_in_child.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "empty_arguments": {
+        "name": "empty_arguments",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/empty_arguments.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "guard_in_child": {
+        "name": "guard_in_child",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/guard_in_child.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "job_parameter": {
+        "name": "job_parameter",
+        "parameters": [
+          {
+            "default": "1",
+            "name": "x"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/job_parameter.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "keyword_arguments": {
+        "name": "keyword_arguments",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/keyword_arguments.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "letter_case": {
+        "name": "letter_case",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/letter_case.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "missing": {
+        "name": "missing",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/missing.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "never_runs": {
+        "name": "never_runs",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/never_runs.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "no_arguments": {
+        "name": "no_arguments",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/no_arguments.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "other_removed": {
+        "name": "other_removed",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/other_removed.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "passed": {
+        "name": "passed",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/passed.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "passed_from_variable": {
+        "name": "passed_from_variable",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/passed_from_variable.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "path_variable": {
+        "name": "path_variable",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/path_variable.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "read_before_create": {
+        "name": "read_before_create",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/read_before_create.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "read_before_removed": {
+        "name": "read_before_removed",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/read_before_removed.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "removed_earlier_cell": {
+        "name": "removed_earlier_cell",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/removed_earlier_cell.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "removed_guarded": {
+        "name": "removed_guarded",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/removed_guarded.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "removed_maybe": {
+        "name": "removed_maybe",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/removed_maybe.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "removed_same_cell": {
+        "name": "removed_same_cell",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/removed_same_cell.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "removed_then_created": {
+        "name": "removed_then_created",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/removed_then_created.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "removed_then_dynamic_create": {
+        "name": "removed_then_dynamic_create",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/removed_then_dynamic_create.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "run_in_child": {
+        "name": "run_in_child",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/run_in_child.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "sql_child": {
+        "name": "sql_child",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/sql_child.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "task_parameter": {
+        "name": "task_parameter",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "x": "1"
+              },
+              "notebook_path": "../src/task_parameter.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "two_calls": {
+        "name": "two_calls",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/two_calls.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "default": {}
+  }
+}

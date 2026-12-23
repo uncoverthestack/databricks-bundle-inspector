@@ -1,0 +1,211 @@
+resources:
+  jobs:
+    missing:
+      name: missing
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/missing.py
+    no_arguments:
+      name: no_arguments
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/no_arguments.py
+    empty_arguments:
+      name: empty_arguments
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/empty_arguments.py
+    keyword_arguments:
+      name: keyword_arguments
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/keyword_arguments.py
+    letter_case:
+      name: letter_case
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/letter_case.py
+    task_parameter:
+      name: task_parameter
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/task_parameter.py
+            base_parameters:
+              x: "1"
+    job_parameter:
+      name: job_parameter
+      parameters:
+        - name: x
+          default: "1"
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/job_parameter.py
+    caller_widget:
+      name: caller_widget
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/caller_widget.py
+    sql_child:
+      name: sql_child
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/sql_child.py
+    run_in_child:
+      name: run_in_child
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/run_in_child.py
+    read_before_create:
+      name: read_before_create
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/read_before_create.py
+    two_calls:
+      name: two_calls
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/two_calls.py
+    passed:
+      name: passed
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/passed.py
+    passed_from_variable:
+      name: passed_from_variable
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/passed_from_variable.py
+    default_in_child:
+      name: default_in_child
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/default_in_child.py
+    guard_in_child:
+      name: guard_in_child
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/guard_in_child.py
+    dynamic_create_in_child:
+      name: dynamic_create_in_child
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/dynamic_create_in_child.py
+    caught:
+      name: caught
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/caught.py
+    arguments_variable:
+      name: arguments_variable
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/arguments_variable.py
+    arguments_spread:
+      name: arguments_spread
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/arguments_spread.py
+    arguments_key_variable:
+      name: arguments_key_variable
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/arguments_key_variable.py
+    arguments_splat:
+      name: arguments_splat
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/arguments_splat.py
+    path_variable:
+      name: path_variable
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/path_variable.py
+    never_runs:
+      name: never_runs
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/never_runs.py
+    removed_same_cell:
+      name: removed_same_cell
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/removed_same_cell.py
+    all_removed_same_cell:
+      name: all_removed_same_cell
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/all_removed_same_cell.py
+    removed_earlier_cell:
+      name: removed_earlier_cell
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/removed_earlier_cell.py
+    all_removed_earlier_cell:
+      name: all_removed_earlier_cell
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/all_removed_earlier_cell.py
+    read_before_removed:
+      name: read_before_removed
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/read_before_removed.py
+    removed_then_created:
+      name: removed_then_created
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/removed_then_created.py
+    removed_then_dynamic_create:
+      name: removed_then_dynamic_create
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/removed_then_dynamic_create.py
+    removed_maybe:
+      name: removed_maybe
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/removed_maybe.py
+    other_removed:
+      name: other_removed
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/other_removed.py
+    removed_guarded:
+      name: removed_guarded
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/removed_guarded.py

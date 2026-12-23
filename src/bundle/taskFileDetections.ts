@@ -448,7 +448,7 @@ function readsBeforeCreate(facts: PythonFacts, document: string, runs: Array<{ l
   const nameOf = (call: (typeof widgets)[number]) => argumentFact(call.args, "name", 0)?.value ?? null;
   return widgets.flatMap((read) => {
     const name = nameOf(read);
-    if (!read.unconditional || name === null) return [];
+    if (!read.unconditional || !WIDGET_READS.has(read.method) || name === null) return [];
     const created = widgets.filter((call) => WIDGET_CREATE_METHODS.has(call.method) && nameOf(call) === name);
     const creatingRuns = runs.filter((run) => run.creates.has(name));
     if (!created.length && !creatingRuns.length) return [];
@@ -456,6 +456,51 @@ function readsBeforeCreate(facts: PythonFacts, document: string, runs: Array<{ l
     if (created.some((call) => call.start < read.start) || creatingRuns.some((run) => run.line < line)) return [];
     return [{ name, offset: read.start }];
   });
+}
+
+/**
+ * Offsets of the Python widget reads that come after a `remove` or `removeAll` in the same cell,
+ * with nothing in between that can create the widget. Even a value passed to the notebook is gone
+ * there; in a later cell it is back (live, CLI v1.33.0, 2026-12-23).
+ */
+function readsRemovedInCell(facts: PythonFacts, views: NotebookViews): Set<number> {
+  const starts = views.cellStarts ?? [];
+  const cellOf = (line: number) => starts.filter((start) => start <= line).length;
+  const nameOf = (call: PythonFacts["calls"][number]) => argumentFact(call.args, "name", 0)?.value ?? null;
+  const events = [
+    ...facts.calls
+      .filter((call) => call.module === "widgets" && !call.inFalseBranch)
+      .map((call) => ({ call, line: getStartLine(views.document, call.start) })),
+    ...views.runs.map((run) => ({ call: undefined, line: run.line })),
+  ].sort((a, b) => a.line - b.line || (a.call?.start ?? 0) - (b.call?.start ?? 0));
+  const found = new Set<number>();
+  let cell = -1;
+  let all = false;
+  const removed = new Set<string>();
+  const forget = () => { all = false; removed.clear(); };
+  const kept = new Set<string>();
+  for (const { call, line } of events) {
+    // A %run can create any widget.
+    if (cellOf(line) !== cell || !call) forget();
+    if (cellOf(line) !== cell || !call) kept.clear();
+    cell = cellOf(line);
+    if (!call) continue;
+    const name = nameOf(call);
+    if (WIDGET_CREATE_METHODS.has(call.method)) {
+      // One created by a name set at run time can be any of them.
+      if (name === null) forget();
+      else { removed.delete(name); kept.add(name); }
+    } else if (call.known && call.unconditional && call.method === "removeAll") {
+      all = true;
+      kept.clear();
+    } else if (call.known && call.unconditional && call.method === "remove" && name !== null) {
+      removed.add(name);
+      kept.delete(name);
+    } else if (call.known && call.unconditional && WIDGET_READS.has(call.method) && name !== null && (removed.has(name) || (all && !kept.has(name)))) {
+      found.add(call.start);
+    }
+  }
+  return found;
 }
 
 const sourceLine = (views: NotebookViews, line: number): number => views.sourceLines?.[line - 1] ?? line;
@@ -1827,7 +1872,7 @@ export async function detectSqlTextParametersInFile(filePath: string): Promise<S
  */
 export interface WidgetUsage {
   /** `withDefault`: `getArgument(name, default)`, which works whether or not the widget is set. */
-  reads: Array<{ name: string; line: number; language: CodeLanguage; withDefault?: true; beforeCreate?: true; guarded?: true }>;
+  reads: Array<{ name: string; line: number; language: CodeLanguage; withDefault?: true; beforeCreate?: true; guarded?: true; removedInCell?: true }>;
   /**
    * Widgets created with a default: `text`, `dropdown`, `combobox`, `multiselect` in
    * Python, `CREATE WIDGET` in SQL. Includes widgets created by notebooks run with `%run`.
@@ -1855,6 +1900,11 @@ export interface WidgetUsage {
    * that widget, so reads aren't reported as unset (#767).
    */
   hasDynamicCreates: boolean;
+  /**
+   * A notebook run with `%run` under other lines creates widgets by names set at run time.
+   * They don't reach this notebook (#935), but that notebook's own reads aren't checked.
+   */
+  lostDynamicCreates?: true;
   /**
    * A `%run` the inspector could not follow: a workspace path, a missing file, or
    * one nested too deep. That notebook can define widgets the inspector does not see.
@@ -2133,12 +2183,19 @@ export async function detectWidgetUsageInFile(
     if (imported.files.length > 0) usage.importFiles = imported.files;
   }
 
+  const removedReads = facts && views.cellStarts ? readsRemovedInCell(facts, views) : undefined;
+  for (const [read, offset] of removedReads?.size ? readOffsets : []) {
+    if (read.language === "python" && removedReads!.has(offset)) read.removedInCell = true;
+  }
+
   const runCreates: Array<{ line: number; creates: ReadonlySet<string> }> = [];
   for (const run of views.runs) {
     const written = unquote(run.target);
     if (written.startsWith("./") || written.startsWith("../")) usage.runFiles.push(path.resolve(path.dirname(filePath), written));
     const target = resolveRunTarget(filePath, run.target, rule);
     if (target) usage.runFiles.push(target);
+    // Nothing that notebook would create or read happens.
+    if (run.neverRuns && !target) continue;
     if (!target || visited.size > MAX_RUN_DEPTH) {
       usage.hasUnresolvedRuns = true;
       continue;
@@ -2153,17 +2210,25 @@ export async function detectWidgetUsageInFile(
     }
     // Widgets the run notebook defines exist for this notebook too, unless text is above the
     // %run in its cell (#935). Only a .py notebook was tested, so others count as before.
-    if (run.textAbove && path.extname(target).toLowerCase() === ".py") {
+    const widgetsLost = run.neverRuns === true || (run.textAbove === true && path.extname(target).toLowerCase() === ".py");
+    if (widgetsLost) {
       const lost = (usage.lostDefaults ??= emptyRecord<string>());
       for (const name of child.defaults) lost[name] ??= unquote(run.target);
     } else {
       runCreates.push({ line: run.line, creates: new Set(child.defaults) });
       usage.defaults.push(...child.defaults);
     }
+    if (run.neverRuns) {
+      // Its reads still count, so a parameter meant for it isn't called unused.
+      usage.runReadNames.push(...child.reads.map((read) => read.name), ...child.runReadNames);
+      usage.hasDynamicReads ||= child.hasDynamicReads;
+      continue;
+    }
     usage.hasDynamicReads ||= child.hasDynamicReads;
     if (!usage.unreadableRead && child.unreadableRead) usage.unreadableRead = child.unreadableRead;
-    // A widget the run notebook creates by an unknown name exists for this notebook too.
-    usage.hasDynamicCreates ||= child.hasDynamicCreates;
+    // A widget the run notebook creates by an unknown name exists for this notebook too, unless it is lost as above.
+    if (!widgetsLost) usage.hasDynamicCreates ||= child.hasDynamicCreates;
+    if ((widgetsLost && child.hasDynamicCreates) || child.lostDynamicCreates) usage.lostDynamicCreates = true;
     usage.hasUnresolvedRuns ||= child.hasUnresolvedRuns;
     usage.runReadNames.push(...child.reads.map((read) => read.name), ...child.runReadNames);
     // %run shares the caller's widget state, including task parameters (checked
@@ -2364,6 +2429,63 @@ export interface RunTarget {
   file: string;
   /** The first line with text below a `%run` that starts its cell (#935). */
   textBelow?: number;
+  /**
+   * The widget names a `dbutils.notebook.run` call passes, when its arguments are written out
+   * (#936). Not set when they are built at run time, or when a `try` handles the failure.
+   */
+  passes?: string[];
+  /** See {@link unsetNotebookRunWidgets}. */
+  unsetWidgets?: UnsetRunWidget[];
+  /** The notebooks read for {@link unsetWidgets}; watched like {@link WidgetUsage.runFiles}. */
+  childFiles?: string[];
+}
+
+/** A widget the notebook started by a `dbutils.notebook.run` reads, with no value from the call or the notebook. */
+export interface UnsetRunWidget {
+  name: string;
+  beforeCreate?: true;
+  /** Where that notebook reads it after removing it in the same cell, which loses even a value the call passes. */
+  removedAt?: { file: string; line: number };
+}
+
+/**
+ * The widgets a notebook started with `dbutils.notebook.run` reads that the call doesn't pass
+ * and that notebook gives no default (#936). It is a run of its own: it gets no widget or
+ * parameter from the caller. The reads follow the same rules as the task's own notebook.
+ */
+export async function unsetNotebookRunWidgets(
+  run: RunTarget,
+  rule: NotebookHeaderRule = "contains",
+): Promise<Pick<RunTarget, "unsetWidgets" | "childFiles">> {
+  if (run.kind !== "notebook_run" || run.target === null || !run.passes) return {};
+  const target = resolveRunTarget(run.file, run.target, rule);
+  if (!target) return {};
+  const usage = await detectWidgetUsageInFile(target, undefined, undefined, rule);
+  const passed = new Set(run.passes);
+  const unset = new Map<string, UnsetRunWidget>();
+  const add = (read: { name: string; beforeCreate?: true }) => {
+    if (passed.has(read.name) || unset.has(read.name)) return;
+    unset.set(read.name, { name: read.name, ...(read.beforeCreate ? { beforeCreate: true as const } : {}) });
+  };
+  usage.unsetRunReads.forEach(add);
+  // Widgets may come from a %run that can't be followed, or be created by a name we can't know (#767).
+  if (!usage.hasUnresolvedRuns && !usage.hasDynamicCreates) {
+    const defaults = new Set(usage.defaults);
+    for (const read of usage.reads) {
+      if (read.withDefault || read.guarded) continue;
+      if (read.removedInCell) unset.set(read.name, { name: read.name, removedAt: { file: target, line: read.line } });
+      else if (!defaults.has(read.name) || read.beforeCreate) add(read);
+    }
+  }
+  return { childFiles: [target, ...usage.runFiles], ...(unset.size > 0 ? { unsetWidgets: [...unset.values()] } : {}) };
+}
+
+/** See {@link RunTarget.passes}. No arguments at all passes nothing; after a `*args` or `**kwargs` it isn't known. */
+function passedWidgets(call: PythonFacts["calls"][number]): Pick<RunTarget, "passes"> {
+  if (call.guarded || call.inFalseBranch || call.args.some((arg) => arg.splat)) return {};
+  const passed = argumentFact(call.args, "arguments", 2);
+  if (!passed) return { passes: [] };
+  return passed.keys ? { passes: passed.keys } : {};
 }
 
 /** The first cell a SQL warehouse can't run, in a Python, SQL or Jupyter notebook. */
@@ -2427,20 +2549,21 @@ export async function detectRunTargetsInFile(
 ): Promise<RunTarget[]> {
   const views = viewsFor(filePath, await fs.readFile(filePath, "utf8"), fileTypeHint);
   const file = path.resolve(filePath);
-  const found: RunTarget[] = views.runs.map((run) => ({
+  const found: RunTarget[] = views.runs.filter((run) => !run.neverRuns).map((run) => ({
     kind: "run", target: run.target, line: sourceLine(views, run.line), file,
     ...(run.textBelow ? { textBelow: sourceLine(views, run.textBelow) } : {}),
   }));
   const facts = await factsFor(filePath, views, fileTypeHint);
-  const runs = facts
+  const runs: Array<{ target: string | null; offset: number; passes?: string[] }> = facts
     ? facts.calls
         .filter((call) => call.known && call.module === "notebook" && call.method === "run")
-        .map((call) => ({ target: argumentFact(call.args, "path", 0)?.value ?? null, offset: call.start }))
+        .map((call) => ({ target: argumentFact(call.args, "path", 0)?.value ?? null, offset: call.start, ...passedWidgets(call) }))
     : dbutilsCalls(tokenizePython(views.python), "notebook", ["run"])
         .filter((c) => c.knownReceiver)
         .map((call) => ({ target: literalValue(argument(call.args, "path", 0)), offset: call.offset }));
   for (const run of runs) {
-    found.push({ kind: "notebook_run", target: run.target, line: sourceLineAt(views, run.offset), file });
+    const { target, offset, passes } = run;
+    found.push({ kind: "notebook_run", target, line: sourceLineAt(views, offset), file, ...(passes ? { passes } : {}) });
   }
   return found.sort((a, b) => a.line - b.line);
 }

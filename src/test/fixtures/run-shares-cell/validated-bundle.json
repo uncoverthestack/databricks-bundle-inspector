@@ -95,6 +95,50 @@
           }
         ]
       },
+      "dynamic_create_above": {
+        "name": "dynamic_create_above",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/dynamic_create_above.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "dynamic_create_own_cell": {
+        "name": "dynamic_create_own_cell",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/dynamic_create_own_cell.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "jupyter_blank_above": {
+        "name": "jupyter_blank_above",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/jupyter_blank_above.ipynb"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "jupyter_blank_above_code_below": {
+        "name": "jupyter_blank_above_code_below",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/jupyter_blank_above_code_below.ipynb"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
       "jupyter_code_below": {
         "name": "jupyter_code_below",
         "tasks": [
@@ -106,12 +150,48 @@
           }
         ]
       },
+      "jupyter_comment_above": {
+        "name": "jupyter_comment_above",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/jupyter_comment_above.ipynb"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "jupyter_comment_above_passed": {
+        "name": "jupyter_comment_above_passed",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "w": "1"
+              },
+              "notebook_path": "../src/jupyter_comment_above_passed.ipynb"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
       "jupyter_own_cell": {
         "name": "jupyter_own_cell",
         "tasks": [
           {
             "notebook_task": {
               "notebook_path": "../src/jupyter_own_cell.ipynb"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "jupyter_text_cell": {
+        "name": "jupyter_text_cell",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/jupyter_text_cell.ipynb"
             },
             "task_key": "main"
           }
@@ -134,6 +214,17 @@
           {
             "notebook_task": {
               "notebook_path": "../src/own_cell.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "same_run_twice": {
+        "name": "same_run_twice",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/same_run_twice.py"
             },
             "task_key": "main"
           }

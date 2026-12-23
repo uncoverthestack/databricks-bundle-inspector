@@ -35,6 +35,8 @@ export interface PythonArgumentFact {
    * in the file and never bound any other way.
    */
   widgetRead?: string;
+  /** The keys of a dictionary written out in full, each a plain string literal: `{"x": "1"}` gives `["x"]` (#936). */
+  keys?: string[];
 }
 
 export interface PythonCallFact {
@@ -47,7 +49,7 @@ export interface PythonCallFact {
   end: number;
   /** Whether the receiver is known to be `dbutils` (or, for `sdk.secrets`, a `WorkspaceClient`). */
   known: boolean;
-  /** A widget read that runs whenever the file gets there: no function, branch, loop or `try` around it. */
+  /** A widget read, `remove` or `removeAll` that runs whenever the file gets there: no function, branch, loop or `try` around it. */
   unconditional?: true;
   /** Latest direct invocation of a locally defined helper containing this read. */
   executedAt?: number;
@@ -55,7 +57,10 @@ export interface PythonCallFact {
   inFalseBranch?: true;
   /** The receiver was made by `DBUtils(...)` (from `pyspark.dbutils`), not the global `dbutils` (#1004). */
   viaDBUtils?: true;
-  /** A widget read guarded by a `try/except` fallback or `"<name>" in dbutils.widgets.getAll()`. */
+  /**
+   * A widget read guarded by a `try/except` fallback or `"<name>" in dbutils.widgets.getAll()`,
+   * or a `dbutils.notebook.run` guarded by a `try/except` fallback (#936).
+   */
   guarded?: true;
   /**
    * A widget read whose own call doesn't parse, such as `get("name)` with the quote never
@@ -271,6 +276,7 @@ function stringValue(node: SyntaxNode): string | null {
   return decodedString(text.slice(prefix.length + quote.length, text.length - quote.length), prefix);
 }
 
+const WIDGET_REMOVALS = new Set(["remove", "removeAll"]);
 const WIDGET_READS = new Set(["get", "getArgument"]);
 
 /** Parents under which a call still runs as soon as the file reaches it. */
@@ -547,6 +553,19 @@ function everyCallGuarded(
   });
 }
 
+/** See {@link PythonArgumentFact.keys}. Nothing for `{**other}`, a key from a variable, or any other value. */
+function keysOf(node: SyntaxNode | null): Pick<PythonArgumentFact, "keys"> {
+  if (node?.type !== "dictionary" || node.hasError) return {};
+  const keys: string[] = [];
+  for (const entry of namedChildren(node)) {
+    if (entry.type === "comment") continue;
+    const key = entry.type === "pair" ? literalOf(child(entry, "key")) : null;
+    if (key === null) return {};
+    keys.push(key);
+  }
+  return { keys };
+}
+
 /** Reads the facts of one Python view. Synchronous: it runs while the tree exists. */
 function readFacts(root: SyntaxNode): PythonFacts {
   const bindings = collectBindings(root);
@@ -776,13 +795,13 @@ function readFacts(root: SyntaxNode): PythonFacts {
       if (arg.type === "comment") continue;
       if (arg.type === "keyword_argument") {
         const valueNode = child(arg, "value");
-        args.push({ keyword: child(arg, "name")?.text ?? "", value: literalOf(valueNode), isNone: valueNode?.type === "none" });
+        args.push({ keyword: child(arg, "name")?.text ?? "", value: literalOf(valueNode), isNone: valueNode?.type === "none", ...keysOf(valueNode) });
         argNodes.push(valueNode);
       } else if (arg.type === "list_splat" || arg.type === "dictionary_splat") {
         args.push({ value: null, isNone: false, splat: true });
         argNodes.push(null);
       } else {
-        args.push({ value: literalOf(arg), isNone: arg.type === "none" });
+        args.push({ value: literalOf(arg), isNone: arg.type === "none", ...keysOf(arg) });
         argNodes.push(arg);
       }
     }
@@ -801,13 +820,15 @@ function readFacts(root: SyntaxNode): PythonFacts {
     }
 
     const widgetName = isWidgetRead ? (argumentFact(args, "name", 0)?.value ?? null) : null;
-    const guarded = isWidgetRead && (inTryFallback(node, bindings, suppress, root) || (widgetName !== null && isGuardedByGetAll(node, widgetName)));
+    const isNotebookRun = fact.module === "notebook" && fact.method === "run";
+    const guarded = (isWidgetRead || isNotebookRun) &&
+      (inTryFallback(node, bindings, suppress, root) || (widgetName !== null && isGuardedByGetAll(node, widgetName)));
     const literalMembershipOnly =
       fact.known && fact.module === "widgets" && fact.method === "getAll" && isLiteralMembershipOnly(node);
     calls.push({
       ...fact, args, start: node.startIndex, end: node.endIndex, node, argNodes,
       ...(executedAt !== undefined ? { executedAt } : {}),
-      ...(isWidgetRead && runsWhenReached(node) ? { unconditional: true } : {}),
+      ...((isWidgetRead || (fact.module === "widgets" && WIDGET_REMOVALS.has(fact.method))) && runsWhenReached(node) ? { unconditional: true } : {}),
       ...(inFalseBranch(node) ? { inFalseBranch: true } : {}),
       ...(guarded ? { guarded: true } : {}),
       ...(literalMembershipOnly ? { literalMembershipOnly: true } : {}),
