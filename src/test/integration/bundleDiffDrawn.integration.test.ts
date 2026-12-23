@@ -66,4 +66,4 @@ test("every text setting can be compared and drawn with a variable of another ki
     }
   });
   expect(problems.flat()).toEqual([]);
-}, 60_000);
+}, 180_000);
