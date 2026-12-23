@@ -4,10 +4,11 @@
  */
 import type { InspectorIssue } from "./analysis/findings.js";
 import { closestName } from "./closestName.js";
-import type { BundleGraph } from "./graph/bundleGraph.js";
+import type { BundleGraph, ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { issueLocation } from "./issueParts.js";
 import { splitName } from "./pipelineDataFlow.js";
 import { queryOutputColumns } from "./sqlColumns.js";
+import { resolveExpressionForTarget } from "./targetResolution.js";
 
 const SELECTION_PIPELINE = /^\$\{resources\.pipelines\.([^.}]+)\.id\}$/;
 
@@ -105,6 +106,81 @@ export function pipelineSelectionIssues(graph: BundleGraph): InspectorIssue[] {
           ...issueLocation(selection.sourceFile || task.taskData.sourceFile || undefined, selection.sourceLine || undefined, selection.sourceColumn),
         });
       }
+    }
+  }
+  return issues;
+}
+
+type WrittenTarget = {
+  mode?: unknown;
+  presets?: { trigger_pause_status?: unknown } | null;
+  resources?: { pipelines?: Record<string, { continuous?: unknown } | null> | null } | null;
+} | null;
+
+/**
+ * The targets that deploy this pipeline as continuous, by name; `undefined` stands for a bundle
+ * with no targets. A target's own `continuous` replaces the pipeline's. The CLI sets it to false
+ * wherever `trigger_pause_status` is PAUSED, which development mode makes the default
+ * (apply_presets.go, apply_target_mode.go, v1.33.0).
+ */
+function targetsRunningContinuously(bundle: ParsedBundleConfig, key: string, own: unknown): Array<string | undefined> {
+  const root = bundle as unknown as { bundle?: { mode?: unknown }; presets?: { trigger_pause_status?: unknown } | null; targets?: Record<string, WrittenTarget> | null };
+  const targets = Object.entries(root.targets ?? {});
+  return (targets.length > 0 ? targets : [[undefined, null] as [undefined, WrittenTarget]]).flatMap(([name, target]) => {
+    const pause = target?.presets?.trigger_pause_status ?? root.presets?.trigger_pause_status ??
+      ((target?.mode ?? root.bundle?.mode) === "development" ? "PAUSED" : undefined);
+    // A value the files don't settle, such as a variable with no default, is not judged.
+    const paused = typeof pause === "string" ? resolveExpressionForTarget(pause, bundle, name).value : undefined;
+    if (paused === "PAUSED" || paused?.includes("${")) return [];
+    const written = target?.resources?.pipelines?.[key]?.continuous ?? own;
+    const continuous = typeof written === "string" ? resolveExpressionForTarget(written, bundle, name).value === "true" : written === true;
+    return continuous ? [name] : [];
+  });
+}
+
+/**
+ * Warns where a job task runs a pipeline of the bundle that is `continuous: true` (#540). Deploy
+ * starts a continuous pipeline, and it keeps one update running, so the task can't start another:
+ * validate and deploy pass, and the run fails with "Pipeline update already in progress" (live,
+ * CLI v1.33.0, 2026-12-23). A continuous job starts again after each failure and keeps failing.
+ * The same job on a triggered pipeline succeeds, and so does a continuous job on one.
+ */
+export function continuousPipelineTaskIssues(graph: BundleGraph, parsedBundle: ParsedBundleConfig, targetName?: string | null): InspectorIssue[] {
+  const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
+  const issues: InspectorIssue[] = [];
+  for (const task of graph.nodes) {
+    if (task.nodeType !== "task" || !task.taskData) continue;
+    const raw = task.data as Record<string, unknown>;
+    const inner = (raw.for_each_task as { task?: Record<string, unknown> } | undefined)?.task;
+    for (const [data, pipelineTask] of [
+      [task.taskData, raw.pipeline_task],
+      [task.taskData.nestedTask, inner?.pipeline_task],
+    ] as const) {
+      const pipelineId = (pipelineTask as { pipeline_id?: unknown } | undefined)?.pipeline_id;
+      const key = typeof pipelineId === "string" ? SELECTION_PIPELINE.exec(pipelineId.trim())?.[1] : undefined;
+      const pipeline = key ? nodeById.get(`resources.pipelines.${key}`) : undefined;
+      if (!data || !key || !pipeline) continue;
+      // With a target the CLI has already applied its settings and mode.
+      const running = targetName
+        ? pipeline.data.continuous === true ? [targetName] : []
+        : targetsRunningContinuously(parsedBundle, key, pipeline.data.continuous);
+      if (running.length === 0) continue;
+      const every = targetName || running.length === Math.max(1, Object.keys(parsedBundle.targets ?? {}).length);
+      const where = every ? "" : ` on ${running.length === 1 ? "target" : "targets"} ${running.map((name) => `"${name}"`).join(", ")}`;
+      const written = data.resourceReferences.find((ref) => ref.resourceType === "pipelines" && ref.resourceName === key && ref.yamlPath.endsWith("pipeline_task.pipeline_id"));
+      issues.push({
+        id: `continuous-pipeline-task:${task.id}:${key}`,
+        severity: "warning",
+        kind: "continuous_pipeline_in_job",
+        title: `Pipeline "${key}" is continuous${where}, so this task may fail when the job runs.`,
+        taskId: task.id,
+        taskName: task.displayName,
+        ...(written ? { yamlPath: written.yamlPath } : {}),
+        fixHint:
+          `Deploy starts a continuous pipeline, so the task fails with "Pipeline update already in progress". ` +
+          `Remove continuous: true from pipeline "${key}" and let the job start it. To keep it running all the time, also make the job continuous, or keep the pipeline continuous and remove this task.`,
+        ...issueLocation(written?.sourceFile || task.taskData.sourceFile || undefined, written?.sourceLine || undefined, written?.sourceColumn),
+      });
     }
   }
   return issues;

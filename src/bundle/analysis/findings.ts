@@ -79,6 +79,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "job_parameter_in_default",
   "dollar_job_parameter_reference",
   "pipeline_selection_not_found",
+  "continuous_pipeline_in_job",
   "job_only_in_target",
   "alert_column_not_found",
   "runtime_end_of_support",
