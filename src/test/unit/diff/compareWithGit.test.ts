@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, jest, test } from "@jest/globals";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type * as CliModule from "../../../databricksCli/validateDatabricksCli.js";
@@ -149,12 +149,20 @@ describe("code files, which aren't compared", () => {
     await repository.git("rm", "-q", "src/b.sql");
     await repository.git("rm", "-q", "--cached", "src/same.py");
     await repository.write({ "src/new é.py": "1\n", "src/x.tmp.py": "1\n", "README.md": "1\n" });
-    expect(await codeIn(repository)).toEqual(["changed src/a.py", "removed src/b.sql", "removed src/c.py", "added src/d.py", "added src/new é.py", "changed src/same.py"]);
+    expect(await codeIn(repository)).toEqual(["changed src/a.py", "removed src/b.sql", "removed src/c.py", "added src/d.py", "added src/new é.py"]);
   });
 
   test("only the bundle's own folder", async () => {
     const repository = await branch({ "one/databricks.yml": bundle({ a: "one" }), "one/a.py": "1\n", "two/b.py": "1\n" }, { "one/a.py": "2\n", "two/b.py": "2\n" });
     expect(await codeIn(repository, { bundleRoot: path.join(repository.root, "one") })).toEqual(["changed a.py"]);
+  });
+
+  test("taken out of Git and written again: only when it isn't what it was", async () => {
+    const repository = await branch({ ...BEFORE, "same.py": "1\n", "other.py": "1\n", "gone.py": "1\n", "mode.py": "1\n", "sub/same.py": "1\n" }, {});
+    await repository.git("rm", "-q", "same.py", "other.py", "gone.py", "mode.py", "sub/same.py");
+    await repository.write({ "same.py": "1\n", "other.py": "2\n", "mode.py": "1\n", "sub/same.py": "1\n" });
+    await chmod(path.join(repository.root, "mode.py"), 0o755);
+    expect(await codeIn(repository)).toEqual(["removed gone.py", ...(process.platform === "win32" ? [] : ["changed mode.py"]), "changed other.py"]);
   });
 
   test("a file stored through a filter counts once it is staged, and the filter's program is not started", async () => {
@@ -188,7 +196,7 @@ describe("files git can't give both versions of", () => {
     const large = `# ${"x".repeat(17 * 1024 * 1024)}\n`;
     const repository = await branch({ ...BEFORE, "resources/big.yml": large, ".gitattributes": "resources/b.yml filter=lfs\n" });
     expect(await compare(repository)).toMatchObject({
-      notAnalyzed: [{ file: "resources/big.yml", reason: "tooLarge" }, { file: "resources/b.yml", reason: "gitFilter" }],
+      notAnalyzed: [{ file: "resources/b.yml", reason: "gitFilter" }, { file: "resources/big.yml", reason: "tooLarge" }],
     });
   });
 
@@ -200,6 +208,72 @@ describe("files git can't give both versions of", () => {
     await repository.git("sparse-checkout", "set", "etl");
     const diff = await compare(repository, { bundleRoot: path.join(repository.root, "etl") });
     expect(diff).toMatchObject({ status: "compared", changes: [], notAnalyzed: [{ file: "shared/b.yml", reason: "notOnDisk" }] });
+  });
+
+  /** What was left out, and why. */
+  const leftOut = (diff: Awaited<ReturnType<typeof compare>>) =>
+    diff.status === "compared" ? diff.notAnalyzed.flatMap((entry) => (entry.code === "file" ? [`${entry.file}: ${entry.reason}`] : [])) : diff.reason;
+  const POINTER = "version https://git-lfs.github.com/spec/v1\noid sha256:1\nsize 1\n";
+  const FILTER = "resources/b.yml filter=lfs\n";
+
+  test("a filter that only one version has", async () => {
+    const [stored, plain] = [{ ...BEFORE, "resources/b.yml": POINTER, ".gitattributes": FILTER }, { ...BEFORE, ".gitattributes": "" }];
+    for (const [before, after] of [[stored, plain], [plain, stored]] as const) {
+      for (const isCommitted of [false, true]) {
+        const repository = await branch(before, after);
+        if (isCommitted) await repository.commit();
+        const diff = await compare(repository);
+        expect([names(diff), leftOut(diff)]).toEqual([[], ["resources/b.yml: gitFilter"]]);
+      }
+    }
+  });
+
+  /** On Windows a test can't always make a link, so the commit gets it straight from its text. */
+  const link = async (repository: GitRepository, name: string, target: string) => {
+    const file = path.join(repository.root, ".git", "link");
+    await writeFile(file, target);
+    const id = await repository.git("hash-object", "-w", file);
+    await repository.git("update-index", "--add", "--cacheinfo", `120000,${id},${name}`);
+    await repository.git("commit", "-qm", "link");
+  };
+  /** `before` and its links on main, and `after` on disk on a branch, where the links are gone. */
+  const linked = async (before: Files, links: Record<string, string>, after: Files = {}) => {
+    const repository = await GitRepository.create(path.join(folder, String(made++)), before);
+    for (const [name, target] of Object.entries(links)) await link(repository, name, target);
+    await repository.git("checkout", "-qb", "feat");
+    await repository.write(after);
+    return repository;
+  };
+  const HERE = { "databricks.yml": BEFORE["databricks.yml"] };
+
+  test("a link to one that is stored through a filter, or to a folder with one", async () => {
+    const stored = { ...HERE, "store/b.yml": POINTER, ".gitattributes": "store/b.yml filter=lfs\n" };
+    const now = { "resources/b.yml": jobs({ b: "two" }) };
+    for (const links of [{ "resources/b.yml": "../store/b.yml" }, { resources: "store" }] as Record<string, string>[]) {
+      const diff = await compare(await linked(stored, links, now));
+      expect([names(diff), leftOut(diff)]).toEqual([[], ["resources/b.yml: gitFilter"]]);
+    }
+  });
+
+  test("a link out of the repository that is a folder now, or gone", async () => {
+    for (const [after, expected] of [[{ "resources/b.yml": jobs({ b: "two" }) }, "resources/b.yml: outsideRepository"], [{}, "resources: outsideRepository"]] as const) {
+      const diff = await compare(await linked(HERE, { resources: "../elsewhere" }, after));
+      expect([names(diff), leftOut(diff)]).toEqual([[], [expected]]);
+    }
+    // One that no include goes through is nobody's business.
+    expect(leftOut(await compare(await linked(HERE, { docs: "../elsewhere" })))).toEqual([]);
+  });
+
+  test("links that lead round in a circle, or to nothing", async () => {
+    const diff = await compare(await linked(HERE, { "resources/a.yml": "b.yml", "resources/b.yml": "a.yml", "resources/c.yml": "gone.yml" }));
+    expect([names(diff), leftOut(diff)]).toEqual([[], ["resources/a.yml: brokenLink", "resources/b.yml: brokenLink", "resources/c.yml: brokenLink"]]);
+  });
+
+  test("a link to a file of any kind, straight, through a folder or through another link, is read", async () => {
+    const store = { ...HERE, "store/b.txt": jobs({ b: "two" }), "store/deep/c.yml": jobs({ c: "three" }) };
+    const links = { "store/again.yml": "b.txt", "resources/b.yml": "../store/again.yml", more: "store/deep", "resources/c.yml": "../more/c.yml" };
+    const diff = await compare(await linked(store, links, { "resources/b.yml": jobs({ b: "new" }), "resources/c.yml": jobs({ c: "three" }) }));
+    expect([names(diff), leftOut(diff)]).toEqual([["changed b name"], []]);
   });
 
   test("databricks.yml itself: nothing to compare", async () => {

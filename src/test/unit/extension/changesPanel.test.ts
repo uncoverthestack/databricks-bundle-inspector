@@ -5,6 +5,7 @@ import path from "node:path";
 
 const mockShown: { command: string; args: unknown[] }[] = [];
 const mockPanels: MockPanel[] = [];
+const mockWatchers: { folder: string; pattern: string; isOpen: boolean; tell: (file: string) => void; kinds: () => number }[] = [];
 let mockPick: string | undefined;
 interface MockPanel {
   visible: boolean;
@@ -68,7 +69,9 @@ jest.mock(
     return {
       Uri, EventEmitter, Position, Range, Disposable,
       ThemeIcon: class {},
-      RelativePattern: class {},
+      RelativePattern: class {
+        constructor(readonly base: { fsPath: string }, readonly pattern: string) {}
+      },
       ViewColumn: { One: 1 },
       FileType: { File: 1 },
       FileSystemError: { FileNotFound: () => new Error("not found"), NoPermissions: () => new Error("read-only") },
@@ -84,7 +87,13 @@ jest.mock(
       workspace: {
         workspaceFolders: undefined,
         registerFileSystemProvider: () => ({ dispose: () => {} }),
-        createFileSystemWatcher: () => ({ onDidCreate: () => {}, onDidChange: () => {}, dispose: () => {} }),
+        createFileSystemWatcher: ({ base, pattern }: { base: { fsPath: string }; pattern: string }) => {
+          const listeners: ((uri: unknown) => void)[] = [];
+          const listen = (listener: (uri: unknown) => void) => listeners.push(listener);
+          const watcher = { folder: base.fsPath, pattern, isOpen: true, tell: (file: string) => listeners[0]!(Uri.file(file)), kinds: () => listeners.length };
+          mockWatchers.push(watcher);
+          return { onDidCreate: listen, onDidChange: listen, onDidDelete: listen, dispose: () => (watcher.isOpen = false) };
+        },
       },
     };
   },
@@ -129,7 +138,7 @@ afterAll(async () => {
   await rm(folder, { recursive: true, force: true, maxRetries: 5 });
 });
 beforeEach(() => {
-  for (const list of [mockShown, mockPanels, mockCompared]) list.length = 0;
+  for (const list of [mockShown, mockPanels, mockCompared, mockWatchers]) list.length = 0;
   mockPick = undefined;
 });
 
@@ -220,6 +229,54 @@ describe("the tab", () => {
     expect(old).toMatchObject({ command: "vscode.open", args: [{ scheme: OLD_VERSION_SCHEME }, { selection: { start: { line: 1 } } }, "a.yml (old version)"] });
     expect(notebook).toMatchObject({ command: "vscode.open", args: [{ scheme: "file" }, undefined, undefined] });
     expect(diff).toMatchObject({ command: "vscode.diff", args: [{ scheme: OLD_VERSION_SCHEME }, { scheme: "file" }, "a.yml (old version ↔ now)"] });
+    panel.dispose();
+  });
+});
+
+describe("what makes it compare again", () => {
+  const opened = async () => {
+    const { panel, root } = changesPanel();
+    await panel.open(root);
+    await until(() => lastState() === "compared" && mockWatchers.length === 3);
+    const at = (pattern: RegExp) => mockWatchers.find((watcher) => pattern.test(watcher.pattern))!;
+    return { panel, root, files: at(/^\*\*/), own: at(/logs/), shared: at(/refs/) };
+  };
+  const again = (count: number) => until(() => mockCompared.length === count && lastState() === "compared");
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 700));
+
+  test("any file of the bundle, new, saved or gone, but not one Git ignores or Git's own", async () => {
+    await writeFile(path.join(repository.root, ".gitignore"), "out/\n");
+    const { panel, root, files } = await opened();
+    expect([files.folder, files.kinds()]).toEqual([root, 3]);
+    files.tell(path.join(root, "src", "helper.py"));
+    files.tell(path.join(root, "out", "a.txt"));
+    await again(2);
+    files.tell(path.join(root, "web", "app.css"));
+    await again(3);
+    files.tell(path.join(root, "out", "a.txt"));
+    files.tell(path.join(root, ".git", "index"));
+    await pause();
+    expect(mockCompared).toHaveLength(3);
+    panel.dispose();
+    expect(mockWatchers.map(({ isOpen }) => isOpen)).toEqual([false, false, false]);
+  });
+
+  test("a branch that moved without a switch here, with or without Git's logs", async () => {
+    const { panel, root, own, shared } = await opened();
+    expect([own.folder, shared.folder]).toEqual([path.join(root, ".git"), path.join(root, ".git")]);
+    shared.tell(path.join(root, ".git", "refs", "remotes", "origin", "main.lock"));
+    await pause();
+    expect(mockCompared).toHaveLength(1);
+    shared.tell(path.join(root, ".git", "refs", "remotes", "origin", "main"));
+    await again(2);
+    shared.tell(path.join(root, ".git", "packed-refs"));
+    await again(3);
+    own.tell(path.join(root, ".git", "HEAD"));
+    await again(4);
+    mockPanels[0]!.show(false);
+    shared.tell(path.join(root, ".git", "packed-refs"));
+    await pause();
+    expect(mockCompared).toHaveLength(4);
     panel.dispose();
   });
 });

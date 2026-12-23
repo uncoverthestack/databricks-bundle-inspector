@@ -23,6 +23,7 @@ const FILE_REASONS: Readonly<Record<FileReason, string>> = {
   notDownloaded: "its old version isn't in this clone",
   outsideRepository: "it is outside this repository",
   tooLarge: "it is too large",
+  brokenLink: "it is a link to a file or folder that isn't in its version",
 };
 
 export interface CannotCompareWords {
@@ -56,7 +57,9 @@ export function cannotCompareWords(reason: CannotCompare, comparedWith: Compared
       return { title: "This repository has no commits yet.", next: "Commit the bundle once. Later changes are compared with that.", offers: [] };
     case "noBranch":
       if (needsBranch(comparedWith)) {
-        return { title: "Pick a branch to compare with.", next: "This repository has no main or master branch.", offers: others, branches: comparedWith.others ?? [] };
+        const hasUsual = (comparedWith.others ?? []).some((name) => name === "main" || name === "master");
+        const next = hasUsual ? "Git has no clear record of the branch yours was made from." : "This repository has no main or master branch.";
+        return { title: "Pick a branch to compare with.", next, offers: others, branches: comparedWith.others ?? [] };
       }
       return {
         title: reason.branch === undefined ? "No branch to compare with was found." : `Branch ${reason.branch} was not found.`,

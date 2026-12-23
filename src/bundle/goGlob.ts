@@ -127,7 +127,7 @@ export function matchGoSegment(pattern: string, name: string): boolean | undefin
 }
 
 /** An `include` entry's segments, as `globSync` walks them: `./resources/*.yml` is `resources`, `*.yml`. */
-function patternSegments(entry: string, platform: NodeJS.Platform): string[] {
+export function patternSegments(entry: string, platform: NodeJS.Platform = process.platform): string[] {
   // Go's filepath.Match: "On Windows, escaping is disabled. Instead, '\\' is treated as
   // path separator." So on Windows `resources\*.yml` means `resources/*.yml`.
   const pattern = platform === "win32" ? entry.replace(/\\/g, "/") : entry;

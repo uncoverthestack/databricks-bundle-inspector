@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, jest, test } from "@jest/globals";
-import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { branchStart, headLog, oldFile, otherBranches } from "../../../bundle/diff/gitVersions.js";
+import { branchStart, gitChangePlaces, oldFile, otherBranches, readOldFiles, startingPoint, writeOldFiles } from "../../../bundle/diff/gitVersions.js";
 import { GitRepository, useEmptyGitSettings } from "../../gitRepository.js";
 
 /** What the Bundle Changes tab asks Git, on real repositories. The comparison's own questions are in `compareWithGit.test.ts`. */
@@ -99,6 +99,27 @@ describe("the branch the work is compared with, as people say it", () => {
     await repository.git("branch", "develop");
     await forgetHow(repository);
     expect(await startOf(repository)).toEqual({ with: usual, leftIt: true, others: ["develop"] });
+  });
+
+  test("made on one branch and first checked out from another: asked for, unless the usual one has where it started", async () => {
+    for (const isCloned of [false, true]) {
+      const origin = await create({}, "origin");
+      await origin.git("checkout", "-qb", "develop");
+      await origin.commit({ "d.yml": "d: 1\n" });
+      await origin.git("checkout", "-q", "main");
+      const repository = isCloned ? await origin.clone("me") : origin;
+      await repository.git("checkout", "-q", "develop");
+      await repository.git("branch", "mine", "HEAD");
+      await repository.git("checkout", "-q", "main");
+      await repository.git("checkout", "-q", "mine");
+      const start = await branchStart(repository.root);
+      expect([start.branch, start.others.map(({ name }) => name).sort()]).toEqual([undefined, ["develop", "main"]]);
+      expect(await startingPoint(repository.root)).toEqual({});
+      // Once main has develop's work, comparing with it only shows what is mine.
+      await repository.git("branch", "-f", "main", "develop");
+      if (isCloned) await repository.git("update-ref", "refs/remotes/origin/main", "develop");
+      expect((await branchStart(repository.root)).branch).toBe("main");
+    }
   });
 
   test("no record, no main and no master: none is named, and the ones there are offered, the server's first one before the others", async () => {
@@ -199,17 +220,91 @@ describe("a file as a commit has it", () => {
   });
 });
 
-test("Git's log of what was checked out grows with a commit and a switch, in a worktree too", async () => {
+describe("the old files, written for the CLI to read", () => {
+  const POINTS = "120000";
+  /** A commit with entries Git itself would not make from a folder on disk. */
+  const commitOfTree = async (repository: GitRepository, entries: Record<string, [mode: string, text: string]>) => {
+    for (const [name, [mode, text]] of Object.entries(entries)) {
+      const file = path.join(repository.root, ".git", "entry");
+      await writeFile(file, text);
+      await repository.git("update-index", "--add", "--cacheinfo", `${mode},${await repository.git("hash-object", "-w", file)},${name}`);
+    }
+    await repository.git("commit", "-qm", "tree");
+    return repository.git("rev-parse", "HEAD");
+  };
+  const everything = async (root: string) => (await readdir(root, { recursive: true, withFileTypes: true })).filter((entry) => !entry.isDirectory());
+  const written = async (repository: GitRepository, commit: string, leftOut: string[] = [], batch?: number) => {
+    const copies = await mkdtemp(path.join(folder, "copy-"));
+    const copy = path.join(copies, "deep", "copy");
+    await mkdir(copy, { recursive: true });
+    const old = await readOldFiles(repository.root, commit, "", copies);
+    await writeOldFiles(old, [...old.offLimits.keys(), ...leftOut], copy, batch);
+    return { old, copy, copies };
+  };
+
+  test("are files and never links, and nothing is written outside the copy", async () => {
+    const repository = await create({ "databricks.yml": 'include: ["*/*.yml", "*.yml"]\n', "real/x.yml": "x: 1\n" });
+    const outside = await mkdtemp(path.join(folder, "outside-"));
+    await writeFile(path.join(outside, "victim.yml"), "keep me\n");
+    const commit = await commitOfTree(repository, {
+      // Each step stays inside by its text alone. Where \`one\` leads, two steps up are outside.
+      "a/b/c/keep.txt": ["100644", ""],
+      one: [POINTS, "a/b/c"],
+      two: [POINTS, "one/../../../../.."],
+      three: [POINTS, outside],
+      "four/x.yml": [POINTS, "../three/victim.yml"],
+      five: [POINTS, "real"],
+      "loop/self": [POINTS, "../loop"],
+      "loop/a.yml": [POINTS, "self/self/b.yml"],
+      "loop/b.yml": [POINTS, "a.yml"],
+    });
+    const { old, copy, copies } = await written(repository, commit, ["two/victim.yml", "three/victim.yml", "five/new.yml", "../escape.yml", "a/../../escape.yml"]);
+    for (const entry of await everything(copies)) expect([entry.name, entry.isFile()]).toEqual([entry.name, true]);
+    expect((await everything(copies)).filter(({ parentPath }) => !path.join(parentPath, "").startsWith(copy)).map(({ name }) => name)).toEqual(["old-index"]);
+    expect(await readFile(path.join(outside, "victim.yml"), "utf8")).toBe("keep me\n");
+    expect(await readFile(path.join(copy, "five", "x.yml"), "utf8")).toBe("x: 1\n");
+    expect(await readFile(path.join(copy, "five", "new.yml"), "utf8")).toBe("");
+    expect(Object.fromEntries(old.offLimits)).toEqual({
+      two: "outsideRepository",
+      three: "outsideRepository",
+      "four/x.yml": "outsideRepository",
+      "loop/a.yml": "brokenLink",
+      "loop/b.yml": "brokenLink",
+    });
+  });
+
+  test("large data nothing includes is not read, and what is read comes in parts", async () => {
+    const data = JSON.stringify("x".repeat(2 * 1024 * 1024));
+    const repository = await create({ "databricks.yml": 'include: ["resources/*.json"]\n', "data/a.json": data, "data/b.json": data, "resources/c.json": data, "small.json": "{}" });
+    const { old, copy } = await written(repository, "HEAD", [], 100);
+    expect(old.offLimits.size).toBe(0);
+    const sizes = await Promise.all(["data/a.json", "data/b.json", "resources/c.json", "small.json", "a.yml"].map(async (name) => (await stat(path.join(copy, name))).size));
+    expect(sizes).toEqual([0, 0, data.length, 2, 5]);
+  });
+
+  test("the attributes of a commit are read without its hooks, and the repository's index stays as it is", async () => {
+    const repository = await create({ "databricks.yml": "a: 1\n", "b.yml": "b: 1\n", ".gitattributes": "b.yml filter=lfs\n" });
+    const commit = await repository.git("rev-parse", "HEAD");
+    await repository.commit({ ".gitattributes": "" });
+    const started = path.join(repository.root, "started").replaceAll("\\", "/");
+    await mkdir(path.join(repository.root, ".git", "hooks"), { recursive: true });
+    await writeFile(path.join(repository.root, ".git", "hooks", "post-index-change"), `#!/bin/sh\ntouch "${started}"\n`, { mode: 0o755 });
+    const index = await readFile(path.join(repository.root, ".git", "index"));
+    const { old } = await written(repository, commit);
+    expect(Object.fromEntries(old.offLimits)).toEqual({ "b.yml": "gitFilter" });
+    expect(await readFile(path.join(repository.root, ".git", "index"))).toEqual(index);
+    expect(await readdir(repository.root)).not.toContain("started");
+  });
+});
+
+test("the files Git writes for a commit, a switch and a fetch, in a worktree too", async () => {
   const repository = await create();
-  const worktree = new GitRepository(path.join(path.dirname(repository.root), "wt"));
-  await repository.git("worktree", "add", "-q", "-b", "wt", worktree.root);
-  for (const { root, git } of [repository, worktree].map((each) => ({ root: each.root, git: each.git.bind(each) }))) {
-    const file = (await headLog(root))!;
-    const lines = async () => (await readFile(file, "utf8")).trim().split("\n").length;
-    const before = await lines();
-    await git("commit", "-qm", "x", "--allow-empty");
-    await git("checkout", "-qb", `other-${path.basename(root)}`);
-    expect(await lines()).toBe(before + 2);
+  await repository.git("worktree", "add", "-q", "-b", "tree", "../tree");
+  for (const root of [repository.root, path.join(path.dirname(repository.root), "tree")]) {
+    const places = (await gitChangePlaces(root))!;
+    const isThere = async (file: string) => (await stat(file).catch(() => undefined)) !== undefined;
+    expect(await isThere(path.join(places.own, "HEAD"))).toBe(true);
+    expect(await isThere(path.join(places.shared, "refs", "heads", "tree"))).toBe(true);
   }
-  expect(await headLog(await mkdtemp(path.join(folder, "plain-")))).toBeUndefined();
+  expect(await gitChangePlaces(await mkdtemp(path.join(folder, "plain-")))).toBeUndefined();
 });
