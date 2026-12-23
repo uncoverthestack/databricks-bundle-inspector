@@ -221,7 +221,14 @@ describe("BundleOverview with the bundle settings card", () => {
     const html = renderOverview({ problemsOnly: true });
 
     expect(html).toContain("data-bundle-settings-panel");
-    expect(html).toContain("2 resources with no problems");
+  });
+
+  test("Issues shows every resource when none has a problem (#1138)", () => {
+    const html = renderOverview({ problemsOnly: true });
+
+    expect([...html.matchAll(/data-overview-item="/g)]).toHaveLength(2);
+    expect(html).toContain("data-overview-no-problems");
+    expect(html).not.toContain("data-overview-show-all");
   });
 
   test("the thank-you card shows only while it can be closed, and not over a selected box (#1132)", () => {
