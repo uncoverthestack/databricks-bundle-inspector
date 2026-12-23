@@ -18,7 +18,7 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 
 - [Files and paths](#files-and-paths): `missing_file`, `notebook_missing_extension`, `missing_pipeline_source`, `unsupported_pipeline_file`, `missing_library`, `not_a_notebook`, `file_is_a_notebook`, `notebook_byte_order_mark`, `path_is_a_folder`, `excluded_from_sync`, `path_not_checked`, `same_workspace_path`, `file_scan_failed`, `check_incomplete`
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`
-- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `triggers_with_legacy_trigger`, `continuous_trigger_combined`, `too_many_triggers`, `unknown_task_reference`, `task_reference_needs_quotes`, `environment_on_legacy_compute`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `task_without_type`, `task_reference_not_upstream`, `input_outside_for_each`, `input_key_not_in_loop_items`, `condition_task_in_for_each`, `run_job_unknown_job`, `condition_operand_not_number`, `condition_default_not_number`, `condition_op_invalid`, `condition_operand_missing`, `outcome_without_condition`, `invalid_outcome`, `outcome_missing`, `depends_on_both_outcomes`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `for_each_run_job_concurrency`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `run_job_parameter_singular`, `run_job_parameter_reference_with_dot`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
+- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `triggers_with_legacy_trigger`, `continuous_trigger_combined`, `too_many_triggers`, `unknown_task_reference`, `task_reference_needs_quotes`, `environment_on_legacy_compute`, `environment_on_run_job_task`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `task_without_type`, `task_reference_not_upstream`, `input_outside_for_each`, `input_key_not_in_loop_items`, `condition_task_in_for_each`, `run_job_unknown_job`, `condition_operand_not_number`, `condition_default_not_number`, `condition_op_invalid`, `condition_operand_missing`, `outcome_without_condition`, `invalid_outcome`, `outcome_missing`, `depends_on_both_outcomes`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `for_each_run_job_concurrency`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `run_job_parameter_singular`, `run_job_parameter_reference_with_dot`, `run_job_notebook_params_reference`, `run_job_notebook_params_rejected`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
 - [Compute](#compute): `runtime_end_of_support`
 - [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameters_not_checked`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_from_other_branch`, `task_value_from_condition_task`, `task_value_from_disabled_task`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`, `warehouse_notebook_not_sql`
 - [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `wheel_artifact_without_build`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `inspector_check_failed`
@@ -394,6 +394,17 @@ A task uses `environment_key` with explicitly configured classic compute on a ru
 - **Checked:** CLI v1.30.0, 2026-12-06, two deployment-only tests on a classic-capable workspace. Removing the environment allowed deployment without starting a cluster; serverless controls deployed and ran twice on the serverless workspace.
 - **Limits:** existing clusters, unresolved runtime versions and runtime 19 or later are left alone. [Classic Environments mode](https://docs.databricks.com/aws/en/compute/environments-mode) supports newer standard compute, so combining a cluster and an environment is not itself a mistake.
 
+### `environment_on_run_job_task`
+
+A Run Job task sets `environment_key`.
+
+- **Severity:** error.
+- **Example:** `environment_key: default` beside `run_job_task`. Validate passes, then deploy fails with `A task environment can only be provided for task call using serverless compute or classic compute with environments mode enabled. Otherwise, configure libraries using dependent_libraries.`
+- **Fix:** remove `environment_key` from the task. Set the environment on the tasks of the job it runs.
+- **Scope:** a Run Job task, and a for-each task's inner Run Job task.
+- **Limits:** other task types were not tested and are not reported. An `environment_key` left as a variable is not judged. A task that also has another task type gets `multiple_task_types` instead.
+- **Checked:** Free Edition, Databricks CLI v1.32.0, 2026-12-22, two deploys each, directly and in a loop. The same Run Job task without the key deployed and ran, beside a notebook task that keeps it.
+
 ### `multiple_task_types`
 
 A task has more than one task type, such as `notebook_task` and `spark_python_task`. Usually a target sets a different type than the base task: a target's task settings are joined with the base task's by `task_key`, so the new type is added beside the old one rather than replacing it.
@@ -647,6 +658,28 @@ A value in `run_job_task.job_parameters` has a dot in a `{{job.parameters.…}}`
 - **Scope:** the reference as the whole value or inside other text, in a direct Run Job task or a for-each task's inner Run Job task. In other task fields the same reference fails at deploy and is `job_parameter_reference_with_dot`. A dotted name is not also reported as `run_job_parameter_not_declared`.
 - **Limits:** only `{{job.parameters.a.b}}` with no spaces or brackets failed live. The spaced (`{{ job.parameters.a.b }}`) and bracketed (`{{job.parameters.[a.b]}}`) forms were not tested and are not reported here.
 - **Checked:** Free Edition, Databricks CLI v1.30.0, 2026-12-08, two runs, and again with the live probe on CLI v1.31.0, 2026-12-10, two runs. A reference to a name without a dot resolved, and the child job received the parent's value.
+
+### `run_job_notebook_params_reference`
+
+A value in a Run Job task's older `notebook_params` field has a dynamic reference, such as `{{job.parameters.env}}`.
+
+- **Severity:** error.
+- **Example:** `notebook_params: {env: "{{job.parameters.env}}"}`. Validate passes, then deploy fails with `References can only be used in job parameters.`, even when the reference is correct.
+- **Fix:** move all of the task's `notebook_params` to `job_parameters`. A task can't use both.
+- **Scope:** references that start with `job.`, `task.`, `tasks.` or `workspace.`, and `{{input}}`, alone or inside other text, in a direct Run Job task or a for-each task's inner one. Reported once per task.
+- **Limits:** other text in braces, such as `{{not_a_reference}}`, deploys and is not reported. A misspelled reference (`{{job.nosuch}}`) fails deploy too, with `Invalid reference` instead. `{{ input }}` with a space before the closing braces was not tested and is not reported. Only `notebook_params` is checked: the other older fields (`jar_params`, `python_params`, `spark_submit_params`, `sql_params`) were not tested. When a target sets the task again, it is checked only once that target is picked.
+- **Checked:** Free Edition, Databricks CLI v1.32.0, 2026-12-22, two deploys for each form. A plain value deployed and ran, and the child notebook read it.
+
+### `run_job_notebook_params_rejected`
+
+A Run Job task uses the older `notebook_params` field where Databricks refuses it when the job runs.
+
+- **Severity:** error.
+- **Example:** `notebook_params: {env: prod}` sent to a job that declares `parameters`. Validate and deploy pass, then the task fails with `Cannot use legacy parameters (notebook_params, ...) because the job has job parameters configured. Use the 'job_parameters' field instead.` With `job_parameters` on the same task, it fails with `job_parameters can not be used in combination with notebook_params.`
+- **Fix:** use `job_parameters` only.
+- **Scope:** a direct Run Job task or a for-each task's inner one. Reported once per task, and not beside `run_job_notebook_params_reference`, which fails first and has the same fix.
+- **Limits:** the job it runs must be in the bundle for its parameters to be known. An empty `notebook_params` is accepted. Only `notebook_params` is checked: the other older fields were not tested. When a target sets the task again, it is checked only once that target is picked.
+- **Checked:** Free Edition, Databricks CLI v1.32.0, 2026-12-22, two runs each. `notebook_params` sent to a job without parameters ran, and the child notebook read the value.
 
 ### `job_parameter_reference_with_dot`
 

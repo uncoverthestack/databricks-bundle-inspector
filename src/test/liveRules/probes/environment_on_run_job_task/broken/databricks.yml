@@ -1,0 +1,25 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    child:
+      name: __NAME__-child
+      tasks:
+        - task_key: inspect
+          notebook_task:
+            notebook_path: ./child.py
+    probe:
+      name: __NAME__
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "5"
+      tasks:
+        - task_key: call
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+          environment_key: default
