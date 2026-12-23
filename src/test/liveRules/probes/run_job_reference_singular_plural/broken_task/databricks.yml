@@ -1,0 +1,33 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    child:
+      name: __NAME__-child
+      parameters:
+        - name: v
+          default: child-default
+      tasks:
+        - task_key: show
+          notebook_task:
+            notebook_path: ./show.py
+    probe:
+      name: __NAME__
+      parameters:
+        - name: source
+          default: parent-sentinel
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: call
+          depends_on:
+            - task_key: load
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              v: "{{task.load.values.rows}}"

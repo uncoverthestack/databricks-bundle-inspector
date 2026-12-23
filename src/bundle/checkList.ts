@@ -102,6 +102,8 @@ export const CHECKS = {
   run_job_parameter_not_declared: { family: "jobs", stops: "advice" },
   run_job_parameter_singular: { family: "jobs", stops: "run" },
   run_job_parameter_reference_with_dot: { family: "jobs", stops: "run" },
+  run_job_reference_singular_plural: { family: "jobs", stops: "run" },
+  reference_singular_plural: { family: "jobs", stops: "deploy" },
   run_job_notebook_params_reference: { family: "jobs", stops: "deploy" },
   run_job_notebook_params_rejected: { family: "jobs", stops: "run" },
   job_parameter_reference_with_dot: { family: "jobs", stops: "deploy" },

@@ -18,7 +18,7 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 
 - [Files and paths](#files-and-paths): `missing_file`, `notebook_missing_extension`, `missing_pipeline_source`, `unsupported_pipeline_file`, `missing_library`, `not_a_notebook`, `file_is_a_notebook`, `notebook_byte_order_mark`, `path_is_a_folder`, `excluded_from_sync`, `path_not_checked`, `same_workspace_path`, `file_scan_failed`, `check_incomplete`
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`
-- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `triggers_with_legacy_trigger`, `continuous_trigger_combined`, `too_many_triggers`, `unknown_task_reference`, `task_reference_needs_quotes`, `reference_needs_backticks`, `environment_on_legacy_compute`, `environment_on_run_job_task`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `task_without_type`, `task_reference_not_upstream`, `input_outside_for_each`, `input_key_not_in_loop_items`, `condition_task_in_for_each`, `run_job_unknown_job`, `condition_operand_not_number`, `condition_default_not_number`, `condition_op_invalid`, `condition_operand_missing`, `outcome_without_condition`, `invalid_outcome`, `outcome_missing`, `depends_on_both_outcomes`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `for_each_run_job_concurrency`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `run_job_parameter_singular`, `run_job_parameter_reference_with_dot`, `run_job_notebook_params_reference`, `run_job_notebook_params_rejected`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
+- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `triggers_with_legacy_trigger`, `continuous_trigger_combined`, `too_many_triggers`, `unknown_task_reference`, `task_reference_needs_quotes`, `reference_needs_backticks`, `environment_on_legacy_compute`, `environment_on_run_job_task`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `task_without_type`, `task_reference_not_upstream`, `input_outside_for_each`, `input_key_not_in_loop_items`, `condition_task_in_for_each`, `run_job_unknown_job`, `condition_operand_not_number`, `condition_default_not_number`, `condition_op_invalid`, `condition_operand_missing`, `outcome_without_condition`, `invalid_outcome`, `outcome_missing`, `depends_on_both_outcomes`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `for_each_run_job_concurrency`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `run_job_parameter_singular`, `run_job_parameter_reference_with_dot`, `run_job_notebook_params_reference`, `run_job_notebook_params_rejected`, `run_job_reference_singular_plural`, `reference_singular_plural`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
 - [Compute](#compute): `runtime_end_of_support`
 - [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameters_not_checked`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_from_other_branch`, `task_value_from_condition_task`, `task_value_from_disabled_task`, `task_value_key_not_set`, `task_value_not_primitive`, `secret_scope_name_mismatch`, `run_target_not_found`, `run_shares_cell`, `warehouse_notebook_not_sql`
 - [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `wheel_artifact_without_build`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `inspector_check_failed`
@@ -658,7 +658,8 @@ A value in `run_job_task.job_parameters` refers to `{{job.parameter.<name>}}`, w
 - **Example:** `env: "{{job.parameter.source}}"`. Validate and deploy pass, then the task fails with `Unexpected error while resolving references`, even when the calling job declares `source`.
 - **Fix:** write `{{job.parameters.<name>}}`.
 - **Scope:** the reference as the whole value or inside other text (`run-{{job.parameter.source}}`), in a direct Run Job task or a for-each task's inner Run Job task. Each value is reported once.
-- **Limits:** only these forms failed live. A spaced (`{{ job.parameter.x }}`) or bracketed form, and the same text in other task fields such as `notebook_task.base_parameters`, were not tested and are not reported. Other unfamiliar brace text is not treated as a mistake: `{{not_a_reference}}` reaches the child job as literal text. Other malformed reference forms have not been tested.
+- **Limits:** only these forms failed live. A spaced (`{{ job.parameter.x }}`) or bracketed form was not tested and is not reported. In other task fields deploy fails instead: `reference_singular_plural`. Other unfamiliar brace text is not treated as a mistake: `{{not_a_reference}}` reaches the child job as literal text. Other malformed reference forms have not been tested.
+- **Not reported:** a value whose name is also one of this job's parameters. The job parameter replaces it before the reference is read, and the run passes (probe `working_same_name`, Free Edition and a trial workspace, Databricks CLI v1.33.0, 2026-12-23).
 - **Checked:** Free Edition, Databricks CLI v1.30.0, 2026-12-07, two runs each: an undeclared name, a declared name, inside other text and in a loop's inner task all failed at run time; the same job written with `{{job.parameters.source}}` ran, and the child job received the resolved value. First seen in the #788 live matrix (2026-12-04, two runs).
 
 ### `run_job_parameter_reference_with_dot`
@@ -670,7 +671,39 @@ A value in `run_job_task.job_parameters` has a dot in a `{{job.parameters.…}}`
 - **Fix:** rename the parameter without a dot, for example `a_b`, and use that name in the reference.
 - **Scope:** the reference as the whole value or inside other text, in a direct Run Job task or a for-each task's inner Run Job task. In other task fields the same reference fails at deploy and is `job_parameter_reference_with_dot`. A dotted name is not also reported as `run_job_parameter_not_declared`.
 - **Limits:** only `{{job.parameters.a.b}}` with no spaces or brackets failed live. The spaced (`{{ job.parameters.a.b }}`) and bracketed (`{{job.parameters.[a.b]}}`) forms were not tested and are not reported here.
+- **Not reported:** a value whose name is also one of this job's parameters. The job parameter replaces it before the reference is read, and the run passes (probe `working_same_name`, Free Edition and a trial workspace, Databricks CLI v1.33.0, 2026-12-23).
 - **Checked:** Free Edition, Databricks CLI v1.30.0, 2026-12-08, two runs, and again with the live probe on CLI v1.31.0, 2026-12-10, two runs. A reference to a name without a dot resolved, and the child job received the parent's value.
+
+### `run_job_reference_singular_plural`
+
+A value in `run_job_task.job_parameters` has a reference with a singular where Databricks has a plural, or the other way round.
+
+| Written | Should be |
+| --- | --- |
+| `{{tasks.load.value.rows}}` | `{{tasks.load.values.rows}}` |
+| `{{task.load.values.rows}}` | `{{tasks.load.values.rows}}` |
+| `{{job.trigger.types}}` | `{{job.trigger.type}}` |
+| `{{tasks.q.output.row}}` | `{{tasks.q.output.rows}}` |
+
+- **Severity:** error.
+- **Example:** `rows: "{{tasks.load.value.rows}}"`. Validate and deploy pass, then the task fails with `Unexpected error while resolving references`. For `output.row` the message is `SQL File/ SQL Query tasks only support the 'output.rows', ...`.
+- **Fix:** write the form the finding suggests.
+- **Scope:** only the words in the table, in that place, as the whole value or inside other text, with or without spaces, in a direct Run Job task or a for-each task's inner one. Names you choose (task keys, value keys) are never judged: `{{tasks.load.values.value}}` is right. `{{job.parameter.x}}` is `run_job_parameter_singular`.
+- **Limits:** other misspelled references, such as `{{job.start_time.isodate}}`, are not reported. `output.row` is reported only for a SQL task's output; other tasks were not tested. Names with a hyphen are not reported: Databricks doesn't read `{{tasks.my-load.value.rows}}` as a reference and passes it on as text (same runs). Names in backticks were not tested and are not reported.
+- **Not reported:** a value whose name is also one of this job's parameters. The job parameter replaces it before the reference is read, and the run passes (probe `working_same_name`, Free Edition and a trial workspace, Databricks CLI v1.33.0, 2026-12-23).
+- **Checked:** Free Edition, Databricks CLI v1.32.0, 2026-12-22, two runs each, next to the correct forms, which ran and passed the value on.
+
+### `reference_singular_plural`
+
+The same mistakes in another task field, and `{{job.parameter.x}}` where `{{job.parameters.x}}` belongs.
+
+- **Severity:** error.
+- **Example:** `base_parameters: { rows: "{{tasks.load.value.rows}}" }`. Validate passes; deploy fails with `Invalid reference: 'tasks.load.value.rows'. 'value' is unknown.`
+- **Fix:** write the form the finding suggests.
+- **Scope:** the same fields as `unknown_job_parameter`, also in a for-each task's inner task.
+- **Limits:** as for `run_job_reference_singular_plural`. A reference to a task that isn't in the job is `unknown_task_reference` only.
+- **A job parameter of the same name** changes nothing here: deploy rejects the reference before it could be replaced (Free Edition, Databricks CLI v1.33.0, 2026-12-23).
+- **Checked:** Free Edition, Databricks CLI v1.32.0, 2026-12-22, two deploys each, next to the correct forms, which deployed and ran.
 
 ### `run_job_notebook_params_reference`
 

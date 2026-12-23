@@ -1,0 +1,772 @@
+{
+  "bundle": {
+    "name": "reference-singular-plural"
+  },
+  "resources": {
+    "jobs": {
+      "child": {
+        "name": "child",
+        "parameters": [
+          {
+            "default": "child-default",
+            "name": "v"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./show.py"
+            },
+            "task_key": "show"
+          }
+        ]
+      },
+      "correct": {
+        "name": "correct",
+        "parameters": [
+          {
+            "default": "parent-sentinel",
+            "name": "source"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./load.py"
+            },
+            "task_key": "load"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "./q.sql"
+              },
+              "warehouse_id": "0123456789abcdef"
+            },
+            "task_key": "q"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{tasks.load.values.rows}}"
+              }
+            },
+            "task_key": "passed_value"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{job.trigger.type}}"
+              }
+            },
+            "task_key": "passed_types"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{tasks.q.output.rows}}"
+              }
+            },
+            "task_key": "passed_row"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{tasks.q.output.first_row}}"
+              }
+            },
+            "task_key": "passed_first_row"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{task.name}}"
+              }
+            },
+            "task_key": "passed_name"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{not_a_reference}}"
+              }
+            },
+            "task_key": "passed_literal"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{tasks.load.values.value}}"
+              }
+            },
+            "task_key": "passed_own_names"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.load.values.rows}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "in_value"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{job.trigger.type}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "in_types"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.q.output.rows}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "in_row"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.q.output.first_row}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "in_first_row"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{task.name}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "in_name"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.load.values.value}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "in_own_names"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.load.output.row}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "not_sql_output"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.laod.value.rows}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "unknown_task"
+          }
+        ]
+      },
+      "in_task": {
+        "name": "in_task",
+        "parameters": [
+          {
+            "default": "parent-sentinel",
+            "name": "source"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./load.py"
+            },
+            "task_key": "load"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "./q.sql"
+              },
+              "warehouse_id": "0123456789abcdef"
+            },
+            "task_key": "q"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.load.value.rows}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "value"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{task.load.values.rows}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "task"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{job.trigger.types}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "types"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.q.output.row}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "row"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "n-{{tasks.load.value.rows}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "embedded"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{ tasks.load.value.rows }}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "spaced"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{job.parameter.source}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "job_parameter"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "for_each_task": {
+              "inputs": "[\"a\"]",
+              "task": {
+                "notebook_task": {
+                  "base_parameters": {
+                    "v": "{{tasks.load.value.rows}}"
+                  },
+                  "notebook_path": "./show.py"
+                },
+                "task_key": "loop_inner"
+              }
+            },
+            "task_key": "loop"
+          },
+          {
+            "condition_task": {
+              "left": "{{tasks.load.value.rows}}",
+              "op": "NOT_EQUAL",
+              "right": ""
+            },
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "task_key": "condition"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "for_each_task": {
+              "inputs": "{{tasks.load.value.rows}}",
+              "task": {
+                "notebook_task": {
+                  "notebook_path": "./show.py"
+                },
+                "task_key": "loop_inputs_inner"
+              }
+            },
+            "task_key": "loop_inputs"
+          }
+        ]
+      },
+      "passed_on": {
+        "name": "passed_on",
+        "parameters": [
+          {
+            "default": "parent-sentinel",
+            "name": "source"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./load.py"
+            },
+            "task_key": "load"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "./q.sql"
+              },
+              "warehouse_id": "0123456789abcdef"
+            },
+            "task_key": "q"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{tasks.load.value.rows}}"
+              }
+            },
+            "task_key": "value"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{task.load.values.rows}}"
+              }
+            },
+            "task_key": "task"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{job.trigger.types}}"
+              }
+            },
+            "task_key": "types"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{tasks.q.output.row}}"
+              }
+            },
+            "task_key": "row"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "n-{{tasks.load.value.rows}}"
+              }
+            },
+            "task_key": "embedded"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{ tasks.load.value.rows }}"
+              }
+            },
+            "task_key": "spaced"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "q"
+              }
+            ],
+            "for_each_task": {
+              "inputs": "[\"a\"]",
+              "task": {
+                "run_job_task": {
+                  "job_id": "${resources.jobs.child.id}",
+                  "job_parameters": {
+                    "v": "{{tasks.load.value.rows}}"
+                  }
+                },
+                "task_key": "loop_inner"
+              }
+            },
+            "task_key": "loop"
+          }
+        ]
+      },
+      "replaced": {
+        "name": "replaced",
+        "parameters": [
+          {
+            "default": "from-the-job",
+            "name": "v"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./load.py"
+            },
+            "task_key": "load"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{tasks.load.value.rows}}"
+              }
+            },
+            "task_key": "run_job_value"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{job.parameter.v}}"
+              }
+            },
+            "task_key": "run_job_parameter"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{job.parameters.a.b}}"
+              }
+            },
+            "task_key": "run_job_dot"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              }
+            ],
+            "for_each_task": {
+              "inputs": "[\"a\"]",
+              "task": {
+                "run_job_task": {
+                  "job_id": "${resources.jobs.child.id}",
+                  "job_parameters": {
+                    "v": "{{tasks.load.value.rows}}"
+                  }
+                },
+                "task_key": "run_job_loop_inner"
+              }
+            },
+            "task_key": "run_job_loop"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "w": "{{tasks.load.value.rows}}"
+              }
+            },
+            "task_key": "run_job_other_name"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.load.value.rows}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "notebook"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "default": {}
+  }
+}

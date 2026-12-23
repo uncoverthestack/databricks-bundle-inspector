@@ -47,6 +47,8 @@ export interface JobStructureFinding {
     | "run_job_parameter_not_declared"
     | "run_job_parameter_singular"
     | "run_job_parameter_reference_with_dot"
+    | "run_job_reference_singular_plural"
+    | "reference_singular_plural"
     | "run_job_notebook_params_reference"
     | "run_job_notebook_params_rejected"
     | "job_parameter_reference_with_dot"
