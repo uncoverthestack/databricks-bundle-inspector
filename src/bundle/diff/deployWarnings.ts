@@ -88,10 +88,6 @@ export function mayBeRecreated(type: string, change: ValueChange, resourceNow: B
     ? changedSettings(lists.before, lists.after, change.setting.replace(/\.\[\]$/, ""), same, isListed)
     : changedSettings(change.before, change.after, change.setting, same, isListed);
   return inside.some(({ setting, change: how }) => {
-    // MANAGED is what a volume without the setting already is.
-    if (type === "volumes" && setting === "volume_type") {
-      return String(change.before ?? "MANAGED") !== String(change.after ?? "MANAGED");
-    }
     const until = RECREATED_BEFORE[`${type}.${setting}`];
     if (until) return how === "changed" && cliVersion !== undefined && isAtLeastVersion(cliVersion, until) === false;
     const since = RECREATED_SINCE[`${type}.${setting}`];

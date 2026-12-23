@@ -95,6 +95,74 @@ describe("what counts as a change", () => {
   });
 });
 
+describe("what the CLI fills in or renames by itself", () => {
+  const schedule = (more = "") => `schedule: { quartz_cron_expression: 0 0 1 * * ?, timezone_id: UTC${more} }`;
+  const one = (type: string, settings: string) => `resources: { ${type}: { a: { ${settings} } } }\n${TARGETS}`;
+
+  test("a default written down or taken out is no change", () => {
+    const pairs: [string, string][] = [
+      [job("name: n"), job("name: n\nmax_concurrent_runs: 1\nqueue: { enabled: true }")],
+      [job(schedule()), job(schedule(", pause_status: UNPAUSED"))],
+      [one("sql_warehouses", "name: w"), one("sql_warehouses", 'name: w, auto_stop_mins: "120"')],
+    ];
+    for (const [without, written] of pairs) {
+      expect(compare(without, written).changes).toEqual([]);
+      expect(compare(written, without).changes).toEqual([]);
+    }
+  });
+
+  test("a default that replaces another value, or comes with its block, is a change", () => {
+    expect(lines(compare(job("max_concurrent_runs: 5"), job("max_concurrent_runs: 1")).changes)).toEqual(["~ max_concurrent_runs: 5 > 1"]);
+    expect(lines(compare(job("max_concurrent_runs: 5"), job("name: n")).changes)).toEqual(["- max_concurrent_runs: 5", "+ name: n"]);
+    expect(lines(compare(job("name: n"), job(`name: n\n${schedule(", pause_status: UNPAUSED")}`)).changes)).toHaveLength(1);
+    expect(lines(compare(job("name: n"), job("name: n\nqueue: { enabled: false }")).changes)).toEqual(['+ queue: {"enabled":false}']);
+  });
+
+  test("a schedule switched on in a development target is a change there, since the mode pauses it", () => {
+    const targets = (dev: string, more = "") => `${more}targets: { dev: ${dev}, live: { mode: production }, prod: {} }\n`;
+    const written = (more: string) => compare(job(schedule(), more), job(schedule(", pause_status: UNPAUSED"), more)).changes.map((change) => change.targets);
+    expect(written(targets("{ mode: development }"))).toEqual([["dev"]]);
+    expect(written(targets("{ presets: { trigger_pause_status: PAUSED } }"))).toEqual([["dev"]]);
+    expect(written(targets("{ presets: { name_prefix: x } }"))).toEqual([]);
+    expect(written(targets("{}", "presets: { trigger_pause_status: PAUSED }\n"))).toEqual([["dev", "live", "prod"]]);
+    // With no target in common, any target's mode counts.
+    const renamed = (mode: string) => compare(job(schedule(), `targets: { dev: { mode: ${mode} } }\n`), job(schedule(", pause_status: UNPAUSED"), "targets: { test: {} }\n")).changes;
+    expect(renamed("development")).toHaveLength(1);
+    expect(renamed("production")).toEqual([]);
+  });
+
+  test("a task's code from Git counts only when the job had a Git source before", () => {
+    const git = "git_source: { git_url: u, git_provider: gitHub, git_branch: main }\n";
+    const task = (source = "") => `tasks: [{ task_key: t, for_each_task: { inputs: "[1]", task: { task_key: i, notebook_task: { notebook_path: n${source} } } } }]`;
+    expect(compare(job(git + task()), job(git + task(", source: GIT"))).changes).toEqual([]);
+    expect(lines(compare(job(task()), job(git + task(", source: GIT"))).changes)).toContain("+ tasks.[t].for_each_task.task.notebook_task.source: GIT");
+    expect(compare(job(git + task()), job(git + task(", source: WORKSPACE"))).changes).toHaveLength(1);
+  });
+
+  test("a job cluster without workers is a change next to autoscaling", () => {
+    const cluster = (settings: string) => job(`job_clusters: [{ job_cluster_key: k, new_cluster: { spark_version: "15"${settings} } }]`);
+    expect(compare(cluster(""), cluster(", num_workers: 0")).changes).toEqual([]);
+    expect(lines(compare(cluster(", autoscale: { max_workers: 2 }"), cluster(", num_workers: 0")).changes)).toContain("+ job_clusters.[k].new_cluster.num_workers: 0");
+  });
+
+  test("served_models moved to served_entities shows only what else changed, on the line it is written", () => {
+    const old = (settings: string) => `resources:\n  model_serving_endpoints:\n    a:\n      config:\n        served_models:\n          - name: x\n            model_name: c.s.m\n${settings}${TARGETS}`;
+    const now = (settings: string) => old(settings).replace("served_models", "served_entities").replaceAll("model_name", "entity_name").replaceAll("model_version", "entity_version");
+    const version1 = '            model_version: "1"\n';
+    expect(compare(old(version1), now(version1)).changes).toEqual([]);
+    expect(compare(now(version1), old(version1)).changes).toEqual([]);
+    const show = (from: string, to: string) => compare(from, to).changes.map((change) => [lines([change])[0], change.location?.version, change.location?.line]);
+    expect(show(old(version1), now(""))).toEqual([["- config.served_entities.[x].entity_version: 1", "old", 8]]);
+    expect(show(now(""), old(version1))).toEqual([["+ config.served_entities.[x].entity_version: 1", "new", 8]]);
+    expect(show(old(version1), old(version1.replace("1", "2")))).toEqual([["~ config.served_models.[x].model_version: 1 > 2", "new", 8]]);
+    // The CLI loses a `true` here, so the new name does switch it on.
+    const burst = "            burst_scaling_enabled: true\n";
+    expect(show(old(burst), now(burst))).toEqual([["+ config.served_entities.[x].burst_scaling_enabled: true", "new", 8]]);
+    // Not a block: left as it is.
+    expect(lines(compare(one("model_serving_endpoints", "config: { served_models: [x] }"), one("model_serving_endpoints", "config: { served_entities: [x] }")).changes)).toEqual([]);
+  });
+});
+
 describe("a target's own settings", () => {
   const withDev = (base: string, dev: string, type = "jobs") => `resources: { ${type}: { a: ${base} } }\ntargets: { dev: { resources: { ${type}: { a: ${dev} } } }, prod: {} }\n`;
 

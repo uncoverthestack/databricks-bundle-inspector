@@ -491,7 +491,7 @@ const whatADeployDoes: Case[] = [
   ["a reference to another schema", row("~ volumes.v.schema_name", RECREATED), deployed("volumes", "v", { schema_name: "${resources.schemas.b.name}" })],
   ["another schema's name written out", row("~ volumes.v.schema_name", RECREATED), deployed("volumes", "v", { schema_name: "hr" })],
   ["a schema renamed that a volume and a model point to", hasDiff && cliIsAtLeast(1, 27, 0) ? row("~ schemas.a.name") : row("~ schemas.a.name", RECREATED), deployed("schemas", "a", { name: "sales2" })],
-  ["the default volume type written out", row("+ volumes.v.volume_type"), deployed("volumes", "v", { volume_type: "MANAGED" })],
+  ["the default volume type written out", NOTHING, deployed("volumes", "v", { volume_type: "MANAGED" })],
   ["another volume type", row("+ volumes.v.volume_type", RECREATED), deployed("volumes", "v", { volume_type: "EXTERNAL" })],
   ["a catalog in capitals", row("~ volumes.v.catalog_name", RECREATED), deployed("volumes", "v", { catalog_name: "WORKSPACE" })],
   ["a dashboard's folder without /Workspace", NOTHING, deployed("dashboards", "d", { parent_path: "/Users/me" })],

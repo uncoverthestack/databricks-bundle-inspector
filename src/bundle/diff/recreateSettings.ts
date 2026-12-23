@@ -432,7 +432,7 @@ export const RECREATE_SETTINGS: Readonly<Record<string, Readonly<Record<string, 
     catalog_name: ["changed", "added", "removed"],
     schema_name: ["changed", "added", "removed"],
     storage_location: ["changed", "added", "removed"],
-    volume_type: ["changed", "added"],
+    volume_type: ["changed", "added", "removed"],
   },
   zero_ops_agents: {
     zero_ops_agent_id: ["changed", "added", "removed"],

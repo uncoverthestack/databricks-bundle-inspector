@@ -115,21 +115,6 @@ function textOf(value: unknown): unknown {
   return String(value);
 }
 
-/** Whether a line only writes down, or takes out, the value the CLI fills in by itself. */
-function isDefault(line: string, before: ParsedBundleConfig, after: ParsedBundleConfig): boolean {
-  const [type, key, parts, now] = JSON.parse(line) as [string, string, (string | { key: string; value: string })[], unknown];
-  const valueIn = (config: ParsedBundleConfig) => {
-    let value: unknown = (config.resources as Bundle["resources"])?.[type]?.[key];
-    for (const part of parts) {
-      if (typeof part === "string") value = isBlock(value) ? value[part] : undefined;
-      else value = Array.isArray(value) ? value.find((item) => isBlock(item) && item[part.key] === part.value) : undefined;
-    }
-    return JSON.stringify(textOf(value));
-  };
-  const filledIn = valueIn(before);
-  return filledIn !== '"undefined"' && filledIn === valueIn(after) && (now === "gone" || filledIn === JSON.stringify(now));
-}
-
 /** `same`, what differs, or why the CLI refused the bundle. */
 type Answer = string;
 const isRefused = (answer: Answer) => answer.startsWith("refused");
@@ -149,7 +134,7 @@ async function bothAnswers(before: Bundle, after: Bundle, targets: string[]): Pr
       // A setting taken out goes back to the CLI's default, which only the CLI's answer writes out.
       // In a job with a git source, the CLI writes out that a notebook comes from it.
       const missing = cli.filter((line) => !own.includes(line) && !line.endsWith('"source"],"GIT"]') && !line.endsWith('"source"],"WORKSPACE"]'));
-      const extra = own.filter((line) => !cli.includes(line) && !isDefault(line, a.config!, b.config!));
+      const extra = own.filter((line) => !cli.includes(line));
       const place = (line: string) => JSON.stringify((JSON.parse(line) as unknown[]).slice(0, 3));
       const backToDefault = extra.every((line) => line.endsWith('"gone"]')) && missing.map(place).sort().join() === extra.map(place).sort().join();
       return [target, backToDefault ? "same" : JSON.stringify({ onlyCli: missing.slice(0, 3), onlyOurs: extra.slice(0, 3) })];
@@ -158,12 +143,111 @@ async function bothAnswers(before: Bundle, after: Bundle, targets: string[]): Pr
   return Object.fromEntries(answers);
 }
 
+/** Targets whose mode or presets decide some of the values the CLI fills in, and some whose don't. */
+const PRESET_TARGETS: Record<string, Block> = {
+  plain: {},
+  development: { mode: "development" },
+  production: { mode: "production", run_as: { user_name: DEPLOYING_USER }, workspace: { root_path: "/Workspace/Shared/x" } },
+  paused: { presets: { trigger_pause_status: "PAUSED" } },
+  runs: { presets: { jobs_max_concurrent_runs: 7 } },
+  prefix: { presets: { name_prefix: "p_" } },
+  tags: { presets: { tags: { a: "b" } } },
+};
+/** One resource before and after an edit. */
+interface Edit {
+  name: string;
+  type: string;
+  before: Block;
+  after: Block;
+}
+
+/** Edits where "nothing changes" is true for only one of us and the CLI, in either direction and in any of the targets above. */
+async function disagreements(edits: readonly Edit[]): Promise<string[]> {
+  const bundle = (which: "before" | "after") => {
+    const resources: Record<string, Record<string, Block>> = {};
+    edits.forEach((edit, index) => ((resources[edit.type] ??= {})[`r${index}`] = edit[which]));
+    return writeBundle({ "databricks.yml": JSON.stringify({ bundle: { name: "t" }, variables: { pw: {} }, resources, targets: PRESET_TARGETS }), "one.lvdash.json": "{}" });
+  };
+  const roots = [await bundle("before"), await bundle("after")] as const;
+  const [before, after] = await Promise.all([readSignedOut("old", roots[0]), readSignedOut("new", roots[1])]);
+  const [beforeAsNew, afterAsOld] = await Promise.all([readSignedOut("new", roots[0]), readSignedOut("old", roots[1])]);
+  if (!before.ok || !after.ok || !beforeAsNew.ok || !afterAsOld.ok) return [`not read: ${JSON.stringify([before, after].filter(({ ok }) => !ok))}`];
+  const ours = {
+    "written down": compareVersions({ old: before.version, new: after.version }).changes,
+    "taken out": compareVersions({ old: afterAsOld.version, new: beforeAsNew.version }).changes,
+  };
+  const wrong = await inParallel(Object.keys(PRESET_TARGETS), async (target) => {
+    const [old, now] = await Promise.all(roots.map((root) => askCli(root, target)));
+    if (old!.error || now!.error) return [`${target}: ${old!.error ?? now!.error}`];
+    const resolved = ({ config }: Awaited<ReturnType<typeof askCli>>, { type }: Edit, index: number) =>
+      JSON.stringify(textOf((config!.resources as Bundle["resources"])?.[type]?.[`r${index}`]));
+    return edits.flatMap((edit, index) => {
+      const cliSame = resolved(old!, edit, index) === resolved(now!, edit, index);
+      return Object.entries(ours).flatMap(([how, changes]) => {
+        const weSay = changes.filter(({ resource, targets }) => resource.key === `r${index}` && targets.includes(target));
+        return cliSame === (weSay.length === 0) ? [] : [`${edit.name}, ${how}, ${target}: only ${cliSame ? "we say" : "the CLI says"} something changes`];
+      });
+    });
+  }, 4);
+  return wrong.flat();
+}
+
+/** Made from the bundle's name, folder, files or user, or an empty name for something that needs one: no fixed value. */
+const NOT_FIXED = /^(?:\w+\.permissions|(?:jobs|pipelines)\.deployment|volumes\.volume_path|\w+\.parent_path|\w+\.serialized_\w+|experiments\.name|\w+\.\w+\.\[\]\.(?:name|task_key|job_cluster_key)|model_serving_endpoints\.config\.served_entities)$/;
+
+/** What the CLI put into a resource that nobody wrote: each setting's path and value. */
+function filledIn(written: unknown, resolved: unknown, at: (string | number)[] = []): { path: (string | number)[]; value: unknown }[] {
+  if (Array.isArray(written) && Array.isArray(resolved)) return resolved.flatMap((item, index) => (index in written ? filledIn(written[index], item, [...at, index]) : []));
+  if (!isBlock(written) || !isBlock(resolved)) return [];
+  return Object.entries(resolved).flatMap(([name, value]) => (name in written ? filledIn(written[name], value, [...at, name]) : [{ path: [...at, name], value }]));
+}
+function withValue(body: Block, [first, ...rest]: readonly (string | number)[], value: unknown): Block {
+  const child = (body as Record<string | number, unknown>)[first!];
+  const next = rest.length === 0 ? value : withValue(child as Block, rest, value);
+  return (Array.isArray(body) ? Object.assign([...body], { [first!]: next }) : { ...body, [first!]: next }) as Block;
+}
+
+/** Every value the CLI fills in by itself, found by leaving each setting out of the block it belongs to. */
+async function valuesTheCliFillsIn(): Promise<{ found: Edit[]; refused: string[] }> {
+  const gitSource = { git_url: "https://example.com/x", git_provider: "gitHub", git_branch: "main" };
+  const found = new Map<string, Edit>();
+  const refused: string[] = [];
+  const look = async (type: string, bodies: Block[]): Promise<void> => {
+    const resources = Object.fromEntries(bodies.map((body, index) => [`r${index}`, body]));
+    const root = await writeBundle({ "databricks.yml": JSON.stringify({ bundle: { name: "t" }, variables: { pw: {} }, resources: { [type]: resources }, targets: { dev: {} } }), "one.lvdash.json": "{}" });
+    const { config, error } = await askCli(root, "dev");
+    if (error || !config) {
+      if (bodies.length === 1) return void refused.push(`${type} ${JSON.stringify(bodies[0])}: ${error}`);
+      const half = Math.ceil(bodies.length / 2);
+      await Promise.all([look(type, bodies.slice(0, half)), look(type, bodies.slice(half))]);
+      return;
+    }
+    bodies.forEach((body, index) => {
+      for (const { path: parts, value } of filledIn(body, (config.resources as Bundle["resources"])?.[type]?.[`r${index}`])) {
+        const name = `${type}.${parts.map((part) => (typeof part === "number" ? "[]" : part)).join(".")}`;
+        const known = found.get(name);
+        if (NOT_FIXED.test(name) || (known && JSON.stringify(known.before).length <= JSON.stringify(body).length)) continue;
+        found.set(name, { name: `${name} = ${JSON.stringify(value)}`, type, before: body, after: withValue(body, parts, value) });
+      }
+    });
+  };
+  const batches = schema.types().flatMap((type) => {
+    const alone = schema.settings(type).filter(({ path: parts }) => parts[0] !== "lifecycle").map((setting) => schema.resourceWith(setting));
+    const bodies = [{}, ...alone.map((body) => complete(type, body, true))];
+    if (type === "jobs") bodies.push(...alone.filter((body) => body.tasks).map((body) => ({ ...complete(type, body, true), git_source: gitSource })));
+    const unique = [...new Map(bodies.map((body) => [JSON.stringify(body), body])).values()];
+    return Array.from({ length: Math.ceil(unique.length / 40) }, (_, index) => ({ type, bodies: unique.slice(index * 40, index * 40 + 40) }));
+  });
+  await inParallel(batches, ({ type, bodies }) => look(type, bodies), 5);
+  return { found: [...found.values()], refused };
+}
+
 /** What the CLI insists on before it resolves a bundle. */
 const NEEDED: Record<string, Block> = {
   jobs: { name: "n" },
   pipelines: { name: "n" },
   schemas: { name: "n", catalog_name: "c" },
-  volumes: { name: "n", catalog_name: "c", schema_name: "s", volume_type: "MANAGED" },
+  volumes: { name: "n", catalog_name: "c", schema_name: "s" },
   registered_models: { name: "n", catalog_name: "c", schema_name: "s" },
   secrets: { name: "n", catalog_name: "c", schema_name: "s", value: "${var.pw}" },
   apps: { name: "n", source_code_path: "." },
@@ -396,6 +480,62 @@ describeDiff(`the bundle diff and the CLI resolve a target the same way (${datab
     expect(all.filter(({ result }) => result !== "same" && !isRefused(result))).toEqual([]);
     expect(all.filter(({ result }) => result === "same").length).toBeGreaterThan(all.length / 2);
   }, 300_000);
+
+  test("a value the CLI fills in anyway is no change when it is written down or taken out, unless a mode or preset decides it", async () => {
+    const { found, refused } = await valuesTheCliFillsIn();
+    expect(found.length).toBeGreaterThan(30);
+    // Blocks that are incomplete without the setting left out. The CLI fills in nothing for them.
+    expect(refused.length).toBeLessThan(40);
+    expect(await disagreements(found)).toEqual([]);
+  }, 180_000);
+
+  test("the same values where they do change something, and the old names of served entities", async () => {
+    const job = (name: string, before: Block, after: Block): Edit => ({ name, type: "jobs", before: { name: "n", ...before }, after: { name: "n", ...after } });
+    const cluster = (settings: Block) => ({ job_clusters: [{ job_cluster_key: "k", new_cluster: { spark_version: "15", ...settings } }] });
+    const schedule = (settings: Block) => ({ schedule: { quartz_cron_expression: "0 0 1 * * ?", timezone_id: "UTC", ...settings } });
+    const paused = job("a schedule paused", schedule({}), schedule({ pause_status: "PAUSED" }));
+    const git = { git_source: { git_url: "https://example.com/x", git_provider: "gitHub", git_branch: "main" } };
+    const notebook = (settings: Block) => ({ tasks: [{ task_key: "t", notebook_task: { notebook_path: "/n", ...settings } }] });
+    const served = (list: "served_models" | "served_entities", ...items: Block[]): Block => ({ name: "n", config: { [list]: items } });
+    const serving = (name: string, before: Block, after: Block): Edit => ({ name, type: "model_serving_endpoints", before, after });
+    const model = { name: "x", model_name: "c.s.m", model_version: "1" };
+    const entity = { name: "x", entity_name: "c.s.m", entity_version: "1" };
+    const size = { workload_size: "Small", scale_to_zero_enabled: false, environment_vars: { A: "b" }, min_provisioned_throughput: 0 };
+    expect(
+      await disagreements([
+        job("another value", {}, { max_concurrent_runs: 5 }),
+        job("a queue switched off", {}, { queue: { enabled: false } }),
+        job("an empty queue", {}, { queue: {} }),
+        job("a queue switched on again", { queue: { enabled: false } }, { queue: { enabled: true } }),
+        job("a new schedule with its default", {}, schedule({ pause_status: "UNPAUSED" })),
+        job("a schedule on, from paused", schedule({ pause_status: "PAUSED" }), schedule({ pause_status: "UNPAUSED" })),
+        job("no workers instead of autoscaling", cluster({ autoscale: { min_workers: 1, max_workers: 2 } }), cluster({ num_workers: 0 })),
+        job("no workers beside autoscaling", cluster({ autoscale: { min_workers: 1, max_workers: 2 } }), cluster({ autoscale: { min_workers: 1, max_workers: 2 }, num_workers: 0 })),
+        job("no workers written down", cluster({}), cluster({ num_workers: 0 })),
+        job("clients of a cluster, one of two", cluster({ workload_type: { clients: {} } }), cluster({ workload_type: { clients: { jobs: true } } })),
+        job("clients of a cluster, with the block", cluster({}), cluster({ workload_type: { clients: { jobs: true, notebooks: true } } })),
+        job("code from Git, and the job's Git source", notebook({}), { ...git, ...notebook({ source: "GIT" }) }),
+        job("code from Git without a Git source", notebook({}), notebook({ source: "GIT" })),
+        job("code from the workspace", { ...git, ...notebook({}) }, { ...git, ...notebook({ source: "WORKSPACE" }) }),
+        { name: "a cluster that never stops", type: "clusters", before: { cluster_name: "n" }, after: { cluster_name: "n", autotermination_minutes: 0 } },
+        { name: "a cluster without workers", type: "clusters", before: { cluster_name: "n" }, after: { cluster_name: "n", num_workers: 0 } },
+        { name: "an external volume", type: "volumes", before: { ...NEEDED.volumes }, after: { ...NEEDED.volumes, volume_type: "EXTERNAL" } },
+        serving("the new names", served("served_models", { ...model, ...size }), served("served_entities", { ...entity, ...size })),
+        serving("the new names for two", served("served_models", model, { ...model, name: "y" }), served("served_entities", entity, { ...entity, name: "y" })),
+        serving("the new names, nothing named", served("served_models", { model_name: "c.s.m", model_version: "1" }), served("served_entities", { entity_name: "c.s.m", entity_version: "1" })),
+        serving("the new names and a new version", served("served_models", model), served("served_entities", { ...entity, entity_version: "2" })),
+        serving("the new names and burst scaling off", served("served_models", { ...model, burst_scaling_enabled: false }), served("served_entities", { ...entity, burst_scaling_enabled: false })),
+        serving("the new names and burst scaling on", served("served_models", { ...model, burst_scaling_enabled: true }), served("served_entities", { ...entity, burst_scaling_enabled: true })),
+        serving("the new names, burst scaling left out", served("served_models", { ...model, burst_scaling_enabled: true }), served("served_entities", entity)),
+        serving("a new version under the old names", served("served_models", model), served("served_models", { ...model, model_version: "2" })),
+        serving("the old names, taken out", { name: "n" }, served("served_models", model)),
+      ]),
+    ).toEqual([]);
+    // What a preset itself gives still shows when it is written down.
+    expect((await disagreements([paused])).sort()).toEqual(
+      ["development", "paused"].flatMap((target) => ["taken out", "written down"].map((how) => `a schedule paused, ${how}, ${target}: only we say something changes`)).sort(),
+    );
+  }, 60_000);
 
   test("the unit tests' stand-in for a signed-out CLI gives what the CLI gives", async () => {
     const samples: Record<string, string>[] = [

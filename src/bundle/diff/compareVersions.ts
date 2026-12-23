@@ -3,6 +3,7 @@ import type { BundleDiagnostic } from "../parseBundleDiagnostics.js";
 import { own } from "../ownKeys.js";
 import { splitVariableReference, writtenVariable } from "../targetResolution.js";
 import type { BundleChange, DiffLocation, DiffResource, DiffVersion, FileReason, JobPart, NotAnalyzed, PathPart } from "./bundleDiff.js";
+import { isCliDefault, withNewServingNames, withOldServingNames } from "./cliRewrites.js";
 import { compareValues, sameValue, type SameValue, type ValueChange } from "./compareValues.js";
 import { mayBeDeleted, mayBeRecreated } from "./deployWarnings.js";
 import { isRecord, resolveResources, VariableFiller, withOverride, type Body, type BundleVersion, type ResolvedResources } from "./resolvedResources.js";
@@ -128,9 +129,24 @@ function secretTexts(sides: readonly Side[], versions: VersionsToCompare, target
   return [...texts];
 }
 
+/** Whether a target gives a preset a value of its own. Without a target in common, whether any target does. */
+function hasPreset({ config }: VersionToCompare, target: string | undefined, preset: string): boolean {
+  const shared = (config as { presets?: unknown }).presets;
+  const scopes = target === undefined ? Object.values(config.targets ?? {}) : [own(config.targets, target)];
+  const isSet = (presets: unknown) => isRecord(presets) && (own(presets, preset) ?? null) !== null;
+  return (
+    isSet(shared) ||
+    scopes.some((scope) => {
+      const { mode, presets } = (scope ?? {}) as { mode?: unknown; presets?: unknown };
+      return isSet(presets) || (mode ?? "production") !== "production";
+    })
+  );
+}
+
 function resourceChanges(versions: VersionsToCompare, target: string | undefined, old: Side, now: Side): Omit<BundleChange, "targets">[] {
   const changes: Omit<BundleChange, "targets">[] = [];
   const add = (resource: DiffResource, change: Omit<BundleChange, "targets" | "resource">) => changes.push({ resource, ...change });
+  const isPreset = (preset: string) => [versions.old, versions.new].some((version) => hasPreset(version, target, preset));
 
   for (const type of new Set([...old.resources.keys(), ...now.resources.keys()])) {
     const [before, after] = [old.resources.get(type), now.resources.get(type)];
@@ -148,8 +164,10 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
         });
         continue;
       }
-      for (const value of compareValues(oldBody, newBody, same)) {
-        add(resource, settingChange(versions, target, resource, value, newBody, same));
+      const { bodies, renamed } = withNewServingNames(type, oldBody, newBody);
+      for (const value of compareValues(...bodies, same)) {
+        if (isCliDefault(type, value, bodies, isPreset)) continue;
+        add(resource, settingChange(versions, target, resource, value, newBody, same, renamed));
       }
     }
   }
@@ -167,10 +185,13 @@ function settingChange(
   value: ValueChange,
   newBody: Body,
   same: SameValue,
+  oldNamesIn: DiffVersion | undefined,
 ): Omit<BundleChange, "targets" | "resource"> {
   const { change, path, before, after, item } = value;
-  const side = change === "removed" ? versions.old : versions.new;
-  const place = side.written.setting(type, key, path, target, item ? { value: after ?? before } : undefined);
+  const version = change === "removed" ? "old" : "new";
+  const side = versions[version];
+  const writtenPath = version === oldNamesIn ? withOldServingNames(path) : path;
+  const place = side.written.setting(type, key, writtenPath, target, item ? { value: after ?? before } : undefined);
   const variables = changedVariables(place?.written, versions, target).map((name) => ({
     name,
     ...withLocation(side.written.variableLocation(name, target)),

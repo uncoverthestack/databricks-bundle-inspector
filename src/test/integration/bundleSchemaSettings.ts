@@ -110,12 +110,15 @@ export class BundleSchema {
   }
 }
 
-/** Values to try for a setting, a pair at a time: the CLI drops a time or duration it can't read. */
+/**
+ * Values to try for a setting, a pair at a time: the CLI drops a time or duration it can't read. The
+ * other way round too, as a value the CLI fills in anyway is no change when it is written down.
+ */
 export function valuePairs({ kind, values }: SchemaSetting): [unknown, unknown][] {
-  if (values) return values.length > 1 ? [[values[0], values[1]]] : [];
+  if (values) return values.length > 1 ? [[values[0], values[1]], [values[1], values[0]]] : [];
   if (kind === "string") return [["one", "two"], ["2030-01-01T00:00:00Z", "2031-01-01T00:00:00Z"], ["60s", "120s"]];
-  if (kind === "integer" || kind === "number") return [[1, 2]];
-  if (kind === "boolean") return [[false, true]];
+  if (kind === "integer" || kind === "number") return [[1, 2], [2, 1]];
+  if (kind === "boolean") return [[false, true], [true, false]];
   if (kind === "time") return [["2030-01-01T00:00:00Z", "2031-01-01T00:00:00Z"]];
   if (kind === "object") return [];
   return [[{ x: 1 }, { x: 2 }]];
