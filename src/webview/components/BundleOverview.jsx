@@ -49,6 +49,7 @@ const BACKGROUND = "[data-overview-scroller], [data-overview-canvas], section, [
  * nothing here is different.
  * @typedef {{
  *   boxes: ReadonlySet<string>,
+ *   touched: ReadonlySet<string>,
  *   lit: ReadonlySet<string> | null,
  *   gone: ReadonlySet<string>,
  *   notes: ReadonlyMap<string, string>,
@@ -57,7 +58,7 @@ const BACKGROUND = "[data-overview-scroller], [data-overview-canvas], section, [
  *   panel: import("react").ReactNode,
  *   detailsOf: (item: OverviewItem) => import("react").ReactNode,
  *   afterLinksOf: (item: OverviewItem) => import("react").ReactNode,
- * }} OverviewChanges `boxes` have a change in view; `lit` are the ones to light when one kind of change is picked; `gone` are only in the old version.
+ * }} OverviewChanges `boxes` have a change in view; `touched` have any change, in view or not; `lit` are the ones to light when one kind of change is picked; `gone` are only in the old version.
  */
 /** @typedef {(file: string, line?: number | null, column?: number | null, resourceType?: string) => void} OpenFile */
 
@@ -558,11 +559,13 @@ export default function BundleOverview({
     if (selected) ids.add(selected.id);
     return ids;
   }, [overview, problemsOnly, selected, changes]);
-  const hiddenCount = kept ? overview.groups.reduce((sum, group) => sum + group.items.filter((item) => !kept.has(item.id)).length, 0) : 0;
+  const hiddenIds = kept ? overview.groups.flatMap((group) => group.items.filter((item) => !kept.has(item.id)).map(({ id }) => id)) : [];
+  /** Whether one of these changed too, just not in what is picked: then the rest are never said to have no changes. */
+  const anyTouched = (/** @type {string[]} */ ids) => ids.some((id) => changes?.touched.has(id));
   const baseFolded = useMemo(() => foldedGroupIds(overview), [overview]);
   // A folded group with a match, with a box kept by Issues, or with a changed box, opens.
   const folded = useMemo(() => {
-    const keep = foundLit ?? kept ?? changes?.boxes;
+    const keep = foundLit ?? kept ?? changes?.touched;
     if (!keep) return baseFolded;
     return new Set(
       [...baseFolded].filter((id) => !overview.groups.find((group) => group.id === id)?.items.some((item) => keep.has(item.id))),
@@ -809,7 +812,7 @@ export default function BundleOverview({
                     ))}
                   </div>
                 ))}
-                {column.id === "workloads" && hiddenCount > 0 && (
+                {column.id === "workloads" && hiddenIds.length > 0 && (
                   <button
                     type="button"
                     data-overview-show-all
@@ -817,14 +820,16 @@ export default function BundleOverview({
                     className="relative z-10 flex h-8 items-center gap-2 rounded-lg border border-line px-3 text-left text-xs text-muted hover:bg-hover hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
                     <span className="min-w-0 flex-1 truncate">
-                      {hiddenCount} {hiddenCount === 1 ? "resource" : "resources"} with no {changes ? "changes" : "problems"}
+                      {hiddenIds.length} {anyTouched(hiddenIds) ? "other " : ""}
+                      {hiddenIds.length === 1 ? "resource" : "resources"}
+                      {anyTouched(hiddenIds) ? "" : ` with no ${changes ? "changes" : "problems"}`}
                     </span>
                     <span className="shrink-0">Show all ›</span>
                   </button>
                 )}
                 {closed.length > 0 && (
                   <div className="flex flex-col gap-2">
-                    <h3 className="text-xs text-muted">{changes ? "Without changes" : "Not checked yet"}</h3>
+                    <h3 className="text-xs text-muted">{!changes ? "Not checked yet" : anyTouched(closed.flatMap(({ items }) => items.map(({ id }) => id))) ? "Other resources" : "Without changes"}</h3>
                     {closed.map((group) => (
                       <button
                         key={group.id}

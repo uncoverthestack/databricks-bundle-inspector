@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { boxMark, changeAsText, changedFiles, changesOn, foldAlike, markOf, onlyWords, reachOf, scopeOf, type PlacedChange } from "../../../webview/lib/bundleChanges.js";
+import { boxMark, changeAsText, changedFiles, changesOn, countEdits, editedFirst, foldAlike, markOf, onlyWords, reachOf, resourceLines, scopeOf, tasksFirst, type PlacedChange } from "../../../webview/lib/bundleChanges.js";
 import { changesAsText } from "../../../webview/lib/changesAsText.js";
 import { shortened, valueText } from "../../../webview/lib/changeWords.js";
 import { notComparedNotes } from "../../../webview/lib/compareWords.js";
@@ -195,7 +195,7 @@ targets: { dev: {} }
     const { changes } = await changedBundle(jobs(1, 1), jobs(2, 5), { target: "dev" });
     const { folds, rest } = foldAlike(changes);
     expect(rest).toEqual([]);
-    expect(folds.map(({ list, boxes }) => [list[0]!.variable?.name, boxes.length, changeAsText(list[0]!, 1)])).toEqual([
+    expect(folds.map(({ list, boxes, variables }) => [variables?.[0]?.name, boxes.length, changeAsText(list[0]!, 1)])).toEqual([
       [undefined, 3, "max_concurrent_runs changed: ~~1~~ → 2"],
       ["size", 3, "num_workers changed: ~~1~~ → 5"],
     ]);
@@ -209,10 +209,12 @@ targets: { dev: {} }
 });
 
 describe("the files the changes are written in", () => {
+  let id = 0;
   const at = (file: string | undefined, variableFile?: string) =>
     ({
+      id: id++,
       ...(file === undefined ? {} : { location: { file, line: 1, column: 1, version: "now" } }),
-      ...(variableFile === undefined ? {} : { variable: { name: "size", location: { file: variableFile, line: 1, column: 1, version: "now" } } }),
+      ...(variableFile === undefined ? {} : { onlyVariables: true, variables: [{ name: "size", location: { file: variableFile, line: 1, column: 1, version: "now" } }] }),
     }) as unknown as PlacedChange;
 
   test("each file once, the most changed first, then by name", () => {
@@ -228,10 +230,150 @@ describe("the files the changes are written in", () => {
     expect(changedFiles([])).toEqual([]);
   });
 
+  const inFiles = (root: string, more: Record<string, string>) => ({ "databricks.yml": `include: [${Object.keys(more).join(", ")}]\n${root}`, ...more });
+
+  test("a fixed value that now comes from a new variable: both files", async () => {
+    const bundle = (variables: string, runs: string) => inFiles(`${variables}${TARGETS}`, { "jobs.yml": `resources: { jobs: { a: { max_concurrent_runs: ${runs} } } }\n` });
+    const { changes } = await changedBundle(bundle("", "1"), bundle("variables: { v: { default: 2 } }\n", '"${var.v}"'));
+    expect(countEdits(changes)).toBe(1);
+    expect(changedFiles(changes).map(({ file }) => file)).toEqual(["databricks.yml", "jobs.yml"]);
+  });
+
+  test("two variables in one text: the file of each", async () => {
+    const bundle = (a: string, b: string) => inFiles(`variables: { a: { default: ${a} } }\nresources: { jobs: { j: { name: "\${var.a}-\${var.b}" } } }\n${TARGETS}`, { "b.yml": `variables: { b: { default: ${b} } }\n` });
+    const { changes } = await changedBundle(bundle("x", "p"), bundle("y", "q"));
+    expect(countEdits(changes)).toBe(2);
+    expect(changedFiles(changes)).toEqual([{ file: "b.yml", count: 1 }, { file: "databricks.yml", count: 1 }]);
+  });
+
+  test("a value or a variable that a target no longer sets itself: the file it is gone from, never the one that counts now", async () => {
+    const jobs = { "jobs.yml": 'variables: { v: { default: 1 } }\nresources: { jobs: { a: { max_concurrent_runs: 1, name: "${var.v}" } } }\n' };
+    const bundle = (prod: string) => inFiles("targets: { dev: {}, prod: {} }\n", { ...jobs, "prod.yml": `targets: { prod: { ${prod} } }\n` });
+    for (const own of ["resources: { jobs: { a: { max_concurrent_runs: 8 } } }", "variables: { v: 8 }"]) {
+      const { changes } = await changedBundle(bundle(own), bundle(""), { target: "prod" });
+      expect(changedFiles(changes)).toEqual([{ file: "prod.yml", count: 1 }]);
+    }
+  });
+
   test("a real comparison names the file of a removed job too", async () => {
     const { changes } = await changedBundle(job("max_concurrent_runs: 1"), TARGETS);
     expect(changedFiles(changes)).toEqual([{ file: "databricks.yml", count: changes.length }]);
   });
+});
+
+describe("a variable that many resources use", () => {
+  const KEYS = ["a", "b", "c", "d"];
+  const bundle = (size: string, retries: number, extra = "") => `variables: { node: { default: ${size} } }
+resources: { jobs: { ${KEYS.map((key) => `${key}: { ${key === "a" ? `max_concurrent_runs: ${retries}, ` : ""}job_clusters: [{ job_cluster_key: m, new_cluster: { node_type_id: "\${var.node}" } }], tasks: [{ task_key: t, job_cluster_key: m, new_cluster: { node_type_id: "\${var.node}" } }${key === "a" ? extra : ""}] }`).join(", ")} } }
+targets: { dev: {} }
+`;
+
+  test("is one edit, in the counts and for its file", async () => {
+    const { changes } = await changedBundle(bundle("small", 1), bundle("big", 2));
+    expect(changes).toHaveLength(9);
+    expect(countEdits(changes)).toBe(2);
+    expect(countEdits([])).toBe(0);
+    expect(changedFiles(changes)).toEqual([{ file: "databricks.yml", count: 2 }]);
+  });
+
+  test("leaves a quiet word on a box, task or cluster that nobody edited, and never hides an edit", async () => {
+    const { changes } = await changedBundle(bundle("small", 1), bundle("big", 2));
+    const mark = (id: string) => boxMark(changes, changes, `resources.jobs.${id}`);
+    expect(mark("b")).toEqual({ count: 0, via: "via node", isNew: false, gone: false });
+    expect(mark("a")).toMatchObject({ count: 1, via: "via node" });
+    const cluster = mark("b.job_clusters.m");
+    expect(cluster).toMatchObject({ count: 0, via: "via node" });
+    expect(cluster).not.toHaveProperty("title");
+    expect(markOf(changes, changes.filter(({ taskId }) => taskId === "resources.jobs.b.tasks.t"), "resources.jobs.b.tasks.t")).toMatchObject({ count: 0, via: "via node" });
+  });
+
+  test("the filter keeps what was edited, and everything when only the variable was", async () => {
+    const both = (await changedBundle(bundle("small", 1), bundle("big", 2))).changes;
+    expect(editedFirst(both).map(({ owner }) => owner)).toEqual(["resources.jobs.a"]);
+    const { changes } = await changedBundle(bundle("small", 1), bundle("big", 1));
+    expect(editedFirst(changes)).toHaveLength(8);
+    expect(countEdits(changes)).toBe(1);
+  });
+
+  test("the filter in a job keeps the tasks a variable changed when only the job itself was edited", async () => {
+    const text = (path: string, runs: number, retries = 1) => `variables: { p: { default: ${path} } }
+resources: { jobs: { a: { max_concurrent_runs: ${runs}, tasks: [{ task_key: t, notebook_task: { notebook_path: "\${var.p}" } }, { task_key: u, max_retries: ${retries}, notebook_task: { notebook_path: ./u.py } }] } } }
+targets: { dev: {} }
+`;
+    const tasks = async (old: string, now: string) => [...tasksFirst((await changedBundle(old, now)).changes)];
+    expect(await tasks(text("./a.py", 1), text("./b.py", 2))).toEqual(["resources.jobs.a.tasks.t"]);
+    expect(await tasks(text("./a.py", 1), text("./b.py", 2, 3))).toEqual(["resources.jobs.a.tasks.u"]);
+  });
+
+  test("the filter keeps all a variable changed when some of it has a warning and nothing else was edited", async () => {
+    const text = (catalog: string) => `variables: { c: { default: ${catalog} } }
+resources:
+  schemas: { raw: { name: raw, catalog_name: "\${var.c}" } }
+  jobs: { a: { tasks: [{ task_key: t, notebook_task: { notebook_path: ./a.py, base_parameters: { catalog: "\${var.c}" } } }] } }
+targets: { dev: {} }
+`;
+    const { changes } = await changedBundle(text("shop"), text("store"));
+    expect(changes.filter(({ check }) => check).map(({ owner }) => owner)).toEqual(["resources.schemas.raw"]);
+    expect(editedFirst(changes).map(({ owner }) => owner).sort()).toEqual(["resources.jobs.a", "resources.schemas.raw"]);
+  });
+
+  test("a rename through a variable that leaves an old name behind is still looked at first", async () => {
+    const text = (name: string, retries: number) => `variables: { n: { default: ${name} } }
+resources:
+  schemas: { raw: { name: "\${var.n}", catalog_name: main } }
+  pipelines: { clean: { catalog: main, schema: raw } }
+  jobs: { a: { max_concurrent_runs: ${retries} } }
+targets: { dev: {} }
+`;
+    const { changes } = await changedBundle(text("raw", 1), text("landing", 2));
+    expect(editedFirst(changes).map(({ owner }) => owner).sort()).toEqual(["resources.jobs.a", "resources.schemas.raw"]);
+  });
+
+  test("is one row too when each resource ends up with another text", async () => {
+    const text = (env: string) => `variables: { env: { default: ${env} } }
+resources: { jobs: { ${KEYS.map((key) => `${key}: { name: "${key}-\${var.env}" }`).join(", ")} } }
+${TARGETS}`;
+    const { changes } = await changedBundle(text("one"), text("two"));
+    const { folds, rest } = foldAlike(changes);
+    expect(rest).toEqual([]);
+    expect(folds).toMatchObject([{ boxes: { length: 4 }, variables: [{ name: "env" }], isAlike: { words: true, values: false, targets: true } }]);
+    expect(changesAsText({ bundleName: "b", comparedWith: "main", target: null, allTargets: 2, changes, more: [], notes: [], noChanges: "" })).toContain("- variable env: changed, in 4 settings of 4 resources");
+  });
+
+  test("never takes a fixed item in the same list with it", async () => {
+    const text = (jar: string, more = "") => `variables: { j: { default: ${jar} } }
+resources: { jobs: { a: { tasks: [{ task_key: t, libraries: [{ jar: "\${var.j}" }${more}] }] } } }
+${TARGETS}`;
+    const { changes } = await changedBundle(text("/a.jar"), text("/b.jar", ", { jar: /c.jar }"));
+    expect(editedFirst(changes).map(({ after }) => after)).toEqual(["/c.jar"]);
+    expect(countEdits(changes)).toBe(2);
+  });
+
+  test("is not what a new task that uses it is about", async () => {
+    const text = (node: string, more = "") => `variables: { n: { default: ${node} } }
+resources: { jobs: { a: { tasks: [{ task_key: t, notebook_task: { notebook_path: a.py } }${more}] } } }
+${TARGETS}`;
+    const { changes } = await changedBundle(text("small"), text("big", ', { task_key: u, new_cluster: { node_type_id: "${var.n}" } }'));
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ whole: true, after: "u" });
+    expect(changes[0]).not.toHaveProperty("variables");
+  });
+});
+
+test("each resource on one line: the most changed first, and the only change in a few words", async () => {
+  const text = (now: boolean) => `resources:
+  schemas: { raw: { name: raw, catalog_name: main${now ? ", comment: new" : ""} }${now ? ", extra: { name: extra, catalog_name: main }" : ""} }
+  jobs:
+    one: { tasks: [{ task_key: t, notebook_task: { notebook_path: a.py } }${now ? ", { task_key: u, notebook_task: { notebook_path: a.py } }" : ""}] }
+    two: { max_concurrent_runs: ${now ? 2 : 1}, job_clusters: [{ job_cluster_key: m, new_cluster: { num_workers: ${now ? 2 : 1} } }], tasks: [{ task_key: t, job_cluster_key: m, notebook_task: { notebook_path: a.py } }] }
+    three: { tasks: [{ task_key: t${now ? ", libraries: [{ pypi: { package: pandas } }]" : ""}, notebook_task: { notebook_path: a.py } }] }
+${TARGETS}`;
+  const { changes } = await changedBundle(text(false), text(true));
+  const lines = resourceLines(changes);
+  expect(lines[0]).toMatchObject({ owner: "resources.jobs.two", kind: "job", words: "2 changes", first: { box: "resources.jobs.two" } });
+  expect(new Map(lines.map(({ owner, words }) => [owner.split(".").at(-1), words]))).toEqual(
+    new Map([["two", "2 changes"], ["one", "task u added"], ["three", "added to libraries"], ["raw", "comment"], ["extra", "added"]]),
+  );
 });
 
 describe("what a change is connected to", () => {

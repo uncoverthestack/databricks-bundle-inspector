@@ -88,6 +88,8 @@ const ChangeSchema = z.strictObject({
   location: LocationSchema.optional(),
   /** The variables it uses whose value changed, and where each is set. */
   variables: z.array(z.strictObject({ name: z.string(), location: LocationSchema.optional() })).optional(),
+  /** With `variables`: the setting itself is written as it was, so only they changed it. */
+  onlyVariables: z.literal(true).optional(),
   /** The targets, among `targets`, where the same change is written somewhere else than `location`, or set by other variables. */
   writtenAt: z
     .array(
@@ -95,6 +97,7 @@ const ChangeSchema = z.strictObject({
         targets: z.array(z.string()),
         location: LocationSchema.optional(),
         variables: z.array(z.strictObject({ name: z.string(), location: LocationSchema.optional() })).optional(),
+        onlyVariables: z.literal(true).optional(),
       }),
     )
     .optional(),

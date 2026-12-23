@@ -100,8 +100,8 @@ const placeOf = ({ resource, path, change, listItem, before, after }: BundleChan
 function asWrittenIn(change: BundleChange, target: string): BundleChange {
   const here = change.writtenAt?.find(({ targets }) => targets.includes(target));
   if (!here) return change;
-  const { location: _location, variables: _variables, ...rest } = change;
-  return { ...rest, ...(here.location ? { location: here.location } : {}), ...(here.variables ? { variables: here.variables } : {}) };
+  const { location: _location, variables: _variables, onlyVariables: _onlyVariables, ...rest } = change;
+  return { ...rest, ...(here.location ? { location: here.location } : {}), ...(here.variables ? { variables: here.variables } : {}), ...(here.onlyVariables ? { onlyVariables: here.onlyVariables } : {}) };
 }
 
 /**
@@ -164,7 +164,10 @@ export interface PlacedChange extends SettingWords {
   before?: string;
   after?: string;
   hidden: boolean;
-  variable?: { name: string; location?: DiffLocation };
+  /** The edited variables it uses. */
+  variables?: readonly { name: string; location?: DiffLocation }[];
+  /** The setting itself is written as it was: only `variables` were edited. */
+  onlyVariables?: true;
   /** The resource got another name. */
   renames: boolean;
   check?: DeployCheck;
@@ -253,7 +256,8 @@ function placeChange(change: ScopedChange, id: number, hasBox: (id: string) => b
     ...(before !== undefined ? { before } : {}),
     ...(after !== undefined ? { after } : {}),
     hidden: change.valueHidden === true,
-    ...(change.variables?.[0] ? { variable: change.variables[0] as NonNullable<PlacedChange["variable"]> } : {}),
+    ...(change.variables ? { variables: change.variables as NonNullable<PlacedChange["variables"]> } : {}),
+    ...(change.onlyVariables ? { onlyVariables: true as const } : {}),
     renames: path.length === 1 && path[0] === "name" && change.change === "changed",
     ...(check ? { check } : {}),
     ...(!check?.tag && change.sameSettingsAs !== undefined ? { note: `Same settings as ${change.sameSettingsAs}.` } : {}),
@@ -262,8 +266,9 @@ function placeChange(change: ScopedChange, id: number, hasBox: (id: string) => b
   };
   /** The whole thing stands in the sentence by its name, never by its settings. */
   const wholeThing = (kind: string, name: string, more: Partial<PlacedChange>): PlacedChange => {
-    const { before: _before, after: _after, ...rest } = placed;
-    return { ...rest, form: "whole", kind, name: "", inside: "", hidden: false, where: "", whereKind: "", [change.change === "removed" ? "before" : "after"]: name, ...more };
+    const { before: _before, after: _after, variables, ...rest } = placed;
+    // A variable somewhere inside a new task says nothing about where the task comes from.
+    return { ...rest, ...(placed.onlyVariables && variables ? { variables } : {}), form: "whole", kind, name: "", inside: "", hidden: false, where: "", whereKind: "", [change.change === "removed" ? "before" : "after"]: name, ...more };
   };
   if (path.length === 0) return wholeThing(ownerKind, resource.key, { whole: true });
   if (part?.kind === "task" && path.length === 2 && change.change !== "changed") return wholeThing("task", part.task, { whole: true });
@@ -293,10 +298,35 @@ export function moreIn(here: readonly PlacedChange[], others: readonly MoreInTar
   return others.map(({ target, changes }) => ({ target, changes: changes.filter(({ place }) => !places.has(place)) })).filter(({ changes }) => changes.length > 0);
 }
 
+/** The variables behind the changes nobody wrote themselves. */
+const variablesOf = (changes: readonly PlacedChange[]): string[] => [...new Set(changes.flatMap(({ onlyVariables, variables }) => (onlyVariables ? (variables ?? []).map(({ name }) => name) : [])))];
+
+/** The changes someone made: an edited variable is one, however many settings use it. */
+export function countEdits(changes: readonly PlacedChange[]): number {
+  return changes.filter(({ onlyVariables }) => !onlyVariables).length + variablesOf(changes).length;
+}
+
+/**
+ * The changes to look at first: without those that only came with a variable, unless there are no
+ * others, or a deploy needs a look at them.
+ */
+export function editedFirst(changes: readonly PlacedChange[]): readonly PlacedChange[] {
+  if (changes.every(({ onlyVariables }) => onlyVariables)) return changes;
+  return changes.filter(({ onlyVariables, check }) => !onlyVariables || check);
+}
+
+/** The tasks to look at first. A change on the job itself never leaves out the tasks a variable changed. */
+export const tasksFirst = (changes: readonly PlacedChange[]): Set<string> => new Set(editedFirst(changes.filter(({ taskId }) => taskId !== undefined)).map(({ taskId }) => taskId!));
+
+/** The boxes these changes are on. */
+export const boxesOf = (changes: readonly PlacedChange[]): Set<string> => new Set(changes.flatMap(({ owner, box }) => [owner, box]));
+
 /** What a box, a task or a chip shows. */
 export interface ChangeMark {
   /** Its own changes in view. None when they are counted on another box, which `title` names. */
   count: number;
+  /** The variables that changed something here too, which are counted once for the bundle. */
+  via?: string;
   title?: string;
   tag?: string;
   /** The box's line says the tag's words too, so the tag is only for when no line is drawn. */
@@ -315,8 +345,10 @@ export function wholeOf(all: readonly PlacedChange[], id: string): Pick<ChangeMa
 export function markOf(all: readonly PlacedChange[], shown: readonly PlacedChange[], id: string): ChangeMark {
   const tag = shown.find(({ check }) => check?.tag !== undefined)?.check?.tag;
   const rename = shown.find(({ renames }) => renames);
+  const via = variablesOf(shown);
   return {
-    count: shown.length,
+    count: shown.filter(({ onlyVariables }) => !onlyVariables).length,
+    ...(via.length > 0 ? { via: via.length === 1 ? `via ${via[0]}` : `via ${via.length} variables` } : {}),
     ...(tag !== undefined ? { tag } : {}),
     ...(rename ? { rename: { ...(rename.before !== undefined ? { before: rename.before } : {}), ...(rename.after !== undefined ? { after: rename.after } : {}) } } : {}),
     ...wholeOf(all, id),
@@ -333,7 +365,7 @@ export function changesOn(shown: readonly PlacedChange[], id: string): { own: Pl
 export function boxMark(all: readonly PlacedChange[], shown: readonly PlacedChange[], id: string): ChangeMark {
   const { own, oldNames } = changesOn(shown, id);
   // A cluster inside a job is marked, and not counted again: the job counts every change in it.
-  if (own.length > 0 && own.every(({ owner }) => owner !== id)) return { count: 0, title: `Changed. Counted on ${own[0]!.ownerKey}.`, ...wholeOf(all, id) };
+  if (own.some(({ onlyVariables }) => !onlyVariables) && own.every(({ owner }) => owner !== id)) return { count: 0, title: `Changed. Counted on ${own[0]!.ownerKey}.`, ...wholeOf(all, id) };
   const mark = markOf(all, own, id);
   return mark.tag === undefined && oldNames.length > 0 ? { ...mark, tag: "uses old name", tagIsOnLine: true } : mark;
 }
@@ -380,41 +412,91 @@ export function reachOf(changes: readonly PlacedChange[], wires: readonly Wire[]
 export interface Fold {
   list: PlacedChange[];
   boxes: string[];
+  /** The edited variables that did all of it. */
+  variables?: NonNullable<PlacedChange["variables"]>;
+  /** What to say of every change in it: its words, its old and new value, and its targets, where they are all alike. */
+  isAlike: { words: boolean; values: boolean; targets: boolean };
 }
 
-/** The same edit in three or more resources, or from one variable, as one row. The rest one by one. */
+const areAlike = (changes: readonly PlacedChange[], of: (change: PlacedChange) => unknown): boolean => new Set(changes.map((change) => JSON.stringify(of(change)))).size === 1;
+
+/** The same edit in three or more resources, or all that one edited variable did, as one row. The rest one by one. */
 export function foldAlike(changes: readonly PlacedChange[]): { folds: Fold[]; rest: PlacedChange[] } {
   const groups = new Map<string, PlacedChange[]>();
   for (const change of changes) {
     // A whole resource is always a row of its own.
-    const alike = change.whole ? [change.id] : [change.variable?.name, change.change, change.form, change.kind, change.name, change.inside, change.before, change.after, change.targets, change.ownerKind];
-    const key = JSON.stringify(change.variable ? ["variable", change.variable.name, change.before, change.after, change.targets] : alike);
+    const alike = change.whole ? [change.id] : [change.variables?.map(({ name }) => name), change.change, change.form, change.kind, change.name, change.inside, change.before, change.after, change.targets, change.ownerKind];
+    // One variable can end up in a different text for each resource: still one edit.
+    const key = JSON.stringify(change.onlyVariables ? { variables: change.variables!.map(({ name }) => name) } : alike);
     groups.set(key, [...(groups.get(key) ?? []), change]);
   }
   const folds = [...groups.values()]
-    .map((list) => ({ list, boxes: [...new Set(list.map(({ owner }) => owner))] }))
-    .filter(({ list, boxes }) => boxes.length >= (list[0]!.variable ? 2 : 3));
+    .map((list): Fold => {
+      const [first] = list as [PlacedChange];
+      return {
+        list,
+        boxes: [...new Set(list.map(({ owner }) => owner))],
+        ...(first.onlyVariables ? { variables: first.variables! } : {}),
+        isAlike: {
+          words: areAlike(list, ({ change, form, kind, name, inside }) => [change, form, kind, name, inside]),
+          values: areAlike(list, ({ before, after, hidden }) => [before, after, hidden]),
+          targets: areAlike(list, ({ targets, differsIn }) => [targets, differsIn]),
+        },
+      };
+    })
+    .filter(({ list, boxes, variables }) => (variables ? list.length >= 2 : boxes.length >= 3));
   const folded = new Set(folds.flatMap(({ list }) => list.map(({ id }) => id)));
   return { folds, rest: changes.filter(({ id }) => !folded.has(id)) };
 }
-
-/** The file a change is written in: for a value from a variable, the variable's own. */
-const fileOf = ({ variable, location }: PlacedChange): string | undefined => (variable?.location ?? location)?.file;
 
 export interface ChangedFile {
   file: string;
   count: number;
 }
 
-/** Each file the changes are written in, once, with the most changed one first. */
+/** Each file that was edited, once, with the most changed one first: those of the settings, and those of the variables they use. */
 export function changedFiles(changes: readonly PlacedChange[]): ChangedFile[] {
-  const counts = new Map<string, number>();
-  for (const change of changes) {
-    const file = fileOf(change);
-    if (file !== undefined) counts.set(file, (counts.get(file) ?? 0) + 1);
+  const edits = new Map<string, Set<string>>();
+  const add = (location: DiffLocation | undefined, edit: string) => {
+    if (location) edits.set(location.file, (edits.get(location.file) ?? new Set()).add(edit));
+  };
+  for (const { id, location, variables, onlyVariables } of changes) {
+    if (!onlyVariables) add(location, `setting ${id}`);
+    for (const variable of variables ?? []) add(variable.location, `variable ${variable.name}`);
   }
-  return [...counts].map(([file, count]) => ({ file, count })).sort((a, b) => b.count - a.count || a.file.localeCompare(b.file));
+  return [...edits].map(([file, { size }]) => ({ file, count: size })).sort((a, b) => b.count - a.count || a.file.localeCompare(b.file));
 }
+
+export interface ResourceLine {
+  owner: string;
+  kind: string;
+  words: string;
+  /** Its first change, with the resource's own box to open. */
+  first: PlacedChange;
+}
+
+/** Each resource on one line, the most changed one first: how many changes, or what the only one is. */
+export function resourceLines(changes: readonly PlacedChange[]): ResourceLine[] {
+  const byOwner = new Map<string, PlacedChange[]>();
+  for (const change of changes) byOwner.set(change.owner, [...(byOwner.get(change.owner) ?? []), change]);
+  return [...byOwner]
+    .sort(([, a], [, b]) => countEdits(b) - countEdits(a))
+    .map(([owner, list]) => {
+      const first = list[0]!;
+      return { owner, kind: first.ownerKind, words: list.length > 1 ? plural(countEdits(list), "change") : shortWords(first), first: { ...first, box: owner } };
+    });
+}
+
+/** The only change of a resource, next to its name. */
+function shortWords(change: PlacedChange): string {
+  if (change.whole && change.taskId === undefined) return change.change;
+  const { lead, name, holdsValue, tail } = sentenceOf(change);
+  if (holdsValue) return [lead, change.before ?? change.after, tail].filter(Boolean).join(" ");
+  return change.form === "setting" ? name : `${lead} ${name}`;
+}
+
+/** Such as `variables catalog and region`. */
+export const variableWords = (variables: readonly { name: string }[]): string => `variable${variables.length === 1 ? "" : "s"} ${variables.map(({ name }) => name).join(" and ")}`;
 
 /** A change on one line of plain Markdown. */
 export function changeAsText(change: PlacedChange, allTargets: number): string {
