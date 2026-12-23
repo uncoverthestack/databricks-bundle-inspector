@@ -46,6 +46,29 @@ describe("pipelineOwnSettings", () => {
     expect(settings.file).toBe("/b/p.yml");
   });
 
+  describe("libraries the Sources section can't draw", () => {
+    const listed = (libraries: unknown) => pipelineOwnSettings({ libraries }).alsoSet;
+
+    test.each<[string, unknown[], number]>([
+      ["a Maven package", [{ maven: { coordinates: "com.example:a:1.0" } }], 1],
+      ["a package beside a notebook", [{ notebook: { path: "./a.py" } }, { jar: "./a.jar" }], 2],
+      ["a whole library written as a variable", ["${var.library}"], 1],
+      ["a notebook written as a variable", [{ notebook: "${var.notebook}" }], 1],
+    ])("%s keeps the list under Also set", (_name, libraries, count) => {
+      expect(listed(libraries)).toEqual([{ field: "libraries", count }]);
+    });
+
+    test("the whole list written as a variable is named", () => {
+      expect(listed("${var.libraries}")).toEqual([{ field: "libraries" }]);
+    });
+
+    test("near miss: notebooks, files and globs are in Sources, so aren't listed again", () => {
+      expect(listed([{ notebook: { path: "./a.py" } }, { file: { path: "./b.sql" } }, { glob: { include: "./c/**" } }])).toEqual([]);
+      expect(listed([])).toEqual([]);
+      expect(listed(null)).toEqual([]);
+    });
+  });
+
   test("a mode the sentence can't say is listed, not dropped", () => {
     expect(also(pipelineOwnSettings({ serverless: "${var.s}", continuous: "${var.c}", development: false }))).toEqual(["continuous", "development", "serverless"]);
   });
@@ -78,6 +101,20 @@ describe("pipelineOwnSettings", () => {
     test("clusters that share a label are one, the later winning, as the CLI merges them", () => {
       const rows = section(pipelineOwnSettings({ clusters: [{ num_workers: 1, node_type_id: "a" }, { label: "default", num_workers: 9 }] }), "Compute");
       expect(rows).toEqual([{ label: "Worker type", value: "a" }, { label: "Workers", value: "9" }]);
+    });
+
+    test("clusters that share a label merge inside their maps too, as the CLI does", () => {
+      const workers = (...clusters: unknown[]) => section(pipelineOwnSettings({ clusters }, (text) => (text === "${var.more}" ? '{"max_workers":8}' : text)), "Compute");
+      const first = { label: "default", autoscale: { min_workers: 1, max_workers: 4, mode: "ENHANCED" } };
+      expect(workers(first, { label: "DEFAULT", autoscale: { max_workers: 8 } })).toEqual([{ label: "Workers", value: "1 – 8, enhanced autoscaling" }]);
+      expect(workers(first, { autoscale: "${var.more}" })).toEqual([{ label: "Workers", value: "1 – 8, enhanced autoscaling" }]);
+      expect(workers(first, { autoscale: null })).toEqual([{ label: "Workers", value: "1 – 4, enhanced autoscaling" }]);
+    });
+
+    test("near miss: clusters with different labels stay apart", () => {
+      expect(section(pipelineOwnSettings({ clusters: [{ autoscale: { min_workers: 1, max_workers: 4 } }, { label: "maintenance", autoscale: { min_workers: 2, max_workers: 3 } }] }), "Compute")).toEqual([
+        { label: "Workers", value: "1 – 4, autoscaling" }, { label: "Maintenance workers", value: "2 – 3, autoscaling" },
+      ]);
     });
 
     test("a cluster field with no row keeps the clusters listed", () => {

@@ -371,6 +371,17 @@ function runAsSection(value: unknown, resolve: ResolveSettingValue): SettingSect
   return who ? { title: "Runs as", rows: [who] } : undefined;
 }
 
+/** One cluster's settings over an earlier one's as the Databricks CLI merges them: maps by key, lists joined, and an empty value keeps the earlier one. */
+function mergedOver(earlier: unknown, later: unknown): unknown {
+  if (later === null || later === undefined) return earlier;
+  if (Array.isArray(earlier) && Array.isArray(later)) return [...earlier, ...later];
+  const isMap = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+  if (!isMap(earlier) || !isMap(later)) return later;
+  const merged = new Map(Object.entries(earlier));
+  for (const [key, value] of Object.entries(later)) merged.set(key, mergedOver(merged.get(key), value));
+  return Object.fromEntries(merged);
+}
+
 /**
  * A pipeline's clusters by label. As the Databricks CLI does, one with no label is the
  * `default` one, and clusters that share a label are one, the later settings winning.
@@ -383,7 +394,10 @@ function clustersByLabel(value: unknown, resolve: ResolveSettingValue): Map<stri
   for (const cluster of list) {
     if (!cluster) return undefined;
     const label = isSet(cluster.label) ? resolve(String(cluster.label)).toLowerCase() : "default";
-    clusters.set(label, { ...clusters.get(label), ...cluster });
+    const earlier = clusters.get(label) ?? {};
+    // A map written as a variable is read before it is merged, as the CLI does; one with no value stays as written.
+    const read = (from: Record<string, unknown>) => Object.fromEntries(Object.entries(from).map(([key, value]) => [key, objectValue(value, resolve) ?? value]));
+    clusters.set(label, mergedOver(read(earlier), read(cluster)) as Record<string, unknown>);
   }
   return clusters;
 }
@@ -437,6 +451,20 @@ function alertRows(value: unknown, resolve: ResolveSettingValue): SettingRow[] |
   });
 }
 
+/** Whether a pipeline's `libraries` has an entry the Sources section can't draw. */
+function hasOtherLibraries(libraries: unknown): boolean {
+  if (!Array.isArray(libraries)) return isSet(libraries);
+  const drawnBy: Record<string, string> = { notebook: "path", file: "path", glob: "include" };
+  return libraries.some((entry) => {
+    const library = objectValue(entry);
+    if (!library) return isSet(entry);
+    return Object.keys(library).some((kind) => {
+      const path = objectValue(library[kind])?.[drawnBy[kind] ?? ""];
+      return isSet(library[kind]) && !(typeof path === "string" && path !== "");
+    });
+  });
+}
+
 /**
  * A pipeline's own settings for its details on the overview (issue 542): its channel, compute,
  * `configuration`, alerts, who it runs as, and every other field the bundle sets, with its line.
@@ -449,7 +477,9 @@ export function pipelineOwnSettings(
   fieldLines?: Record<string, number>,
   file?: string,
 ): ComputeSettings {
-  const shown = new Set(["name", "catalog", "schema", "target", "libraries"]);
+  const shown = new Set(["name", "catalog", "schema", "target"]);
+  // The Sources section draws notebooks, files and globs. A list with anything else in it, such as a Maven package, is listed too.
+  if (!hasOtherLibraries(config.libraries)) shown.add("libraries");
   // Said in words only when true or false: one written as a variable the target gives no value is listed instead.
   if (typeof config.continuous === "boolean") shown.add("continuous");
   if (config.serverless === true) shown.add("serverless");
