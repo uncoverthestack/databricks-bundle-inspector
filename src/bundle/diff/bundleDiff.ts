@@ -1,0 +1,143 @@
+import { z } from "zod";
+
+/**
+ * What changed in a bundle between two versions of its files (#102): facts only. Colours, layout,
+ * shortened values and wording belong to the views that show it. Read by the VS Code view, the
+ * report (#104) and the changed-files mapping (#103), so a change to a field's name or meaning
+ * raises the version; a new optional field doesn't.
+ */
+export const BUNDLE_DIFF_SCHEMA_VERSION = 1;
+
+/** `old` is where the branch started, `new` is what is on disk now. */
+const VersionSchema = z.enum(["old", "new"]);
+
+const LocationSchema = z.strictObject({
+  version: VersionSchema,
+  /** From the bundle folder, with `/`. */
+  file: z.string(),
+  line: z.int().positive(),
+  column: z.int().positive(),
+});
+
+const ResourceSchema = z.strictObject({ type: z.string(), key: z.string() });
+
+/** A setting's name, or a list item by the field that names it: `{ key: "task_key", value: "load" }`. */
+const PathPartSchema = z.union([z.string(), z.strictObject({ key: z.string(), value: z.string() })]);
+
+/** The part of a job a change belongs to, so a view can show it on the task graph. */
+const JobPartSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("task"), task: z.string() }),
+  /** `to` depends on `from`. */
+  z.strictObject({ kind: z.literal("edge"), from: z.string(), to: z.string() }),
+  z.strictObject({ kind: z.literal("shared"), list: z.enum(["job_clusters", "environments"]), name: z.string().optional() }),
+  z.strictObject({ kind: z.literal("job") }),
+]);
+
+const ChangeSchema = z.strictObject({
+  resource: ResourceSchema,
+  change: z.enum(["added", "removed", "changed"]),
+  /** Empty when the whole resource was added or removed. */
+  path: z.array(PathPartSchema),
+  /**
+   * The values with variables filled in; a file path is from the bundle folder. For an item of a
+   * list whose items have no name (`libraries`), the item. Never set for a whole resource.
+   */
+  before: z.json().optional(),
+  after: z.json().optional(),
+  /** A secret's value, or a value that contains one: `before` and `after` are left out. */
+  valueHidden: z.literal(true).optional(),
+  /** The targets this holds for. Empty when the two versions have no target in common. */
+  targets: z.array(z.string()),
+  jobPart: JobPartSchema.optional(),
+  /** Where it is written: in the new version, or in the old one for something removed. */
+  location: LocationSchema.optional(),
+  /** The variables it uses whose value changed, and where each is set. */
+  variables: z.array(z.strictObject({ name: z.string(), location: LocationSchema.optional() })).optional(),
+  /** Both say "may": the diff doesn't know what is deployed. */
+  warning: z.enum(["mayBeDeleted", "mayBeRecreated"]).optional(),
+});
+
+const FileReasonSchema = z.enum([
+  "ignoredByGit",
+  "notOnDisk",
+  "inSubmodule",
+  "gitFilter",
+  "notDownloaded",
+  "outsideRepository",
+  "tooLarge",
+]);
+
+/** What the comparison could not look at. Never the same as "no change". */
+const NotAnalyzedSchema = z.discriminatedUnion("code", [
+  /** The CLI left a setting out: a name it doesn't know, or the wrong kind of value. Its own words. */
+  z.strictObject({
+    code: z.literal("cliWarning"),
+    message: z.string(),
+    location: LocationSchema.optional(),
+    versions: z.array(VersionSchema),
+  }),
+  /** The bundle's Python code isn't run, so what it defines or changes isn't seen. */
+  z.strictObject({ code: z.literal("pythonCode"), changedFiles: z.array(z.string()), versions: z.array(VersionSchema) }),
+  /** A bundle file git can't give both versions of. Left out of both. */
+  z.strictObject({ code: z.literal("file"), file: z.string(), reason: FileReasonSchema }),
+  /** A secret whose value is only known when the bundle is deployed. */
+  z.strictObject({ code: z.literal("secretValue"), resource: ResourceSchema }),
+  /** A value the workspace fills in, such as a `lookup` or the current user. */
+  z.strictObject({ code: z.literal("needsSignIn"), reference: z.string(), resources: z.array(ResourceSchema) }),
+  /** A changed section outside `resources`, until #1136 compares them. */
+  z.strictObject({
+    code: z.literal("bundleSettings"),
+    section: z.string(),
+    targets: z.array(z.string()),
+    location: LocationSchema.optional(),
+  }),
+  /** A target only one version has. */
+  z.strictObject({ code: z.literal("target"), target: z.string(), version: VersionSchema, location: LocationSchema.optional() }),
+]);
+
+/** Why there is nothing to show. Never shown as "no changes". */
+const CannotCompareSchema = z.discriminatedUnion("code", [
+  z.strictObject({ code: z.literal("noCli"), message: z.string() }),
+  z.strictObject({ code: z.literal("cliTooOld"), version: z.string().optional(), needed: z.string() }),
+  z.strictObject({ code: z.literal("noGit"), message: z.string() }),
+  z.strictObject({ code: z.literal("noCommits") }),
+  /** No branch to compare with was found, or the one asked for doesn't exist. */
+  z.strictObject({ code: z.literal("noBranch"), branch: z.string().optional(), lastCommit: z.string() }),
+  /** The branch shares no commit with this one, as in a shallow clone. */
+  z.strictObject({ code: z.literal("noCommonCommit"), branch: z.string(), lastCommit: z.string() }),
+  z.strictObject({ code: z.literal("noBundle"), version: VersionSchema }),
+  z.strictObject({ code: z.literal("file"), file: z.string(), reason: FileReasonSchema }),
+  /** The CLI can't load one version. Its own words. */
+  z.strictObject({ code: z.literal("notLoaded"), version: VersionSchema, message: z.string(), location: LocationSchema.optional() }),
+  /** A `preinit` script runs before the CLI reads the included files, and bundle code is never run. */
+  z.strictObject({ code: z.literal("preinitScript"), version: VersionSchema }),
+]);
+
+export const BundleDiffSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    schemaVersion: z.literal(BUNDLE_DIFF_SCHEMA_VERSION),
+    status: z.literal("compared"),
+    /** The branch compared with, unless a commit was asked for, and the commit the old version is from. */
+    base: z.strictObject({ branch: z.string().optional(), commit: z.string() }),
+    /** The targets both versions have. */
+    targets: z.array(z.string()),
+    changes: z.array(ChangeSchema),
+    notAnalyzed: z.array(NotAnalyzedSchema),
+  }),
+  z.strictObject({
+    schemaVersion: z.literal(BUNDLE_DIFF_SCHEMA_VERSION),
+    status: z.literal("cannotCompare"),
+    reason: CannotCompareSchema,
+  }),
+]);
+
+export type DiffVersion = z.infer<typeof VersionSchema>;
+export type DiffLocation = z.infer<typeof LocationSchema>;
+export type DiffResource = z.infer<typeof ResourceSchema>;
+export type PathPart = z.infer<typeof PathPartSchema>;
+export type JobPart = z.infer<typeof JobPartSchema>;
+export type BundleChange = z.infer<typeof ChangeSchema>;
+export type NotAnalyzed = z.infer<typeof NotAnalyzedSchema>;
+export type FileReason = z.infer<typeof FileReasonSchema>;
+export type CannotCompare = z.infer<typeof CannotCompareSchema>;
+export type BundleDiff = z.infer<typeof BundleDiffSchema>;

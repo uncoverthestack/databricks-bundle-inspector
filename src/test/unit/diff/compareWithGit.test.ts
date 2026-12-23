@@ -1,0 +1,218 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, jest, test } from "@jest/globals";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type * as CliModule from "../../../databricksCli/validateDatabricksCli.js";
+import type * as ValidateModule from "../../../bundle/validateBundle.js";
+
+const mockFindCli = jest.fn<typeof CliModule.resolveCurrentDatabricksCli>();
+const mockValidate = jest.fn<typeof ValidateModule.validateBundleWithDependencies>();
+jest.mock("../../../databricksCli/validateDatabricksCli.js", () => ({
+  ...jest.requireActual<typeof CliModule>("../../../databricksCli/validateDatabricksCli.js"),
+  resolveCurrentDatabricksCli: mockFindCli,
+}));
+jest.mock("../../../bundle/validateBundle.js", () => ({
+  ...jest.requireActual<typeof ValidateModule>("../../../bundle/validateBundle.js"),
+  validateBundleWithDependencies: mockValidate,
+}));
+
+import { BundleDiffSchema } from "../../../bundle/diff/bundleDiff.js";
+import { compareWithGit, type CompareOptions } from "../../../bundle/diff/compareWithGit.js";
+import { GitRepository, useEmptyGitSettings, type Files } from "../../gitRepository.js";
+import { signedOutConfigIn } from "../../signedOutCli.js";
+
+/** Real git, and a stand-in for the CLI. The same cases and more run on the real CLI in `bundleDiffGit.integration.test.ts`. */
+
+const environmentBefore = { ...process.env };
+let folder: string;
+let temp: string;
+let made = 0;
+
+beforeAll(async () => {
+  folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "dbi-diff-unit-")));
+  temp = path.join(folder, "temp");
+  await mkdir(temp);
+  await writeFile(path.join(folder, "empty"), "");
+  useEmptyGitSettings(path.join(folder, "empty"));
+});
+afterAll(async () => {
+  process.env = environmentBefore;
+  await rm(folder, { recursive: true, force: true, maxRetries: 5 });
+});
+beforeEach(() => {
+  jest.spyOn(os, "tmpdir").mockReturnValue(temp);
+  mockFindCli.mockResolvedValue({ ok: true, candidate: "databricks", versionOutput: "v1.33.0" });
+  mockValidate.mockImplementation(async (root) => {
+    try {
+      return { ok: true, data: signedOutConfigIn(root), issues: [] };
+    } catch (error) {
+      return { ok: false, error: { error: "Bundle validation failed", bundleDir: root, bundleName: "t", details: `${path.join(root, "databricks.yml")}: ${String(error)}` } };
+    }
+  });
+});
+
+const jobs = (names: Record<string, string>) => `resources: ${JSON.stringify({ jobs: Object.fromEntries(Object.entries(names).map(([key, name]) => [key, { name }])) })}\n`;
+const bundle = (names: Record<string, string>, more = "") => `include: ["resources/*.yml"]\n${more}targets: { dev: {}, prod: {} }\n${jobs(names)}`;
+const BEFORE = { "databricks.yml": bundle({ a: "one" }), "resources/b.yml": jobs({ b: "two" }) };
+const MINE = { "databricks.yml": bundle({ a: "mine" }) };
+
+/** A repository with `before` on main, on a new branch with `after` on disk. */
+async function branch(before: Files = BEFORE, after: Files = MINE): Promise<GitRepository> {
+  const repository = await GitRepository.create(path.join(folder, String(made++)), before);
+  await repository.git("checkout", "-qb", "feat");
+  await repository.write(after);
+  return repository;
+}
+async function compare({ root }: GitRepository, options: Partial<CompareOptions> = {}) {
+  const diff = BundleDiffSchema.parse(await compareWithGit({ bundleRoot: root, ...options }));
+  expect(await readdir(temp)).toEqual([]);
+  return diff;
+}
+const names = (diff: Awaited<ReturnType<typeof compare>>) =>
+  diff.status === "compared" ? diff.changes.map(({ change, resource, path: parts }) => [change, resource.key, ...parts].join(" ")) : diff.reason;
+
+describe("a branch compared with where it started", () => {
+  test("what is on disk, committed or not", async () => {
+    const repository = await branch();
+    const diff = await compare(repository);
+    expect(diff).toMatchObject({ status: "compared", base: { branch: "main", commit: await repository.git("rev-parse", "main") }, targets: ["dev", "prod"], notAnalyzed: [] });
+    expect(names(diff)).toEqual(["changed a name"]);
+  });
+
+  test("a chosen commit, and a chosen branch", async () => {
+    const repository = await branch();
+    await repository.commit();
+    await repository.write({ "resources/c.yml": jobs({ c: "three" }) });
+    expect(names(await compare(repository, { commit: "HEAD" }))).toEqual(["added c"]);
+    await repository.git("branch", "other", "main");
+    expect(await compare(repository, { branch: "other" })).toMatchObject({ base: { branch: "other" } });
+  });
+
+  test("the branch VS Code or git recorded, never the branch's own copy on the server", async () => {
+    const origin = await GitRepository.create(path.join(folder, String(made++), "origin"), BEFORE);
+    await origin.git("checkout", "-qb", "develop");
+    await origin.commit({ "resources/d.yml": jobs({ d: "theirs" }) });
+    await origin.git("checkout", "-q", "main");
+    const mine = await origin.clone("me");
+    await mine.git("checkout", "-qb", "feat", "origin/develop");
+    await mine.commit(MINE);
+    expect(await compare(mine)).toMatchObject({ base: { branch: "origin/develop" } });
+
+    await mine.git("push", "-q", "origin", "feat");
+    const again = await origin.clone("again");
+    await again.git("checkout", "-q", "feat");
+    expect(await compare(again)).toMatchObject({ base: { branch: "origin/main" } });
+    await again.git("config", "branch.feat.vscode-merge-base", "origin/develop");
+    expect(await compare(again)).toMatchObject({ base: { branch: "origin/develop" } });
+
+    await mine.git("checkout", "-q", "develop");
+    await mine.git("checkout", "-qb", "next");
+    expect(await compare(mine)).toMatchObject({ base: { branch: "origin/develop" } });
+  });
+
+  test("changed Python files, for a bundle that has some", async () => {
+    const python = 'python: { resources: ["resources:load", "gone:load"] }\n';
+    const repository = await branch({ "databricks.yml": bundle({}, python), "resources/__init__.py": "x = 1\n", "other.py": "" }, { "resources/__init__.py": "x = 2\n", "resources/new.py": "", "other.py": "x" });
+    expect(await compare(repository)).toMatchObject({ notAnalyzed: [{ code: "pythonCode", changedFiles: ["resources/__init__.py", "resources/new.py"] }] });
+  });
+});
+
+describe("files git can't give both versions of", () => {
+  test("ignored: left out of both, and named", async () => {
+    const repository = await branch({ ...BEFORE, ".gitignore": "*.local.yml\n" }, { ...MINE, "resources/me.local.yml": jobs({ c: "three" }) });
+    const diff = await compare(repository);
+    expect(names(diff)).toEqual(["changed a name"]);
+    expect(diff).toMatchObject({ notAnalyzed: [{ code: "file", file: "resources/me.local.yml", reason: "ignoredByGit" }] });
+  });
+
+  test("stored through a filter, or too large", async () => {
+    const large = `# ${"x".repeat(17 * 1024 * 1024)}\n`;
+    const repository = await branch({ ...BEFORE, "resources/big.yml": large, ".gitattributes": "resources/b.yml filter=lfs\n" });
+    expect(await compare(repository)).toMatchObject({
+      notAnalyzed: [{ file: "resources/big.yml", reason: "tooLarge" }, { file: "resources/b.yml", reason: "gitFilter" }],
+    });
+  });
+
+  test("not on disk in a sparse checkout", async () => {
+    const repository = await GitRepository.create(path.join(folder, String(made++)), {
+      "etl/databricks.yml": `include: ["../shared/*.yml"]\ntargets: { dev: {} }\n${jobs({ a: "one" })}`,
+      "shared/b.yml": jobs({ b: "two" }),
+    });
+    await repository.git("sparse-checkout", "set", "etl");
+    const diff = await compare(repository, { bundleRoot: path.join(repository.root, "etl") });
+    expect(diff).toMatchObject({ status: "compared", changes: [], notAnalyzed: [{ file: "shared/b.yml", reason: "notOnDisk" }] });
+  });
+
+  test("databricks.yml itself: nothing to compare", async () => {
+    expect(names(await compare(await branch({ ".gitignore": "databricks.yml\n" })))).toEqual({ code: "file", file: "databricks.yml", reason: "ignoredByGit" });
+  });
+});
+
+describe("when there is nothing to compare, the reason", () => {
+  test("no CLI, or one from before v1.20.0", async () => {
+    const repository = await branch();
+    mockFindCli.mockResolvedValue({ ok: false, problem: "not_installed" });
+    expect(names(await compare(repository))).toEqual({ code: "noCli", message: expect.any(String) });
+    mockFindCli.mockResolvedValue({ ok: true, candidate: "databricks", versionOutput: "v1.19.4" });
+    expect(names(await compare(repository))).toEqual({ code: "cliTooOld", version: "v1.19.4", needed: "v1.20.0" });
+    mockFindCli.mockResolvedValue({ ok: true, candidate: "databricks", versionOutput: "v0.0.0-dev+abc" });
+    expect(names(await compare(repository))).toEqual(["changed a name"]);
+  });
+
+  test("run from a Git hook, which points git at another repository", async () => {
+    const other = await GitRepository.create(path.join(folder, String(made++)), { "databricks.yml": bundle({ other: "x" }) });
+    const state = async () => [await other.git("for-each-ref"), await other.git("symbolic-ref", "HEAD"), await other.git("config", "--local", "--list")];
+    const before = await state();
+    const hook = { GIT_DIR: path.join(other.root, ".git"), GIT_WORK_TREE: other.root, GIT_INDEX_FILE: path.join(other.root, ".git", "index"), GIT_PREFIX: "" };
+    Object.assign(process.env, hook);
+    try {
+      expect(names(await compare(await branch()))).toEqual(["changed a name"]);
+    } finally {
+      for (const name of Object.keys(hook)) delete process.env[name];
+    }
+    expect(await state()).toEqual(before);
+  });
+
+  test("no git, no commits, no such branch, nothing in common", async () => {
+    const plain = new GitRepository(path.join(folder, String(made++)));
+    await plain.write(BEFORE);
+    expect(names(await compare(plain))).toEqual({ code: "noGit", message: expect.any(String) });
+    await plain.git("init", "-q");
+    expect(names(await compare(plain))).toEqual({ code: "noCommits" });
+    await plain.commit();
+    const lastCommit = await plain.git("rev-parse", "HEAD");
+    expect(names(await compare(plain, { branch: "nope" }))).toEqual({ code: "noBranch", branch: "nope", lastCommit });
+    expect(names(await compare(plain, { commit: "--all" }))).toEqual({ code: "noBranch", branch: "--all", lastCommit });
+    await plain.git("checkout", "-q", "--orphan", "alone");
+    await plain.commit({}, "another first commit");
+    expect(names(await compare(plain, { branch: "main" }))).toEqual({ code: "noCommonCommit", branch: "main", lastCommit: await plain.git("rev-parse", "HEAD") });
+  });
+
+  test("no bundle in one version", async () => {
+    expect(names(await compare(await branch({ "README.md": "x" })))).toEqual({ code: "noBundle", version: "old" });
+    expect(names(await compare(await branch(BEFORE, { "databricks.yml": null })))).toEqual({ code: "noBundle", version: "new" });
+  });
+
+  test("YAML the CLI can't load, without the folder of our copy in its message", async () => {
+    const broken = { "databricks.yml": "bundle: [\n" };
+    const reason = names(await compare(await branch(broken)));
+    expect(reason).toMatchObject({ code: "notLoaded", version: "old", message: expect.stringMatching(/^databricks\.yml: /) });
+    expect(names(await compare(await branch(BEFORE, broken)))).toMatchObject({ code: "notLoaded", version: "new" });
+  });
+
+  test("a preinit script, when files are included", async () => {
+    const script = "experimental: { scripts: { preinit: echo hi } }\n";
+    expect(names(await compare(await branch(BEFORE, { "databricks.yml": bundle({ a: "mine" }, script) })))).toEqual({ code: "preinitScript", version: "new" });
+    const oneFile = `targets: { dev: {} }\n${jobs({ a: "one" })}`;
+    expect(names(await compare(await branch({ "databricks.yml": oneFile }, { "databricks.yml": oneFile.replace("one", "two") + script })))).toEqual(["changed a name"]);
+  });
+});
+
+test("an unexpected failure is not hidden, and leaves no copy behind", async () => {
+  const { root } = await branch();
+  mockValidate.mockRejectedValue(new Error("boom"));
+  await expect(compareWithGit({ bundleRoot: root })).rejects.toThrow("boom");
+  expect(await readdir(temp)).toEqual([]);
+  expect(existsSync(path.join(root, "databricks.yml"))).toBe(true);
+});
