@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -44,6 +44,8 @@ async function inspectWithPath(
     command?: string;
     pick?: string;
     until?: (recorded: Recorded) => boolean;
+    /** Runs when a popup shows, before it is answered. */
+    beforeAnswer?: () => void;
   } = {},
 ) {
   const command = options.command ?? "databricksBundleInspector.inspectBundle";
@@ -81,6 +83,7 @@ async function inspectWithPath(
     async (message: string, ...buttons: string[]) => {
       recorded.push({ message, buttons });
       const answer = answers.shift();
+      options.beforeAnswer?.();
       if (PAUSE_MS > 0) {
         // Show the real notification too, then answer on its behalf after the pause.
         void (real as typeof vscode.window.showErrorMessage)(
@@ -241,6 +244,43 @@ export function cliNotFoundSuite() {
         ["workbench.action.openSettings", "databricksBundleInspector.cliPath"],
       ]);
       assert.deepEqual(opened, []);
+    });
+
+    it("a slow CLI: says it is slow, not missing, and Try Again checks the bundle (#1075)", async function () {
+      if (process.platform === "win32") this.skip(); // Needs a CLI that is slow on demand: a script here.
+      this.timeout(120_000);
+      const bin = await fakeCli(
+        [
+          'if [ ! -f "$(dirname "$0")/fast" ]; then exec sleep 60; fi',
+          'if [ "$1" = "--version" ]; then echo "Databricks CLI v0.299.2"; exit 0; fi',
+          `echo "$1 $2" >> "$(dirname "$0")/calls"`,
+          'echo \'{"bundle":{"name":"e2e_cli_not_found"}}\'',
+        ].join("\n"),
+      );
+      await setCliPath(path.join(bin, "databricks"));
+
+      let sidebar: Thenable<{ bundles: Array<{ description: string }>; settings: { cli: { description: string } } } | undefined> | undefined;
+      const { popups, warnings, opened } = await inspectWithPath(SYSTEM_PATH, "Try Again", {
+        beforeAnswer: () => {
+          sidebar ??= vscode.commands.executeCommand("databricksBundleInspector.test.sidebar");
+          writeFileSync(path.join(bin, "fast"), "");
+        },
+        until: () => existsSync(path.join(bin, "calls")),
+      });
+
+      assert.deepEqual(popups, [], "slow is not an error");
+      assert.deepEqual(warnings, [
+        {
+          message:
+            "This bundle hasn't been checked yet. The Databricks CLI took more than 15 seconds to start. Try again in a moment.",
+          buttons: ["Try Again", "Locate CLI…"],
+        },
+      ]);
+      assert.deepEqual(opened, []);
+      const shown = await sidebar;
+      assert.deepEqual(shown?.bundles.map((bundle) => bundle.description), ["Databricks CLI is slow to start"]);
+      assert.equal(shown?.settings.cli.description, "found, but slow to start");
+      assert.match(await readFile(path.join(bin, "calls"), "utf8"), /^bundle validate$/m);
     });
 
     it("legacy pip databricks-cli on PATH: says it is the wrong program", async function () {

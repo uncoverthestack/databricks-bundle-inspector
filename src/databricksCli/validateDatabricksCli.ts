@@ -31,16 +31,23 @@ export type DatabricksCliVerificationResult =
       reason?: string;
       /** Set when the candidate ran but is some other program, e.g. the legacy pip `databricks-cli`: what it printed. */
       otherProgramOutput?: string;
+      /** Set when the candidate started but was stopped for taking too long, so what it is stays unknown. */
+      timedOut?: true;
     };
 
 /** A candidate verified as the Databricks CLI. */
 export type VerifiedDatabricksCli = Extract<DatabricksCliVerificationResult, { ok: true }>;
 
-/** Why no Databricks CLI could be used. Also sent as the `cli_problem` telemetry value. */
+/**
+ * Why no Databricks CLI could be used. Also sent as the `cli_problem` telemetry value, except
+ * `no_answer`, which is not one of its values and is left out.
+ */
 export type CliProblem =
   | "not_installed"
   | "configured_path_invalid"
-  | "not_databricks_cli";
+  | "not_databricks_cli"
+  /** One is there, but it didn't print its version in time (#1075). */
+  | "no_answer";
 
 /** Returned by {@link resolveDatabricksCli} when no working Databricks CLI was found. */
 export interface CliResolutionFailure {
@@ -50,6 +57,8 @@ export interface CliResolutionFailure {
   configuredPath?: string;
   /** What the non-Databricks `databricks` command printed for `--version`. */
   versionOutput?: string;
+  /** With `no_answer`: the file that didn't answer in time. */
+  slowPath?: string;
 }
 
 const INSTALL_DOCS = "https://docs.databricks.com/aws/en/dev-tools/cli/install";
@@ -138,8 +147,16 @@ export async function verifyCliPath(
       ok: false,
       candidate,
       reason: error instanceof Error ? error.message : String(error),
+      ...(wasStoppedForTime(error) ? { timedOut: true as const } : {}),
     };
   }
+}
+
+/** Node also sets `killed` when a program prints too much, which is not a slow answer. */
+function wasStoppedForTime(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const { killed, code } = error as { killed?: unknown; code?: unknown };
+  return killed === true && code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
 }
 
 /**
@@ -212,8 +229,9 @@ export async function resolveDatabricksCli(
  * {@link resolveDatabricksCli}, with a CLI found earlier asked for its version again. An
  * update in a terminal keeps the CLI's path, so only `--version` shows it, and the checks
  * that depend on the version would otherwise keep the old one's rules until VS Code
- * reloads (#855). A new version replaces the cached one. A CLI that no longer answers is
- * looked up again from scratch. A lookup made by this call is not asked twice.
+ * reloads (#855). A new version replaces the cached one. A CLI that no longer works is
+ * looked up again from scratch; one that is only slow this time is still used, with the
+ * version it gave before (#1075). A lookup made by this call is not asked twice.
  */
 export async function resolveCurrentDatabricksCli(
   configuredPath?: string,
@@ -228,6 +246,7 @@ export async function resolveCurrentDatabricksCli(
   const now = await verifyCliPath(earlier.candidate);
   // Cleared or replaced while this ran (a settings change, another check): use that instead.
   if (resolveCliPromises.get(cacheKey) !== cached) return resolveDatabricksCli(configuredPath, lookup);
+  if (!now.ok && now.timedOut) return earlier;
   if (!now.ok) {
     resolveCliPromises.delete(cacheKey);
     return resolveDatabricksCli(configuredPath, lookup);
@@ -241,12 +260,15 @@ async function resolveCliInternal(
   lookup: CliLookupEnvironment,
 ): Promise<VerifiedDatabricksCli | CliResolutionFailure> {
   let configuredPathFailed = false;
+  // The first one that was there but didn't answer in time.
+  let slowPath: string | undefined;
   if (configuredPath) {
     const result = await verifyCliPath(configuredPath);
     if (result.ok) {
       return result;
     }
     configuredPathFailed = true;
+    if (result.timedOut) slowPath = result.candidate;
     console.warn(
       `[DatabricksBundleInspector] configured cliPath is invalid: ${configuredPath}. Reason: ${result.reason ?? "unknown"}`,
     );
@@ -255,6 +277,7 @@ async function resolveCliInternal(
   if (detected.ok) {
     return detected;
   }
+  if (detected.timedOut) slowPath ??= detected.candidate;
   // Only reached when the lookup above failed, so nothing changes where it works.
   const tried = lookup.platform === "win32" ? detected.candidate.toLowerCase() : detected.candidate;
   for (const candidate of await moreCliCandidates(lookup)) {
@@ -263,6 +286,11 @@ async function resolveCliInternal(
     if (result.ok) {
       return result;
     }
+    if (result.timedOut) slowPath ??= result.candidate;
+  }
+  // Before the others: each of them says no Databricks CLI is there, and this one may be it.
+  if (slowPath !== undefined) {
+    return { ok: false, problem: "no_answer", slowPath };
   }
   // A wrong setting is the likelier fix than whatever sits on the PATH, so report it first.
   if (configuredPath && configuredPathFailed) {
