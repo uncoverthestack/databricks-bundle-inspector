@@ -1,11 +1,11 @@
 {
   "check": "resource_key_has_dot",
   "issue": 511,
-  "note": "docs/checks.md#resource_key_has_dot: validate passes, deploy stops (CLI v1.28.0).",
+  "note": "docs/checks.md#resource_key_has_dot: from Databricks CLI v1.33.0 validate stops on the key (2026-12-23, databricks/cli#8109). Before it, validate passed and deploy crashed (v1.28.0 to v1.32.0).",
   "variants": {
     "broken": {
-      "validate": "pass",
-      "deploy": "fail"
+      "validate": "fail",
+      "failsWith": "must not contain"
     },
     "working": {
       "validate": "pass",

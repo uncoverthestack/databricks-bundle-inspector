@@ -140,7 +140,7 @@ export const CHECKS = {
   wheel_artifact_without_build: { family: "configuration", stops: "deploy" },
   unresolved_variable: { family: "configuration", stops: "validate" },
   variable_reference_loop: { family: "configuration", stops: "validate" },
-  resource_key_has_dot: { family: "configuration", stops: "deploy" },
+  resource_key_has_dot: { family: "configuration", stops: "validate" },
   internal_resource_set: { family: "configuration", stops: "validate" },
   resource_not_defined: { family: "configuration", stops: "validate" },
   variable_in_auth_field: { family: "configuration" },

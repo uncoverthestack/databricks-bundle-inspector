@@ -2,6 +2,7 @@ import { parse } from "yaml";
 import type { SourceFile } from "./jobStructure.js";
 import type { YamlLocation } from "./sourceLocations.js";
 import { keyLocator } from "./targetChecks.js";
+import { isAtLeastVersion } from "../databricksCli/parsing.js";
 
 /**
  * A resource key with a dot in it (#511). `bundle validate` accepts it, and deploy fails on
@@ -13,7 +14,8 @@ import { keyLocator } from "./targetChecks.js";
  * The CLI reports it with no target either, so it is checked in both.
  * A key with "[" fails the same way: validate passes and deploy crashes (live, CLI v1.32.0,
  * 2026-12-20, #1091). The deploy engine reads "resources.<group>.<key>" as a path, so "."
- * and "[" both point it elsewhere; databricks/cli#8109 rejects the same two characters.
+ * and "[" both point it elsewhere. From v1.33.0 (databricks/cli#8109) validate stops on the
+ * same two characters with a target; the structural preview still says nothing.
  */
 export interface ResourceKeyFinding {
   group: string;
@@ -21,6 +23,24 @@ export interface ResourceKeyFinding {
   title: string;
   fixHint: string;
   location?: YamlLocation;
+}
+
+/** The first CLI whose validate rejects such a key, so no deploy starts (live, 2026-12-23, #577). */
+const KEY_REJECTED_CLI_VERSION = "v1.33.0";
+
+/**
+ * The key in the CLI's own error for it (bundle/config/validate/no_path_syntax_in_resource_key.go),
+ * or undefined for any other message.
+ */
+export function rejectedResourceKey(message: string): string | undefined {
+  const quoted = /^resource key ("(?:[^"\\]|\\.)*") must not contain "\." or "\["$/.exec(message)?.[1];
+  if (quoted === undefined) return undefined;
+  try {
+    return JSON.parse(quoted) as string;
+  } catch {
+    // Go escapes some characters in ways JSON doesn't have: the CLI's line is kept.
+    return undefined;
+  }
 }
 
 /** Characters the deploy engine reads as path syntax in a resource key. */
@@ -57,7 +77,14 @@ function resourceKeysAnywhere(file: SourceFile): string[] {
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 
-export function findResourceKeyProblems(cliOutput: unknown, files: SourceFile[]): ResourceKeyFinding[] {
+/**
+ * @param cliVersion The CLI that wrote the output, such as `v1.33.0`. When unknown, the newest
+ * CLI's behaviour is described.
+ */
+export function findResourceKeyProblems(cliOutput: unknown, files: SourceFile[], cliVersion?: string): ResourceKeyFinding[] {
+  const outcome = !cliVersion || isAtLeastVersion(cliVersion, KEY_REJECTED_CLI_VERSION) !== false
+    ? "Otherwise validate and deploy stop on this key."
+    : "Otherwise deploy crashes, and jobs deployed before may run the new code with their old settings.";
   const bundle = record(cliOutput);
   const locate = keyLocator(files);
   const targets = Object.keys(record(bundle.targets));
@@ -110,7 +137,7 @@ export function findResourceKeyProblems(cliOutput: unknown, files: SourceFile[])
       group,
       key,
       title: `The resource key "${key}" has ${bad.map((character) => CHARACTER_NAMES[character]).join(" and ")}, which deploy doesn't accept, so deploy may fail.`,
-      fixHint: `Rename it to "${suggest(key)}" and update any \${resources.${group}.${key}...} references. Otherwise deploy crashes, and jobs deployed before may run the new code with their old settings.`,
+      fixHint: `Rename it to "${suggest(key)}" and update any \${resources.${group}.${key}...} references. ${outcome}`,
       ...(location ? { location } : {}),
     });
   }

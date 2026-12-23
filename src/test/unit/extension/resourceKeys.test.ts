@@ -3,9 +3,10 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
 import { parseYamlLocations } from "../../../bundle/sourceLocations.js";
-import { findResourceKeyProblems } from "../../../bundle/resourceKeys.js";
+import { findResourceKeyProblems, rejectedResourceKey } from "../../../bundle/resourceKeys.js";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { buildInspectorIssues } from "../../../bundle/issues.js";
+import type { ValidationIssue } from "../../../bundle/validateBundle.js";
 
 // What the CLI prints for each case is in the fixture's README (issue 511).
 const sourceFile = (text: string, file = "/b/databricks.yml") => ({ file, doc: parse(text, { merge: true }), text, locations: parseYamlLocations(file, text) });
@@ -31,10 +32,20 @@ describe("resource keys with a dot", () => {
     const [finding] = findResourceKeyProblems(parse("resources:\n  jobs:\n    a.b.c:\n      name: n\n"), []);
     expect(finding!.fixHint).toContain('Rename it to "a_b_c"');
     expect(finding!.fixHint).toContain("${resources.jobs.a.b.c...}");
-    // #577: a bundle deployed before gets its files uploaded before the crash.
-    expect(finding!.fixHint).not.toContain("before it creates anything");
-    expect(finding!.fixHint).toContain("jobs deployed before may run the new code with their old settings");
     expect(finding!.location).toBeUndefined();
+  });
+
+  test.each([
+    // #577: before v1.33.0 a bundle deployed before gets its files uploaded before the crash.
+    ["v1.32.0", "Otherwise deploy crashes, and jobs deployed before may run the new code with their old settings."],
+    ["v0.299.2", "Otherwise deploy crashes, and jobs deployed before may run the new code with their old settings."],
+    // From v1.33.0 validate stops on the key, so nothing is uploaded.
+    ["v1.33.0", "Otherwise validate and deploy stop on this key."],
+    ["Databricks CLI v1.34.1", "Otherwise validate and deploy stop on this key."],
+    [undefined, "Otherwise validate and deploy stop on this key."],
+  ])("the fix says what CLI %s does with the key", (cliVersion, outcome) => {
+    const [finding] = findResourceKeyProblems(parse("resources:\n  jobs:\n    a.b:\n      name: n\n"), [], cliVersion);
+    expect(finding!.fixHint).toBe(`Rename it to "a_b" and update any \${resources.jobs.a.b...} references. ${outcome}`);
   });
 
   test("a key only in a target is found at the target's line, once", () => {
@@ -118,17 +129,47 @@ describe('resource keys with "[" (#1091)', () => {
   });
 });
 
+describe("the CLI's own error for the key, from v1.33.0 (#577)", () => {
+  test.each([
+    ['resource key "a.b" must not contain "." or "["', "a.b"],
+    ['resource key "a[0]" must not contain "." or "["', "a[0]"],
+    ['resource key "say \\"hi\\".x" must not contain "." or "["', 'say "hi".x'],
+    // Its rule for "*", and any other message, are not this one.
+    ['resource key "a*" must not contain "*"', undefined],
+    ['reference does not exist: ${var.x}', undefined],
+    // An escape only Go has: the CLI's line is kept rather than guessed at.
+    ['resource key "a\\x00.b" must not contain "." or "["', undefined],
+  ])("%s", (message, key) => {
+    expect(rejectedResourceKey(message)).toBe(key);
+  });
+});
+
 describe("the fixture, as the inspector reads it", () => {
   const bundleRoot = path.resolve(__dirname, "../../fixtures/resource-key-dot");
 
-  test("each dotted key is an error in the issue list, including the job whose graph ID clashes", async () => {
+  /** The fixture's findings, with these errors from the CLI. */
+  async function findings(cliErrors: string[] = [], target?: string) {
     // The structural preview prints the YAML as written, so it stands in for the CLI output.
     const config = parse(readFileSync(path.join(bundleRoot, "databricks.yml"), "utf8").replace(/\r\n/g, "\n"), { merge: true }) as ParsedBundleConfig;
     const graph = await extractBundleGraph(config, bundleRoot);
-    const issues = buildInspectorIssues(graph, config, [], bundleRoot).filter((issue) => issue.kind === "resource_key_has_dot");
+    const reported: ValidationIssue[] = cliErrors.length === 0 ? [] : [
+      { code: "PARTIAL_VALIDATION", message: "x", diagnostics: cliErrors.map((message) => ({ severity: "error" as const, message })) },
+    ];
+    return buildInspectorIssues(graph, config, reported, bundleRoot, target);
+  }
+
+  test("each dotted key is an error in the issue list, including the job whose graph ID clashes", async () => {
+    const issues = (await findings()).filter((issue) => issue.kind === "resource_key_has_dot");
     expect(issues.map((issue) => [issue.resourceId, issue.severity, path.basename(issue.file ?? ""), issue.line])).toEqual([
       ["resources.jobs.a.tasks.b", "error", "databricks.yml", 15],
       ["resources.pipelines.p.q", "error", "databricks.yml", 33],
     ]);
+  });
+
+  test("one mistake is listed once: the CLI's line is left out only for a key the inspector names (#577)", async () => {
+    const rejected = (key: string) => `resource key "${key}" must not contain "." or "["`;
+    const issues = await findings([rejected("a.tasks.b"), rejected("not.found")], "prod");
+    expect(issues.filter((issue) => issue.kind === "resource_key_has_dot").map((issue) => issue.resourceId)).toContain("resources.jobs.a.tasks.b");
+    expect(issues.filter((issue) => issue.kind === "cli_diagnostic").map((issue) => issue.title)).toEqual([rejected("not.found")]);
   });
 });
