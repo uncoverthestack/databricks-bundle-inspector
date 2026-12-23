@@ -1,0 +1,203 @@
+{
+  "bundle": {
+    "name": "continuous_pipeline"
+  },
+  "resources": {
+    "jobs": {
+      "refresh": {
+        "name": "refresh",
+        "tasks": [
+          {
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.live.id}"
+            },
+            "task_key": "live"
+          },
+          {
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.triggered.id}"
+            },
+            "task_key": "triggered"
+          },
+          {
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.no_setting.id}"
+            },
+            "task_key": "no_setting"
+          },
+          {
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.only_in_prod.id}"
+            },
+            "task_key": "only_in_prod"
+          },
+          {
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.off_outside_staging.id}"
+            },
+            "task_key": "off_outside_staging"
+          },
+          {
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.from_variable.id}"
+            },
+            "task_key": "from_variable"
+          },
+          {
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.unknown_variable.id}"
+            },
+            "task_key": "unknown_variable"
+          },
+          {
+            "for_each_task": {
+              "inputs": "[1, 2]",
+              "task": {
+                "pipeline_task": {
+                  "pipeline_id": "${resources.pipelines.live.id}"
+                },
+                "task_key": "loop_inner"
+              }
+            },
+            "task_key": "loop"
+          },
+          {
+            "pipeline_task": {
+              "pipeline_id": "00000000-0000-0000-0000-000000000000"
+            },
+            "task_key": "outside_the_bundle"
+          }
+        ]
+      }
+    },
+    "pipelines": {
+      "from_variable": {
+        "catalog": "main",
+        "continuous": "${var.always_on}",
+        "libraries": [
+          {
+            "file": {
+              "path": "./src/orders.sql"
+            }
+          }
+        ],
+        "name": "from_variable",
+        "schema": "default",
+        "serverless": true
+      },
+      "live": {
+        "catalog": "main",
+        "continuous": true,
+        "libraries": [
+          {
+            "file": {
+              "path": "./src/orders.sql"
+            }
+          }
+        ],
+        "name": "live",
+        "schema": "default",
+        "serverless": true
+      },
+      "no_setting": {
+        "catalog": "main",
+        "libraries": [
+          {
+            "file": {
+              "path": "./src/orders.sql"
+            }
+          }
+        ],
+        "name": "no_setting",
+        "schema": "default",
+        "serverless": true
+      },
+      "off_outside_staging": {
+        "catalog": "main",
+        "continuous": true,
+        "libraries": [
+          {
+            "file": {
+              "path": "./src/orders.sql"
+            }
+          }
+        ],
+        "name": "off_outside_staging",
+        "schema": "default",
+        "serverless": true
+      },
+      "only_in_prod": {
+        "catalog": "main",
+        "libraries": [
+          {
+            "file": {
+              "path": "./src/orders.sql"
+            }
+          }
+        ],
+        "name": "only_in_prod",
+        "schema": "default",
+        "serverless": true
+      },
+      "triggered": {
+        "catalog": "main",
+        "continuous": false,
+        "libraries": [
+          {
+            "file": {
+              "path": "./src/orders.sql"
+            }
+          }
+        ],
+        "name": "triggered",
+        "schema": "default",
+        "serverless": true
+      },
+      "unknown_variable": {
+        "catalog": "main",
+        "continuous": "${var.sometimes_on}",
+        "libraries": [
+          {
+            "file": {
+              "path": "./src/orders.sql"
+            }
+          }
+        ],
+        "name": "unknown_variable",
+        "schema": "default",
+        "serverless": true
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "mode": "development"
+    },
+    "prod": {
+      "mode": "production",
+      "resources": {
+        "pipelines": {
+          "off_outside_staging": {
+            "continuous": false
+          },
+          "only_in_prod": {
+            "continuous": true
+          }
+        }
+      },
+      "workspace": {
+        "root_path": "/Workspace/Shared/.bundle/${bundle.name}/${bundle.target}"
+      }
+    },
+    "staging": {}
+  },
+  "variables": {
+    "always_on": {
+      "default": true
+    },
+    "sometimes_on": {
+      "description": "No default, so the files don't say"
+    }
+  }
+}

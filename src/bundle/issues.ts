@@ -39,7 +39,7 @@ import type { PreparedAnalysis } from "./analysis/snapshot.js";
 import { analysisFactsFromGraph } from "./graph/analysisSnapshot.js";
 import { pipelineGlobIssue, pipelineUploadCheck, syncExclusionIssue, taskUploadIssue } from "./uploadChecks.js";
 import { taskValueIssues } from "./taskValueChecks.js";
-import { alertColumnIssues, pipelineSelectionIssues } from "./pipelineAndAlertChecks.js";
+import { alertColumnIssues, continuousPipelineTaskIssues, pipelineSelectionIssues } from "./pipelineAndAlertChecks.js";
 import { resourcePathIssues } from "./resourcePathChecks.js";
 import { rejectedResourceKey } from "./resourceKeys.js";
 import { schemaRenameIssues, schemasRenamedBySomeTarget, schemasRenamedByTarget } from "./schemaRenameChecks.js";
@@ -1282,6 +1282,7 @@ function buildInspectorIssuesIndexed(
 
   issues.push(...secretScopeNameIssues(graph));
   issues.push(...pipelineSelectionIssues(graph));
+  issues.push(...continuousPipelineTaskIssues(graph, parsedBundle, targetName));
   issues.push(...alertColumnIssues(graph));
   issues.push(...resourcePathIssues(graph));
   issues.push(...taskValueIssues(graph));

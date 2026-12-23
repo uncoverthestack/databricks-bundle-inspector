@@ -1,0 +1,11 @@
+{
+  "check": "continuous_pipeline_in_job",
+  "issue": 540,
+  "note": "docs/checks.md#continuous_pipeline_in_job: deploy starts a continuous pipeline, and the job's task can't start a second update (Databricks CLI v1.33.0, serverless, 2026-12-23, 2 runs per variant). In development mode the CLI deploys the pipeline with continuous: false, so the same bundle runs.",
+  "variants": {
+    "broken": { "validate": "pass", "deploy": "pass", "run": "fail", "failsWith": "Pipeline update already in progress" },
+    "working": { "validate": "pass", "deploy": "pass", "run": "pass" },
+    "working_development": { "validate": "pass", "deploy": "pass", "run": "pass" }
+  },
+  "tables": ["workspace.default.__NAME__"]
+}

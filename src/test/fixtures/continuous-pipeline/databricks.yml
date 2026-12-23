@@ -1,0 +1,123 @@
+bundle:
+  name: continuous_pipeline
+
+variables:
+  always_on:
+    default: true
+  sometimes_on:
+    description: No default, so the files don't say
+
+targets:
+  dev:
+    mode: development
+    default: true
+  staging: {}
+  prod:
+    mode: production
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}
+    resources:
+      pipelines:
+        only_in_prod:
+          continuous: true
+        off_outside_staging:
+          continuous: false
+
+resources:
+  pipelines:
+    live:
+      name: live
+      serverless: true
+      catalog: main
+      schema: default
+      continuous: true
+      libraries:
+        - file:
+            path: ./src/orders.sql
+    triggered:
+      name: triggered
+      serverless: true
+      catalog: main
+      schema: default
+      continuous: false
+      libraries:
+        - file:
+            path: ./src/orders.sql
+    no_setting:
+      name: no_setting
+      serverless: true
+      catalog: main
+      schema: default
+      libraries:
+        - file:
+            path: ./src/orders.sql
+    only_in_prod:
+      name: only_in_prod
+      serverless: true
+      catalog: main
+      schema: default
+      libraries:
+        - file:
+            path: ./src/orders.sql
+    off_outside_staging:
+      name: off_outside_staging
+      serverless: true
+      catalog: main
+      schema: default
+      continuous: true
+      libraries:
+        - file:
+            path: ./src/orders.sql
+    from_variable:
+      name: from_variable
+      serverless: true
+      catalog: main
+      schema: default
+      continuous: ${var.always_on}
+      libraries:
+        - file:
+            path: ./src/orders.sql
+    unknown_variable:
+      name: unknown_variable
+      serverless: true
+      catalog: main
+      schema: default
+      continuous: ${var.sometimes_on}
+      libraries:
+        - file:
+            path: ./src/orders.sql
+  jobs:
+    refresh:
+      name: refresh
+      tasks:
+        - task_key: live
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.live.id}
+        - task_key: triggered
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.triggered.id}
+        - task_key: no_setting
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.no_setting.id}
+        - task_key: only_in_prod
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.only_in_prod.id}
+        - task_key: off_outside_staging
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.off_outside_staging.id}
+        - task_key: from_variable
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.from_variable.id}
+        - task_key: unknown_variable
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.unknown_variable.id}
+        - task_key: loop
+          for_each_task:
+            inputs: "[1, 2]"
+            task:
+              task_key: loop_inner
+              pipeline_task:
+                pipeline_id: ${resources.pipelines.live.id}
+        - task_key: outside_the_bundle
+          pipeline_task:
+            pipeline_id: 00000000-0000-0000-0000-000000000000
