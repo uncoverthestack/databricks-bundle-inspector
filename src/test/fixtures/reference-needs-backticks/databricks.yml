@@ -15,6 +15,34 @@ resources:
         - task_key: show
           notebook_task:
             notebook_path: ./show.py
+    missing_task:
+      name: missing_task
+      tasks:
+        - task_key: bare
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.nope.values.my-key}}"
+        - task_key: quoted_task
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.`nope`.values.my-key}}"
+        - task_key: no_hyphen
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.nope.values.my_key}}"
+        - task_key: hyphen_in_backticks
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.nope.values.`my-key`}}"
+        - task_key: both
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.nope.values.my-key}} {{tasks.nope.values.rows}}"
     passed_as_text:
       name: passed_as_text
       parameters:

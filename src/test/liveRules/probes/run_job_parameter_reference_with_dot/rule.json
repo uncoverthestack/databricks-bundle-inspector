@@ -1,7 +1,7 @@
 {
   "check": "run_job_parameter_reference_with_dot",
   "issue": 939,
-  "note": "docs/checks.md#run_job_parameter_reference_with_dot: Free Edition, Databricks CLI v1.30.0, 2026-12-08, 2 runs; this probe on CLI v1.31.0, 2026-12-10, 2 runs. The calling job declares a.b; the run still fails resolving the reference.",
+  "note": "docs/checks.md#run_job_parameter_reference_with_dot: Free Edition, Databricks CLI v1.30.0, 2026-12-08, 2 runs; this probe on CLI v1.31.0, 2026-12-10, 2 runs. The calling job declares a.b; the run still fails resolving the reference. The working_same_name variants: Databricks CLI v1.33.0, 2026-12-23, two or more runs each, on Free Edition and a trial workspace.",
   "variants": {
     "broken": {
       "validate": "pass",
@@ -10,6 +10,11 @@
       "failsWith": "resolving references"
     },
     "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_same_name": {
       "validate": "pass",
       "deploy": "pass",
       "run": "pass"

@@ -1,0 +1,24 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      parameters:
+        - name: source
+          default: parent-sentinel
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: check
+          depends_on:
+            - task_key: load
+          condition_task:
+            left: "{{tasks.load.value.rows}}"
+            op: NOT_EQUAL
+            right: ""

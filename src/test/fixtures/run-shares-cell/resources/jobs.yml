@@ -104,3 +104,53 @@ resources:
         - task_key: main
           notebook_task:
             notebook_path: ../src/value_below.py
+    same_run_twice:
+      name: same_run_twice
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/same_run_twice.py
+    dynamic_create_above:
+      name: dynamic_create_above
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/dynamic_create_above.py
+    dynamic_create_own_cell:
+      name: dynamic_create_own_cell
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/dynamic_create_own_cell.py
+    jupyter_blank_above:
+      name: jupyter_blank_above
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/jupyter_blank_above.ipynb
+    jupyter_blank_above_code_below:
+      name: jupyter_blank_above_code_below
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/jupyter_blank_above_code_below.ipynb
+    jupyter_comment_above:
+      name: jupyter_comment_above
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/jupyter_comment_above.ipynb
+    jupyter_comment_above_passed:
+      name: jupyter_comment_above_passed
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/jupyter_comment_above_passed.ipynb
+            base_parameters:
+              w: "1"
+    jupyter_text_cell:
+      name: jupyter_text_cell
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/jupyter_text_cell.ipynb

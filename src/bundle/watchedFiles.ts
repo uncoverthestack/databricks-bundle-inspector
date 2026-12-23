@@ -116,6 +116,7 @@ export function collectWatchSpec(
     for (const file of node.codeFacts?.widgetUsage?.runFiles ?? []) files.add(file);
     for (const file of node.codeFacts?.widgetUsage?.importFiles ?? []) files.add(file);
     for (const run of node.codeFacts?.runTargets ?? []) {
+      for (const file of run.childFiles ?? []) files.add(file);
       if (run.target === null) continue;
       const written = unquote(run.target);
       if (written.startsWith("./") || written.startsWith("../")) files.add(join(dirname(run.file), written));

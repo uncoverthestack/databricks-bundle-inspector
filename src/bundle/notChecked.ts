@@ -108,6 +108,8 @@ function forTask(graph: BundleGraph, task: BundleGraphNode, data: TaskNodeData, 
     }
     if (usage?.hasDynamicCreates) {
       items.push({ reason: "dynamic_widget_creates", text: `Widgets created by names set at run time, so reads aren't checked for a value: ${ref.path} (task ${key}).`, file: ref.resolvedPath, ...at });
+    } else if (usage?.lostDynamicCreates) {
+      items.push({ reason: "dynamic_widget_creates", text: `A notebook it runs with %run creates widgets by names set at run time, so that notebook's reads aren't checked for a value: ${ref.path} (task ${key}).`, file: ref.resolvedPath, ...at });
     }
   }
   return items;

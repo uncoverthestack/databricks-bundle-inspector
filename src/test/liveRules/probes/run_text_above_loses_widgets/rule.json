@@ -1,7 +1,7 @@
 {
   "check": "widget_not_set",
   "issue": 935,
-  "note": "docs/checks.md#run_shares_cell: Free Edition, Databricks CLI v1.32.0, 2026-12-22, two runs per variant. With text above %run in its cell, a widget that notebook creates can't be read in a later cell, unless the task passes it.",
+  "note": "docs/checks.md#run_shares_cell: Free Edition, Databricks CLI v1.32.0, 2026-12-22, two runs per variant. With text above %run in its cell, a widget that notebook creates can't be read in a later cell, unless the task passes it. The ipynb variants: Databricks CLI v1.33.0, 2026-12-23, two or more runs each, on Free Edition and a trial workspace.",
   "variants": {
     "broken": {
       "validate": "pass",
@@ -21,6 +21,22 @@
       "run": "pass"
     },
     "working_passed": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "broken_ipynb_variable": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "name 'helper_value' is not defined"
+    },
+    "broken_ipynb_widget": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail"
+    },
+    "working_ipynb_helper_never_runs": {
       "validate": "pass",
       "deploy": "pass",
       "run": "pass"

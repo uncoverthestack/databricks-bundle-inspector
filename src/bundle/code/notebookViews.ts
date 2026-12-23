@@ -34,6 +34,8 @@ export interface NotebookViews {
   /** Maps one-based joined source lines to lines in the Jupyter JSON file. */
   sourceLines?: readonly number[];
   sourceSpans?: ReadonlyArray<{ start: number; end: number; line: number }>;
+  /** The lines of `document` a cell starts on, in order; none for a file that isn't a notebook. */
+  cellStarts?: readonly number[];
 }
 
 export interface NonSqlCell {
@@ -59,6 +61,11 @@ export interface NotebookRun {
   textBelow?: number;
   /** A `%run` with text above it in its cell, even a comment: widgets the notebook it runs creates are lost (#935). */
   textAbove?: true;
+  /**
+   * A `%run` below other text in a Jupyter cell. Jupyter's own `%run` takes it, not Databricks':
+   * the notebook's code never runs and the task goes on (live, CLI v1.33.0, 2026-12-23).
+   */
+  neverRuns?: true;
 }
 
 /**
@@ -133,6 +140,7 @@ function sourceNotebookLines(
 
   const lines: Line[] = [];
   const runs: NotebookRun[] = [];
+  const cellStarts = [1];
   let cellLanguage: CellLanguage = language;
   let atCellStart = true;
   // A cell opened by a magic line has `MAGIC` on every line, even `%python` in a
@@ -156,6 +164,7 @@ function sourceNotebookLines(
     }
     if (separator.test(text)) {
       lines.push({ text, language: "other", markupLength: 0 });
+      cellStarts.push(lines.length + 1);
       cellLanguage = language;
       atCellStart = true;
       magicCell = false;
@@ -195,7 +204,7 @@ function sourceNotebookLines(
     if (cellLanguage === "python" && text.slice(markupLength).trim() !== "") nonSqlCell ??= { what: "Python", line: lines.length + 1 };
     lines.push({ text, language: cellLanguage, markupLength });
   }
-  return { ...buildViews(lines, runs), ...(nonSqlCell ? { nonSqlCell } : {}) };
+  return { ...buildViews(lines, runs), ...(nonSqlCell ? { nonSqlCell } : {}), cellStarts };
 }
 
 const SCALA_MARKUP = /^\/\/ (?:Databricks notebook source|COMMAND -{5,}|MAGIC)/;
@@ -290,6 +299,7 @@ function jupyterLines(raw: string): NotebookViews {
   const lines: Line[] = [];
   const runs: NotebookRun[] = [];
   const sourceLines: number[] = [];
+  const cellStarts: number[] = [];
   const sourceSpans: Array<{ start: number; end: number; line: number }> = [];
   let nonSqlCell: NonSqlCell | undefined;
   let documentOffset = 0;
@@ -333,14 +343,25 @@ function jupyterLines(raw: string): NotebookViews {
     documentOffset += source.length + 1;
     const isCode = (cell.cell_type ?? "code") === "code";
     const magic = isCode ? /^\s*%(\w+)/.exec(cellLines[0] ?? "") : null;
-    if (magic?.[1]?.toLowerCase() === "run") {
-      const run = parseRun(cellLines[0] ?? "", lines.length + 1);
+    // Blank lines above a `%run` don't count: it still starts the cell (live, CLI v1.33.0, 2026-12-23).
+    const first = cellLines.findIndex((text) => text.trim() !== "");
+    const isRun = (text: string | undefined) => /^\s*%run\b/i.test(text ?? "");
+    const startsWithRun = isCode && isRun(cellLines[first]);
+    cellStarts.push(lines.length + 1);
+    if (startsWithRun) {
+      const run = parseRun(cellLines[first]!, lines.length + 1 + first);
       if (run) runs.push(run);
-      const below = cellLines.findIndex((text, index) => index > 0 && failsBelowRun(text));
+      const below = cellLines.findIndex((text, index) => index > first && failsBelowRun(text));
       if (run && below !== -1 && notebookLanguage === "python") run.textBelow = lines.length + 1 + below;
     }
-    const language: CellLanguage = !isCode ? "other" : magic ? magicLanguage(magic[1]!) : notebookLanguage;
+    const language: CellLanguage = !isCode || startsWithRun ? "other" : magic ? magicLanguage(magic[1]!) : notebookLanguage;
     cellLines.forEach((text, index) => {
+      if (language === "python" && isRun(text)) {
+        const run = parseRun(text, lines.length + 1);
+        if (run) runs.push({ ...run, textAbove: true, neverRuns: true });
+        lines.push({ text, language: "other", markupLength: 0 });
+        return;
+      }
       const what = magic && index === 0
         ? refusedMagic(magic[1]!, text.slice(magic.index + magic[0].length))
         : language === "python" && text.trim() !== "" ? "Python" : undefined;
@@ -348,7 +369,7 @@ function jupyterLines(raw: string): NotebookViews {
       lines.push({ text, language: magic && index === 0 ? "other" : language, markupLength: 0 });
     });
   }
-  return { ...buildViews(lines, runs), ...(nonSqlCell ? { nonSqlCell } : {}), sourceLines, sourceSpans };
+  return { ...buildViews(lines, runs), ...(nonSqlCell ? { nonSqlCell } : {}), sourceLines, sourceSpans, cellStarts };
 }
 
 /**

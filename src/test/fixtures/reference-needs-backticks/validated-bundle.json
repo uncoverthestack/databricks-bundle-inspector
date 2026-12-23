@@ -394,6 +394,56 @@
           }
         ]
       },
+      "missing_task": {
+        "name": "missing_task",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.nope.values.my-key}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "bare"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.`nope`.values.my-key}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "quoted_task"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.nope.values.my_key}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "no_hyphen"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.nope.values.`my-key`}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "hyphen_in_backticks"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.nope.values.my-key}} {{tasks.nope.values.rows}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "both"
+          }
+        ]
+      },
       "passed_as_text": {
         "environments": [
           {

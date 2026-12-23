@@ -1,0 +1,64 @@
+{
+  "check": "run_job_reference_singular_plural",
+  "issue": 902,
+  "note": "docs/checks.md#run_job_reference_singular_plural: Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each. The working_same_name variants: Databricks CLI v1.33.0, 2026-12-23, two or more runs each, on Free Edition and a trial workspace.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Unexpected error while resolving references"
+    },
+    "broken_task": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Unexpected error while resolving references"
+    },
+    "broken_trigger_types": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Unexpected error while resolving references"
+    },
+    "broken_output_row": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Actual reference: 'output.row'"
+    },
+    "broken_embedded": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Unexpected error while resolving references"
+    },
+    "broken_spaced": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Unexpected error while resolving references"
+    },
+    "broken_loop": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Some iterations failed"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_same_name": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_same_name_loop": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}
