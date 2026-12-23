@@ -545,6 +545,15 @@ Not compared:
 - Notebooks and other files may still use the old name of schema raw. Search for it there.`);
 });
 
+test("a text with several lines stays in its bullet", async () => {
+  const text = (description: string) => job(`description: ${JSON.stringify(description)}`);
+  const { changes } = await changedBundle(text("Loads sales\n# Owner\nme\n"), text("Loads sales\r\n\r\n- daily\n"));
+  const message = "a: b\n# c";
+  const copied = changesAsText({ bundleName: "b", comparedWith: "main", target: null, allTargets: 2, changes, more: [], notes: [{ text: message, files: [] }], noChanges: "" });
+  expect(copied.split("\n").slice(2)).toEqual(["- job nightly: description changed: ~~Loads sales # Owner me~~ → Loads sales - daily", "", "Not compared:", "", "- a: b # c"]);
+  expect(said((await changedBundle(text("\n"), text("x"))).changes, 2)).toEqual(['job nightly: description changed: ~~"\\n"~~ → x']);
+});
+
 describe("what a box on the overview shows", () => {
   const bundle = (schema: string, workers: number, extra = "") => `resources:
   schemas: { raw: { name: ${schema}, catalog_name: main } }

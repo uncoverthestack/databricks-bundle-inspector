@@ -211,17 +211,54 @@ async function defaultBase(folder: string, current: string | undefined, servers:
 /** With a commit and no branch, the start is the last commit: this branch was made from no other. */
 type StartingPoint = { branch?: string; commit: string } | { branch?: string; commit?: undefined };
 
+const sharedCommit = async (folder: string, ref: string) => (await ask(folder, "merge-base", ref, "HEAD"))?.split("\n")[0];
+
+/** The newest of these commits that was made somewhere else: by someone else, or on the server, as a merged pull request is. */
+async function madeElsewhere(folder: string, after: string, upTo: string): Promise<string | undefined> {
+  const me = /<([^>]*)>/.exec((await ask(folder, "var", "GIT_COMMITTER_IDENT")) ?? "")?.[1]?.toLowerCase();
+  if (!me) return undefined;
+  const commits = (await ask(folder, "log", "--no-show-signature", "--topo-order", "--format=%H%x00%ce", `${after}..${upTo}`))?.split("\n") ?? [];
+  return commits.map((line) => line.split("\0")).find(([, committer]) => committer?.toLowerCase() !== me)?.[0];
+}
+
+/**
+ * The last commit shared with a branch on the server. The copy known here can be behind, as in a fork
+ * that isn't synced: then others' work would look like this branch's own. So another server's copy
+ * counts too, and the local one, up to the last commit there that was made somewhere else. What
+ * someone committed to their own `main` and never pushed is still theirs.
+ */
+async function sharedWithServer(folder: string, base: Branch, current: string | undefined, servers: readonly string[]): Promise<string | undefined> {
+  const shared = await sharedCommit(folder, base.ref);
+  const server = servers.find((name) => base.name.startsWith(`${name}/`));
+  if (shared === undefined || server === undefined) return shared;
+  const name = base.name.slice(server.length + 1);
+  const local = name === current ? undefined : await sharedCommit(folder, `refs/heads/${name}`);
+  const others = await Promise.all([
+    ...servers.filter((other) => other !== server).map((other) => sharedCommit(folder, `refs/remotes/${other}/${name}`)),
+    local === undefined || local === shared ? undefined : madeElsewhere(folder, shared, local),
+  ]);
+  const candidates = [...new Set([shared, ...others.filter((commit) => commit !== undefined)])];
+  if (candidates.length === 1) return shared;
+  const own = await Promise.all(candidates.map(async (commit) => ({ commit, count: Number((await ask(folder, "rev-list", "--count", `${commit}..HEAD`)) ?? Infinity) })));
+  return own.reduce((nearest, candidate) => (candidate.count < nearest.count ? candidate : nearest)).commit;
+}
+
 /** The commit where the branch started, as a pull request compares: the last one it shares with the branch it came from. */
 export async function startingPoint(folder: string, chosen?: string): Promise<StartingPoint> {
   let base = chosen !== undefined ? { name: chosen, ref: chosen } : undefined;
+  let shared = (ref: string) => sharedCommit(folder, ref);
   if (!base) {
     const [head, current, servers] = await Promise.all([lastCommit(folder), checkedOutBranch(folder), serverNames(folder)]);
     const found = head === undefined ? undefined : await defaultBase(folder, current, servers);
     if (head !== undefined && found === "lastCommit") return { commit: head };
-    if (found !== "lastCommit") base = found;
+    if (found !== undefined && found !== "lastCommit") {
+      base = found;
+      // A branch someone picked is taken as it is.
+      if (found.isOnServer) shared = () => sharedWithServer(folder, found, current, servers);
+    }
   }
   if (!base || !(await commitOf(folder, base.ref))) return {};
-  const commit = (await ask(folder, "merge-base", base.ref, "HEAD"))?.split("\n")[0];
+  const commit = await shared(base.ref);
   return { branch: base.name, ...(commit ? { commit } : {}) };
 }
 

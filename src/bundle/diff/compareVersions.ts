@@ -6,8 +6,12 @@ import { splitVariableReference, writtenVariable } from "../targetResolution.js"
 import type { BundleChange, ChangedFile, DiffLocation, DiffResource, DiffVersion, FileReason, JobPart, NotAnalyzed, PathPart, Wire } from "./bundleDiff.js";
 import { isCliDefault, withNewServingNames, withOldServingNames } from "./cliRewrites.js";
 import { compareValues, sameValue, type SameValue, type ValueChange } from "./compareValues.js";
-import { mayBeDeleted, mayBeRecreated } from "./deployWarnings.js";
+import { includeSelects } from "../goGlob.js";
+import { withoutWheelExtras } from "../localLibraries.js";
+import { mayBeDeleted, mayBeRecreated, orderCanRecreate } from "./deployWarnings.js";
 import { layerOf } from "./layers.js";
+import { pathKind } from "./pathSettings.js";
+import { isOnlyReordered } from "./unorderedLists.js";
 import { RESOURCE_NAMES } from "../resources/resourceNames.js";
 import { isRecord, resolveResources, VariableFiller, withOverride, writtenOut, type Body, type BundleVersion, type ResolvedResources } from "./resolvedResources.js";
 import { SecretNames, secretTexts } from "./secretNames.js";
@@ -125,7 +129,11 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
 
   for (const type of new Set([...old.resources.keys(), ...now.resources.keys()])) {
     const [before, after] = [old.resources.get(type), now.resources.get(type)];
-    const same: SameValue = (a, b, setting) => writtenOut(a, type, setting, old, target) === writtenOut(b, type, setting, now, target);
+    const same: SameValue = (a, b, setting) => {
+      const textOf = (value: unknown, version: DiffVersion) => writtenOut(value, type, setting, version === "old" ? old : now, target);
+      if (Array.isArray(a) && Array.isArray(b)) return !orderCanRecreate(type, setting) && isOnlyReordered(a, b, setting, textOf);
+      return textOf(a, "old") === textOf(b, "new");
+    };
     const twins = sameSettings(before, after, same);
     for (const key of new Set([...(before?.keys() ?? []), ...(after?.keys() ?? [])])) {
       const resource = { type, key };
@@ -375,13 +383,44 @@ function changedPythonFiles(changed: readonly ChangedFile[], modules: readonly s
   return changed.map(({ file }) => file).filter((file) => file.endsWith(".py") && places.some((place) => file === `${place}.py` || file.startsWith(`${place}/`)));
 }
 
-/** The changed code, and every changed file in an app's folder: an app runs more kinds of file than the list has. */
-function changedCode(changed: readonly ChangedFile[], sides: readonly Side[], listed: readonly string[]): ChangedFile[] {
-  const appFolders = sides.flatMap((side) => [...(side.resources.get("apps")?.values() ?? [])]).flatMap(({ source_code_path: folder }) =>
-    // As Git names them: no `./`, and nothing at all for the bundle's own folder.
-    typeof folder === "string" && folder !== "" && !folder.startsWith("/") && !folder.includes("${") ? [posix.join(folder, "/").replace(/^\.\//, "")] : [],
-  );
-  return changed.filter(({ file }) => !listed.includes(file) && (CODE_FILE.test(file) || appFolders.some((folder) => file.startsWith(folder))));
+/** Settings that name a folder where every file counts: these run more kinds of file than the list has. */
+const WHOLE_FOLDER = /^(?:source_code_path|tasks\.\[\]\.(?:for_each_task\.task\.)?dbt_task\.project_directory)$/;
+
+interface NamedPaths {
+  /** A file each, or a pattern such as `dist/*.whl`. */
+  files: Set<string>;
+  /** As Git names them, with a `/` at the end: no `./`, and nothing at all for the bundle's own folder. */
+  folders: Set<string>;
+}
+
+/** The local files and folders the resources name, counted from the bundle folder: a wheel, a requirements file, an alert's definition. */
+function namedPaths(sides: readonly Side[]): NamedPaths {
+  const found: NamedPaths = { files: new Set(), folders: new Set() };
+  const visit = (type: string, value: unknown, setting: string): void => {
+    if (Array.isArray(value)) return value.forEach((item) => visit(type, item, `${setting}.[]`));
+    if (isRecord(value)) return Object.entries(value).forEach(([key, item]) => visit(type, item, setting === "" ? key : `${setting}.${key}`));
+    const kind = typeof value === "string" ? pathKind(type, setting) : undefined;
+    if (kind === undefined) return;
+    const [, option = "", written = ""] = kind === "dependency" ? (/^(?:(-\w|--[\w-]+)(?:\s+|=))?(\.\.?\/.*)$/.exec(value as string) ?? []) : [undefined, "", value as string];
+    const path = withoutWheelExtras(written);
+    if (path === "" || path.startsWith("/") || path.includes("${")) return;
+    if (WHOLE_FOLDER.test(setting) || option === "-e" || option === "--editable") found.folders.add(posix.join(path, "/").replace(/^\.\//, ""));
+    else found.files.add(path);
+  };
+  for (const { resources } of sides) {
+    for (const [type, group] of resources) {
+      // A job that runs from a Git repository has its paths there, not here.
+      for (const body of group.values()) if (type !== "jobs" || !body.git_source) visit(type, body, "");
+    }
+  }
+  return found;
+}
+
+/** The changed code, and every other changed file the resources name, or have in a folder of theirs. */
+function changedCode(changed: readonly ChangedFile[], sides: readonly Side[], listed: ReadonlySet<string>): ChangedFile[] {
+  const named = namedPaths(sides);
+  const isNamed = (file: string) => [...named.folders].some((folder) => file.startsWith(folder)) || [...named.files].some((entry) => includeSelects(entry, file, { platform: "linux" }));
+  return changed.filter(({ file }) => !listed.has(file) && (CODE_FILE.test(file) || isNamed(file)));
 }
 
 const ORDER: readonly DiffVersion[] = ["old", "new"];
@@ -435,7 +474,9 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
 
   const changed = versions.changedFiles ?? [];
   const pythonFiles = changedPythonFiles(changed, [...new Set(ORDER.flatMap((version) => pythonModules(versions[version].config)))]);
-  const codeFiles = changedCode(changed, sides.flatMap((side) => [side.old, side.new]), pythonFiles);
+  // The bundle's own files are compared setting by setting, also in the folder of an app or a dbt project.
+  const bundleFiles = ORDER.flatMap((version) => versions[version].written.files.map(({ file }) => file));
+  const codeFiles = changedCode(changed, sides.flatMap((side) => [side.old, side.new]), new Set([...pythonFiles, ...bundleFiles]));
   const pythonIn = ORDER.filter((version) => pythonSection(versions[version].config) !== undefined);
   const onlyIn = (names: string[], others: string[], version: DiffVersion): NotAnalyzed[] =>
     names

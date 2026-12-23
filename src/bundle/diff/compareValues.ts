@@ -3,7 +3,7 @@ import type { PathPart } from "./bundleDiff.js";
 import type { SettingChange } from "./recreateSettings.js";
 import { ITEM_NAMES, isRecord } from "./resolvedResources.js";
 
-/** Whether two single values mean the same, such as a reference and the name it stands for. */
+/** Whether two single values mean the same, such as a reference and the name it stands for, or two lists in another order. */
 export type SameValue = (before: unknown, after: unknown, setting: string) => boolean;
 
 /** One line of the comparison. */
@@ -34,7 +34,7 @@ export function sameValue(before: unknown, after: unknown, setting: string, same
   // Before anything is read as text: a missing value is not the word "undefined".
   if (before === undefined || before === null || after === undefined || after === null) return false;
   if (Array.isArray(before) && Array.isArray(after)) {
-    return before.length === after.length && before.every((item, index) => sameValue(item, after[index], `${setting}.[]`, same));
+    return (before.length === after.length && before.every((item, index) => sameValue(item, after[index], `${setting}.[]`, same))) || same(before, after, setting);
   }
   if (isRecord(before) && isRecord(after)) {
     const keys = Object.keys(before);

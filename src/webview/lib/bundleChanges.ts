@@ -4,6 +4,7 @@
  */
 import { startOf, wireFollower } from "../../bundle/diff/followWires.js";
 import type { BundleChange, DiffLocation, DiffResource, DiffVersion, PathPart, Wire, WireEnd } from "../../bundle/diff/bundleDiff.js";
+import { UNORDERED } from "../../bundle/diff/unorderedLists.js";
 import type { ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
 import type { ComparedDiff } from "../../shared/changesMessages.js";
 import { listed, plural, sentenceOf, settingWords, shortened, valueText, type ChangeForm, type SettingWords } from "./changeWords.js";
@@ -51,13 +52,6 @@ function joinItems(changes: readonly ScopedChange[]): ScopedChange[] {
   }
   return changes.flatMap((change) => (joined.has(change) ? (joined.get(change) ?? []) : change));
 }
-
-/** Lists of plain values whose order says nothing, such as whom to email. In any other, such as a program's arguments, it can. */
-const UNORDERED = new Set(
-  `alerts columns_to_sync dependencies destination_ids destination_user_ids email_addresses email_recipients exclude_columns excluded_table_full_names exclusions
-include_columns on_duration_warning_threshold_exceeded on_failure on_maintenance_complete on_maintenance_start on_start on_streaming_backlog_exceeded on_success
-on_update_failure on_update_success privileges ssh_public_keys synonyms table_names user_api_scopes`.split(/\s+/),
-);
 
 /** Of two lists of plain values, only the values that differ. Nothing when that would hide a change of order. */
 function listDifference(before: unknown, after: unknown, setting: string): { before: unknown[]; after: unknown[] } | undefined {
@@ -538,13 +532,18 @@ function shortWords(change: PlacedChange): string {
 /** Such as `variables catalog and region`. */
 export const variableWords = (variables: readonly { name: string }[]): string => `variable${variables.length === 1 ? "" : "s"} ${variables.map(({ name }) => name).join(" and ")}`;
 
+/** Text on one line: a second one would leave its bullet in Markdown, and could even start a heading. */
+export const onOneLine = (text: string): string => text.replace(/\s*[\r\n\u2028\u2029]\s*/g, " ");
+/** A space beside the `~~` would keep it from striking the text through. */
+const valueOnOneLine = (text: string | undefined): string => (text === undefined ? "" : onOneLine(text).trim() || JSON.stringify(text));
+
 /** A change on one line of plain Markdown. */
 export function changeAsText(change: PlacedChange, allTargets: number): string {
   const { lead, name, holdsValue, tail } = sentenceOf(change);
   const { before, after } = change;
   const value = change.hidden
     ? "****"
-    : [before === undefined ? "" : `~~${before}~~`, after ?? ""].filter(Boolean).join(" → ");
+    : [before === undefined ? "" : `~~${valueOnOneLine(before)}~~`, valueOnOneLine(after)].filter(Boolean).join(" → ");
   const sentence = holdsValue ? [lead, value, tail].filter(Boolean).join(" ") : `${[lead, name, tail].filter(Boolean).join(" ")}: ${value}`;
   const only = onlyWords(change, allTargets);
   return `${sentence}${only ? ` (${only})` : ""}`;

@@ -1,5 +1,5 @@
 /** The changes in view as Markdown, for a pull request or a message: folded as in the tab, so one edit is one line. */
-import { changeAsText, checksOf, countEdits, foldAlike, joinedWords, onlyWords, variableWords, type MoreInTarget, type PlacedChange } from "./bundleChanges.js";
+import { changeAsText, checksOf, countEdits, foldAlike, joinedWords, onlyWords, onOneLine, variableWords, type MoreInTarget, type PlacedChange } from "./bundleChanges.js";
 import { plural } from "./changeWords.js";
 import type { NotComparedNote } from "./compareWords.js";
 
@@ -45,9 +45,9 @@ export function changesAsText({ bundleName, comparedWith, target, allTargets, ch
   return [
     `**Changes in ${bundleName}**, ${target === null ? "structural preview" : `target ${target}`}, compared with ${comparedWith}:`,
     "",
-    ...(changes.length > 0 ? [...checks, ...folded, ...rest.map(single)].map(withPlainStars) : [`- ${noChanges}`]),
+    ...(changes.length > 0 ? [...checks, ...folded, ...rest.map(single)].map(withPlainStars).map(onOneLine) : [`- ${noChanges}`]),
     ...more.map((item) => `- Target ${item.target} has ${plural(countEdits(item.changes), "more change")}`),
-    ...(notCompared.length > 0 ? ["", "Not compared:", "", ...notCompared] : []),
+    ...(notCompared.length > 0 ? ["", "Not compared:", "", ...notCompared.map(onOneLine)] : []),
   ].join("\n");
 }
 

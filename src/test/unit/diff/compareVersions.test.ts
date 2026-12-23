@@ -541,6 +541,65 @@ ${job(`max_concurrent_runs: ${value}`, "")}targets:
   expect(gone.changes.filter(({ change: kind }) => kind === "removed")).toMatchObject([{ targets: ["dev", "prod"], location: { version: "old", line: 5 }, writtenAt: [{ targets: ["prod"], location: { version: "old", line: 9 } }] }]);
 });
 
+describe("changed files the resources name", () => {
+  const listed = (resources: string, files: string[], now = resources) =>
+    compare(`resources: { ${resources} }\n${TARGETS}`, `resources: { ${now} }\n${TARGETS}`, { changedFiles: changed(...files) }).notAnalyzed.flatMap((entry) =>
+      entry.code === "codeFiles" ? entry.files.map(({ file }) => file) : [],
+    );
+  const task = (settings: string, more = "") => `jobs: { a: { ${more} tasks: [{ task_key: t, ${settings} }] } }`;
+
+  test.each([
+    ["an alert's definition", "alerts: { a: { file_path: ./src/a.dbalert.json } }", "src/a.dbalert.json"],
+    ["a requirements file of a task", task("libraries: [{ requirements: ./requirements.txt }]"), "requirements.txt"],
+    ["a wheel of a task", task("libraries: [{ whl: dist/a.whl }]"), "dist/a.whl"],
+    ["a wheel by its pattern", task("libraries: [{ whl: ./dist/*.whl }]"), "dist/a-1.0.whl"],
+    ["a task that runs for each", task("for_each_task: { inputs: '[1]', task: { task_key: i, libraries: [{ jar: ./a.jar }] } }"), "a.jar"],
+    ["a wheel of an environment", "jobs: { a: { environments: [{ environment_key: e, spec: { dependencies: ['./dist/a.whl[x]'] } }] } }", "dist/a.whl"],
+    ["a requirements file of an environment", "jobs: { a: { environments: [{ environment_key: e, spec: { dependencies: [-r ./requirements.txt] } }] } }", "requirements.txt"],
+    ["a requirements file of a pipeline", "pipelines: { a: { environment: { dependencies: ['--requirement=./requirements.txt'] } } }", "requirements.txt"],
+    ["a package installed from its folder", "pipelines: { a: { environment: { dependencies: [-e ./lib] } } }", "lib/pyproject.toml"],
+    ["a dbt project", task("dbt_task: { project_directory: ./dbt, commands: [dbt run] }"), "dbt/dbt_project.yml"],
+  ])("%s, and no other file", (_what, resources, file) => {
+    expect(listed(resources, [file, "README.md", "other/requirements.txt", "dbt-old/x.yml"])).toEqual([file]);
+    // The version that no longer names it counts too.
+    expect(listed(resources, [file], "")).toEqual([file]);
+  });
+
+  test("not from a workspace path, a package's name, or a job that runs from a Git repository", () => {
+    const files = ["requirements.txt", "pandas", "dbt/dbt_project.yml"];
+    expect(listed(task("libraries: [{ requirements: /Workspace/requirements.txt }]"), files)).toEqual([]);
+    expect(listed("jobs: { a: { environments: [{ environment_key: e, spec: { dependencies: [pandas] } }] } }", files)).toEqual([]);
+    expect(listed(task("libraries: [{ requirements: requirements.txt }], dbt_task: { project_directory: dbt }", "git_source: { git_url: u, git_provider: gitHub },"), files)).toEqual([]);
+  });
+
+  test("the bundle's own files are not code, with a dbt project beside them", () => {
+    expect(listed(task("dbt_task: { project_directory: ., commands: [dbt run] }"), ["databricks.yml", "dbt_project.yml"])).toEqual(["dbt_project.yml"]);
+  });
+});
+
+describe("the same values in another order", () => {
+  const change = (type: string, before: string, after: string) => lines(compare(`resources: { ${type}: { a: { ${before} } } }\n${TARGETS}`, `resources: { ${type}: { a: { ${after} } } }\n${TARGETS}`).changes);
+
+  test.each([
+    ["jobs", (list: string) => `email_notifications: { on_failure: [${list}] }`],
+    ["jobs", (list: string) => `environments: [{ environment_key: e, spec: { dependencies: [${list}] } }]`],
+    ["schemas", (list: string) => `name: a, grants: [{ principal: p, privileges: [${list}] }]`],
+    ["pipelines", (list: string) => `ingestion_definition: { objects: [{ table: { source_table: t, table_configuration: { exclude_columns: [${list}] } } }] }`],
+  ])("are no change where the order says nothing: %s", (type, settings) => {
+    expect(change(type, settings("x, y, y"), settings("y, x, y"))).toEqual([]);
+    expect(change(type, settings("x, y"), settings("x, z"))).not.toEqual([]);
+    expect(change(type, settings("x, y"), settings("y, x, z"))).not.toEqual([]);
+  });
+
+  test("are a change for a program's arguments, and where the order can recreate the resource", () => {
+    const parameters = (list: string) => `tasks: [{ task_key: t, spark_python_task: { python_file: a.py, parameters: [${list}] } }]`;
+    expect(change("jobs", parameters("x, y"), parameters("y, x"))).toHaveLength(1);
+    const columns = (list: string) => `name: a, exclude_columns: [${list}]`;
+    const { changes } = compare(`resources: { feature_specs: { a: { ${columns("x, y")} } } }\n${TARGETS}`, `resources: { feature_specs: { a: { ${columns("y, x")} } } }\n${TARGETS}`);
+    expect(changes).toMatchObject([{ path: ["exclude_columns"], warning: "mayBeRecreated" }]);
+  });
+});
+
 describe("the changed files of an app", () => {
   const app = (folder: string) => `resources: { apps: { a: { name: a, source_code_path: "${folder}" } } }\n${TARGETS}`;
   const filesOf = (folder: string, ...files: string[]) =>

@@ -167,6 +167,63 @@ describe("the branch the work is compared with, as people say it", () => {
   });
 });
 
+describe("where a branch started, when the server's copy known here is behind", () => {
+  /** A clone whose local `main` has a colleague's commit that `origin/main` doesn't. */
+  const behind = async () => {
+    const clone = await (await create({}, "origin")).clone("me");
+    clone.committer = "colleague@example.com";
+    await clone.commit({ "theirs.yml": "a: 1\n" });
+    clone.committer = undefined;
+    return { clone, theirs: await clone.git("rev-parse", "HEAD") };
+  };
+  const startOf = async ({ root }: GitRepository, chosen?: string) => (await startingPoint(root, chosen)).commit;
+
+  test("a colleague's work on the local main isn't this branch's, with commits here or without", async () => {
+    const { clone, theirs } = await behind();
+    await clone.git("checkout", "-qb", "mine");
+    expect(await startingPoint(clone.root)).toEqual({ branch: "origin/main", commit: theirs });
+    await clone.commit({ "mine.yml": "a: 1\n" });
+    expect(await startOf(clone)).toBe(theirs);
+    // A branch someone picked is taken as it is.
+    expect(await startOf(clone, "refs/remotes/origin/main")).toBe(await clone.git("rev-parse", "origin/main"));
+  });
+
+  test("another server's copy that is further along counts", async () => {
+    const { clone, theirs } = await behind();
+    await clone.git("remote", "add", "upstream", "../nowhere");
+    await clone.git("update-ref", "refs/remotes/upstream/main", theirs);
+    await clone.git("checkout", "-qb", "mine");
+    await clone.git("branch", "-f", "main", "origin/main");
+    await clone.commit({ "mine.yml": "a: 1\n" });
+    expect(await startOf(clone)).toBe(theirs);
+    // On main itself, too.
+    await clone.git("checkout", "-qB", "main", theirs);
+    expect(await startOf(clone)).toBe(theirs);
+  });
+
+  test("what I committed to my own main and never pushed is still mine, before a colleague's work or after it", async () => {
+    const clone = await (await create({}, "origin")).clone("me");
+    const pushed = await clone.git("rev-parse", "HEAD");
+    await clone.commit({ "mine.yml": "a: 1\n" });
+    await clone.git("checkout", "-qb", "mine");
+    expect(await startOf(clone)).toBe(pushed);
+
+    const { clone: other, theirs } = await behind();
+    await other.commit({ "mine.yml": "a: 1\n" });
+    await other.git("checkout", "-qb", "mine");
+    expect(await startOf(other)).toBe(theirs);
+  });
+
+  test("my branch merged into my main and not pushed is still mine", async () => {
+    const clone = await (await create({}, "origin")).clone("me");
+    const pushed = await clone.git("rev-parse", "HEAD");
+    await clone.git("checkout", "-qb", "mine");
+    await clone.commit({ "mine.yml": "a: 1\n" });
+    await clone.git("branch", "-f", "main", "mine");
+    expect(await startOf(clone)).toBe(pushed);
+  });
+});
+
 describe("the other branches", () => {
   test("the last one worked on first, without the one checked out or the server's HEAD", async () => {
     const origin = await create({}, "origin");
