@@ -1,0 +1,371 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import * as vscode from "vscode";
+import type { ChangesMessage } from "../../../shared/changesMessages.js";
+import { connectBrowser, findFrame, panelSizer, STANDARD_PANEL, type Browser, type Frame, type PanelSize, type PanelSizer } from "./browser.js";
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const TAB = "document.querySelector('[data-changes-tab], [data-compare-state]') !== null";
+const box = (id: string) => `[data-overview-item="resources.${id}"]`;
+
+function databricksCliAvailable(): boolean {
+  try {
+    execFileSync("databricks", ["--version"], { stdio: "ignore", timeout: 10_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The Bundle Changes tab (#1145) in the real VS Code, on a branch with changes that aren't committed:
+ * what opens it, what its links open, and what makes it compare again. What it says and draws is
+ * unit tested. Needs the Databricks CLI, and no workspace.
+ */
+export function bundleChangesSuite() {
+  describe("bundle changes (needs a real Databricks CLI)", function () {
+    this.timeout(120_000);
+    let browser: Browser;
+    let frame: Frame;
+    let sizer: PanelSizer;
+    let root = "";
+    const shots = path.resolve(__dirname, "../changes");
+
+    const evaluate = async (expression: string) => {
+      const { result, exceptionDetails } = await browser.call("Runtime.evaluate", { expression, contextId: frame.contextId, returnByValue: true, awaitPromise: true }, frame.sessionId);
+      assert.ok(!exceptionDetails, `the script must run: ${JSON.stringify(exceptionDetails)}`);
+      return result?.value;
+    };
+    async function until(check: () => Promise<boolean> | boolean, label: string): Promise<void> {
+      for (const end = Date.now() + 20_000; Date.now() < end; await sleep(100)) if (await check()) return;
+      const text = await evaluate("document.body.innerText").catch(() => "");
+      assert.fail(`Timed out waiting for ${label}. The tab says: ${text}`);
+    }
+    const text = (selector = "body") => evaluate(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? ""`) as Promise<string>;
+    const says = (words: string, selector?: string) => until(async () => (await text(selector)).includes(words), `"${words}" in ${selector ?? "the tab"}`);
+    const click = async (selector: string) =>
+      assert.equal(await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el?.click(); return Boolean(el); })()`), true, `${selector} is there to click`);
+    /** Picks an entry of one of the header's menus, as a person would. */
+    const pick = (menu: string, value: string) =>
+      evaluate(`(() => {
+        const select = document.querySelector('select[aria-label="${menu}"]');
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, ${JSON.stringify(value)});
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+    const lastSent = async () => (await vscode.commands.executeCommand<ChangesMessage | undefined>("databricksBundleInspector.test.changesMessage"))!;
+    const targetShown = async () => {
+      const message = await lastSent();
+      return message.state === "compared" ? message.target : undefined;
+    };
+    const attach = async () => {
+      let found: Frame | undefined;
+      for (const end = Date.now() + 30_000; !found && Date.now() < end; await sleep(200)) found = await findFrame(browser, TAB);
+      assert.ok(found, "the tab is on screen");
+      frame = found;
+    };
+    /** VS Code's own window, around the tab. */
+    const inWindow = async <T>(use: (sessionId: string) => Promise<T>): Promise<T> => {
+      const { targetInfos } = await browser.call("Target.getTargets");
+      const page = targetInfos.find((item: any) => item.type === "page" && item.url.includes("workbench"));
+      const { sessionId } = await browser.call("Target.attachToTarget", { targetId: page.targetId, flatten: true });
+      try {
+        return await use(sessionId);
+      } finally {
+        await browser.call("Target.detachFromTarget", { sessionId });
+      }
+    };
+    const screenshot = (name: string) =>
+      inWindow(async (sessionId) => {
+        const { data } = await browser.call("Page.captureScreenshot", { format: "png" }, sessionId);
+        mkdirSync(shots, { recursive: true });
+        writeFileSync(path.join(shots, `${name}.png`), Buffer.from(data, "base64"));
+      });
+    /** The buttons VS Code shows on the Changes row while the pointer is on it. */
+    const buttonsOnRow = () =>
+      inWindow(async (sessionId) => {
+        const inPage = async (expression: string) => (await browser.call("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result.value;
+        const row = `[...document.querySelectorAll(".monaco-list-row")].find((item) => item.querySelector(".label-name")?.textContent === "Changes")`;
+        const at = await inPage(`(() => { const box = ${row}?.getBoundingClientRect(); return box && { x: box.x + 60, y: box.y + box.height / 2 }; })()`);
+        assert.ok(at, `the Changes row is on screen, among ${await inPage(`[...document.querySelectorAll(".monaco-list-row")].map((item) => item.textContent).join(" | ")`)}`);
+        await browser.call("Input.dispatchMouseEvent", { type: "mouseMoved", ...at }, sessionId);
+        await sleep(300);
+        return (await inPage(`[...(${row}?.querySelectorAll(".actions .action-label") ?? [])].filter((button) => button.getBoundingClientRect().width > 0).map((button) => button.getAttribute("aria-label"))`)) as string[];
+      });
+    const activeTab = () => vscode.window.tabGroups.activeTabGroup.activeTab;
+    /** Back to the tab, with no box picked: opening a file leaves an editor over it, and VS Code may rebuild a page it shows again. */
+    const backToTab = async () => {
+      for (const group of vscode.window.tabGroups.all) await vscode.window.tabGroups.close(group.tabs.filter((tab) => !(tab.input instanceof vscode.TabInputWebview)));
+      await attach();
+      await evaluate(`document.querySelector('[data-overview-item][aria-pressed="true"]')?.click()`);
+      await says("Compared with", "[data-changes-panel]");
+    };
+    /** The Changes row, once it says this beside its name. */
+    const sidebarRow = async (description: string) => {
+      type Row = { description: string; tooltip: string; canPick: boolean };
+      let row: Row | undefined;
+      for (const end = Date.now() + 30_000; row?.description !== description && Date.now() < end; await sleep(200)) {
+        row = (await vscode.commands.executeCommand<{ bundles: { changes: Row }[] }>("databricksBundleInspector.test.sidebar"))!.bundles[0]?.changes;
+      }
+      assert.equal(row?.description, description);
+      return row!;
+    };
+    /** Picks a branch in VS Code's own list, which `open` brings up. Gives the names in it. */
+    const pickInList = async (name: string, open: () => Promise<unknown>, done: () => Promise<unknown>) => {
+      const window = vscode.window as { showQuickPick: unknown };
+      const original = window.showQuickPick;
+      const listed: string[] = [];
+      window.showQuickPick = async (items: Promise<vscode.QuickPickItem[]>) => {
+        const list = await items;
+        listed.push(...list.map(({ label }) => label));
+        return list.find(({ label }) => label === name);
+      };
+      try {
+        await open();
+        await done();
+      } finally {
+        window.showQuickPick = original;
+      }
+      return listed.sort();
+    };
+    const file = (name: string) => path.join(root, ...name.split("/"));
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: root, encoding: "utf8" }).trim();
+    /** Changes a file and saves it in VS Code, without an editor over the tab. */
+    const edit = async (name: string, from: string, to: string) => {
+      const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file(name)));
+      const at = document.getText().indexOf(from);
+      assert.ok(at >= 0, `${from} is in ${name}`);
+      const change = new vscode.WorkspaceEdit();
+      change.replace(document.uri, new vscode.Range(document.positionAt(at), document.positionAt(at + from.length)), to);
+      await vscode.workspace.applyEdit(change);
+      assert.ok(await document.save());
+    };
+
+    before(async function () {
+      if (!databricksCliAvailable()) this.skip();
+      root = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
+      assert.ok(process.env.E2E_CDP_PORT, "run with npm run test:e2e:bundle-changes");
+      browser = await connectBrowser(process.env.E2E_CDP_PORT);
+    });
+    after(async () => {
+      await sizer?.release().catch(() => undefined);
+      browser?.close();
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    });
+
+    it("opens nothing by itself, and has a row in the sidebar that names the branch", async () => {
+      const row = await sidebarRow("vs trunk");
+      assert.deepEqual(row, { description: "vs trunk", tooltip: "Compares this bundle with where your branch left trunk. Click to see what changed.", canPick: false });
+      assert.equal(vscode.window.tabGroups.all.flatMap(({ tabs }) => tabs).some(({ input }) => input instanceof vscode.TabInputWebview && input.viewType.includes("bundleChanges")), false);
+      await vscode.commands.executeCommand("workbench.view.extension.databricksBundleInspector");
+      await sleep(800);
+      await screenshot("sidebar");
+    });
+
+    it("the row opens the tab, which draws what changed on the bundle", async () => {
+      await vscode.commands.executeCommand("databricksBundleInspector.sidebar.openChanges", { kind: "changes", root });
+      await attach();
+      sizer = await panelSizer(browser, () => evaluate("({ width: innerWidth, height: innerHeight })") as Promise<PanelSize>);
+      await sizer.set({ width: 1280, height: STANDARD_PANEL.height });
+      await says("Compared with where your branch left trunk.");
+      assert.equal(activeTab()?.label, "Bundle Changes");
+      const changed = (await evaluate(`[...document.querySelectorAll("[data-change-badge]")].map((badge) => badge.closest("[data-overview-item]")?.dataset.overviewItem).filter(Boolean)`)) as string[];
+      assert.ok(changed.includes("resources.jobs.nightly") && changed.includes("resources.schemas.sales"), JSON.stringify(changed));
+      assert.match(await text("[data-check-before-deploy]"), /raw_files/, "a volume that goes comes first");
+      await screenshot("tab");
+    });
+
+    it("a changed line says what happened to it while a real pointer is on it", async () => {
+      // On the line itself, off its sign and off the boxes.
+      const spot = (await evaluate(`(() => {
+        for (const line of document.querySelectorAll('[data-line-change="removed"] > path, [data-line-change="added"] > path')) {
+          for (let part = 0.1; part < 0.95; part += 0.05) {
+            const { x, y } = line.getPointAtLength(line.getTotalLength() * part).matrixTransform(line.getScreenCTM());
+            if (document.elementFromPoint(x, y) === line) return { x, y };
+          }
+        }
+        return null;
+      })()`)) as { x: number; y: number } | null;
+      assert.ok(spot, "a changed line can be reached");
+      await browser.call("Input.dispatchMouseEvent", { type: "mouseMoved", ...spot }, frame.sessionId);
+      await until(async () => /^(Added|Removed)$/.test(String(await evaluate(`document.querySelector("[data-line-word] text")?.textContent`))), "the word on the line");
+      await screenshot("line-hover");
+      const cut = await evaluate(`[...document.querySelectorAll("[data-line-word] rect, [data-line-change] rect")].filter((word) => word.getBoundingClientRect().right > document.querySelector("[data-overview-canvas]").getBoundingClientRect().right).length`);
+      assert.equal(cut, 0, "the whole word is in view");
+      const covered = await evaluate(`(() => {
+        const word = document.querySelector("[data-line-word]");
+        const { left, right, y, height } = word.querySelector("rect").getBoundingClientRect();
+        // The pointer goes through it, so it is made solid to ask what is on top.
+        word.style.pointerEvents = "all";
+        const on = [left + 6, (left + right) / 2, right - 6].map((x) => word.contains(document.elementFromPoint(x, y + height / 2)));
+        word.style.pointerEvents = "";
+        return on.includes(false);
+      })()`);
+      assert.equal(covered, false, "nothing covers the word");
+      await browser.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5 }, frame.sessionId);
+    });
+
+    it("the target menu shows what one target has, and the panel says which one is on show", async () => {
+      await pick("Target", "prod");
+      await until(async () => (await targetShown()) === "prod", "the changes of prod");
+      await says("Target: prod", "[data-changes-panel]");
+      await screenshot("target-prod");
+      await pick("Target", "");
+      await until(async () => (await targetShown()) === null, "the structural preview");
+      await says("Structural preview", "[data-changes-panel]");
+    });
+
+    it("a changed line opens where it is set now, and a removed one in the old version, read-only", async () => {
+      await click(box("schemas.sales"));
+      await says("sales_v2", "[data-change-section]");
+      await click("[data-change-section] [data-change-line]");
+      await until(() => vscode.window.activeTextEditor?.document.uri.scheme === "file", "the file");
+      const now = vscode.window.activeTextEditor!;
+      assert.match(now.document.lineAt(now.selection.active.line).text, /^ +schema(_name)?: sales$/, "a line that still has the old name");
+
+      await backToTab();
+      await click(box("volumes.raw_files"));
+      await click("[data-change-section] [data-change-line]");
+      await until(() => vscode.window.activeTextEditor?.document.uri.scheme === "dbi-old-version", "the old file");
+      const old = vscode.window.activeTextEditor!;
+      assert.equal(old.document.lineAt(old.selection.active.line).text.trim(), "raw_files:");
+      assert.equal(old.document.languageId, "yaml");
+      assert.equal(activeTab()?.label, "data.yml (old version)");
+      assert.equal(vscode.workspace.fs.isWritableFileSystem("dbi-old-version"), false);
+      await screenshot("old-version");
+      await backToTab();
+    });
+
+    it("Open diff shows both versions side by side, a notebook as a notebook", async () => {
+      await click(box("jobs.nightly"));
+      await click('[data-open-diff="resources/jobs.yml"]');
+      await until(() => activeTab()?.input instanceof vscode.TabInputTextDiff, "the diff");
+      const { original, modified } = activeTab()!.input as vscode.TabInputTextDiff;
+      assert.deepEqual([original.scheme, modified.scheme], ["dbi-old-version", "file"]);
+      assert.equal(activeTab()!.label, "jobs.yml (old version ↔ now)");
+      await sleep(800);
+      await screenshot("diff");
+      await backToTab();
+      await says("src/summary.ipynb", "[data-not-compared]");
+      const openCode = (name: string) => evaluate(`[...document.querySelectorAll("[data-changed-file]")].find((link) => link.textContent.includes(${JSON.stringify(name)})).click()`);
+      await openCode("summary.ipynb");
+      await until(() => activeTab()?.input instanceof vscode.TabInputNotebookDiff, "the notebook diff");
+      await sleep(800);
+      await screenshot("notebook-diff");
+      await backToTab();
+
+      await openCode("export_csv.py");
+      await until(() => vscode.window.activeTextEditor?.document.uri.scheme === "dbi-old-version", "the removed file");
+      assert.equal(activeTab()?.label, "export_csv.py (old version)");
+      await backToTab();
+    });
+
+    it("a save compares again and keeps the view, and an error keeps the last comparison", async () => {
+      await edit("resources/data.yml", "sales_v2", "sales_v3");
+      await says("sales_v3");
+      await edit("resources/data.yml", "schemas:", "schemas: [");
+      await says("Still showing the last comparison.");
+      await says("sales_v3", "[data-changes-panel]");
+      await screenshot("error-row");
+      await click('[data-compare-state="cannotCompare"] button');
+      await until(() => vscode.window.activeTextEditor?.document.fileName === file("resources/data.yml"), "the file with the error");
+      await backToTab();
+      await edit("resources/data.yml", "schemas: [", "schemas:");
+      await until(async () => !(await text()).includes("Still showing"), "the comparison to work again");
+      await says("Compared with where your branch left trunk.");
+    });
+
+    it("a commit made elsewhere is seen: nothing is left to compare with the last commit", async () => {
+      await pick("Compare with", "lastCommit");
+      await says("Compared with your last commit.");
+      await says("sales_v3", "[data-changes-panel]");
+      git("add", "-A");
+      git("commit", "-qm", "work");
+      await says("No settings changed", "[data-changes-panel]");
+      await screenshot("nothing-changed");
+    });
+
+    it("another branch is picked from VS Code's own list, by its name", async () => {
+      git("branch", "other", "trunk");
+      const sharedWithOther = () => says("Compared with the last commit shared with other.");
+      assert.deepEqual(await pickInList("other", () => pick("Compare with", "another"), sharedWithOther), ["other", "trunk"]);
+      await says("sales_v3", "[data-changes-panel]");
+      await sidebarRow("vs other");
+      await pick("Compare with", "start");
+      await says("Compared with where your branch left trunk.");
+      await sidebarRow("vs trunk");
+      // The menu in the tab has it by name now, and the row in the sidebar has a button for the same list.
+      await pick("Compare with", "offered:other");
+      await sharedWithOther();
+      const compareWith = async () => vscode.commands.executeCommand("databricksBundleInspector.sidebar.compareWith", { kind: "changes", root });
+      await pickInList("trunk", compareWith, () => says("Compared with where your branch left trunk."));
+      assert.equal((await sidebarRow("vs trunk")).canPick, true);
+    });
+
+    it("on the branch the others are made from, the last commit is what it is compared with", async () => {
+      git("checkout", "-q", "trunk");
+      await says("Compared with your last commit.");
+      await says("No settings changed", "[data-changes-panel]");
+      await screenshot("on-trunk");
+      git("checkout", "-q", "feature");
+      await says("Compared with where your branch left trunk.");
+      await says("sales_v3", "[data-changes-panel]");
+    });
+
+    it("without a main or master, and no record of where the branch is from, it asks for one and keeps it", async () => {
+      git("reflog", "expire", "--expire=now", "--all");
+      await pick("Compare with", "start");
+      await says("Pick a branch to compare with.");
+      await says("This repository has no main or master branch.");
+      assert.equal(await evaluate(`document.querySelector("[data-changes-panel]") === null`), true, "the comparison with a branch that is no longer known is gone");
+      assert.equal(await evaluate(`document.querySelector('select[aria-label="Compare with"]').selectedOptions[0].textContent`), "Pick a branch");
+      await sidebarRow("pick a branch");
+      assert.deepEqual(await buttonsOnRow(), ["Compare with Another Branch"]);
+      await screenshot("pick-a-branch");
+      await click('[data-compare-with-branch="trunk"]');
+      await says("Compared with the last commit shared with trunk.");
+      await says("sales_v3", "[data-changes-panel]");
+      await sidebarRow("vs trunk");
+      // Closed and opened again, it is still that one.
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      await vscode.commands.executeCommand("databricksBundleInspector.sidebar.openChanges", { kind: "changes", root });
+      await attach();
+      await says("Compared with the last commit shared with trunk.");
+      await screenshot("remembered");
+    });
+
+    it("Copy changes copies what is in view as Markdown", async () => {
+      const previous = await vscode.env.clipboard.readText();
+      try {
+        await click('header button[aria-label="Copy changes"]');
+        await until(async () => (await vscode.env.clipboard.readText()).includes("sales_v3"), "the copied changes");
+      } finally {
+        await vscode.env.clipboard.writeText(previous);
+      }
+    });
+
+    it("is drawn in every kind of theme", async () => {
+      const settings = vscode.workspace.getConfiguration("workbench");
+      await vscode.commands.executeCommand("notifications.clearAll");
+      try {
+        for (const theme of ["Default Light Modern", "Default High Contrast", "Default High Contrast Light"]) {
+          await settings.update("colorTheme", theme, vscode.ConfigurationTarget.Global);
+          await sleep(1_500);
+          assert.ok(((await evaluate(`document.querySelectorAll("[data-change-badge]").length`)) as number) > 0, theme);
+          await screenshot(theme.toLowerCase().replaceAll(" ", "-"));
+        }
+      } finally {
+        await settings.update("colorTheme", undefined, vscode.ConfigurationTarget.Global);
+      }
+    });
+
+    it("writes nothing in the repository, and reports nothing", async () => {
+      const events = (await vscode.commands.executeCommand<{ event: string }[]>("databricksBundleInspector.test.telemetryEvents"))!.map(({ event }) => event);
+      assert.deepEqual(events.filter((event) => !["extension_activated", "bundle_progress", "sidebar_opened"].includes(event)), []);
+      assert.equal(git("status", "--porcelain"), "");
+      assert.match(readFileSync(file("resources/data.yml"), "utf8"), /sales_v3/);
+    });
+  });
+}

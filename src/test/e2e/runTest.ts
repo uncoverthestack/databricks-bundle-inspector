@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
  * Runs the e2e suite inside a real VS Code with this extension loaded.
  * Build first with `npm run test:e2e`, which bundles this file to out/e2e.
  */
-import { cp, mkdtemp } from "node:fs/promises";
+import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import net from "node:net";
@@ -28,6 +28,25 @@ function realDatabricksCli(): { E2E_REAL_CLI?: string } {
   }
 }
 
+/**
+ * A repository of its own with the fixture's `old` folder committed, and a branch made from that one
+ * with the `new` folder on disk: a bundle in the middle of a piece of work. There is no server and no
+ * branch called main, so nothing can count on either.
+ */
+async function branchWithChanges(fixture: string): Promise<string> {
+  const folder = path.join(await mkdtemp(path.join(os.tmpdir(), "dbi-changes-")), "shop");
+  await cp(path.join(fixture, "old"), folder, { recursive: true });
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "init.defaultBranch=trunk", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: folder });
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-qm", "old");
+  git("checkout", "-qb", "feature");
+  for (const name of await readdir(folder)) if (name !== ".git") await rm(path.join(folder, name), { recursive: true });
+  await cp(path.join(fixture, "new"), folder, { recursive: true });
+  return folder;
+}
+
 async function main() {
   const options = readOptions(process.argv.slice(2), process.env);
   const root = path.resolve(__dirname, "../..");
@@ -39,7 +58,7 @@ async function main() {
   const suite = options.suite;
   // Only the suites that read the rendered graph need Chromium's loopback debugging interface.
   let debuggingPort: number | undefined;
-  if (suite === "graphRefresh" || suite === "targets" || suite === "themes" || suite === "overview" || suite === "pipelineFlow" || suite === "runtimeSecrets" || suite === "lakebaseBranches" || suite === "jobIssues") {
+  if (suite === "graphRefresh" || suite === "targets" || suite === "themes" || suite === "overview" || suite === "pipelineFlow" || suite === "runtimeSecrets" || suite === "lakebaseBranches" || suite === "jobIssues" || suite === "bundleChanges") {
     const server = net.createServer();
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
@@ -74,6 +93,7 @@ async function main() {
     await cp(folder, copy, { recursive: true });
     folder = copy;
   }
+  if (suite === "bundleChanges") folder = await branchWithChanges(folder);
   await runTests({
     // The version in .github/vscode-version, so a new VS Code release can't fail the merge
     // queue (#966, #968). --vscode-version or E2E_VSCODE_VERSION picks another, such as

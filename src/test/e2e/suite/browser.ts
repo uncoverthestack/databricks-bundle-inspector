@@ -63,6 +63,32 @@ export async function connectBrowser(port: string): Promise<Browser> {
   return new Browser(socket);
 }
 
+/** Where to run scripts: one frame of one webview. */
+export interface Frame {
+  sessionId: string;
+  contextId: number;
+}
+
+/** The first webview frame on screen in which `ready`, a script, gives true. */
+export async function findFrame(browser: Browser, ready: string): Promise<Frame | undefined> {
+  const { targetInfos } = await browser.call("Target.getTargets");
+  for (const target of targetInfos.filter((item: any) => item.type === "iframe" && item.url.startsWith("vscode-webview://"))) {
+    const { sessionId } = await browser.call("Target.attachToTarget", { targetId: target.targetId, flatten: true });
+    const { frameTree } = await browser.call("Page.getFrameTree", {}, sessionId);
+    const frames: any[] = [];
+    const visit = (node: any) => { frames.push(node.frame); for (const child of node.childFrames ?? []) visit(child); };
+    visit(frameTree);
+    for (const frame of frames) {
+      const { executionContextId: contextId } = await browser.call("Page.createIsolatedWorld", { frameId: frame.id, worldName: "dbi-test" }, sessionId);
+      // A frame that is not on screen has the browser's default 300x150.
+      const { result } = await browser.call("Runtime.evaluate", { expression: `(${ready}) && !(innerWidth === 300 && innerHeight === 150)`, contextId, returnByValue: true }, sessionId);
+      if (result?.value === true) return { sessionId, contextId };
+    }
+    await browser.call("Target.detachFromTarget", { sessionId });
+  }
+  return undefined;
+}
+
 export interface PanelSize {
   width: number;
   height: number;

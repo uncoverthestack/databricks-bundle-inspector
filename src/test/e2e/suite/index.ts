@@ -3,6 +3,7 @@ import { requireSuite } from "../options.js";
 import { cliNotFoundSuite } from "./cliNotFound.test.js";
 import { includeMistakesSuite } from "./includeMistakes.test.js";
 import { alwaysOnSuite } from "./alwaysOn.test.js";
+import { bundleChangesSuite } from "./bundleChanges.test.js";
 import { savedFileSuite } from "./savedFile.test.js";
 import { targetsSuite } from "./targets.test.js";
 import { issueCodesSuite } from "./issueCodes.test.js";
@@ -43,6 +44,7 @@ export function run(): Promise<void> {
   else if (suite === "pipelineFlow") pipelineFlowSuite();
   else if (suite === "lakebaseBranches") lakebaseBranchesSuite();
   else if (suite === "runtimeSecrets") runtimeSecretsSuite();
+  else if (suite === "bundleChanges") bundleChangesSuite();
   else cliNotFoundSuite();
   return new Promise((resolve, reject) => {
     mocha.run((failures) =>

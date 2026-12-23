@@ -1,0 +1,20 @@
+resources:
+  schemas:
+    sales:
+      catalog_name: shop
+      name: sales_v2
+      comment: Orders and customers
+  volumes:
+    exports:
+      catalog_name: shop
+      schema_name: sales
+      name: exports
+  pipelines:
+    clean_orders:
+      name: clean_orders
+      catalog: shop
+      schema: sales
+      serverless: true
+      libraries:
+        - file:
+            path: ../src/clean_orders.sql

@@ -1,0 +1,18 @@
+bundle:
+  name: shop
+
+include:
+  - resources/*.yml
+
+targets:
+  dev:
+    mode: development
+    default: true
+  prod:
+    resources:
+      jobs:
+        nightly:
+          job_clusters:
+            - job_cluster_key: main
+              new_cluster:
+                num_workers: 8
