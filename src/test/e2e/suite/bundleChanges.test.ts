@@ -174,6 +174,7 @@ export function bundleChangesSuite() {
       const changed = (await evaluate(`[...document.querySelectorAll("[data-change-badge]")].map((badge) => badge.closest("[data-overview-item]")?.dataset.overviewItem).filter(Boolean)`)) as string[];
       assert.ok(changed.includes("resources.jobs.nightly") && changed.includes("resources.schemas.sales"), JSON.stringify(changed));
       assert.match(await text("[data-check-before-deploy]"), /raw_files/, "a volume that goes comes first");
+      assert.equal(await text('[data-overview-item="resources.jobs.nightly.job_clusters.main"] [data-change-via]'), "via node_type", "nobody edited the cluster, only its variable");
       await screenshot("tab");
     });
 
@@ -308,6 +309,24 @@ export function bundleChangesSuite() {
       await edit("resources/data.yml", "schemas: [", "schemas:");
       await until(async () => !(await text()).includes("Still showing"), "the comparison to work again");
       await says("Compared with where your branch left trunk.");
+    });
+
+    it("with more than ten resources, each is one line that opens its box, and the list stays open", async () => {
+      const schemas = Array.from({ length: 14 }, (_, index) => `    extra_${index}:\n      catalog_name: shop\n      name: extra_${index}\n`).join("");
+      await edit("resources/data.yml", "schemas:\n", `schemas:\n${schemas}`);
+      await until(async () => (await evaluate('document.querySelector("[data-short-list]") !== null')) as boolean, "the short list");
+      const lines = () => evaluate('document.querySelectorAll("[data-short-list] [data-changed-resource]").length');
+      assert.equal(await lines(), 10);
+      await click("[data-more-lines]");
+      await until(async () => ((await lines()) as number) > 14, "every line");
+      await screenshot("short-list");
+      const all = await lines();
+      await click('[data-short-list] [data-changed-resource="resources.jobs.nightly"]');
+      await until(async () => (await text("[data-change-section]")).includes("country"), "what changed in the job");
+      await click(box("jobs.nightly"));
+      await until(async () => (await lines()) === all, "the list as it was");
+      await edit("resources/data.yml", `schemas:\n${schemas}`, "schemas:\n");
+      await until(async () => (await evaluate('document.querySelector("[data-short-list]") === null')) as boolean, "every change written out again");
     });
 
     it("a commit made elsewhere is seen: nothing is left to compare with the last commit", async () => {

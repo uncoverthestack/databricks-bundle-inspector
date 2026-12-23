@@ -1,6 +1,10 @@
 bundle:
   name: shop
 
+variables:
+  node_type:
+    default: i3.xlarge
+
 include:
   - resources/*.yml
 

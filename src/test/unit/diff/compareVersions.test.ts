@@ -585,3 +585,62 @@ ${TARGETS}`;
     expect(JSON.stringify(compared)).not.toMatch(/sentinel/);
   });
 });
+
+describe("whether only a variable was edited, or the setting too", () => {
+  const bundle = (variables: string, settings: string, targets = TARGETS) => `variables: { ${variables} }\nresources: { jobs: { a: { ${settings} } } }\n${targets}`;
+  const flags = (old: string, now: string) => compare(old, now).changes.map((change) => [settingOf(change), change.onlyVariables ?? false]);
+
+  test("the same words with another value: only the variable", () => {
+    expect(flags(bundle("v: { default: one }", 'name: "x-${var.v}"'), bundle("v: { default: two }", 'name: "x-${var.v}"'))).toEqual([["name", true]]);
+  });
+
+  test("a setting that is written in other words is an edit of its own, though its variable changed too", () => {
+    expect(flags(bundle("v: { default: one }", 'name: "x-${var.v}"'), bundle("v: { default: two }", 'name: "y-${var.v}"'))).toEqual([["name", false]]);
+    // A fixed value that now comes from a new variable.
+    expect(flags(bundle("", "max_concurrent_runs: 1"), bundle("v: { default: 2 }", 'max_concurrent_runs: "${var.v}"'))).toEqual([["max_concurrent_runs", false]]);
+    // A setting that wasn't there, and one that is gone.
+    expect(flags(bundle("", "name: a"), bundle("v: { default: 2 }", 'name: a, max_concurrent_runs: "${var.v}"'))).toEqual([["max_concurrent_runs", false]]);
+    expect(flags(bundle("v: { default: 2 }", 'name: a, max_concurrent_runs: "${var.v}"'), bundle("", "name: a"))).toEqual([["max_concurrent_runs", false]]);
+  });
+
+  test("a setting inside a block that comes whole from a variable, and an item of a list", () => {
+    const block = (size: string) => bundle(`c: { type: complex, default: { num_workers: 1${size} } }`, 'job_clusters: [{ job_cluster_key: m, new_cluster: "${var.c}" }]');
+    const inBlock = flags(block(""), block(", node_type_id: big"));
+    expect(inBlock).toEqual([[expect.stringContaining("node_type_id"), true]]);
+    const list = (jar: string, item = '"${var.j}"') => bundle(`j: { default: ${jar} }`, `tasks: [{ task_key: t, libraries: [{ jar: ${item} }] }]`);
+    expect(flags(list("/a.jar"), list("/b.jar")).map(([, only]) => only)).toEqual([true, true]);
+    expect(flags(list("/a.jar", "/c.jar"), list("/b.jar")).map(([, only]) => only)).not.toContain(true);
+  });
+
+  test("the same variable once more in a list, and of two items with one value the one that changed", () => {
+    const list = (variables: string, ...jars: string[]) => bundle(variables, `tasks: [{ task_key: t, libraries: [${jars.map((jar) => `{ jar: "${jar}" }`).join(", ")}] }]`);
+    // Written once more by hand: never only the variable.
+    expect(flags(list("j: { default: /a.jar }", "${var.j}"), list("j: { default: /b.jar }", "${var.j}", "${var.j}")).map(([, only]) => only)).not.toContain(true);
+    const { changes } = compare(list("a: { default: /x.jar }, b: { default: /x.jar }", "${var.a}", "${var.b}"), list("a: { default: /x.jar }, b: { default: /y.jar }", "${var.a}", "${var.b}"));
+    expect(changes.map(({ variables, onlyVariables }) => [variables?.map(({ name }) => name), onlyVariables])).toEqual([[["b"], true], [["b"], true]]);
+  });
+
+  test("an item added or removed by hand is never put down to a variable that ends up with the same value", () => {
+    const list = (b: string, ...jars: string[]) => bundle(`a: { default: /x.jar }, b: { default: ${b} }`, `tasks: [{ task_key: t, libraries: [${jars.map((jar) => `{ jar: "${jar}" }`).join(", ")}] }]`);
+    const of = (old: string, now: string, kind: string) => compare(old, now).changes.filter(({ change }) => change === kind).map(({ onlyVariables }) => onlyVariables ?? false);
+    const added = of(list("/y.jar", "${var.a}", "${var.b}"), list("/x.jar", "${var.a}", "${var.b}", "${var.a}"), "added");
+    expect(added).toEqual([false, false]);
+    const removed = of(list("/x.jar", "${var.a}", "${var.b}", "${var.a}"), list("/y.jar", "${var.a}", "${var.b}"), "removed");
+    expect(removed).toEqual([false, false]);
+  });
+
+  test("a setting that is new because a target's own block is shorter is written where it is now", () => {
+    const text = (top: string) => bundle("v: { default: 1 }", `max_concurrent_runs: 1${top}`, "targets: { dev: {}, prod: { resources: { jobs: { a: { max_concurrent_runs: 5 } } } } }\n");
+    const { changes } = compare(text(""), text(", name: n"));
+    expect(changes).toMatchObject([{ change: "added", targets: ["dev", "prod"], location: { version: "new", line: 2 } }]);
+    expect(changes[0]).not.toHaveProperty("writtenAt");
+  });
+
+  test("said for each target when it differs between them", () => {
+    const text = (value: string, prod: string) => bundle(`v: { default: ${value} }`, 'name: "${var.v}"', `targets: { dev: {}, prod: { resources: { jobs: { a: { name: "${prod}" } } } } }\n`);
+    const [change, ...others] = compare(text("one", "one"), text("two", "${var.v}")).changes;
+    expect(others).toEqual([]);
+    expect(change).toMatchObject({ targets: ["dev", "prod"], onlyVariables: true, writtenAt: [{ targets: ["prod"] }] });
+    expect(change!.writtenAt![0]).not.toHaveProperty("onlyVariables");
+  });
+});

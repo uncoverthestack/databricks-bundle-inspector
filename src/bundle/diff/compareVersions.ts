@@ -56,6 +56,12 @@ function changedVariables(written: unknown, { old, new: now }: VersionsToCompare
   return changed;
 }
 
+/** Where a variable was edited: in the target when it sets the variable, or did before, and else at its default. */
+function variableEdit(name: string, { old, new: now }: VersionsToCompare, target: string | undefined): DiffLocation | undefined {
+  const isGoneFromTarget = old.written.setsVariable(name, target) && !now.written.setsVariable(name, target);
+  return (isGoneFromTarget ? undefined : now.written.variableLocation(name, target)) ?? old.written.variableLocation(name, target);
+}
+
 /** The part of a job a setting belongs to. */
 function jobPart(path: readonly PathPart[], item: unknown): JobPart {
   const [list, first, setting, dependency] = path;
@@ -188,14 +194,28 @@ function settingChange(
   oldNamesIn: DiffVersion | undefined,
 ): Omit<BundleChange, "targets" | "resource" | "layer"> {
   const { change, path, before, after, item } = value;
+  const pathIn = (version: DiffVersion) => (version === oldNamesIn ? withOldServingNames(path) : path);
+  /** How often an item is in a version's list, in these words. */
+  const timesIn = (version: DiffVersion, written: unknown) => versions[version].written.timesListed(type, key, pathIn(version), target, written);
+  const isEdited = (written: unknown) => timesIn("old", written) !== timesIn("new", written);
+  const placeIn = (version: DiffVersion) => {
+    const other = version === "old" ? "new" : "old";
+    const given = after ?? before;
+    const isStill = (written: unknown) => versions[other].written.hasItem(type, key, pathIn(other), target, written, given);
+    return versions[version].written.setting(type, key, pathIn(version), target, item ? { value: given, isEdited, isStill } : undefined);
+  };
   const version = change === "removed" ? "old" : "new";
-  const side = versions[version];
-  const writtenPath = version === oldNamesIn ? withOldServingNames(path) : path;
-  const place = side.written.setting(type, key, writtenPath, target, item ? { value: after ?? before } : undefined);
+  const place = placeIn(version);
+  const other = placeIn(version === "old" ? "new" : "old");
+  // The target had a value of its own and lost it: what was edited is the line that is gone, not the one that counts now.
+  const lostInTarget = change === "changed" && place && !place.inTarget && other?.inTarget;
   const variables = changedVariables(place?.written, versions, target).map((name) => ({
     name,
-    ...withLocation(side.written.variableLocation(name, target)),
+    ...withLocation(variableEdit(name, versions, target)),
   }));
+  // Written as it was, so only its variables were edited. An item of a list: as often as before.
+  const isWrittenAlike = item && timesIn(version, place?.written) > 0 ? !isEdited(place?.written) : JSON.stringify(place?.written) === JSON.stringify(other?.written);
+  const onlyVariables = variables.length > 0 && isWrittenAlike;
   return {
     change,
     path,
@@ -203,16 +223,17 @@ function settingChange(
     ...(after !== undefined ? { after: after as BundleChange["after"] } : {}),
     ...(item ? { listItem: true as const } : {}),
     ...(type === "jobs" ? { jobPart: jobPart(path, after ?? before) } : {}),
-    ...withLocation(place?.location),
+    ...withLocation(lostInTarget ? other?.location : place?.location),
     ...(variables.length > 0 ? { variables } : {}),
+    ...(onlyVariables ? { onlyVariables } : {}),
     ...(mayBeRecreated(type, value, newBody, versions.cliVersion, same) ? { warning: "mayBeRecreated" as const } : {}),
   };
 }
 
 /** Where one target writes a change that another target has too. */
-function addPlace(earlier: BundleChange, { location, variables }: Omit<BundleChange, "targets">, target: string): void {
-  const placeOf = (place: Pick<BundleChange, "location" | "variables">) => JSON.stringify([place.location, place.variables]);
-  const place = { ...(location ? { location } : {}), ...(variables ? { variables } : {}) };
+function addPlace(earlier: BundleChange, { location, variables, onlyVariables }: Omit<BundleChange, "targets">, target: string): void {
+  const placeOf = (place: Pick<BundleChange, "location" | "variables" | "onlyVariables">) => JSON.stringify([place.location, place.variables, place.onlyVariables]);
+  const place = { ...(location ? { location } : {}), ...(variables ? { variables } : {}), ...(onlyVariables ? { onlyVariables } : {}) };
   if (placeOf(earlier) === placeOf(place)) return;
   const known = earlier.writtenAt?.find((other) => placeOf(other) === placeOf(place));
   if (known) known.targets.push(target);

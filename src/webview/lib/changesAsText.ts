@@ -1,5 +1,5 @@
 /** The changes in view as Markdown, for a pull request or a message: folded as in the tab, so one edit is one line. */
-import { changeAsText, foldAlike, type MoreInTarget, type PlacedChange } from "./bundleChanges.js";
+import { changeAsText, countEdits, foldAlike, variableWords, type MoreInTarget, type PlacedChange } from "./bundleChanges.js";
 import { plural } from "./changeWords.js";
 import type { NotComparedNote } from "./compareWords.js";
 
@@ -21,25 +21,26 @@ const withPlainStars = (text: string): string => text.replace(/`[^`]*`|\*{4}/g, 
 
 export function changesAsText({ bundleName, comparedWith, target, allTargets, changes, more, notes, noChanges }: ChangesInView): string {
   const { folds, rest } = foldAlike(changes);
-  const folded = folds.map(({ list }) => {
+  const folded = folds.map(({ list, variables, isAlike }) => {
     const [first] = list as [PlacedChange];
     const owners = [...new Set(list.map(({ ownerKey }) => ownerKey))];
     const words = changeAsText(first, allTargets);
-    return first.variable
-      ? `- variable ${first.variable.name}: ${words}, in ${plural(list.length, "setting")} of ${plural(owners.length, "resource")}`
+    return variables
+      ? `- ${variableWords(variables)}: ${isAlike.words && isAlike.values && isAlike.targets ? words : "changed"}, in ${plural(list.length, "setting")} of ${plural(owners.length, "resource")}`
       : `- ${plural(owners.length, first.ownerKind)} (${owners.join(", ")}): ${words}`;
   });
   const single = rest.map((change) => {
     const place = change.whole && change.taskId === undefined ? "" : `${change.ownerKind} ${change.ownerKey}${change.where ? `, ${change.whereKind} ${change.where}` : ""}: `;
     const code = change.check?.places.find((item) => item.code !== undefined)?.code;
-    return `- ${place}${changeAsText(change, allTargets)}${change.check ? `. ${change.check.text}${code !== undefined ? ` \`${code}\`` : ""}` : ""}`;
+    const from = change.onlyVariables ? `, from ${variableWords(change.variables ?? [])}` : "";
+    return `- ${place}${changeAsText(change, allTargets)}${from}${change.check ? `. ${change.check.text}${code !== undefined ? ` \`${code}\`` : ""}` : ""}`;
   });
   const notCompared = notes.map(({ text, files }) => `- ${text}${files.length > 0 ? ` ${files.map(({ name, change }) => (change === "added" ? `${name} (new)` : change === "removed" ? `~~${name}~~` : name)).join(", ")}` : ""}`);
   return [
     `**Changes in ${bundleName}**, ${target === null ? "structural preview" : `target ${target}`}, compared with ${comparedWith}:`,
     "",
     ...(changes.length > 0 ? [...folded, ...single].map(withPlainStars) : [`- ${noChanges}`]),
-    ...more.map((item) => `- Target ${item.target} has ${plural(item.changes.length, "more change")}`),
+    ...more.map((item) => `- Target ${item.target} has ${plural(countEdits(item.changes), "more change")}`),
     ...(notCompared.length > 0 ? ["", "Not compared:", "", ...notCompared] : []),
   ].join("\n");
 }

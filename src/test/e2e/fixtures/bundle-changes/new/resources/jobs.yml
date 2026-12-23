@@ -9,7 +9,7 @@ resources:
         - job_cluster_key: main
           new_cluster:
             spark_version: 16.4.x-scala2.12
-            node_type_id: i3.xlarge
+            node_type_id: ${var.node_type}
             num_workers: 1
       tasks:
         - task_key: load

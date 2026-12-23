@@ -1,6 +1,6 @@
 // @ts-check
 import { useState } from "react";
-import { changedFiles, foldAlike, onlyWords } from "../lib/bundleChanges";
+import { changedFiles, countEdits, foldAlike, onlyWords, resourceLines, variableWords } from "../lib/bundleChanges";
 import { LAYER_WORDS, plural, sentenceOf } from "../lib/changeWords";
 import { Before, OldNew, OpenDiff } from "./ChangeBits";
 
@@ -56,6 +56,10 @@ function Words({ change }) {
   );
 }
 
+/** The lines that were edited: the setting's own, unless only its variables were, and theirs. */
+/** @param {PlacedChange} change */
+const linesOf = ({ location, variables = [], onlyVariables }) => [...(onlyVariables ? [] : [location]), ...variables.map((variable) => variable.location)];
+
 /** @param {{ change: PlacedChange, allTargets: number }} props */
 function Only({ change, allTargets }) {
   const words = onlyWords(change, allTargets);
@@ -110,7 +114,7 @@ export function ChangeCard({ change, allTargets, onOpenLocation, place, onPick, 
           <div className="flex flex-wrap items-baseline gap-x-2">{head}</div>
         )}
         <Values change={change} />
-        {change.variable && <div className="text-[11px] text-fg-soft">From the variable {change.variable.name}</div>}
+        {change.variables && <div className="text-[11px] text-fg-soft">From the {variableWords(change.variables)}</div>}
         {change.note && <div className="text-[11px] text-fg-soft">{change.note}</div>}
         {check && <div className="mt-0.5 text-[11px] leading-snug text-fg-soft">{check.text}</div>}
         {/* In VS Code's own colours for code, which has a background of its own. */}
@@ -118,7 +122,7 @@ export function ChangeCard({ change, allTargets, onOpenLocation, place, onPick, 
           <code key={line} className="font-mono text-[11px]">{line}</code>
         ))}
         {check?.places.map((item, index) => <LineLink key={index} location={item.location} onOpen={onOpenLocation} />)}
-        {!check?.places.length && <LineLink location={change.variable?.location ?? change.location} onOpen={onOpenLocation} />}
+        {!check?.places.length && linesOf(change).map((location, index) => <LineLink key={index} location={location} onOpen={onOpenLocation} />)}
       </div>
     </div>
   );
@@ -194,14 +198,14 @@ export function ChangeSection({ changes, selected, allTargets, onOpenLocation, o
 /** @param {{ changes: readonly PlacedChange[], layer: PlacedChange["layer"] | "all", onLayer: (layer: PlacedChange["layer"] | "all") => void }} props */
 export function LayerRow({ changes, layer, onLayer }) {
   const kinds = /** @type {PlacedChange["layer"][]} */ (Object.keys(LAYER_WORDS)).flatMap((id) => {
-    const count = changes.filter((change) => change.layer === id).length;
+    const count = countEdits(changes.filter((change) => change.layer === id));
     return count > 0 ? [{ id, name: LAYER_WORDS[id], count }] : [];
   });
   if (kinds.length < 2) return null;
   return (
     <div role="group" aria-label="Kind of change" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2">
       <span className="text-[11px] text-muted">Changes</span>
-      {[{ id: /** @type {const} */ ("all"), name: "All kinds", count: changes.length }, ...kinds].map(({ id, name, count }) => (
+      {[{ id: /** @type {const} */ ("all"), name: "All kinds", count: countEdits(changes) }, ...kinds].map(({ id, name, count }) => (
         <button
           key={id}
           type="button"
@@ -250,7 +254,7 @@ export function MoreIn({ more, where = "", onTarget, row = false }) {
         return (
           <span key={target} className="flex flex-wrap items-center gap-x-2 text-xs text-fg-soft">
             <span>
-              <span className="font-semibold text-fg">{target}</span> has {plural(changes.length, "more change")}
+              <span className="font-semibold text-fg">{target}</span> has {plural(countEdits(changes), "more change")}
               {where}
               {checks > 0 && `, ${checks} to check before you deploy`}
             </span>
@@ -267,23 +271,23 @@ export function MoreIn({ more, where = "", onTarget, row = false }) {
 
 /** One edit that shows in many resources: said once, with the resources behind it. */
 /** @param {{ fold: import("../lib/bundleChanges").Fold, boxLabel: (box: string) => string, onPick: (change: PlacedChange) => void, onOpenLocation: OpenLocation, allTargets: number }} props */
-function FoldedChange({ fold: { list, boxes }, boxLabel, onPick, onOpenLocation, allTargets }) {
+function FoldedChange({ fold: { list, boxes, variables, isAlike }, boxLabel, onPick, onOpenLocation, allTargets }) {
   const [open, setOpen] = useState(false);
   const first = /** @type {PlacedChange} */ (list[0]);
   return (
     <div className="flex flex-col gap-1 rounded-md px-1.5 py-1" data-change-fold={boxes.length}>
-      <span className="text-xs font-medium text-fg">{first.variable ? `Variable ${first.variable.name}` : `${plural(boxes.length, first.ownerKind)}, same change`}</span>
+      <span className="text-xs font-medium text-fg">{variables ? `Var${variableWords(variables).slice(3)}` : `${plural(boxes.length, first.ownerKind)}, same change`}</span>
       <span className="flex flex-wrap items-baseline gap-x-2 text-xs">
-        <span className="text-fg-soft"><Words change={first} /></span>
-        <Values change={first} />
-        <Only change={first} allTargets={allTargets} />
+        {isAlike.words && (isAlike.values || !sentenceOf(first).holdsValue) && <span className="text-fg-soft"><Words change={first} /></span>}
+        {isAlike.values && (isAlike.words ? <Values change={first} /> : <Text change={first} />)}
+        {isAlike.targets && <Only change={first} allTargets={allTargets} />}
       </span>
-      {first.variable && (
+      {variables && (
         <span className="text-[11px] text-fg-soft">
           Changes {plural(list.length, "setting")} in {plural(boxes.length, "resource")}
         </span>
       )}
-      <LineLink location={first.variable?.location} onOpen={onOpenLocation} />
+      {variables?.map(({ name, location }) => <LineLink key={name} location={location} onOpen={onOpenLocation} />)}
       <span className="flex flex-wrap gap-x-3">
         {(open ? boxes : boxes.slice(0, 3)).map((box) => {
           const change = list.find(({ owner }) => owner === box) ?? first;
@@ -332,6 +336,38 @@ function ChangedFiles({ changes, onOpenDiff }) {
   );
 }
 
+/** From here on, each resource is one line: written out, they fill screen after screen. */
+const MOST_WRITTEN_OUT = 10;
+
+/** @param {{ changes: readonly PlacedChange[], boxLabel: (box: string) => string, open: boolean, onOpen: (open: boolean) => void, onPick: (change: PlacedChange) => void }} props */
+function ShortList({ changes, boxLabel, open, onOpen, onPick }) {
+  const lines = resourceLines(changes);
+  return (
+    <div className="flex flex-col" data-short-list={lines.length}>
+      {(open ? lines : lines.slice(0, MOST_WRITTEN_OUT)).map(({ owner, kind, words, first }) => (
+        <button
+          key={owner}
+          type="button"
+          data-changed-resource={owner}
+          title={`Show what changed in ${boxLabel(owner)}`}
+          onClick={() => onPick(first)}
+          className={`flex w-full items-baseline gap-2 rounded-md px-1.5 py-1 text-left text-xs hover:bg-hover ${FOCUS}`}
+        >
+          <span className="min-w-0 max-w-[55%] shrink-0 truncate font-medium text-fg">{boxLabel(owner)}</span>
+          <span className="shrink-0 text-muted">{kind}</span>
+          <span className="min-w-0 flex-1 truncate text-right text-fg-soft">{words}</span>
+          <span aria-hidden="true" className="shrink-0 text-muted">›</span>
+        </button>
+      ))}
+      {lines.length > MOST_WRITTEN_OUT && (
+        <button type="button" aria-expanded={open} data-more-lines className={`${LINK} px-1.5 py-1`} onClick={() => onOpen(!open)}>
+          {open ? "Show fewer" : `and ${lines.length - MOST_WRITTEN_OUT} more`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** @param {{ notes: readonly import("../lib/compareWords").NotComparedNote[], onOpenLocation: OpenLocation, onOpenDiff: (file: string) => void }} props */
 function NotCompared({ notes, onOpenLocation, onOpenDiff }) {
   if (notes.length === 0) return null;
@@ -373,9 +409,12 @@ function NotCompared({ notes, onOpenLocation, onOpenDiff }) {
  *   onTarget: (target: string) => void,
  *   onOpenLocation: OpenLocation,
  *   onOpenDiff: (file: string) => void,
- * }} props `changes` are those of the kind in view, of `total`. `comparing`: a newer comparison is on its way.
+ *   listOpen: boolean,
+ *   onListOpen: (open: boolean) => void,
+ * }} props `listOpen`: the whole short list is on show, kept while a box is looked at. `changes` are those of the kind in view, of `total`. `comparing`: a newer comparison is on its way.
  */
-export function ChangesPanel({ bundle, comparedWith, comparing, changes, total, noChanges, target, targets, more, notes, boxLabel, onPick, onTarget, onOpenLocation, onOpenDiff }) {
+export function ChangesPanel({ bundle, comparedWith, comparing, changes, total, noChanges, target, targets, more, notes, boxLabel, onPick, onTarget, onOpenLocation, onOpenDiff, listOpen, onListOpen }) {
+  const count = countEdits(changes);
   const allTargets = targets.length;
   const others = targets.filter((name) => name !== target);
   // What a deploy may delete comes before an old name.
@@ -397,7 +436,7 @@ export function ChangesPanel({ bundle, comparedWith, comparing, changes, total, 
           <span className="font-semibold text-fg">{target === null ? "Structural preview" : `Target: ${target}`}</span>
           {target === null && " · no target applied"}
         </div>
-        <span data-change-total={total}>{total === 0 ? noChanges : changes.length === total ? plural(total, "change") : `${changes.length} of ${plural(total, "change")}`}.</span>
+        <span data-change-total={total}>{total === 0 ? noChanges : count === total ? plural(total, "change") : `${count} of ${plural(total, "change")}`}.</span>
         <div className="text-[11px] text-muted" role="status">{comparing ? "Comparing again…" : `Compared with ${comparedWith}.`}</div>
       </div>
       <MoreIn more={more} onTarget={onTarget} />
@@ -424,17 +463,18 @@ export function ChangesPanel({ bundle, comparedWith, comparing, changes, total, 
       )}
       {(folds.length > 0 || owners.length > 0) && (
         <div className="flex flex-col gap-2" data-other-changes>
-          <div className={HEADING}>{checks.length > 0 ? "Other changes" : changes.length === total ? "All changes" : "Changes"}</div>
+          <div className={HEADING}>{checks.length > 0 ? "Other changes" : count === total ? "All changes" : "Changes"}</div>
           {folds.map((fold) => (
             <FoldedChange key={fold.list[0]?.id} fold={fold} boxLabel={boxLabel} onPick={onPick} onOpenLocation={onOpenLocation} allTargets={allTargets} />
           ))}
-          {owners.map((owner) => {
+          {owners.length > MOST_WRITTEN_OUT && <ShortList changes={rest} boxLabel={boxLabel} open={listOpen} onOpen={onListOpen} onPick={onPick} />}
+          {owners.length <= MOST_WRITTEN_OUT && owners.map((owner) => {
             const list = rest.filter((change) => change.owner === owner);
             const first = /** @type {PlacedChange} */ (list[0]);
             // A resource that came or went is named in its own sentence.
             const isWhole = list.length === 1 && first.whole && first.taskId === undefined;
             return (
-              <button key={owner} type="button" data-changed-resource={owner} onClick={() => onPick(first)} className={`flex flex-col gap-1 rounded-md px-1.5 py-1 text-left hover:bg-hover ${FOCUS}`}>
+              <button key={owner} type="button" data-changed-resource={owner} onClick={() => onPick({ ...first, box: owner })} className={`flex flex-col gap-1 rounded-md px-1.5 py-1 text-left hover:bg-hover ${FOCUS}`}>
                 {!isWhole && (
                   <span className="flex w-full items-baseline gap-2 text-xs font-medium text-fg wrap-anywhere">
                     {boxLabel(owner)}
@@ -453,6 +493,7 @@ export function ChangesPanel({ bundle, comparedWith, comparing, changes, total, 
                     </span>
                     <Values change={change} />
                     <Only change={change} allTargets={allTargets} />
+                    {change.onlyVariables && <span className="w-full text-[11px] text-muted">From the {variableWords(change.variables ?? [])}</span>}
                     {change.note && <span className="w-full text-[11px] text-muted">{change.note}</span>}
                   </span>
                 ))}

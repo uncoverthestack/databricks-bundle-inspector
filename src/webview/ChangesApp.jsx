@@ -11,7 +11,7 @@ import TaskDetails from "./components/TaskDetails";
 import UsesRow from "./components/UsesRow";
 import { buildJobUses } from "../bundle/jobUses";
 import { oldVersionWords } from "../shared/comparedWith";
-import { boxMark, boxOf, changedFiles, changesOn, markOf, reachOf } from "./lib/bundleChanges";
+import { boxesOf, boxMark, boxOf, changedFiles, changesOn, countEdits, editedFirst, markOf, reachOf, tasksFirst } from "./lib/bundleChanges";
 import { changesAsText } from "./lib/changesAsText";
 import { markWaits } from "./lib/changedDrawing";
 import { placeOnDrawing } from "./lib/changesView";
@@ -104,6 +104,7 @@ function Changes({ view, latest, post, actions }) {
   const [pickedTask, setPickedTask] = useState(/** @type {string | null} */ (null));
   const [focusRequest, setFocusRequest] = useState(/** @type {{ nodeId: string, nonce: number } | null} */ (null));
   const [pickedLayer, setPickedLayer] = useState(/** @type {PlacedChange["layer"] | "all"} */ ("all"));
+  const [listOpen, setListOpen] = useState(false);
   const [searchValue, setSearchValue] = useState("");
   // A big bundle opens on what changed: most of its boxes are off the screen.
   const [pickedMode, setPickedMode] = useState(() => /** @type {"all" | "issues"} */ (showsAllLines(overview) ? "all" : "issues"));
@@ -176,7 +177,7 @@ function Changes({ view, latest, post, actions }) {
     () => flowNodes.map((node) => ({ ...node, data: { .../** @type {object} */ (node.data), mark: markOf(all, shown.filter(({ taskId }) => taskId === node.id), node.id) } })),
     [flowNodes, all, shown],
   );
-  const changedTasks = useMemo(() => new Set(markedNodes.filter(({ data }) => data.mark.count > 0).map(({ id }) => id)), [markedNodes]);
+  const changedTasks = useMemo(() => tasksFirst(shown), [shown]);
   const jobUses = useMemo(() => (jobNode ? buildJobUses(graph, jobNode.id, resolveName) : []), [graph, jobNode, resolveName]);
   const usesPinnedId = usesPin.job === jobKey ? usesPin.id : null;
   const activeUses = jobUses.find(({ id }) => id === (usesHoverId ?? usesPinnedId));
@@ -209,7 +210,8 @@ function Changes({ view, latest, post, actions }) {
   const moreOn = (/** @type {string} */ id) =>
     more.map((item) => ({ ...item, changes: item.changes.filter(({ owner }) => owner === id) })).filter(({ changes }) => changes.length > 0);
   const boxLabel = (/** @type {string} */ id) => itemById.get(id)?.label ?? id.split(".").slice(2).join(".");
-  const changedBoxes = useMemo(() => new Set(shown.flatMap(({ owner, box, check }) => [owner, box, ...(check?.places ?? []).map((place) => place.box)])), [shown]);
+  const changedBoxes = useMemo(() => new Set(editedFirst(shown).flatMap(({ owner, box, check }) => [owner, box, ...(check?.places ?? []).map((place) => place.box)])), [shown]);
+  const touchedBoxes = useMemo(() => boxesOf(all), [all]);
 
   /** @param {string} id */
   function boxDetails(id) {
@@ -300,7 +302,7 @@ function Changes({ view, latest, post, actions }) {
         }}
         graphMode={mode}
         onGraphModeChange={setPickedMode}
-        issueCount={shown.length}
+        issueCount={countEdits(shown)}
         {...(shown.length === 0 ? { nothingToFilterNote: jobKey ? "No changes in this job." : `${noChanges}.` } : {})}
         onCopyReviewSummary={() =>
           post({
@@ -323,7 +325,7 @@ function Changes({ view, latest, post, actions }) {
       <LayerRow changes={here} layer={layer} onLayer={setPickedLayer} />
       {jobKey && (
         <>
-          <OnTheJob count={shown.filter(({ taskId }) => taskId === undefined).length} onShow={() => { setSelectedBox(jobId); openPlace(""); }} />
+          <OnTheJob count={countEdits(shown.filter(({ taskId }) => taskId === undefined))} onShow={() => { setSelectedBox(jobId); openPlace(""); }} />
           <MoreIn row more={jobMore} where=" in this job" onTarget={goToTarget} />
           <UsesRow
             items={jobUses}
@@ -355,6 +357,7 @@ function Changes({ view, latest, post, actions }) {
               resolveName={resolveName}
               changes={{
                 boxes: changedBoxes,
+                touched: touchedBoxes,
                 lit: layer === "all" ? null : changedBoxes,
                 gone,
                 notes,
@@ -371,7 +374,7 @@ function Changes({ view, latest, post, actions }) {
                     comparedWith={oldVersionWords(comparedWith)}
                     comparing={latest.state === "comparing"}
                     changes={shown}
-                    total={all.length}
+                    total={countEdits(all)}
                     noChanges={noChanges}
                     target={target}
                     targets={targets}
@@ -382,6 +385,8 @@ function Changes({ view, latest, post, actions }) {
                     onTarget={goToTarget}
                     onOpenLocation={actions.onOpenLocation}
                     onOpenDiff={openDiff}
+                    listOpen={listOpen}
+                    onListOpen={setListOpen}
                   />
                 ),
               }}

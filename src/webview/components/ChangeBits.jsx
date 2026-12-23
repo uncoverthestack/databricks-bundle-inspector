@@ -41,12 +41,20 @@ export function MarkedName({ name, mark }) {
 
 /**
  * How many changes, in the shape of the problem badge. Never the inspector's warning sign: that
- * one means a problem was found.
+ * one means a problem was found. Where only a variable was edited, quiet words name it instead.
  * @param {{ mark: ChangeMark | undefined }} props
  */
 export function ChangeBadge({ mark }) {
-  if (!mark || (mark.count === 0 && mark.title === undefined)) return null;
-  const words = mark.title ?? plural(mark.count, "change");
+  if (!mark) return null;
+  if (mark.count === 0 && mark.title === undefined) {
+    if (!mark.via) return null;
+    return (
+      <span title={`Only changed ${mark.via}`} data-change-via className="max-w-[40%] shrink-0 truncate text-[10px] text-muted">
+        {mark.via}
+      </span>
+    );
+  }
+  const words = mark.title ?? `${plural(mark.count, "change")}${mark.via ? `, and more ${mark.via}` : ""}`;
   return (
     <span
       title={words}
