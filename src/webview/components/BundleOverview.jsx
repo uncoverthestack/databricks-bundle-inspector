@@ -428,6 +428,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
  *   onOpenGroup?: (id: string) => void,
  *   pipelines?: Pipelines,
  *   resolveName?: (value: string) => string,
+ *   onCloseThanks?: (() => void) | undefined,
  * }} props
  */
 export default function BundleOverview({
@@ -453,6 +454,7 @@ export default function BundleOverview({
   // A pipeline's details and side panel model, by box id (issue 436).
   pipelines,
   resolveName,
+  onCloseThanks,
 }) {
   const [hoverId, setHoverId] = useState(/** @type {string | null} */ (null));
   const setSelectedId = onSelect;
@@ -751,6 +753,7 @@ export default function BundleOverview({
           onOpenFile={onOpenFile}
           openSections={openSections}
           onToggleSection={toggleSection}
+          onCloseThanks={onCloseThanks}
         />
       )}
       {selected && (

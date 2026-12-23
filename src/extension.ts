@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { routeWebviewMessage } from "./extension/webviewMessageRouter.js";
+import { showsYearEndThanks, THANKS_CLOSED_KEY } from "./extension/yearEndThanks.js";
 import type { BundleData, ExtensionMessage } from "./shared/webviewMessages.js";
 import path from "path";
 import os from "os";
@@ -1579,6 +1580,9 @@ export function activate(extensionContext: vscode.ExtensionContext) {
           routeWebviewMessage(message, {
             webviewReady: () => {
               sendDisplayedBundleData(created);
+              if (showsYearEndThanks(extensionContext.globalState.get(THANKS_CLOSED_KEY) === true, new Date())) {
+                void send(created.webview, { type: "showThanks" });
+              }
             },
             selectTarget: (m) => void selectTarget(m.target ?? undefined),
             chooseProfile: (message) => void chooseProfileFromGraph(message.profile),
@@ -1670,6 +1674,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
             contextMenuSelection: (m) => {
               contextMenuSelection = m.text;
             },
+            closeThanks: () => void extensionContext.globalState.update(THANKS_CLOSED_KEY, true),
             telemetry: (m) => {
               const parsed = parseWebviewTelemetryMessage(m);
               if (parsed) telemetry?.logUsage(parsed.event, parsed.properties);
