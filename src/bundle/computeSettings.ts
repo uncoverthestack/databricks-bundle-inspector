@@ -361,6 +361,20 @@ export function serverlessSettings(jobs: ServerlessJob[], resolve: ResolveSettin
   return { sections, alsoSet: [] };
 }
 
+/** Whether a pipeline's `libraries` has an entry the Sources section can't draw. */
+function hasOtherLibraries(libraries: unknown): boolean {
+  if (!Array.isArray(libraries)) return isSet(libraries);
+  const drawnBy: Record<string, string> = { notebook: "path", file: "path", glob: "include" };
+  return libraries.some((entry) => {
+    const library = objectValue(entry);
+    if (!library) return isSet(entry);
+    return Object.keys(library).some((kind) => {
+      const path = objectValue(library[kind])?.[drawnBy[kind] ?? ""];
+      return isSet(library[kind]) && !(typeof path === "string" && path !== "");
+    });
+  });
+}
+
 /**
  * A pipeline's own settings for its details on the overview (issue 542): its channel, its
  * `configuration`, and every other field the bundle sets, with its line. What the details
@@ -372,7 +386,9 @@ export function pipelineOwnSettings(
   fieldLines?: Record<string, number>,
   file?: string,
 ): ComputeSettings {
-  const shown = new Set(["name", "catalog", "schema", "target", "libraries"]);
+  const shown = new Set(["name", "catalog", "schema", "target"]);
+  // The Sources section draws notebooks, files and globs. A list with anything else in it, such as a Maven package, is listed too.
+  if (!hasOtherLibraries(config.libraries)) shown.add("libraries");
   // Said in words only when true or false: one written as a variable the target gives no value is listed instead.
   if (typeof config.continuous === "boolean") shown.add("continuous");
   if (config.serverless === true) shown.add("serverless");

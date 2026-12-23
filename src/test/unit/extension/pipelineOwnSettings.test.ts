@@ -46,6 +46,29 @@ describe("pipelineOwnSettings", () => {
     expect(settings.file).toBe("/b/p.yml");
   });
 
+  describe("libraries the Sources section can't draw", () => {
+    const listed = (libraries: unknown) => pipelineOwnSettings({ libraries }).alsoSet;
+
+    test.each<[string, unknown[], number]>([
+      ["a Maven package", [{ maven: { coordinates: "com.example:a:1.0" } }], 1],
+      ["a package beside a notebook", [{ notebook: { path: "./a.py" } }, { jar: "./a.jar" }], 2],
+      ["a whole library written as a variable", ["${var.library}"], 1],
+      ["a notebook written as a variable", [{ notebook: "${var.notebook}" }], 1],
+    ])("%s keeps the list under Also set", (_name, libraries, count) => {
+      expect(listed(libraries)).toEqual([{ field: "libraries", count }]);
+    });
+
+    test("the whole list written as a variable is named", () => {
+      expect(listed("${var.libraries}")).toEqual([{ field: "libraries" }]);
+    });
+
+    test("near miss: notebooks, files and globs are in Sources, so aren't listed again", () => {
+      expect(listed([{ notebook: { path: "./a.py" } }, { file: { path: "./b.sql" } }, { glob: { include: "./c/**" } }])).toEqual([]);
+      expect(listed([])).toEqual([]);
+      expect(listed(null)).toEqual([]);
+    });
+  });
+
   test("a mode the sentence can't say is listed, not dropped", () => {
     expect(also(pipelineOwnSettings({ serverless: "${var.s}", continuous: "${var.c}", development: false }))).toEqual(["continuous", "development", "serverless"]);
   });
