@@ -109,7 +109,7 @@ targets:
     const bundle = version({ "databricks.yml": text });
     expect(JSON.stringify(bundle.config)).toContain("hunter");
     for (const target of [undefined, "dev", "prod"]) expect(JSON.stringify(draw(bundle, target))).not.toContain("hunter");
-    expect(draw(bundle, "dev").resources?.jobs?.a?.name).toBe("x ****4 shown");
+    expect(draw(bundle, "dev").resources?.jobs?.a?.name).toBe("x ****(4) shown");
   });
 });
 
