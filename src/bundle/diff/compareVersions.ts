@@ -2,11 +2,13 @@ import type { ParsedBundleConfig } from "../graph/bundleGraph.js";
 import type { BundleDiagnostic } from "../parseBundleDiagnostics.js";
 import { own } from "../ownKeys.js";
 import { splitVariableReference, writtenVariable } from "../targetResolution.js";
-import type { BundleChange, DiffLocation, DiffResource, DiffVersion, FileReason, JobPart, NotAnalyzed, PathPart } from "./bundleDiff.js";
+import type { BundleChange, DiffLocation, DiffResource, DiffVersion, FileReason, JobPart, NotAnalyzed, PathPart, Wire } from "./bundleDiff.js";
 import { isCliDefault, withNewServingNames, withOldServingNames } from "./cliRewrites.js";
 import { compareValues, sameValue, type SameValue, type ValueChange } from "./compareValues.js";
 import { mayBeDeleted, mayBeRecreated } from "./deployWarnings.js";
-import { isRecord, resolveResources, VariableFiller, withOverride, type Body, type BundleVersion, type ResolvedResources } from "./resolvedResources.js";
+import { RESOURCE_NAMES } from "../resources/resourceNames.js";
+import { isRecord, resolveResources, VariableFiller, withOverride, writtenOut, type Body, type BundleVersion, type ResolvedResources } from "./resolvedResources.js";
+import { joinWires, lostItsName, stillOnOldName, wiringOf, type Wiring } from "./wiring.js";
 
 /** One version to compare, with the values the CLI hides put back (`withHiddenValues`), and what it said while loading it. */
 export interface VersionToCompare extends BundleVersion {
@@ -26,29 +28,6 @@ export interface VersionsToCompare {
 
 /** Sections compared as resources, or listed on their own. Every other section is named when it changed (#1136). */
 const HANDLED_SECTIONS = new Set(["resources", "variables", "targets", "environments", "include", "python"]);
-
-const REFERENCE = /(?<!\$)\$\{(resources\.[^}]+|bundle\.target)\}/g;
-const FOLDER_WITH_PREFIX = new Set(["dashboards.parent_path", "genie_spaces.parent_path"]);
-
-/** A single value with references to the bundle's own resources replaced by what they stand for. */
-function writtenOut(value: unknown, type: string, setting: string, { resources }: ResolvedResources, target: string | undefined): string {
-  let text = String(value);
-  // A reference can lead to a setting that is one itself.
-  for (let hops = 0; hops < 5 && text.includes("${"); hops++) {
-    const next = text.replace(REFERENCE, (match, reference: string) => {
-      if (reference === "bundle.target") return target ?? match;
-      const [, group = "", key = "", ...rest] = reference.split(/\.|\[|\]/).filter((part) => part !== "");
-      let found: unknown = resources.get(group)?.get(key);
-      for (const part of rest) {
-        found = Array.isArray(found) ? found[Number(part)] : isRecord(found) ? own(found, part) : undefined;
-      }
-      return rest.length > 0 && found !== undefined && typeof found !== "object" ? String(found) : match;
-    });
-    if (next === text) break;
-    text = next;
-  }
-  return FOLDER_WITH_PREFIX.has(`${type}.${setting}`) && /^\/(?:Users|Shared)\//.test(text) ? `/Workspace${text}` : text;
-}
 
 const REFERENCED_VARIABLE = /(?<!\$)\$\{var\.([^}]+)\}/g;
 
@@ -98,6 +77,7 @@ function holdsSecret(value: unknown, secrets: readonly string[]): boolean {
 interface Side extends ResolvedResources {
   /** Each secret's value as text, or nothing when it is only known at deploy. */
   secrets: Map<string, string | undefined>;
+  wiring: Wiring;
 }
 
 function sideOf(version: VersionToCompare, target: string | undefined): Side {
@@ -108,7 +88,7 @@ function sideOf(version: VersionToCompare, target: string | undefined): Side {
     const text = typeof body.value === "object" ? JSON.stringify(body.value) : String(body.value);
     secrets.set(key, text.includes("${") ? undefined : text);
   }
-  return { ...resolved, secrets };
+  return { ...resolved, secrets, wiring: wiringOf(resolved, target) };
 }
 
 /** Every value a secret has in either version, and every variable marked sensitive, so none reaches the output. */
@@ -153,6 +133,11 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
     const same: SameValue = (a, b, setting) => writtenOut(a, type, setting, old, target) === writtenOut(b, type, setting, now, target);
     for (const key of new Set([...(before?.keys() ?? []), ...(after?.keys() ?? [])])) {
       const resource = { type, key };
+      const leftBehind = stillOnOldName(resource, old.wiring, now.wiring).map((place) => ({
+        ...place,
+        ...withLocation(versions.new.written.setting(place.resource.type, place.resource.key, place.path, target)?.location),
+      }));
+      const oldNameIn = leftBehind.length > 0 ? { oldNameIn: leftBehind } : {};
       const [oldBody, newBody] = [before?.get(key), after?.get(key)];
       if (!oldBody || !newBody) {
         const { written } = oldBody ? versions.old : versions.new;
@@ -161,17 +146,28 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
           path: [],
           ...withLocation(written.setting(type, key, [], target)?.location),
           ...(oldBody && mayBeDeleted(type) ? { warning: "mayBeDeleted" as const } : {}),
+          ...oldNameIn,
         });
         continue;
       }
       const { bodies, renamed } = withNewServingNames(type, oldBody, newBody);
       for (const value of compareValues(...bodies, same)) {
         if (isCliDefault(type, value, bodies, isPreset)) continue;
-        add(resource, settingChange(versions, target, resource, value, newBody, same, renamed));
+        add(resource, {
+          ...settingChange(versions, target, resource, value, newBody, same, renamed),
+          ...(isPartOfName(type, oldBody, newBody, value.path) ? oldNameIn : {}),
+        });
       }
     }
   }
   return changes;
+}
+
+/** Whether a setting is part of the name others know the resource by, such as a schema's `catalog_name`. */
+function isPartOfName(type: string, before: Body, after: Body, [setting, ...inside]: readonly PathPart[]): boolean {
+  const nameOf = own(RESOURCE_NAMES, type);
+  if (!nameOf || typeof setting !== "string" || inside.length > 0) return false;
+  return nameOf(before) !== nameOf({ ...before, [setting]: after[setting] });
 }
 
 function withLocation(location: DiffLocation | undefined): { location?: DiffLocation } {
@@ -215,8 +211,8 @@ function joinTargets(perTarget: readonly { target: string | undefined; changes: 
     // The same item twice in one list stays two entries.
     const repeats = new Map<string, number>();
     for (const change of changes) {
-      const { resource, change: kind, path, before, after, warning } = change;
-      const what = JSON.stringify([resource.type, resource.key, kind, path, before, after, warning]);
+      const { resource, change: kind, path, before, after, warning, oldNameIn } = change;
+      const what = JSON.stringify([resource.type, resource.key, kind, path, before, after, warning, oldNameIn]);
       const repeat = repeats.get(what) ?? 0;
       repeats.set(what, repeat + 1);
       const id = `${what}${repeat}`;
@@ -314,7 +310,7 @@ const ORDER: readonly DiffVersion[] = ["old", "new"];
  * Compares two versions of a bundle: every resource of every type, for each target both have.
  * Pure: the versions are already read. What it can't compare is listed, never left out.
  */
-export function compareVersions(versions: VersionsToCompare): { targets: string[]; changes: BundleChange[]; notAnalyzed: NotAnalyzed[] } {
+export function compareVersions(versions: VersionsToCompare): { targets: string[]; changes: BundleChange[]; wires: Wire[]; notAnalyzed: NotAnalyzed[] } {
   const targetsOf = ({ config }: VersionToCompare) => Object.keys(config.targets ?? {});
   const [oldTargets, newTargets] = [targetsOf(versions.old), targetsOf(versions.new)];
   const targets = newTargets.filter((target) => oldTargets.includes(target));
@@ -324,6 +320,13 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
   const sides = scopes.map((target) => ({ target, old: sideOf(versions.old, target), new: sideOf(versions.new, target) }));
   const secrets = secretTexts(sides.flatMap((side) => [side.old, side.new]), versions, scopes);
   const changes = joinTargets(sides.map((side) => ({ target: side.target, changes: resourceChanges(versions, side.target, side.old, side.new) })));
+
+  const lostNames = new Map<string, DiffResource>();
+  for (const { old, new: now } of sides) {
+    for (const [type, group] of old.resources) {
+      for (const key of group.keys()) if (lostItsName({ type, key }, old.wiring, now.wiring)) lostNames.set(JSON.stringify([type, key]), { type, key });
+    }
+  }
 
   const unknownSecrets = new Set<string>();
   const signIn = new Map<string, Map<string, DiffResource>>();
@@ -345,12 +348,14 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
   return {
     targets,
     changes: changes.map((change) => withoutSecrets(change, secrets)),
+    wires: joinWires(sides.map((side) => ({ target: side.target, old: side.old.wiring, new: side.new.wiring }))),
     notAnalyzed: [
       ...(versions.leftOut ?? []).map(({ file, reason }): NotAnalyzed => ({ code: "file", file, reason })),
       ...droppedByCli(versions, secrets),
       ...(pythonIn.length > 0
         ? [{ code: "pythonCode" as const, changedFiles: [...(versions.changedPythonFiles ?? [])], versions: pythonIn }]
         : []),
+      ...(lostNames.size > 0 ? [{ code: "oldNameInCode" as const, resources: [...lostNames.values()] }] : []),
       ...onlyIn(oldTargets, newTargets, "old"),
       ...onlyIn(newTargets, oldTargets, "new"),
       ...changedSections(versions, scopes),

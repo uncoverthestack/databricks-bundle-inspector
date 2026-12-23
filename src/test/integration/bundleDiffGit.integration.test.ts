@@ -112,6 +112,8 @@ function inWords(item: NotAnalyzed): string {
       return `secretValue ${item.resource.key}`;
     case "needsSignIn":
       return `needsSignIn ${item.reference}: ${item.resources.map(({ key }) => key).join(", ")}`;
+    case "oldNameInCode":
+      return `oldNameInCode ${item.resources.map(({ key }) => key).join(", ")}`;
   }
 }
 
@@ -485,12 +487,14 @@ const deployed = (type: string, key: string, settings: Record<string, unknown>) 
   return edit(text(DEPLOYED), text({ ...DEPLOYED, [type]: { ...DEPLOYED[type], [key]: { ...DEPLOYED[type]![key], ...settings } } }));
 };
 const row = (text: string, warning?: string): Shown => ({ rows: { [text]: "all" }, ...(warning ? { warnings: { [text.slice(2)]: warning } } : {}) });
+/** A name others can use is gone, and code isn't searched for it. */
+const lost = (shown: Shown, keys = "v"): Shown => ({ ...shown, notLookedAt: [`oldNameInCode ${keys}`] });
 
 const whatADeployDoes: Case[] = [
   ["a schema reference written out as the same name", NOTHING, deployed("volumes", "v", { schema_name: "sales" })],
-  ["a reference to another schema", row("~ volumes.v.schema_name", RECREATED), deployed("volumes", "v", { schema_name: "${resources.schemas.b.name}" })],
-  ["another schema's name written out", row("~ volumes.v.schema_name", RECREATED), deployed("volumes", "v", { schema_name: "hr" })],
-  ["a schema renamed that a volume and a model point to", hasDiff && cliIsAtLeast(1, 27, 0) ? row("~ schemas.a.name") : row("~ schemas.a.name", RECREATED), deployed("schemas", "a", { name: "sales2" })],
+  ["a reference to another schema", lost(row("~ volumes.v.schema_name", RECREATED)), deployed("volumes", "v", { schema_name: "${resources.schemas.b.name}" })],
+  ["another schema's name written out", lost(row("~ volumes.v.schema_name", RECREATED)), deployed("volumes", "v", { schema_name: "hr" })],
+  ["a schema renamed that a volume and a model point to", lost(hasDiff && cliIsAtLeast(1, 27, 0) ? row("~ schemas.a.name") : row("~ schemas.a.name", RECREATED), "a, v"), deployed("schemas", "a", { name: "sales2" })],
   ["the default volume type written out", NOTHING, deployed("volumes", "v", { volume_type: "MANAGED" })],
   ["another volume type", row("+ volumes.v.volume_type", RECREATED), deployed("volumes", "v", { volume_type: "EXTERNAL" })],
   ["a catalog in capitals", row("~ volumes.v.catalog_name", RECREATED), deployed("volumes", "v", { catalog_name: "WORKSPACE" })],
@@ -499,10 +503,10 @@ const whatADeployDoes: Case[] = [
   ["a dashboard's folder taken out", row("- dashboards.d.parent_path", RECREATED), deployed("dashboards", "d", { parent_path: undefined })],
   ["a secret scope's name in capitals", row("~ secret_scopes.k.name", RECREATED), deployed("secret_scopes", "k", { name: "KEYS" })],
   ["the same value through a variable", NOTHING, deployed("volumes", "v", { catalog_name: "${var.c}" })],
-  ["a volume renamed", row("~ volumes.v.name"), deployed("volumes", "v", { name: "v2" })],
+  ["a volume renamed", lost(row("~ volumes.v.name")), deployed("volumes", "v", { name: "v2" })],
   ["a volume's comment", row("+ volumes.v.comment"), deployed("volumes", "v", { comment: "x" })],
-  ["a volume that prevent_destroy keeps", { rows: { "~ volumes.v.schema_name": "all", "+ volumes.v.lifecycle": "all" } }, deployed("volumes", "v", { schema_name: "hr", lifecycle: { prevent_destroy: true } })],
-  ["a volume taken out", row("- volumes.v", "mayBeDeleted"), edit(
+  ["a volume that prevent_destroy keeps", lost({ rows: { "~ volumes.v.schema_name": "all", "+ volumes.v.lifecycle": "all" } }), deployed("volumes", "v", { schema_name: "hr", lifecycle: { prevent_destroy: true } })],
+  ["a volume taken out", lost(row("- volumes.v", "mayBeDeleted")), edit(
     { ...SPLIT, "resources/v.yml": JSON.stringify({ resources: { volumes: { v: { catalog_name: "c", schema_name: "s", name: "v" } } } }) },
     { "resources/v.yml": null },
   )],

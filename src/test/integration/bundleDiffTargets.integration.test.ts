@@ -12,6 +12,8 @@ import { WrittenBundle } from "../../bundle/diff/writtenBundle.js";
 import { execFileAsync, validateBundleWithDependencies } from "../../bundle/validateBundle.js";
 import { BundleSchema, databricksCli, inParallel, NAME_FIELDS, valuePairs, type SchemaSetting } from "./bundleSchemaSettings.js";
 import { cliIsAtLeast } from "./cliVersion.js";
+import { resolveResources } from "../../bundle/diff/resolvedResources.js";
+import { wiringOf } from "../../bundle/diff/wiring.js";
 import { signedOutConfigIn } from "../signedOutCli.js";
 import { startFakeWorkspace, type FakeWorkspace } from "./fakeWorkspace.js";
 
@@ -309,6 +311,60 @@ interface TakenSetting {
   values: [unknown, unknown];
 }
 
+/** A catalog, a schema and a volume, and each way another setting can write their names. */
+const NAMED: Record<string, Record<string, Block>> = {
+  catalogs: { named_catalog: { name: "main" } },
+  schemas: { named_schema: { name: "sales", catalog_name: "main" } },
+  volumes: { named_volume: { name: "raw", catalog_name: "main", schema_name: "sales" } },
+};
+const WAYS_TO_NAME = ["main", "sales", "main.sales", "main.sales.x", "schemas/main.sales", "/Volumes/main/sales/raw/x"];
+
+/** The named resources each setting is joined to when it has their name in plain text: by the CLI, and by us. */
+async function plainNames(): Promise<{ byCli: string[]; byUs: string[]; refused: number }> {
+  const [byCli, byUs] = [new Set<string>(), new Set<string>()];
+  let refused = 0;
+  type Named = { type: string; setting: string; body: Block };
+  const look = async (batch: Named[]): Promise<void> => {
+    const resources = structuredClone(NAMED);
+    batch.forEach(({ type, body }, index) => ((resources[type] ??= {})[`r${index}`] = body));
+    const root = await writeBundle({ "databricks.yml": JSON.stringify({ bundle: { name: "t" }, variables: { pw: {} }, resources, targets: { dev: {} } }), "one.lvdash.json": "{}" });
+    const [{ config, error }, ours] = await Promise.all([askCli(root, "dev"), readSignedOut("new", root)]);
+    if (error || !config || !ours.ok) {
+      if (batch.length === 1) return void refused++;
+      const half = Math.ceil(batch.length / 2);
+      await Promise.all([look(batch.slice(0, half)), look(batch.slice(half))]);
+      return;
+    }
+    const { wires } = wiringOf(resolveResources(ours.version, "dev"), "dev");
+    batch.forEach(({ type, setting }, index) => {
+      const linked = JSON.stringify((config.resources as Bundle["resources"])?.[type]?.[`r${index}`]).matchAll(/\$\{resources\.(\w+)\.named_\w+\.name\}/g);
+      for (const [, named] of linked) byCli.add(`${type}.${setting} > ${named}`);
+      for (const { from, to } of wires.values()) if (from.key.startsWith("named_") && to.type === type && to.key === `r${index}`) byUs.add(`${type}.${setting} > ${from.type}`);
+    });
+  };
+  const all = schema.types().flatMap((type) =>
+    schema
+      .settings(type)
+      .filter(({ kind, values, path: parts }) => kind === "string" && !values && parts[0] !== "lifecycle" && parts[0] !== "grants" && parts[0] !== "permissions")
+      .flatMap((setting) =>
+        WAYS_TO_NAME.map((value): Named => {
+          // A schema's name says nothing without the catalog next to it.
+          const besides = (block: unknown, [part, ...rest]: string[]): unknown => {
+            if (Array.isArray(block)) return block.map((item) => besides(item, rest));
+            if (!isBlock(block) || part === undefined) return block;
+            if (rest.length > 0) return { ...block, [part]: besides(block[part], rest) };
+            const catalog = part.startsWith("catalog") ? {} : type === "pipelines" ? { catalog: "main" } : /schema/.test(part) ? { catalog_name: "main" } : {};
+            return { ...catalog, ...block };
+          };
+          return { type, setting: setting.path.join("."), body: complete(type, besides(schema.resourceWith(setting, { value }), setting.path) as Block, true) };
+        }),
+      ),
+  );
+  const batches = Array.from({ length: Math.ceil(all.length / 60) }, (_, index) => all.slice(index * 60, index * 60 + 60));
+  await inParallel(batches, look, 6);
+  return { byCli: [...byCli].sort(), byUs: [...byUs].sort(), refused };
+}
+
 /** Repeatable random numbers, so a bundle that fails can be made again from its number. */
 function randomFrom(seed: number) {
   let state = seed + 1;
@@ -583,5 +639,15 @@ describeDiff(`the bundle diff and the CLI resolve a target the same way (${datab
     });
     (await inParallel(alone, (setting) => readAsPath([setting]), 8)).forEach((answers, index) => check(alone[index]!, answers![0]!));
     expect(wrong).toEqual([]);
+  }, 300_000);
+});
+
+describeDiff("what the bundle diff joins by a name in plain text (#1142)", () => {
+  test("is what the CLI links to the bundle's own catalogs, schemas and volumes when it deploys", async () => {
+    const { byCli, byUs } = await plainNames();
+    expect(byCli.length).toBeGreaterThan(20);
+    expect(byCli.filter((link) => !byUs.includes(link))).toEqual([]);
+    // Older releases link fewer names.
+    if (cliIsAtLeast(1, 33, 0)) expect(byUs.filter((link) => !byCli.includes(link))).toEqual([]);
   }, 300_000);
 });

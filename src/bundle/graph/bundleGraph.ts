@@ -19,6 +19,8 @@ import {
   type TaskPayloadKey,
   withFolderNames,
 } from "../resources/task.js";
+import { namedByAppResource, RESOURCE_NAMES } from "../resources/resourceNames.js";
+import { RESOURCE_REFERENCES } from "../resources/resourceReferences.js";
 import {
   getPipelineLibraryReferences,
   type PipelineLibraryReference,
@@ -2053,9 +2055,6 @@ function addConfigSecretReferences(
   }
 }
 
-// `$${...}` is the CLI's escape for literal text, not a reference (#423).
-const RESOURCE_REFERENCES = /(?<!\$)\$\{resources\.([^.}]+)\.([^.}]+)\.[^}]+\}/g;
-
 /** Every `${resources.<group>.<key>.*}` in a value, with the YAML path of the string it is in. */
 function findResourceReferences(
   value: unknown,
@@ -2197,15 +2196,6 @@ function addNamedOutside(
   addAppResources(parsedBundle, named, edgeData, addNode, addEdge);
 }
 
-/** `securable_type` of an app's `uc_securable` entry → the group its dashed box is shown in (CLI v1.27.0 schema). */
-const UC_SECURABLE_GROUPS: Record<string, string> = {
-  VOLUME: "volumes",
-  TABLE: "tables",
-  FUNCTION: "functions",
-  CONNECTION: "connections",
-  MODEL_SERVICE: "model_services",
-};
-
 /**
  * What an app's `resources` list names by plain name (#446): a line to the bundle's own box
  * when the name matches one, else to a dashed box shared with anything else naming it. Plain
@@ -2225,27 +2215,19 @@ function addAppResources(
   if (apps.length === 0) return;
 
   /** The bundle's resources of one group, by the name Databricks knows them by. */
-  const byName = (group: string, nameOf: (record: Record<string, unknown>) => unknown) => {
-    const map = new Map<string, string>();
-    for (const [key, resource] of Object.entries(toRecord(resources[group]) ?? {})) {
-      const record = toRecord(resource);
-      const name = record ? nameOf(record) : undefined;
-      if (typeof name === "string" && !map.has(name)) map.set(name, `resources.${group}.${key}`);
+  const ownNames = new Map<string, Map<string, string>>();
+  const byName = (group: string): Map<string, string> => {
+    let map = ownNames.get(group);
+    if (!map) {
+      map = new Map<string, string>();
+      ownNames.set(group, map);
+      for (const [key, resource] of Object.entries(toRecord(resources[group]) ?? {})) {
+        const record = toRecord(resource);
+        const name = record ? RESOURCE_NAMES[group]?.(record) : undefined;
+        if (name !== undefined && !map.has(name)) map.set(name, `resources.${group}.${key}`);
+      }
     }
     return map;
-  };
-  const joined = (...parts: unknown[]) => (parts.every((part) => typeof part === "string") ? parts.join("") : undefined);
-  const own: Record<string, Map<string, string>> = {
-    model_serving_endpoints: byName("model_serving_endpoints", (r) => r.name),
-    apps: byName("apps", (r) => r.name),
-    database_instances: byName("database_instances", (r) => r.name),
-    volumes: byName("volumes", (r) => joined(r.catalog_name, ".", r.schema_name, ".", r.name)),
-    // A model service's parent is `schemas/<catalog>.<schema>` (CLI acceptance tests), so its full name adds the ID.
-    model_services: byName("model_services", (r) =>
-      typeof r.parent === "string" && r.parent.startsWith("schemas/") ? joined(r.parent.slice("schemas/".length), ".", r.model_service_id) : undefined,
-    ),
-    postgres_branches: byName("postgres_branches", (r) => joined(r.parent, "/branches/", r.branch_id)),
-    postgres_databases: byName("postgres_databases", (r) => joined(r.parent, "/databases/", r.database_id)),
   };
   const scopes: BundleSecretScope[] = Object.entries(toRecord(resources.secret_scopes) ?? {}).map(([key, resource]) => {
     return { id: `resources.secret_scopes.${key}`, resourceKey: key, name: secretScopeName(toRecord(resource)?.name, key, bundle) };
@@ -2259,7 +2241,7 @@ function addAppResources(
     /** A line to the bundle's box for `name` in `group`, or to a dashed one. */
     const link = (group: string, name: string, field: string) => {
       const data = edgeData("apps", appKey, field, name);
-      const target = own[group]?.get(name);
+      const target = byName(group).get(name);
       if (target) {
         if (target !== source) addEdge({ id: `${source}->references->${target}`, source, target, kind: "references", data });
         return;
@@ -2315,26 +2297,7 @@ function addAppResources(
         });
       }
 
-      const endpoint = toRecord(entry.serving_endpoint)?.name;
-      if (named(endpoint)) link("model_serving_endpoints", endpoint, `${at}.serving_endpoint.name`);
-
-      const otherApp = toRecord(entry.app)?.name;
-      if (named(otherApp)) link("apps", otherApp, `${at}.app.name`);
-
-      const instance = toRecord(entry.database)?.instance_name;
-      if (named(instance)) link("database_instances", instance, `${at}.database.instance_name`);
-
-      const securable = toRecord(entry.uc_securable);
-      const securableType = typeof securable?.securable_type === "string" ? securable.securable_type.toUpperCase() : "";
-      const fullName = securable?.securable_full_name;
-      if (UC_SECURABLE_GROUPS[securableType] && named(fullName)) {
-        link(UC_SECURABLE_GROUPS[securableType]!, fullName, `${at}.uc_securable.securable_full_name`);
-      }
-
-      // A database is inside a branch, so the database is the more exact box when both are given.
-      const postgres = toRecord(entry.postgres);
-      if (named(postgres?.database)) link("postgres_databases", postgres.database, `${at}.postgres.database`);
-      else if (named(postgres?.branch)) link("postgres_branches", postgres.branch, `${at}.postgres.branch`);
+      for (const { type, name, field } of namedByAppResource(entry, named)) link(type, name, `${at}.${field.join(".")}`);
     });
   }
 }
