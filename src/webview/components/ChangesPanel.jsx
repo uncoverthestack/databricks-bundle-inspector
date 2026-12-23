@@ -15,7 +15,7 @@ const HEADING = "text-[10px] font-semibold uppercase tracking-[0.16em] text-mute
 const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 const LINK = `max-w-full self-start break-all text-left text-[11px] text-link hover:text-link-active ${FOCUS}`;
 // Leads to another view: as heavy as "and 3 more", so it isn't passed over beside plain text. A long target name wraps.
-const GO = `max-w-full rounded text-left text-xs font-semibold text-link wrap-anywhere hover:text-link-active ${FOCUS}`;
+const GO = `max-w-full rounded text-left text-[13px] font-medium text-link wrap-anywhere hover:text-link-active ${FOCUS}`;
 // It names targets, which can be many: it wraps, and never makes the panel scroll sideways.
 const PILL = "ml-auto max-w-full shrink-0 rounded-lg border border-line-strong px-1.5 text-[10px] text-fg-soft";
 

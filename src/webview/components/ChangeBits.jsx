@@ -1,6 +1,7 @@
 // @ts-check
-import { ChevronDown, ChevronUp, Diff } from "lucide-react";
+import { Diff } from "lucide-react";
 import { plural } from "../lib/changeWords";
+import MoreToggle from "./MoreToggle";
 
 /** @typedef {import("../lib/bundleChanges").ChangeMark} ChangeMark */
 
@@ -98,26 +99,15 @@ export function OpenDiff({ file, words = "Open diff", onOpen }) {
 }
 
 /**
- * Opens the rest of a list where it is. Heavier than the links around it, with an arrow, so it isn't
- * read as one more name.
+ * Opens the rest of a list where it is.
  * @param {{ open: boolean, count: number, noun?: string, sayNoun?: boolean, onOpen: (open: boolean) => void } & Record<`data-${string}`, string | boolean | undefined>} props `noun` is what there are more of, read out by a screen reader, and shown with `sayNoun`.
  */
 export function MoreButton({ open, count, noun = "", sayNoun = false, onOpen, ...data }) {
-  const Arrow = open ? ChevronUp : ChevronDown;
   const words = open ? "Show fewer" : `and ${count} more`;
   return (
-    <button
-      type="button"
-      {...data}
-      data-more
-      aria-expanded={open}
-      {...(noun && !sayNoun ? { "aria-label": `${words} ${noun}` } : {})}
-      onClick={() => onOpen(!open)}
-      className="flex items-center gap-1 self-start rounded text-left text-xs font-semibold text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-    >
+    <MoreToggle {...data} data-more open={open} onToggle={() => onOpen(!open)} className="self-start" {...(noun && !sayNoun ? { "aria-label": `${words} ${noun}` } : {})}>
       {words}
       {sayNoun && ` ${noun}`}
-      <Arrow size={14} aria-hidden="true" className="shrink-0" />
-    </button>
+    </MoreToggle>
   );
 }
