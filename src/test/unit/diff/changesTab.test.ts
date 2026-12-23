@@ -75,7 +75,7 @@ ${many(7, (index) => `  t${index}: { resources: { jobs: { own_${index}: { name: 
     const { html } = await opened(text(1), text(2), { changedFiles: Array.from({ length: 9 }, (_, index) => ({ file: `src/f${index}.py`, change: "changed" as const })) });
     const all = html.match(/and \d+ more/g)!.length;
     const buttons = [...html.matchAll(/<button[^>]*data-more="true"[^>]*>(?:(?!<\/button>).)*<\/button>/gs)].map(([button]) => button);
-    const words = buttons.map((button) => button.replace(/<[^>]+>/g, "").trim());
+    const words = buttons.map((button) => [...button.matchAll(/>([^<]+)/g)].map(([, text]) => text).join("").trim());
     expect(words).toEqual(["and 4 more targets", "and 9 more", "and 2 more", "and 11 more", "and 3 more", "and 4 more"]);
     // Once shown and, for all but the targets, once more with what they are, for a screen reader.
     expect(all).toBe(words.length + 5);
