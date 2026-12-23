@@ -8,5 +8,6 @@ module.exports = {
     // The bundle diff on every setting in the schema (#102).
     "<rootDir>/src/test/integration/bundleDiffSettings.integration.test.ts",
     "<rootDir>/src/test/integration/bundleDiffTargets.integration.test.ts",
+    "<rootDir>/src/test/integration/bundleDiffLayers.integration.test.ts",
   ],
 };

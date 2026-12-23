@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LAYERS } from "./layers.js";
 
 /**
  * What changed in a bundle between two versions of its files (#102): facts only. Colours, layout,
@@ -61,6 +62,8 @@ const WireSchema = z.strictObject({
 const ChangeSchema = z.strictObject({
   resource: ResourceSchema,
   change: z.enum(["added", "removed", "changed"]),
+  /** What kind of change it is, never how serious: that is `warning` and `oldNameIn`. */
+  layer: z.enum(LAYERS),
   /** Empty when the whole resource was added or removed. */
   path: z.array(PathPartSchema),
   /**

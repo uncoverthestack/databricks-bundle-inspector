@@ -6,6 +6,7 @@ import type { BundleChange, DiffLocation, DiffResource, DiffVersion, FileReason,
 import { isCliDefault, withNewServingNames, withOldServingNames } from "./cliRewrites.js";
 import { compareValues, sameValue, type SameValue, type ValueChange } from "./compareValues.js";
 import { mayBeDeleted, mayBeRecreated } from "./deployWarnings.js";
+import { layerOf } from "./layers.js";
 import { RESOURCE_NAMES } from "../resources/resourceNames.js";
 import { isRecord, resolveResources, VariableFiller, withOverride, writtenOut, type Body, type BundleVersion, type ResolvedResources } from "./resolvedResources.js";
 import { joinWires, lostItsName, stillOnOldName, wiringOf, type Wiring } from "./wiring.js";
@@ -125,7 +126,8 @@ function hasPreset({ config }: VersionToCompare, target: string | undefined, pre
 
 function resourceChanges(versions: VersionsToCompare, target: string | undefined, old: Side, now: Side): Omit<BundleChange, "targets">[] {
   const changes: Omit<BundleChange, "targets">[] = [];
-  const add = (resource: DiffResource, change: Omit<BundleChange, "targets" | "resource">) => changes.push({ resource, ...change });
+  const add = (resource: DiffResource, change: Omit<BundleChange, "targets" | "resource" | "layer">, item?: unknown) =>
+    changes.push({ resource, layer: layerOf(resource.type, change.path, item), ...change });
   const isPreset = (preset: string) => [versions.old, versions.new].some((version) => hasPreset(version, target, preset));
 
   for (const type of new Set([...old.resources.keys(), ...now.resources.keys()])) {
@@ -153,10 +155,14 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
       const { bodies, renamed } = withNewServingNames(type, oldBody, newBody);
       for (const value of compareValues(...bodies, same)) {
         if (isCliDefault(type, value, bodies, isPreset)) continue;
-        add(resource, {
-          ...settingChange(versions, target, resource, value, newBody, same, renamed),
-          ...(isPartOfName(type, oldBody, newBody, value.path) ? oldNameIn : {}),
-        });
+        add(
+          resource,
+          {
+            ...settingChange(versions, target, resource, value, newBody, same, renamed),
+            ...(isPartOfName(type, oldBody, newBody, value.path) ? oldNameIn : {}),
+          },
+          value.item ? (value.after ?? value.before) : undefined,
+        );
       }
     }
   }
@@ -182,7 +188,7 @@ function settingChange(
   newBody: Body,
   same: SameValue,
   oldNamesIn: DiffVersion | undefined,
-): Omit<BundleChange, "targets" | "resource"> {
+): Omit<BundleChange, "targets" | "resource" | "layer"> {
   const { change, path, before, after, item } = value;
   const version = change === "removed" ? "old" : "new";
   const side = versions[version];
