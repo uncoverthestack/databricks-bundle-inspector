@@ -1469,6 +1469,8 @@ function jobStructureIssues(graph: BundleGraph): InspectorIssue[] {
               // It deploys and the run succeeds, but the task never runs (#918).
               finding.kind === "depends_on_both_outcomes" ||
               finding.kind === "multiple_trigger_types" ||
+              // The task runs with the reference's text instead of its value (#1124).
+              finding.kind === "reference_needs_backticks" ||
               // A value passed when the job is run replaces the default (#919).
               finding.kind === "condition_default_not_number" ||
               // Deploys and runs, comparing against "" (#916).

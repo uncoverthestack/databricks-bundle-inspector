@@ -1,0 +1,21 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: my-load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: report
+          depends_on:
+            - task_key: my-load
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.my-load.run_id}}"

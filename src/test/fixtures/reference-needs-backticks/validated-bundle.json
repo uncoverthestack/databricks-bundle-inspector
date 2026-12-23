@@ -1,0 +1,969 @@
+{
+  "bundle": {
+    "name": "reference-needs-backticks"
+  },
+  "resources": {
+    "jobs": {
+      "child": {
+        "name": "child",
+        "parameters": [
+          {
+            "default": "none",
+            "name": "v"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./show.py"
+            },
+            "task_key": "show"
+          }
+        ]
+      },
+      "correct": {
+        "environments": [
+          {
+            "environment_key": "default",
+            "spec": {
+              "environment_version": "4"
+            }
+          }
+        ],
+        "name": "correct",
+        "parameters": [
+          {
+            "default": "a",
+            "name": "my-name"
+          },
+          {
+            "default": "[\"a\"]",
+            "name": "my-list"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./load.py"
+            },
+            "task_key": "my-load"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./load.py"
+            },
+            "task_key": "load"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "./q.sql"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "my-sql"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.`my-load`.values.rows}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "task_key"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "my-{{tasks.`my-load`.values.rows}}-text"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "embedded"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{ tasks.`my-load`.values.rows }}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "spaced"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.load.values.`my-key`}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "value_key"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.`my-load`.values.`my-key`}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "both_names"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{job.parameters.`my-name`}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "job_parameter"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.`my-load`.result_state}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "result_state"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.`my-sql`.output.rows}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "sql_rows"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "my-{{tasks.load.values.rows}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "no_hyphen"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{my-text}} tasks.my-load.values.rows"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "other_text"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "environment_key": "default",
+            "spark_python_task": {
+              "parameters": [
+                "{{tasks.`my-load`.values.rows}}"
+              ],
+              "python_file": "./main.py"
+            },
+            "task_key": "python"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "sql_task": {
+              "file": {
+                "path": "./qp.sql"
+              },
+              "parameters": {
+                "v": "{{tasks.`my-load`.values.rows}}"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "sql"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{tasks.`my-load`.values.rows}}"
+              }
+            },
+            "task_key": "run_job"
+          },
+          {
+            "condition_task": {
+              "left": "{{tasks.`my-load`.values.rows}}",
+              "op": "EQUAL_TO",
+              "right": "x"
+            },
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "task_key": "condition"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "for_each_task": {
+              "inputs": "{{tasks.`my-load`.values.list}}",
+              "task": {
+                "notebook_task": {
+                  "base_parameters": {
+                    "v": "my-{{input}}"
+                  },
+                  "notebook_path": "./show.py"
+                },
+                "task_key": "inputs_inner"
+              }
+            },
+            "task_key": "inputs"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              }
+            ],
+            "for_each_task": {
+              "inputs": "[{\"my-key\": \"a\"}]",
+              "task": {
+                "notebook_task": {
+                  "base_parameters": {
+                    "v": "{{input.`my-key`}}"
+                  },
+                  "notebook_path": "./show.py"
+                },
+                "task_key": "input_key_inner"
+              }
+            },
+            "task_key": "input_key"
+          }
+        ]
+      },
+      "passed_as_text": {
+        "environments": [
+          {
+            "environment_key": "default",
+            "spec": {
+              "environment_version": "4"
+            }
+          }
+        ],
+        "name": "passed_as_text",
+        "parameters": [
+          {
+            "default": "a",
+            "name": "my-name"
+          },
+          {
+            "default": "[\"a\"]",
+            "name": "my-list"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./load.py"
+            },
+            "task_key": "my-load"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./load.py"
+            },
+            "task_key": "load"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "./q.sql"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "my-sql"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.my-load.values.rows}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "notebook"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "n-{{tasks.my-load.values.rows}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "embedded"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{ tasks.my-load.values.rows }}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "spaced"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.load.values.my-key}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "value_key"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.my-load.values.my-key}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "both_names"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.`my-load`.values.my-key}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "half_quoted"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{job.parameters.my-name}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "job_parameter"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{job.parameters.no-such}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "undeclared"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.my-load.result_state}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "result_state"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.my-sql.output.rows}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "sql_rows"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "environment_key": "default",
+            "spark_python_task": {
+              "parameters": [
+                "{{tasks.my-load.values.rows}}"
+              ],
+              "python_file": "./main.py"
+            },
+            "task_key": "python"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "sql_task": {
+              "file": {
+                "path": "./qp.sql"
+              },
+              "parameters": {
+                "v": "{{tasks.my-load.values.rows}}"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "sql"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{tasks.my-load.values.rows}}"
+              }
+            },
+            "task_key": "run_job"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{job.parameters.my-name}}"
+              }
+            },
+            "task_key": "run_job_parameter"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "for_each_task": {
+              "inputs": "[\"a\"]",
+              "task": {
+                "notebook_task": {
+                  "base_parameters": {
+                    "v": "{{tasks.my-load.values.rows}}"
+                  },
+                  "notebook_path": "./show.py"
+                },
+                "task_key": "loop_inner"
+              }
+            },
+            "task_key": "loop"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              }
+            ],
+            "for_each_task": {
+              "inputs": "[{\"my-key\": \"a\"}]",
+              "task": {
+                "notebook_task": {
+                  "base_parameters": {
+                    "v": "{{input.my-key}}"
+                  },
+                  "notebook_path": "./show.py"
+                },
+                "task_key": "input_key_inner"
+              }
+            },
+            "task_key": "input_key"
+          }
+        ]
+      },
+      "refused": {
+        "environments": [
+          {
+            "environment_key": "default",
+            "spec": {
+              "environment_version": "4"
+            }
+          }
+        ],
+        "name": "refused",
+        "parameters": [
+          {
+            "default": "a",
+            "name": "my-name"
+          },
+          {
+            "default": "[\"a\"]",
+            "name": "my-list"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./load.py"
+            },
+            "task_key": "my-load"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./load.py"
+            },
+            "task_key": "load"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "./q.sql"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "my-sql"
+          },
+          {
+            "condition_task": {
+              "left": "{{tasks.my-load.values.rows}}",
+              "op": "EQUAL_TO",
+              "right": "x"
+            },
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "task_key": "condition"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "for_each_task": {
+              "inputs": "{{tasks.my-load.values.list}}",
+              "task": {
+                "notebook_task": {
+                  "base_parameters": {
+                    "v": "{{input}}"
+                  },
+                  "notebook_path": "./show.py"
+                },
+                "task_key": "inputs_inner"
+              }
+            },
+            "task_key": "inputs"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "for_each_task": {
+              "inputs": "{{tasks.load.values.my-list}}",
+              "task": {
+                "notebook_task": {
+                  "base_parameters": {
+                    "v": "{{input}}"
+                  },
+                  "notebook_path": "./show.py"
+                },
+                "task_key": "inputs_key_inner"
+              }
+            },
+            "task_key": "inputs_key"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              },
+              {
+                "task_key": "load"
+              },
+              {
+                "task_key": "my-sql"
+              }
+            ],
+            "for_each_task": {
+              "inputs": "{{job.parameters.my-list}}",
+              "task": {
+                "notebook_task": {
+                  "base_parameters": {
+                    "v": "{{input}}"
+                  },
+                  "notebook_path": "./show.py"
+                },
+                "task_key": "inputs_parameter_inner"
+              }
+            },
+            "task_key": "inputs_parameter"
+          }
+        ]
+      },
+      "replaced": {
+        "name": "replaced",
+        "parameters": [
+          {
+            "default": "a",
+            "name": "v"
+          },
+          {
+            "default": "b",
+            "name": "my-name"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./load.py"
+            },
+            "task_key": "my-load"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "my-name": "{{job.parameters.my-name}}",
+                "v": "{{tasks.my-load.values.rows}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "notebook"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "my-load"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{tasks.my-load.values.rows}}"
+              }
+            },
+            "task_key": "run_job"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true
+    }
+  }
+}
