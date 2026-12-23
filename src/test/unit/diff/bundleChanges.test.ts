@@ -369,6 +369,10 @@ ${TARGETS}`;
   expect(JSON.stringify([diff, drawn, changes, graph, text, [...overview.links], overview.overview])).not.toMatch(/sentinel/);
   const tasks = changes.filter(({ whole, taskId }) => whole && taskId?.startsWith("resources.jobs.nightly."));
   expect(tasks.map(({ change }) => change)).toEqual(["removed", "added"]);
+  // Shown as stars, with a number for the second one, or the two tasks would be one box.
+  expect(tasks.map(({ taskId }) => taskId!.split(".").at(-1))).toEqual(["****", "****2"]);
+  expect(text).toContain("\\*\\*\\*\\*2");
+  expect(text).not.toContain("****");
   for (const { taskId, change } of tasks) {
     expect(graph.graph.nodes.map(({ id }) => id)).toContain(taskId);
     const wait = graph.graph.edges.find(({ source, target: to }) => source === taskId && to === "resources.jobs.nightly.tasks.b");
