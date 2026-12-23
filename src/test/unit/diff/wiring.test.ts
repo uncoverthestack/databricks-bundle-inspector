@@ -238,6 +238,100 @@ targets: { dev: { resources: { pipelines: { clean: { schema: mine } } } }, prod:
     ]);
   });
 
+  describe("a schema that gets another name and another catalog", () => {
+    const text = (catalog: string, name: string, pipelineAt: string, more = "") => resources(`schemas: { s: { name: ${name}, catalog_name: ${catalog} } }\n${more}pipelines: { clean: { ${pipelineAt} } }`);
+    const old = text("shop", "sales", "catalog: shop, schema: sales");
+    const marks = (before: string, now: string) =>
+      compare(before, now).changes.flatMap(({ resource, path, oldNameIn }) => (oldNameIn ?? []).map((place) => `${resource.key}.${path.join(".")}: ${place.resource.key} ${place.path.map((part) => (typeof part === "string" ? part : part.value)).join(".")}`));
+
+    test("a setting that took only one of the two is marked, on the one it didn't take", () => {
+      expect(marks(old, text("store", "sales_v2", "catalog: store, schema: sales"))).toEqual(["s.name: clean schema"]);
+      expect(marks(old, text("store", "sales_v2", "catalog: shop, schema: sales_v2"))).toEqual(["s.catalog_name: clean catalog"]);
+      expect(marks(old, text("store", "sales_v2", "catalog: shop, schema: sales")).sort()).toEqual(["s.catalog_name: clean catalog", "s.name: clean schema"]);
+      expect(marks(old, text("store", "sales_v2", "catalog: store, schema: sales_v2"))).toEqual([]);
+    });
+
+    test("only one of the two changed: the mark is on the setting that has it", () => {
+      expect(marks(old, text("store", "sales", "catalog: shop, schema: sales"))).toEqual(["s.catalog_name: clean catalog"]);
+      expect(marks(old, text("shop", "sales_v2", "catalog: shop, schema: sales"))).toEqual(["s.name: clean schema"]);
+    });
+
+    test("a catalog in a variable moves everything, and the name written by hand is still found", () => {
+      const inVariable = (catalog: string, name: string) =>
+        resources(
+          `schemas: { s: { name: ${name}, catalog_name: "\${var.catalog}" } }\npipelines: { clean: { catalog: "\${var.catalog}", target: sales }, follows: { catalog: "\${var.catalog}", schema: "\${resources.schemas.s.name}" } }`,
+          `variables: { catalog: { default: ${catalog} } }\n${TARGETS}`,
+        );
+      expect(marks(inVariable("shop", "sales"), inVariable("store", "sales_v2"))).toEqual(["s.name: clean target"]);
+      expect(marks(inVariable("shop", "sales"), inVariable("store", "sales"))).toEqual([]);
+    });
+
+    test("a name in one setting, inside a block, or with the current user in it", () => {
+      const monitor = (name: string) => `quality_monitors: { m: { table_name: t, output_schema_name: ${name} } }\n`;
+      const before = text("shop", "sales", "name: p", monitor("shop.sales"));
+      expect(marks(before, text("store", "sales_v2", "name: p", monitor("store.sales")))).toEqual(["s.name: m output_schema_name"]);
+      expect(marks(before, text("store", "sales_v2", "name: p", monitor("shop.sales_v2")))).toEqual(["s.catalog_name: m output_schema_name"]);
+
+      const serving = (catalog: string, schema: string) => `model_serving_endpoints: { e: { name: e, ai_gateway: { inference_table_config: { catalog_name: ${catalog}, schema_name: ${schema} } } } }\n`;
+      expect(marks(text("shop", "sales", "name: p", serving("shop", "sales")), text("store", "sales_v2", "name: p", serving("shop", "sales_v2")))).toEqual([
+        "s.catalog_name: e ai_gateway.inference_table_config.catalog_name",
+      ]);
+
+      const mine = (name: string) => `"\${workspace.current_user.short_name}_${name}"`;
+      expect(marks(text("shop", mine("sales"), `catalog: shop, schema: ${mine("sales")}`), text("store", mine("orders"), `catalog: store, schema: ${mine("sales")}`))).toEqual(["s.name: clean schema"]);
+    });
+
+    test("a volume has three parts, and each one can be left behind", () => {
+      const volume = (catalog: string, schema: string, name: string, path: string) =>
+        resources(`volumes: { v: { catalog_name: ${catalog}, schema_name: ${schema}, name: ${name} } }\ngenie_agents: { g: { definition: { resources: { volumes: [{ path: ${path} }] } } } }`);
+      const from = volume("shop", "sales", "raw", "/Volumes/shop/sales/raw/in");
+      const at = (path: string) => marks(from, volume("store", "orders", "files", path)).map((mark) => mark.split(":")[0]);
+      expect(at("/Volumes/store/orders/raw/in")).toEqual(["v.name"]);
+      expect(at("/Volumes/store/sales/files/in")).toEqual(["v.schema_name"]);
+      expect(at("/Volumes/shop/sales/files/in").sort()).toEqual(["v.catalog_name", "v.schema_name"]);
+      expect(at("/Volumes/shop/sales/raw/in").sort()).toEqual(["v.catalog_name", "v.name", "v.schema_name"]);
+      expect(at("/Volumes/store/orders/files/in")).toEqual([]);
+      expect(at("/Volumes/other/sales/raw/in")).toEqual([]);
+    });
+
+    test("near misses: a choice, a name the bundle has, and a name that is only written in other capitals", () => {
+      const now = (pipelineAt: string, more = "") => text("store", "sales_v2", pipelineAt).replace("schemas: { ", `schemas: { ${more}`);
+      // Moved to a third catalog or schema.
+      expect(marks(old, now("catalog: archive, schema: sales"))).toEqual([]);
+      expect(marks(old, now("catalog: store, schema: other"))).toEqual([]);
+      // Another schema of the bundle, new or there before, has the name.
+      const other = "o: { name: sales, catalog_name: store }, ";
+      expect(marks(old, now("catalog: store, schema: sales", other))).toEqual([]);
+      expect(marks(old.replace("schemas: { ", `schemas: { ${other}`), now("catalog: store, schema: sales", other))).toEqual([]);
+      // It never named the schema.
+      expect(marks(text("shop", "sales", "catalog: x, schema: sales"), now("catalog: store, schema: sales"))).toEqual([]);
+      // Databricks ignores capitals: only the catalog is another one.
+      expect(marks(old, text("store", "SALES", "catalog: store, schema: sales"))).toEqual([]);
+      expect(marks(old, text("store", "sales_v2", "catalog: STORE, schema: Sales"))).toEqual(["s.name: clean schema"]);
+      expect(marks(old, text("SHOP", "sales_v2", "catalog: shop, schema: sales"))).toEqual(["s.name: clean schema"]);
+      const app = (instance: string) => resources(`database_instances: { d: { name: ${instance} } }\napps: { a: { name: a, resources: [{ name: r, database: { instance_name: main, database_name: x } }] } }`);
+      expect(marks(app("main"), app("MAIN"))).toEqual([]);
+      expect(marks(app("main"), app("other"))).toHaveLength(1);
+    });
+
+    test("a removed schema has no new catalog to compare with: only its whole old name counts", () => {
+      const gone = (pipelineAt: string) => resources(`pipelines: { clean: { ${pipelineAt} } }`);
+      expect(marks(old, gone("catalog: shop, schema: sales"))).toEqual(["s.: clean schema"]);
+      expect(marks(old, gone("catalog: store, schema: sales"))).toEqual([]);
+    });
+
+    test("only for the targets where the setting is left behind", () => {
+      const perTarget = (name: string, catalog: string) => `resources:
+  schemas: { s: { name: ${name}, catalog_name: ${catalog} } }
+  pipelines: { clean: { catalog: ${catalog}, schema: sales } }
+targets: { dev: { resources: { pipelines: { clean: { schema: ${name} } } } }, prod: {} }\n`;
+      const { changes } = compare(perTarget("sales", "shop"), perTarget("sales_v2", "store"));
+      expect(changes.filter(({ resource }) => resource.key === "s").map(({ path, targets, oldNameIn }) => [path.join("."), targets, oldNameIn?.length])).toEqual(
+        expect.arrayContaining([["name", ["dev"], undefined], ["name", ["prod"], 1], ["catalog_name", ["dev", "prod"], undefined]]),
+      );
+    });
+  });
+
   test("a secret scope under another name marks each cluster setting that has the old one", () => {
     const text = (name: string) => resources(`secret_scopes: { k: { name: ${name} } }
 pipelines: { p: { clusters: [{ label: default, spark_conf: { a.b: "{{secrets/keys/x}}" } }] } }

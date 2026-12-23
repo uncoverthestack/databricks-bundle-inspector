@@ -177,6 +177,24 @@ describe("what to check before a deploy", () => {
     expect(check?.places).toEqual([{ box: "resources.pipelines.clean", label: "clean", location: expect.objectContaining({ version: "new", file: "databricks.yml" }), code: "schema: ${resources.schemas.raw.name}" }]);
   });
 
+  test("a new catalog and a new name: the warning is on the one the pipeline didn't take, with its line", async () => {
+    const version = (catalog: string, name: string, pipelineCatalog: string, pipelineSchema: string) => `resources:
+  schemas: { raw: { catalog_name: ${catalog}, name: ${name} } }
+  pipelines:
+    clean:
+      catalog: ${pipelineCatalog}
+      schema: ${pipelineSchema}
+${TARGETS}`;
+    const old = version("shop", "raw", "shop", "raw");
+    const checks = async (now: string) => (await changedBundle(old, now)).changes.flatMap(({ owner, renames, check }) => (check?.places.length ? [{ owner, renames, text: check.text, code: check.places[0]!.code, line: check.places[0]!.location?.line }] : []));
+    const on = { owner: "resources.schemas.raw" };
+    expect(await checks(version("store", "landing", "store", "raw"))).toEqual([
+      { ...on, renames: true, text: expect.stringContaining("clean still uses the old name. To follow the rename, write:"), code: "schema: ${resources.schemas.raw.name}", line: 6 },
+    ]);
+    expect(await checks(version("store", "landing", "shop", "landing"))).toEqual([{ ...on, renames: false, text: expect.stringMatching(/clean still uses the old name\.$/), code: undefined, line: 5 }]);
+    expect(await checks(version("store", "landing", "store", "landing"))).toEqual([]);
+  });
+
   test("a longer text with the old name in it only gets its line", async () => {
     const volume = (schema: string, name: string) => `resources:
   schemas: { raw: { name: ${name}, catalog_name: main } }

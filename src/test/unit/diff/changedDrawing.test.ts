@@ -48,6 +48,13 @@ ${TARGETS}`;
     }
   });
 
+  test("a pipeline that took the new catalog but not the new name has the same yellow line, and no schema that isn't there", async () => {
+    const version = (catalog: string, name: string) => `resources: { schemas: { raw: { name: ${name}, catalog_name: ${catalog} } }, pipelines: { clean: { catalog: ${catalog}, schema: raw } } }\n${TARGETS}`;
+    const { overview } = await changedBundle(version("shop", "raw"), version("store", "landing"), { target: "dev" });
+    expect(Object.fromEntries([...overview.links].map(([key, state]) => [short(key), state]))).toEqual({ "clean->raw": { state: "oldName", oldName: "raw" } });
+    expect(overview.overview.groups.flatMap(({ items }) => items.map(({ label }) => label))).toEqual(["clean", "raw"]);
+  });
+
   test("a line that comes from code is drawn and never marked", async () => {
     const bundle = (name: string) => `resources: { jobs: { nightly: { name: ${name}, tasks: [{ task_key: t, notebook_task: { notebook_path: t.py } }] } }, secret_scopes: { vault: { name: vault } } }\n${TARGETS}`;
     const { overview } = await changedBundle(bundle("a"), bundle("b"), { code: { "t.py": '# Databricks notebook source\ndbutils.secrets.get("vault", "k")\n' } });

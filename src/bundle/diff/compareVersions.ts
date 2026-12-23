@@ -129,11 +129,15 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
     const twins = sameSettings(before, after, same);
     for (const key of new Set([...(before?.keys() ?? []), ...(after?.keys() ?? [])])) {
       const resource = { type, key };
-      const leftBehind = stillOnOldName(resource, old.wiring, now.wiring).map((place) => ({
-        ...place,
-        ...withLocation(versions.new.written.setting(place.resource.type, place.resource.key, place.path, target)?.location),
+      const leftBehind = stillOnOldName(resource, old.wiring, now.wiring).map(({ of, ...place }) => ({
+        of,
+        place: { ...place, ...withLocation(versions.new.written.setting(place.resource.type, place.resource.key, place.path, target)?.location) },
       }));
-      const oldNameIn = leftBehind.length > 0 ? { oldNameIn: leftBehind } : {};
+      /** What is still behind on one setting of the name, or on any of them. */
+      const oldNameIn = (setting?: PathPart) => {
+        const places = leftBehind.filter(({ of }) => setting === undefined || of === undefined || of === setting).map(({ place }) => place);
+        return places.length > 0 ? { oldNameIn: places } : {};
+      };
       const [oldBody, newBody] = [before?.get(key), after?.get(key)];
       if (!oldBody || !newBody) {
         const { written } = oldBody ? versions.old : versions.new;
@@ -143,7 +147,7 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
           ...withLocation(written.setting(type, key, [], target)?.location),
           ...(oldBody && mayBeDeleted(type) ? { warning: "mayBeDeleted" as const } : {}),
           ...(twins.has(key) ? { sameSettingsAs: twins.get(key)! } : {}),
-          ...oldNameIn,
+          ...oldNameIn(),
         });
         continue;
       }
@@ -154,7 +158,7 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
           resource,
           {
             ...settingChange(versions, target, resource, value, newBody, same, renamed),
-            ...(isPartOfName(type, oldBody, newBody, value.path) ? oldNameIn : {}),
+            ...(isPartOfName(type, oldBody, newBody, value.path) ? oldNameIn(value.path[0]) : {}),
           },
           value.item ? (value.after ?? value.before) : undefined,
         );
