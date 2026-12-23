@@ -304,10 +304,12 @@ export interface TaskParameterReference {
 const VAR_PATTERN = /\$\{var\.([^}]+)\}/g;
 /**
  * `{{job.parameters.<name>}}`. The older `${job.parameters.<name>}` is not one: deploy fails on
- * it (#580), so it fills nothing.
+ * it (#580), so it fills nothing. Neither does a name with a hyphen outside backticks: the task
+ * gets the text itself (live, CLI v1.32.0, #1124).
  */
-const JOB_PARAMETER_REFERENCE = /\{\{\s*job\.parameters\.([\w.-]+?)\s*\}\}/g;
-const JOB_PARAMETER_REFERENCE_TEST = /\{\{\s*job\.parameters\./;
+const JOB_PARAMETER_REFERENCE = /\{\{\s*job\.parameters\.(?:`([\w.-]+)`|([\w.]+?))\s*\}\}/g;
+/** Any other `{{job.parameters.…}}`, except a bare name with a hyphen, which is only text. */
+const JOB_PARAMETER_REFERENCE_TEST = /\{\{\s*job\.parameters\.(?![\w.]*-[\w.-]*\s*\}\})/;
 const RESOURCE_PATTERN = /\$\{resources\.([^.}]+)\.([^.}]+)\.([^}]+)\}/g;
 export const NOTEBOOK_EXTENSIONS = [".py", ".sql", ".scala", ".r", ".ipynb"];
 const GIT_NOTEBOOK_EXTENSIONS = NOTEBOOK_EXTENSIONS;
@@ -930,7 +932,7 @@ function getTaskParameterReferences(
     // https://docs.databricks.com/aws/en/jobs/job-parameters). Otherwise the task's value
     // can still point at a job parameter, under any name.
     const ignoredByJob = jobParamDefaults.has(paramName);
-    const referenced = [...valueStr.matchAll(JOB_PARAMETER_REFERENCE)].map((match) => match[1]!);
+    const referenced = [...valueStr.matchAll(JOB_PARAMETER_REFERENCE)].map((match) => (match[1] ?? match[2])!);
     const isOverriddenByJob = ignoredByJob || referenced.length > 0;
     const jobParameterName = ignoredByJob ? paramName : referenced[0];
     const jobDefault = jobParameterName !== undefined ? jobParamDefaults.get(jobParameterName) : undefined;
@@ -938,9 +940,10 @@ function getTaskParameterReferences(
     // with each job parameter it names filled in. Deploy stores a job parameter written
     // without a default as `""` (live, CLI v1.30.0, issue 820). Unknown only when the value
     // names a job parameter the job doesn't have.
-    const filled = valueStr.replace(JOB_PARAMETER_REFERENCE, (whole, name: string) =>
-      jobParamDefaults.has(name) ? jobParamDefaults.get(name) ?? "" : whole,
-    );
+    const filled = valueStr.replace(JOB_PARAMETER_REFERENCE, (whole, quoted: string | undefined, bare: string | undefined) => {
+      const name = (quoted ?? bare)!;
+      return jobParamDefaults.has(name) ? jobParamDefaults.get(name) ?? "" : whole;
+    });
     const effectiveValue = ignoredByJob
       ? jobDefault ?? ""
       : JOB_PARAMETER_REFERENCE_TEST.test(filled) ? undefined : filled;

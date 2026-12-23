@@ -1,6 +1,7 @@
 name: E2E
 
 # The VS Code end-to-end suites on Windows, Linux and macOS, with a real Databricks CLI.
+# The merge queue runs Windows and Linux only for now.
 # The trust benchmark: the merge queue runs it on each pull request merged with main, and a
 # release only publishes when it passes on all three (release.yml calls it). Not on the push
 # to main, which is the commit the queue just tested (#296). To run it on a branch before
@@ -48,24 +49,15 @@ jobs:
       # One OS or group failing must not hide the others' results.
       fail-fast: false
       matrix:
-        name: [Windows, Linux, macOS]
+        # For now the merge queue leaves macOS out: GitHub could not assign its Apple silicon
+        # runners, which removed pull requests with no failing test. Releases and runs by
+        # hand still include it.
+        name: ${{ fromJSON(github.event_name == 'merge_group' && '["Windows","Linux"]' || '["Windows","Linux","macOS"]') }}
         group: [1, 2]
-        include:
-          - name: Windows
-            os: windows-latest
-            cli: windows_amd64
-            display: ""
-          # The only one of the three whose file system tells letter case apart, and where
-          # the extension runs for WSL, Remote-SSH and Codespaces users. No screen, so a
-          # virtual display.
-          - name: Linux
-            os: ubuntu-latest
-            cli: linux_amd64
-            display: "xvfb-run -a"
-          - name: macOS
-            os: macos-latest
-            cli: darwin_arm64
-            display: ""
+        # Linux is the only one of the three whose file system tells letter case apart, and
+        # where the extension runs for WSL, Remote-SSH and Codespaces users. No screen, so a
+        # virtual display.
+        include: ${{ fromJSON(github.event_name == 'merge_group' && '[{"name":"Windows","os":"windows-latest","cli":"windows_amd64","display":""},{"name":"Linux","os":"ubuntu-latest","cli":"linux_amd64","display":"xvfb-run -a"}]' || '[{"name":"Windows","os":"windows-latest","cli":"windows_amd64","display":""},{"name":"Linux","os":"ubuntu-latest","cli":"linux_amd64","display":"xvfb-run -a"},{"name":"macOS","os":"macos-latest","cli":"darwin_arm64","display":""}]') }}
 
     env:
       # Empty runs the version in .github/vscode-version (#968).

@@ -1,0 +1,74 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      parameters:
+        - name: my-name
+          default: sentinel-5
+        - name: my-list
+          default: '["a"]'
+      tasks:
+        - task_key: my-load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: inputs
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+          for_each_task:
+            inputs: "{{tasks.`my-load`.values.list}}"
+            task:
+              task_key: inputs_inner
+              notebook_task:
+                notebook_path: ./show.py
+                base_parameters:
+                  v: "{{input}}"
+        - task_key: inputs_value_key
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+          for_each_task:
+            inputs: "{{tasks.load.values.`my-list`}}"
+            task:
+              task_key: inputs_value_key_inner
+              notebook_task:
+                notebook_path: ./show.py
+                base_parameters:
+                  v: "{{input}}"
+        - task_key: inputs_job_parameter
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+          for_each_task:
+            inputs: "{{job.parameters.`my-list`}}"
+            task:
+              task_key: inputs_job_parameter_inner
+              notebook_task:
+                notebook_path: ./show.py
+                base_parameters:
+                  v: "{{input}}"
+        - task_key: value_key
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+          condition_task:
+            op: EQUAL_TO
+            left: "{{tasks.load.values.`my-key`}}"
+            right: x
+        - task_key: job_parameter
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+          condition_task:
+            op: EQUAL_TO
+            left: "{{job.parameters.`my-name`}}"
+            right: x

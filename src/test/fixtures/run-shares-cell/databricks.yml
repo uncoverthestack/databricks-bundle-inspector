@@ -1,0 +1,5 @@
+bundle:
+  name: run-shares-cell
+
+include:
+  - resources/*.yml
