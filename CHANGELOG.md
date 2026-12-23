@@ -4,6 +4,24 @@ All notable changes to the **Databricks Bundle Inspector** extension are documen
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-23
+
+### Added
+
+- **A thank-you note on the bundle overview** ([#1132](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/1132)). Thanks for using Bundle Inspector in 2026. Close it once and it doesn't come back; it also stops showing after January 10. It sends nothing.
+- **A Run Job task with `environment_key` is an error** ([#942](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/942)). `bundle validate` passes it and `bundle deploy` fails. The finding says to remove the key.
+- **The older `notebook_params` field on a Run Job task is an error where Databricks refuses it** ([#940](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/940)). A value with a reference such as `{{job.parameters.env}}` fails deploy. Using it together with `job_parameters`, or for a job that declares parameters, deploys and then fails the run. Each finding says to use `job_parameters`.
+
+### Changed
+
+- **A wrong `%run` path is now also found in notebooks loaded with `%run`** ([#935](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/935)). When a task's notebook runs `./lib/helper`, and `helper` runs a notebook that isn't there, the job deploys and then fails. The error is on the line in `helper`, and suggests a close name. Before, this was only listed under "Not checked".
+- **A wrong `%run` path in a notebook that several tasks use is listed once** ([#935](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/935)). The Problems panel and the command line repeated it for every task. The graph still marks each task, and `--format json` names them in a new `tasks` field.
+- **The first check of a large bundle is faster** ([#857](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/857)). About 23% less time on a generated bundle with 684 tasks. The findings are the same.
+
+### Fixed
+
+- **Genie ZeroOps agents, new in Databricks CLI v1.33.0, show in the overview's Workflows group** ([#1127](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/1127)). The inspector has no checks for them yet, so docs/supported-resources.md lists `zero_ops_agents` as not supported yet.
+
 ## [0.13.0] - 2026-12-20
 
 ### Added
@@ -811,6 +829,7 @@ Initial public release. The extension is a read-only inspector for Declarative A
 - Node 22 (development).
 - Databricks CLI `v0.270.1` or newer.
 
+[0.14.0]: https://github.com/uncoverthestack/databricks-bundle-inspector/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/uncoverthestack/databricks-bundle-inspector/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/uncoverthestack/databricks-bundle-inspector/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/uncoverthestack/databricks-bundle-inspector/compare/v0.11.0...v0.12.0
