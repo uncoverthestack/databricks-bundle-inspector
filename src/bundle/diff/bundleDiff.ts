@@ -64,7 +64,7 @@ const ChangeSchema = z.strictObject({
   change: z.enum(["added", "removed", "changed"]),
   /** What kind of change it is, never how serious: that is `warning` and `oldNameIn`. */
   layer: z.enum(LAYERS),
-  /** Empty when the whole resource was added or removed. */
+  /** Empty when the whole resource was added or removed. A name with a secret in it has a stand-in there, the same one everywhere (`SecretNames`). */
   path: z.array(PathPartSchema),
   /**
    * The values with variables filled in; a file path is from the bundle folder. For an item of a
@@ -88,6 +88,16 @@ const ChangeSchema = z.strictObject({
   location: LocationSchema.optional(),
   /** The variables it uses whose value changed, and where each is set. */
   variables: z.array(z.strictObject({ name: z.string(), location: LocationSchema.optional() })).optional(),
+  /** The targets, among `targets`, where the same change is written somewhere else than `location`, or set by other variables. */
+  writtenAt: z
+    .array(
+      z.strictObject({
+        targets: z.array(z.string()),
+        location: LocationSchema.optional(),
+        variables: z.array(z.strictObject({ name: z.string(), location: LocationSchema.optional() })).optional(),
+      }),
+    )
+    .optional(),
   /** Both say "may": the diff doesn't know what is deployed. */
   warning: z.enum(["mayBeDeleted", "mayBeRecreated"]).optional(),
   /** After a rename or removal: the settings that named this resource in plain text, and still have the old name. */
@@ -110,6 +120,7 @@ const FileReasonSchema = z.enum([
   "notDownloaded",
   "outsideRepository",
   "tooLarge",
+  "brokenLink",
 ]);
 
 /** What the comparison could not look at. Never the same as "no change". */

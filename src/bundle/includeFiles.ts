@@ -34,6 +34,18 @@ function bareListItem(line: string): string {
     .replace(/^["']|["']$/g, "");
 }
 
+/** The `include` entries in the text of a bundle file. None when it can't be read as YAML. */
+export function includeEntriesOf(text: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = parseBundleYaml(text);
+  } catch {
+    return [];
+  }
+  const include = (parsed as { include?: unknown } | null)?.include;
+  return Array.isArray(include) ? include.filter((value): value is string => typeof value === "string") : [];
+}
+
 /** The `include` entries written in the bundle's own `databricks.yml`, with their lines. */
 export function readIncludeEntries(bundleRoot: string): RootIncludeEntries {
   for (const name of BUNDLE_FILE_NAMES) {

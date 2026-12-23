@@ -4,7 +4,7 @@ import * as vscode from "vscode";
 import type { DiffLocation } from "../bundle/diff/bundleDiff.js";
 import { compareToDraw } from "../bundle/diff/compareWithGit.js";
 import { drawChanges } from "../bundle/diff/drawChanges.js";
-import { headLog, oldFile, otherBranches, type Branch, type BranchStart } from "../bundle/diff/gitVersions.js";
+import { gitChangePlaces, hasUnignored, oldFile, otherBranches, type Branch, type BranchStart } from "../bundle/diff/gitVersions.js";
 import type { ChangesMessage, CompareChoice } from "../shared/changesMessages.js";
 import { routeChangesRequest } from "./changesRequestRouter.js";
 import { ChangesSession, type PickedBranch } from "./changesSession.js";
@@ -12,8 +12,8 @@ import { OLD_VERSION_SCHEME, OldVersionFiles, oldVersionUri } from "./oldVersion
 import { openFileFromPanel, showFile } from "./openFile.js";
 import { getWebviewContent, getWebviewPaths } from "./webviewPanel.js";
 
-/** Git writes several files for one commit or switch. */
-const GIT_DEBOUNCE_MS = 300;
+/** Git writes several files for one commit or switch, and so does an editor for "save all". */
+const WATCH_DEBOUNCE_MS = 300;
 
 export interface ChangesPanelParts {
   extensionUri: vscode.Uri;
@@ -30,7 +30,7 @@ export class ChangesPanel implements vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined;
   private readonly session: ChangesSession;
   private readonly oldFiles = vscode.workspace.registerFileSystemProvider(OLD_VERSION_SCHEME, new OldVersionFiles(), { isReadonly: true, isCaseSensitive: true });
-  private gitWatcher: { bundleRoot: string; dispose(): void } | undefined;
+  private watchers: { bundleRoot: string; dispose(): void } | undefined;
   /** What the tab was last sent, for the end-to-end tests. */
   lastSent: ChangesMessage | undefined;
 
@@ -53,7 +53,7 @@ export class ChangesPanel implements vscode.Disposable {
     const { panel } = this;
     // A hidden tab compares again when it shows.
     if (!panel || panel.visible || this.session.bundleRoot !== bundleRoot) void this.session.open(bundleRoot);
-    this.watchGit(bundleRoot);
+    this.watch(bundleRoot);
     if (panel) panel.reveal();
     else await this.create();
   }
@@ -113,7 +113,7 @@ export class ChangesPanel implements vscode.Disposable {
   }
 
   dispose(): void {
-    this.gitWatcher?.dispose();
+    this.watchers?.dispose();
     this.oldFiles.dispose();
     this.panel?.dispose();
   }
@@ -130,8 +130,8 @@ export class ChangesPanel implements vscode.Disposable {
       this.panel = undefined;
       this.lastSent = undefined;
       this.session.close();
-      this.gitWatcher?.dispose();
-      this.gitWatcher = undefined;
+      this.watchers?.dispose();
+      this.watchers = undefined;
     });
     let wasVisible = panel.visible;
     panel.onDidChangeViewState(() => {
@@ -157,33 +157,62 @@ export class ChangesPanel implements vscode.Disposable {
     if (this.panel === panel) panel.webview.html = html;
   }
 
-  /** A commit, a switch or a pull can change the answer without touching a file of the bundle. */
-  private watchGit(bundleRoot: string): void {
-    if (this.gitWatcher?.bundleRoot === bundleRoot) return;
-    this.gitWatcher?.dispose();
-    let watcher: vscode.FileSystemWatcher | undefined;
+  /**
+   * What can change the answer without a check of the bundle: a file of code or an app that no task
+   * names, and what Git writes for a commit, a switch or a fetch, which can move the branch it is
+   * compared with. Without Git, the tab itself says so.
+   */
+  private watch(bundleRoot: string): void {
+    if (this.watchers?.bundleRoot === bundleRoot) return;
+    this.watchers?.dispose();
+    const watchers: vscode.FileSystemWatcher[] = [];
     let timer: ReturnType<typeof setTimeout> | undefined;
     let isDisposed = false;
-    this.gitWatcher = {
+    let gitChanged = false;
+    let files = new Set<string>();
+    const look = async () => {
+      const [isGit, changed] = [gitChanged, [...files]];
+      [gitChanged, files] = [false, new Set()];
+      if ((isGit || (await hasUnignored(bundleRoot, changed).catch(() => true))) && !isDisposed) this.bundleChanged(bundleRoot);
+    };
+    const add = (folder: string, pattern: string, onEvent: (uri: vscode.Uri) => boolean) => {
+      const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(folder), pattern));
+      const later = (uri: vscode.Uri) => {
+        // A tab that is hidden compares again when it shows.
+        if (!this.panel?.visible || !onEvent(uri)) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => void look(), WATCH_DEBOUNCE_MS);
+      };
+      watcher.onDidCreate(later);
+      watcher.onDidChange(later);
+      watcher.onDidDelete(later);
+      watchers.push(watcher);
+    };
+    this.watchers = {
       bundleRoot,
       dispose: () => {
         isDisposed = true;
         clearTimeout(timer);
-        watcher?.dispose();
+        for (const watcher of watchers) watcher.dispose();
       },
     };
-    void headLog(bundleRoot).then(
-      (file) => {
-        if (file === undefined || isDisposed) return;
-        watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(path.dirname(file)), path.basename(file)));
-        const onEvent = () => {
-          clearTimeout(timer);
-          timer = setTimeout(() => this.bundleChanged(bundleRoot), GIT_DEBOUNCE_MS);
-        };
-        watcher.onDidCreate(onEvent);
-        watcher.onDidChange(onEvent);
+    add(bundleRoot, "**/*", ({ fsPath }) => {
+      const file = path.relative(bundleRoot, fsPath).split(path.sep).join("/");
+      if (/(?:^|\/)\.git(?:\/|$)/.test(file)) return false;
+      files.add(file);
+      return true;
+    });
+    const onGit = ({ fsPath }: vscode.Uri) => {
+      if (fsPath.endsWith(".lock")) return false;
+      return (gitChanged = true);
+    };
+    void gitChangePlaces(bundleRoot).then(
+      (places) => {
+        if (places === undefined || isDisposed) return;
+        // Not only the logs: a repository can keep none.
+        add(places.own, "{HEAD,logs/HEAD}", onGit);
+        add(places.shared, "{packed-refs,refs/**,reftable/**}", onGit);
       },
-      // No Git here: the tab itself says so.
       () => undefined,
     );
   }

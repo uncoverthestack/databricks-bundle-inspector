@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { isAtLeastVersion } from "../../databricksCli/parsing.js";
 import { resolveCurrentDatabricksCli, type VerifiedDatabricksCli } from "../../databricksCli/validateDatabricksCli.js";
+import { includeSelects } from "../goGlob.js";
 import { BUNDLE_FILE_NAMES } from "../includeFiles.js";
 import { cliNotFoundMessage } from "../validateBundle.js";
 import {
@@ -117,20 +118,26 @@ async function compare(options: CompareOptions, temp: string, onOldCommit: (comm
   onOldCommit(base.commit);
 
   const [oldFiles, tracked, onDisk] = await Promise.all([
-    readOldFiles(root, base.commit),
+    readOldFiles(root, base.commit, folder, temp),
     trackedOffLimits(root),
     loadVersion("new", bundleRoot, cli, temp),
   ]);
   const usedNow = onDisk.ok ? onDisk.files.map((file) => fromTop(folder, file)) : [fromTop(folder, rootFile)];
   // A file the comparison can't have both versions of is left out of both: on one side only, its
   // resources would look added or removed.
-  const offLimits = new Map<string, FileReason>([...oldFiles.offLimits, ...tracked, ...(await untrackedOffLimits(root, usedNow))]);
+  const offLimits = new Map<string, FileReason>([...oldFiles.offLimits, ...tracked, ...(await untrackedOffLimits(root, usedNow, tracked))]);
+  // A folder that was a link: which files it had isn't known, so none of today's can be called new.
+  const isBehind = (file: string, name: string) => file.startsWith(`${name}/`) || includeSelects(name, file);
+  for (const file of usedNow) {
+    const stop = oldFiles.stoppedAt.find((name) => isBehind(file, name));
+    if (stop !== undefined && !offLimits.has(file)) offLimits.set(file, oldFiles.offLimits.get(stop)!);
+  }
   for (const name of BUNDLE_FILE_NAMES) {
     const file = fromTop(folder, name);
     const reason = offLimits.get(file);
     if (reason) throw new Stop({ code: "file", file, reason });
   }
-  if (!rootFileIn((name) => oldFiles.contents.has(fromTop(folder, name)))) throw new Stop({ code: "noBundle", version: "old" });
+  if (!rootFileIn((name) => oldFiles.files.has(fromTop(folder, name)))) throw new Stop({ code: "noBundle", version: "old" });
 
   const oldCopy = await copyFolder(temp, "old");
   await writeOldFiles(oldFiles, offLimits.keys(), oldCopy);
@@ -149,11 +156,13 @@ async function compare(options: CompareOptions, temp: string, onOldCommit: (comm
   }
   if (!now.ok) throw new Stop(now.reason);
 
+  // Such a folder is named itself when none of the files behind it is.
+  const isHidden = (name: string) => oldFiles.stoppedAt.includes(name) && ![...offLimits.keys()].some((file) => used.has(file) && isBehind(file, name));
   const compared = compareVersions({
     old: old.version,
     new: now.version,
     cliVersion: cli.versionOutput !== undefined && !DEVELOPMENT_BUILD.test(cli.versionOutput) ? cli.versionOutput : undefined,
-    leftOut: [...offLimits].filter(([file]) => used.has(file)).map(([file, reason]) => ({ file, reason })),
+    leftOut: [...offLimits].filter(([file]) => used.has(file) || isHidden(file)).map(([file, reason]) => ({ file, reason })),
     changedFiles: (await changedFiles(bundleRoot, base.commit)).filter(({ file }) => !used.has(fromTop(folder, file))),
   });
   return {
