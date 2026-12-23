@@ -492,6 +492,8 @@ export default function BundleOverview({
   const kept = useMemo(() => {
     if (!problemsOnly) return null;
     const ids = problemContext(overview);
+    // With no box to filter to, hiding the rest would leave an empty overview (issue 1138).
+    if (ids.size === 0) return null;
     if (selected) ids.add(selected.id);
     return ids;
   }, [overview, problemsOnly, selected]);
@@ -680,7 +682,7 @@ export default function BundleOverview({
               <section key={column.id} aria-label={column.title} className="flex min-w-0 flex-col gap-4">
                 <h2 className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">{column.title}</h2>
                 {groups.length === 0 && !kept && <div className="text-xs text-muted">{column.empty}</div>}
-                {column.id === "workloads" && kept && kept.size === 0 && (
+                {column.id === "workloads" && problemsOnly && !kept && (
                   <div data-overview-no-problems className="text-xs text-muted">{noBoxProblemsWords(overview)}</div>
                 )}
                 {open.map((group) => (
