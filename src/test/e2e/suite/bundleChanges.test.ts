@@ -339,6 +339,30 @@ export function bundleChangesSuite() {
       await screenshot("nothing-changed");
     });
 
+    it("one edited variable is one warning that names every resource, and stays open while one is looked at", async () => {
+      const schemas = Array.from({ length: 12 }, (_, index) => `    extra_${index}:\n      catalog_name: \${var.catalog}\n      name: extra_${index}\n`).join("");
+      await edit("databricks.yml", "variables:\n", "variables:\n  catalog:\n    default: shop\n");
+      await edit("resources/data.yml", "schemas:\n", `schemas:\n${schemas}`);
+      git("commit", "-qam", "schemas");
+      await says("No settings changed", "[data-changes-panel]");
+      await edit("databricks.yml", "default: shop", "default: store");
+      await says("The next deploy may delete and recreate 12 schemas.", "[data-joined-check]");
+      const names = () => evaluate('document.querySelectorAll("[data-joined-check] [data-changed-resource]").length');
+      assert.equal(await names(), 10);
+      assert.equal(await evaluate('document.querySelectorAll("[data-changes-panel] [data-change-card]").length'), 0);
+      await screenshot("joined-warning");
+      await click("[data-more-names]");
+      await until(async () => (await names()) === 12, "every name");
+      await click('[data-joined-check] [data-changed-resource="resources.schemas.extra_11"]');
+      await until(async () => (await text("[data-change-section]")).includes("delete and recreate this schema"), "the warning on the schema's own box");
+      await click(box("schemas.extra_11"));
+      await until(async () => (await names()) === 12, "every name again");
+      await edit("resources/data.yml", `schemas:\n${schemas}`, "schemas:\n");
+      await edit("databricks.yml", "variables:\n  catalog:\n    default: store\n", "variables:\n");
+      git("commit", "-qam", "no schemas");
+      await says("No settings changed", "[data-changes-panel]");
+    });
+
     it("another branch is picked from VS Code's own list, by its name", async () => {
       git("branch", "other", "trunk");
       const sharedWithOther = () => says("Compared with the last commit shared with other.");

@@ -1,6 +1,6 @@
 // @ts-check
 import { useState } from "react";
-import { changedFiles, countEdits, foldAlike, onlyWords, resourceLines, variableWords } from "../lib/bundleChanges";
+import { changedFiles, checksOf, countEdits, foldAlike, joinedWords, onlyWords, resourceLines, variableWords } from "../lib/bundleChanges";
 import { LAYER_WORDS, plural, sentenceOf } from "../lib/changeWords";
 import { Before, OldNew, OpenDiff } from "./ChangeBits";
 
@@ -9,12 +9,18 @@ import { Before, OldNew, OpenDiff } from "./ChangeBits";
 /** @typedef {import("../lib/bundleChanges").Reached} Reached */
 /** @typedef {import("../../bundle/diff/bundleDiff").DiffLocation} DiffLocation */
 /** @typedef {(location: DiffLocation) => void} OpenLocation */
+/** @typedef {{ has: (id: string) => boolean, set: (id: string, open: boolean) => void }} OpenLists The long lists shown in full, by name, kept while a box is looked at. */
 
 const HEADING = "text-[10px] font-semibold uppercase tracking-[0.16em] text-muted";
 const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 const LINK = `max-w-full self-start break-all text-left text-[11px] text-link hover:text-link-active ${FOCUS}`;
 // It names targets, which can be many: it wraps, and never makes the panel scroll sideways.
 const PILL = "ml-auto max-w-full shrink-0 rounded-lg border border-line-strong px-1.5 text-[10px] text-fg-soft";
+
+const CARD = "flex gap-1.5 rounded-md border border-line bg-widget px-2 py-1.5";
+const WARNING = "border-l-2 border-l-warning";
+/** From here on, the rest of a list is behind a link: written out, they fill screen after screen. */
+const MOST_WRITTEN_OUT = 10;
 
 /** @param {{ location: DiffLocation | undefined, onOpen: OpenLocation }} props */
 function LineLink({ location, onOpen }) {
@@ -55,6 +61,9 @@ function Words({ change }) {
     </>
   );
 }
+
+/** @param {string} words */
+const asTitle = (words) => words.charAt(0).toUpperCase() + words.slice(1);
 
 /** The lines that were edited: the setting's own, unless only its variables were, and theirs. */
 /** @param {PlacedChange} change */
@@ -104,7 +113,7 @@ export function ChangeCard({ change, allTargets, onOpenLocation, place, onPick, 
   // The line to write is the same wherever the old name still is, so it is said once.
   const code = [...new Set((check?.places ?? []).flatMap((item) => (item.code === undefined ? [] : [item.code])))];
   return (
-    <div className={`flex gap-1.5 rounded-md border border-line bg-widget px-2 py-1.5 ${check ? "border-l-2 border-l-warning" : ""}`} data-change-card={change.id}>
+    <div className={`${CARD} ${check ? WARNING : ""}`} data-change-card={change.id}>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5 wrap-anywhere">
         {onPick ? (
           <button type="button" onClick={onPick} className={`flex flex-wrap items-baseline gap-x-2 rounded text-left hover:text-link-active ${FOCUS}`}>
@@ -250,7 +259,7 @@ export function MoreIn({ more, where = "", onTarget, row = false }) {
       className={row ? "flex shrink-0 flex-wrap items-center gap-x-6 gap-y-1 border-b border-line px-4 py-2" : "flex flex-col gap-1 rounded-md border border-line bg-widget px-2 py-1.5"}
     >
       {more.slice(0, 3).map(({ target, changes }) => {
-        const checks = changes.filter(({ check }) => check).length;
+        const checks = checksOf(changes).length;
         return (
           <span key={target} className="flex flex-wrap items-center gap-x-2 text-xs text-fg-soft">
             <span>
@@ -276,7 +285,7 @@ function FoldedChange({ fold: { list, boxes, variables, isAlike }, boxLabel, onP
   const first = /** @type {PlacedChange} */ (list[0]);
   return (
     <div className="flex flex-col gap-1 rounded-md px-1.5 py-1" data-change-fold={boxes.length}>
-      <span className="text-xs font-medium text-fg">{variables ? `Var${variableWords(variables).slice(3)}` : `${plural(boxes.length, first.ownerKind)}, same change`}</span>
+      <span className="text-xs font-medium text-fg">{variables ? asTitle(variableWords(variables)) : `${plural(boxes.length, first.ownerKind)}, same change`}</span>
       <span className="flex flex-wrap items-baseline gap-x-2 text-xs">
         {isAlike.words && (isAlike.values || !sentenceOf(first).holdsValue) && <span className="text-fg-soft"><Words change={first} /></span>}
         {isAlike.values && (isAlike.words ? <Values change={first} /> : <Text change={first} />)}
@@ -303,6 +312,48 @@ function FoldedChange({ fold: { list, boxes, variables, isAlike }, boxLabel, onP
           </button>
         )}
       </span>
+    </div>
+  );
+}
+
+/** One warning for all that one edited variable does to several resources, with each of them by name. */
+/** @param {{ check: import("../lib/bundleChanges").JoinedCheck, boxLabel: (box: string) => string, openLists: OpenLists, onPick: (change: PlacedChange) => void, onOpenLocation: OpenLocation, allTargets: number }} props */
+function JoinedCard({ check, boxLabel, openLists, onPick, onOpenLocation, allTargets }) {
+  const { id, list, boxes, variables = [], isAlike, kinds } = check;
+  const first = /** @type {PlacedChange} */ (list[0]);
+  return (
+    <div className={`${CARD} ${WARNING}`} data-joined-check={boxes.length}>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5 wrap-anywhere">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="text-xs font-semibold text-fg">{asTitle(variableWords(variables))}</span>
+          <Only change={first} allTargets={allTargets} />
+        </div>
+        {isAlike.values ? <Text change={first} /> : isAlike.words && !sentenceOf(first).holdsValue && <span className="text-xs text-fg-soft"><Words change={first} /></span>}
+        <div className="mt-0.5 text-[11px] leading-snug text-fg-soft">{joinedWords(check)}</div>
+        {variables.map(({ name, location }) => <LineLink key={name} location={location} onOpen={onOpenLocation} />)}
+        {kinds.map(({ kind, resources }) => {
+          const name = `${id} ${kind}`;
+          const open = openLists.has(name);
+          const words = plural(2, kind).slice(2);
+          return (
+            <div key={kind} className="mt-1 flex flex-col gap-0.5" data-joined-kind={kind}>
+              {kinds.length > 1 && <span className="text-[11px] text-muted">{asTitle(resources.length === 1 ? kind : words)}</span>}
+              <span className="flex flex-wrap gap-x-3 gap-y-0.5">
+                {(open ? resources : resources.slice(0, MOST_WRITTEN_OUT)).map((change) => (
+                  <button key={change.owner} type="button" className={LINK} data-changed-resource={change.owner} onClick={() => onPick({ ...change, box: change.owner })}>
+                    {boxLabel(change.owner)}
+                  </button>
+                ))}
+                {resources.length > MOST_WRITTEN_OUT && (
+                  <button type="button" aria-expanded={open} aria-label={open ? `Show fewer ${words}` : `and ${resources.length - MOST_WRITTEN_OUT} more ${words}`} data-more-names={kind} className={LINK} onClick={() => openLists.set(name, !open)}>
+                    {open ? "Show fewer" : `and ${resources.length - MOST_WRITTEN_OUT} more`}
+                  </button>
+                )}
+              </span>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -336,12 +387,11 @@ function ChangedFiles({ changes, onOpenDiff }) {
   );
 }
 
-/** From here on, each resource is one line: written out, they fill screen after screen. */
-const MOST_WRITTEN_OUT = 10;
-
-/** @param {{ changes: readonly PlacedChange[], boxLabel: (box: string) => string, open: boolean, onOpen: (open: boolean) => void, onPick: (change: PlacedChange) => void }} props */
-function ShortList({ changes, boxLabel, open, onOpen, onPick }) {
+/** Each resource on one line. */
+/** @param {{ changes: readonly PlacedChange[], boxLabel: (box: string) => string, openLists: OpenLists, onPick: (change: PlacedChange) => void }} props */
+function ShortList({ changes, boxLabel, openLists, onPick }) {
   const lines = resourceLines(changes);
+  const open = openLists.has("resources");
   return (
     <div className="flex flex-col" data-short-list={lines.length}>
       {(open ? lines : lines.slice(0, MOST_WRITTEN_OUT)).map(({ owner, kind, words, first }) => (
@@ -360,7 +410,7 @@ function ShortList({ changes, boxLabel, open, onOpen, onPick }) {
         </button>
       ))}
       {lines.length > MOST_WRITTEN_OUT && (
-        <button type="button" aria-expanded={open} data-more-lines className={`${LINK} px-1.5 py-1`} onClick={() => onOpen(!open)}>
+        <button type="button" aria-expanded={open} data-more-lines className={`${LINK} px-1.5 py-1`} onClick={() => openLists.set("resources", !open)}>
           {open ? "Show fewer" : `and ${lines.length - MOST_WRITTEN_OUT} more`}
         </button>
       )}
@@ -409,16 +459,14 @@ function NotCompared({ notes, onOpenLocation, onOpenDiff }) {
  *   onTarget: (target: string) => void,
  *   onOpenLocation: OpenLocation,
  *   onOpenDiff: (file: string) => void,
- *   listOpen: boolean,
- *   onListOpen: (open: boolean) => void,
- * }} props `listOpen`: the whole short list is on show, kept while a box is looked at. `changes` are those of the kind in view, of `total`. `comparing`: a newer comparison is on its way.
+ *   openLists: OpenLists,
+ * }} props `changes` are those of the kind in view, of `total`. `comparing`: a newer comparison is on its way.
  */
-export function ChangesPanel({ bundle, comparedWith, comparing, changes, total, noChanges, target, targets, more, notes, boxLabel, onPick, onTarget, onOpenLocation, onOpenDiff, listOpen, onListOpen }) {
+export function ChangesPanel({ bundle, comparedWith, comparing, changes, total, noChanges, target, targets, more, notes, boxLabel, onPick, onTarget, onOpenLocation, onOpenDiff, openLists }) {
   const count = countEdits(changes);
   const allTargets = targets.length;
   const others = targets.filter((name) => name !== target);
-  // What a deploy may delete comes before an old name.
-  const checks = changes.filter(({ check }) => check).sort((a, b) => Number(a.check?.tag === undefined) - Number(b.check?.tag === undefined));
+  const checks = checksOf(changes);
   const { folds, rest } = foldAlike(changes.filter(({ check }) => !check));
   const owners = [...new Set(rest.map(({ owner }) => owner))];
   return (
@@ -449,16 +497,20 @@ export function ChangesPanel({ bundle, comparedWith, comparing, changes, total, 
       {checks.length > 0 && (
         <div className="flex flex-col gap-1.5" data-check-before-deploy>
           <div className={HEADING}>Check before you deploy</div>
-          {checks.map((change) => (
-            <ChangeCard
-              key={change.id}
-              change={change}
-              allTargets={allTargets}
-              place={change.whole && change.taskId === undefined ? undefined : { kind: change.ownerKind, name: boxLabel(change.owner) }}
-              onOpenLocation={onOpenLocation}
-              onPick={() => onPick(change)}
-            />
-          ))}
+          {checks.map((change) =>
+            "kinds" in change ? (
+              <JoinedCard key={change.id} check={change} boxLabel={boxLabel} openLists={openLists} onPick={onPick} onOpenLocation={onOpenLocation} allTargets={allTargets} />
+            ) : (
+              <ChangeCard
+                key={change.id}
+                change={change}
+                allTargets={allTargets}
+                place={change.whole && change.taskId === undefined ? undefined : { kind: change.ownerKind, name: boxLabel(change.owner) }}
+                onOpenLocation={onOpenLocation}
+                onPick={() => onPick(change)}
+              />
+            ),
+          )}
         </div>
       )}
       {(folds.length > 0 || owners.length > 0) && (
@@ -467,7 +519,7 @@ export function ChangesPanel({ bundle, comparedWith, comparing, changes, total, 
           {folds.map((fold) => (
             <FoldedChange key={fold.list[0]?.id} fold={fold} boxLabel={boxLabel} onPick={onPick} onOpenLocation={onOpenLocation} allTargets={allTargets} />
           ))}
-          {owners.length > MOST_WRITTEN_OUT && <ShortList changes={rest} boxLabel={boxLabel} open={listOpen} onOpen={onListOpen} onPick={onPick} />}
+          {owners.length > MOST_WRITTEN_OUT && <ShortList changes={rest} boxLabel={boxLabel} openLists={openLists} onPick={onPick} />}
           {owners.length <= MOST_WRITTEN_OUT && owners.map((owner) => {
             const list = rest.filter((change) => change.owner === owner);
             const first = /** @type {PlacedChange} */ (list[0]);

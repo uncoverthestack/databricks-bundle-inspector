@@ -1,7 +1,9 @@
 import { describe, expect, test } from "@jest/globals";
-import { boxMark, changeAsText, changedFiles, changesOn, countEdits, editedFirst, foldAlike, markOf, onlyWords, reachOf, resourceLines, scopeOf, tasksFirst, type PlacedChange } from "../../../webview/lib/bundleChanges.js";
+import { boxMark, changeAsText, changedFiles, changesOn, checksOf, countEdits, editedFirst, foldAlike, joinedWords, markOf, onlyWords, reachOf, resourceLines, scopeOf, tasksFirst, type PlacedChange } from "../../../webview/lib/bundleChanges.js";
 import { changesAsText } from "../../../webview/lib/changesAsText.js";
-import { shortened, valueText } from "../../../webview/lib/changeWords.js";
+import { listed, plural, shortened, valueText } from "../../../webview/lib/changeWords.js";
+import { resourceGroupWords } from "../../../webview/lib/overviewView.js";
+import { RECREATE_SETTINGS } from "../../../bundle/diff/recreateSettings.js";
 import { notComparedNotes } from "../../../webview/lib/compareWords.js";
 import { changedBundle } from "../../changedBundle.js";
 
@@ -360,6 +362,103 @@ ${TARGETS}`;
   });
 });
 
+describe("a warning that one variable gives several resources", () => {
+  /** Two schemas and a volume in the catalog of a variable, and whatever else is given. */
+  const bundle = (catalog: string, { schemas = "", more = "", targets = "targets: { dev: {}, prod: {} }" } = {}) => `variables: { c: { default: ${catalog} } }
+resources:
+  schemas:
+    raw: { name: raw, catalog_name: "\${var.c}" }
+    clean: { name: clean, catalog_name: "\${var.c}" }
+    ${schemas}
+  volumes: { files: { name: files, schema_name: other, catalog_name: "\${var.c}" } }
+  ${more}
+${targets}
+`;
+  /** Each card: the resource, or all the names on it. */
+  const cards = (changes: readonly PlacedChange[]) => checksOf(changes).map((check) => ("kinds" in check ? joinedWords(check, true) : `${check.ownerKey}: ${check.check!.text}`));
+
+  test("one edited variable is one warning, with every resource by name", async () => {
+    const { changes } = await changedBundle(bundle("shop"), bundle("store"));
+    expect(cards(changes)).toEqual(["The next deploy may delete and recreate 2 schemas (raw, clean) and 1 volume (files)."]);
+    const [joined] = checksOf(changes);
+    expect(joined).toMatchObject({ boxes: { length: 3 }, variables: [{ name: "c", location: { line: 1 } }], isAlike: { words: true, values: true } });
+    // Each box still says it for itself.
+    for (const id of ["resources.schemas.raw", "resources.schemas.clean", "resources.volumes.files"]) expect(boxMark(changes, changes, id).tag).toBe("may be recreated");
+  });
+
+  test("an edit made by hand keeps a warning of its own, beside a variable or not", async () => {
+    const extra = (catalog: string) => ({ schemas: `mine: { name: mine, catalog_name: ${catalog} }\n    mixed: { name: mixed, catalog_name: "${catalog}\${var.c}" }` });
+    const { changes } = await changedBundle(bundle("shop", extra("a")), bundle("store", extra("b")));
+    expect(cards(changes).sort()).toEqual([
+      "The next deploy may delete and recreate 2 schemas (raw, clean) and 1 volume (files).",
+      "mine: The next deploy may delete and recreate this schema.",
+      "mixed: The next deploy may delete and recreate this schema.",
+    ]);
+  });
+
+  test("a removed resource comes on its own, and an old name with what to write", async () => {
+    const more = "pipelines: { p: { catalog: main, schema: old_name } }";
+    const named = (name: string) => ({ schemas: `n: { name: ${name}, catalog_name: main }`, more });
+    const old = bundle("shop", named("old_name")).replace("volumes: {", "volumes: { gone: { name: gone, schema_name: s, catalog_name: main },");
+    const { changes } = await changedBundle(old, bundle("store", named("new_name")));
+    const all = cards(changes);
+    expect(all).toHaveLength(3);
+    expect(all).toContain("gone: The next deploy may delete this volume.");
+    expect(all.find((card) => card.startsWith("n: "))).toContain("p still uses the old name. To follow the rename, write:");
+  });
+
+  test("a variable that leaves an old name behind is never joined: each says what to write", async () => {
+    const text = (suffix: string) => `variables: { s: { default: ${suffix} } }
+resources:
+  schemas: { a: { name: "a\${var.s}", catalog_name: main }, b: { name: "b\${var.s}", catalog_name: main } }
+  pipelines: { p: { catalog: main, schema: a_one }, q: { catalog: main, schema: b_one } }
+${TARGETS}`;
+    const { changes } = await changedBundle(text("_one"), text("_two"));
+    const all = checksOf(changes);
+    expect(all).toHaveLength(2);
+    expect(all.every((check) => !("kinds" in check))).toBe(true);
+  });
+
+  test("resources the variable reaches in other targets are a warning of their own", async () => {
+    const own = "targets: { dev: {}, prod: { resources: { schemas: { raw: { catalog_name: fixed } } } } }";
+    const { changes } = await changedBundle(bundle("shop", { targets: own }), bundle("store", { targets: own }));
+    expect(cards(changes).sort()).toEqual([
+      "The next deploy may delete and recreate 1 schema (clean) and 1 volume (files).",
+      "raw: The next deploy may delete and recreate this schema.",
+    ]);
+  });
+
+  test("two settings of one resource are two warnings, and among others it is named once", async () => {
+    const text = (value: string, others: string) => `variables: { v: { default: ${value} } }
+resources: { volumes: { files: { name: files, schema_name: "\${var.v}", catalog_name: "\${var.v}" }${others} } }
+${TARGETS}`;
+    expect(cards((await changedBundle(text("a", ""), text("b", ""))).changes)).toHaveLength(2);
+    const other = ', more: { name: more, schema_name: s, catalog_name: "\${var.v}" }';
+    expect(cards((await changedBundle(text("a", other), text("b", other))).changes)).toEqual(["The next deploy may delete and recreate 2 volumes (files, more)."]);
+  });
+
+  test("two variables are two warnings, and one with another text for each resource is still one", async () => {
+    const text = (one: string, two: string) => `variables: { one: { default: ${one} }, two: { default: ${two} } }
+resources:
+  schemas: { a: { name: a, catalog_name: "a_\${var.one}" }, b: { name: b, catalog_name: "b_\${var.one}" }, c: { name: c, catalog_name: "\${var.two}" }, d: { name: d, catalog_name: "\${var.two}" } }
+${TARGETS}`;
+    const { changes } = await changedBundle(text("x", "y"), text("x2", "y2"));
+    expect(cards(changes).sort()).toEqual(["The next deploy may delete and recreate 2 schemas (a, b).", "The next deploy may delete and recreate 2 schemas (c, d)."]);
+    expect(checksOf(changes).find((check) => "kinds" in check && check.variables![0]!.name === "one")).toMatchObject({ isAlike: { words: true, values: false } });
+  });
+
+  test("the copied text has the same warnings, with every name", async () => {
+    const { changes } = await changedBundle(bundle("shop"), bundle("store"));
+    const text = changesAsText({ bundleName: "b", comparedWith: "main", target: null, allTargets: 2, changes, more: [], notes: [], noChanges: "" });
+    expect(text.split("\n").slice(2)).toEqual(["- variable c: catalog_name changed: ~~shop~~ → store. The next deploy may delete and recreate 2 schemas (raw, clean) and 1 volume (files)."]);
+  });
+
+  test("every type of resource has a right word for several", () => {
+    for (const type of [...Object.keys(RECREATE_SETTINGS), "cluster_policies", "postgres_branches"]) expect(plural(2, resourceGroupWords(type)).toLowerCase()).toBe(`2 ${type.replaceAll("_", " ")}`);
+    expect([listed(["a"]), listed(["a", "b"]), listed(["a", "b", "c"])]).toEqual(["a", "a and b", "a, b and c"]);
+  });
+});
+
 test("each resource on one line: the most changed first, and the only change in a few words", async () => {
   const text = (now: boolean) => `resources:
   schemas: { raw: { name: raw, catalog_name: main${now ? ", comment: new" : ""} }${now ? ", extra: { name: extra, catalog_name: main }" : ""} }
@@ -417,9 +516,9 @@ targets: { dev: {}, prod: { resources: { jobs: { a: { timeout_seconds: ${retries
   });
   expect(text).toBe(`**Changes in shop**, target dev, compared with where your branch left main:
 
+- schema raw: name changed: ~~raw~~ → landing. clean still uses the old name. To follow the rename, write: \`schema: \${resources.schemas.raw.name}\`
 - 3 jobs (a, b, c): max_concurrent_runs changed: ~~1~~ → 2
 - variable w: warehouse_id changed: ~~one~~ → two, in 3 settings of 3 resources
-- schema raw: name changed: ~~raw~~ → landing. clean still uses the old name. To follow the rename, write: \`schema: \${resources.schemas.raw.name}\`
 - Target prod has 1 more change
 
 Not compared:

@@ -6,7 +6,7 @@ import { startOf, wireFollower } from "../../bundle/diff/followWires.js";
 import type { BundleChange, DiffLocation, DiffResource, DiffVersion, PathPart, Wire, WireEnd } from "../../bundle/diff/bundleDiff.js";
 import type { ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
 import type { ComparedDiff } from "../../shared/changesMessages.js";
-import { plural, sentenceOf, settingWords, shortened, valueText, type ChangeForm, type SettingWords } from "./changeWords.js";
+import { listed, plural, sentenceOf, settingWords, shortened, valueText, type ChangeForm, type SettingWords } from "./changeWords.js";
 import { resourceGroupWords } from "./overviewView.js";
 
 const lastSetting = (path: readonly PathPart[]): string => path.filter((part) => typeof part === "string").at(-1) ?? "";
@@ -137,6 +137,8 @@ export interface DeployCheck {
   /** The words on the box, when a deploy may delete something. */
   tag?: string;
   text: string;
+  /** What the next deploy may do to the resource, such as `delete and recreate`, when that is all there is to say. */
+  does?: string;
   /** Where the old name still is, and the line to write there when the comparison knows it. */
   places: { box: string; label: string; location?: DiffLocation; code?: string }[];
 }
@@ -191,7 +193,8 @@ function valueAt(config: ParsedBundleConfig, { type, key }: DiffResource, path: 
 function checkOf(change: BundleChange, kind: string, now: ParsedBundleConfig): DeployCheck | undefined {
   const { resource, warning, sameSettingsAs, oldNameIn = [], path, before } = change;
   const sentences: string[] = [];
-  if (warning) sentences.push(`The next deploy may ${warning === "mayBeDeleted" ? "delete" : "delete and recreate"} this ${kind}.`);
+  const does = warning === "mayBeDeleted" ? "delete" : "delete and recreate";
+  if (warning) sentences.push(`The next deploy may ${does} this ${kind}.`);
   if (warning && sameSettingsAs !== undefined) {
     sentences.push(`${sameSettingsAs} has the same settings, so this may be a rename. To keep the same ${kind}, keep the key ${resource.key}.`);
   }
@@ -214,7 +217,7 @@ function checkOf(change: BundleChange, kind: string, now: ParsedBundleConfig): D
   }
   if (sentences.length === 0) return undefined;
   const tag = warning === "mayBeDeleted" ? "may be deleted" : warning ? "may be recreated" : undefined;
-  return { ...(tag !== undefined ? { tag } : {}), text: sentences.join(" "), places };
+  return { ...(tag !== undefined ? { tag } : {}), text: sentences.join(" "), ...(warning && sentences.length === 1 ? { does } : {}), places };
 }
 
 function placeChange(change: ScopedChange, id: number, hasBox: (id: string) => boolean, now: ParsedBundleConfig): PlacedChange {
@@ -420,6 +423,55 @@ export interface Fold {
 
 const areAlike = (changes: readonly PlacedChange[], of: (change: PlacedChange) => unknown): boolean => new Set(changes.map((change) => JSON.stringify(of(change)))).size === 1;
 
+function foldOf(list: PlacedChange[]): Fold {
+  const first = list[0]!;
+  return {
+    list,
+    boxes: [...new Set(list.map(({ owner }) => owner))],
+    ...(first.onlyVariables ? { variables: first.variables! } : {}),
+    isAlike: {
+      words: areAlike(list, ({ change, form, kind, name, inside }) => [change, form, kind, name, inside]),
+      values: areAlike(list, ({ before, after, hidden }) => [before, after, hidden]),
+      targets: areAlike(list, ({ targets, differsIn }) => [targets, differsIn]),
+    },
+  };
+}
+
+/** One warning about several resources, which one edited variable gives all of them. */
+export interface JoinedCheck extends Fold {
+  /** Its own name, the same after the next save. */
+  id: string;
+  /** What the next deploy may do to them, such as `delete and recreate`. */
+  does: string;
+  /** A change of each resource, by type. */
+  kinds: { kind: string; resources: PlacedChange[] }[];
+}
+
+/**
+ * What to check before a deploy: what it may delete first, then old names. A variable that does the
+ * same to several resources in the same targets is one warning. An edit made by hand always has its own.
+ */
+export function checksOf(changes: readonly PlacedChange[]): (PlacedChange | JoinedCheck)[] {
+  const checks = changes.filter(({ check }) => check).sort((a, b) => Number(a.check?.tag === undefined) - Number(b.check?.tag === undefined));
+  const groups = new Map<string, PlacedChange[]>();
+  for (const change of checks) {
+    const { onlyVariables, variables = [], check, targets, differsIn, id } = change;
+    const key = JSON.stringify(onlyVariables && check?.does !== undefined ? [variables.map(({ name }) => name), check.does, targets, differsIn] : id);
+    groups.set(key, [...(groups.get(key) ?? []), change]);
+  }
+  return [...groups].flatMap(([id, list]): (PlacedChange | JoinedCheck)[] => {
+    const fold = foldOf(list);
+    if (fold.boxes.length < 2) return list;
+    const byKind = new Map<string, Map<string, PlacedChange>>();
+    for (const change of list) byKind.set(change.ownerKind, (byKind.get(change.ownerKind) ?? new Map<string, PlacedChange>()).set(change.owner, change));
+    return [{ ...fold, id, does: list[0]!.check!.does!, kinds: [...byKind].map(([kind, resources]) => ({ kind, resources: [...resources.values()] })) }];
+  });
+}
+
+/** Such as `The next deploy may delete and recreate 8 schemas and 2 volumes.` */
+export const joinedWords = ({ does, kinds }: JoinedCheck, withNames = false): string =>
+  `The next deploy may ${does} ${listed(kinds.map(({ kind, resources }) => `${plural(resources.length, kind)}${withNames ? ` (${resources.map(({ ownerKey }) => ownerKey).join(", ")})` : ""}`))}.`;
+
 /** The same edit in three or more resources, or all that one edited variable did, as one row. The rest one by one. */
 export function foldAlike(changes: readonly PlacedChange[]): { folds: Fold[]; rest: PlacedChange[] } {
   const groups = new Map<string, PlacedChange[]>();
@@ -431,19 +483,7 @@ export function foldAlike(changes: readonly PlacedChange[]): { folds: Fold[]; re
     groups.set(key, [...(groups.get(key) ?? []), change]);
   }
   const folds = [...groups.values()]
-    .map((list): Fold => {
-      const [first] = list as [PlacedChange];
-      return {
-        list,
-        boxes: [...new Set(list.map(({ owner }) => owner))],
-        ...(first.onlyVariables ? { variables: first.variables! } : {}),
-        isAlike: {
-          words: areAlike(list, ({ change, form, kind, name, inside }) => [change, form, kind, name, inside]),
-          values: areAlike(list, ({ before, after, hidden }) => [before, after, hidden]),
-          targets: areAlike(list, ({ targets, differsIn }) => [targets, differsIn]),
-        },
-      };
-    })
+    .map(foldOf)
     .filter(({ list, boxes, variables }) => (variables ? list.length >= 2 : boxes.length >= 3));
   const folded = new Set(folds.flatMap(({ list }) => list.map(({ id }) => id)));
   return { folds, rest: changes.filter(({ id }) => !folded.has(id)) };
