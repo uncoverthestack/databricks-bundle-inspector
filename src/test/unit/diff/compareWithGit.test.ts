@@ -150,12 +150,12 @@ describe("files git can't give both versions of", () => {
 });
 
 describe("when there is nothing to compare, the reason", () => {
-  test("no CLI, or one from before v1.20.0", async () => {
+  test("no CLI, or one from before v1.26.0", async () => {
     const repository = await branch();
     mockFindCli.mockResolvedValue({ ok: false, problem: "not_installed" });
     expect(names(await compare(repository))).toEqual({ code: "noCli", message: expect.any(String) });
-    mockFindCli.mockResolvedValue({ ok: true, candidate: "databricks", versionOutput: "v1.19.4" });
-    expect(names(await compare(repository))).toEqual({ code: "cliTooOld", version: "v1.19.4", needed: "v1.20.0" });
+    mockFindCli.mockResolvedValue({ ok: true, candidate: "databricks", versionOutput: "v1.25.0" });
+    expect(names(await compare(repository))).toEqual({ code: "cliTooOld", version: "v1.25.0", needed: "v1.26.0" });
     mockFindCli.mockResolvedValue({ ok: true, candidate: "databricks", versionOutput: "v0.0.0-dev+abc" });
     expect(names(await compare(repository))).toEqual(["changed a name"]);
   });

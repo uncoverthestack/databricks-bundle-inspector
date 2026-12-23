@@ -26,7 +26,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** The fields that name an item of a list, best first. */
-export const ITEM_NAMES = ["task_key", "job_cluster_key", "environment_key", "label", "name", "principal", "key"] as const;
+export const ITEM_NAMES = ["task_key", "job_cluster_key", "environment_key", "label", "name", "principal", "feature_name", "key"] as const;
 
 /** How the CLI joins the list items a target repeats, by resource type and list. Any other list only grows. */
 const JOINED_LISTS: Readonly<Record<string, Readonly<Record<string, { name: string; replace?: true }>>>> = {

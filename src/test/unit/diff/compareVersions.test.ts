@@ -209,18 +209,6 @@ describe("secrets", () => {
     expect(JSON.stringify(result)).not.toContain("hunter");
   });
 
-  test("a variable marked sensitive for a CLI that doesn't know the setting", () => {
-    const text = (value: string) => `variables: { pw: { default: ${value}, sensitive: true } }\n${job("name: j-${var.pw}")}`;
-    const [old, now] = (["hunter1", "hunter2"] as const).map((value, index) => {
-      const { written } = version(index === 0 ? "old" : "new", text(value));
-      const printed = signedOutConfig([text(value).replace(", sensitive: true", "")]);
-      return { config: withHiddenValues(printed, written), written, warnings: [] };
-    });
-    const result = compareVersions({ old: old!, new: now! });
-    expect(result.changes).toMatchObject([{ valueHidden: true }]);
-    expect(JSON.stringify(result)).not.toContain("hunter");
-  });
-
   test("a secret whose value comes from a sensitive variable", () => {
     const text = (value: string) => `variables: { pw: { default: ${value}, sensitive: true } }\n${withSecret('"${var.pw}"')}`;
     expect(compare(text("hunter1"), text("hunter2")).changes).toMatchObject([{ resource: { type: "secrets" }, valueHidden: true, variables: [{ name: "pw" }] }]);
@@ -243,6 +231,33 @@ describe("what a deployment may do", () => {
     const schema = (name: string) => `resources: { schemas: { s: { name: ${name}, catalog_name: c } } }\n${TARGETS}`;
     const warning = (cliVersion: string | undefined) => compare(schema("one"), schema("two"), { cliVersion }).changes[0]!.warning;
     expect([warning("v1.26.0"), warning("v1.27.0"), warning(undefined)]).toEqual(["mayBeRecreated", undefined, undefined]);
+  });
+
+  describe("a set of materialized features is created again", () => {
+    const set = (...features: string[]) => `resources: { materialization_sets: { s: { materialized_features: [${features.join(", ")}] } } }\n${TARGETS}`;
+    const one = (more = "") => `{ feature_name: c.s.one${more} }`;
+    const two = "{ feature_name: c.s.two }";
+    const offline = ", offline_store_config: { catalog_name: c }";
+    const trigger = ", external_trigger: {}";
+    const STREAMED = ", streaming_mode: { mode: RTM }";
+    const WARNED = "mayBeRecreated";
+    test.each<[string, string, string, string[], (string | undefined)[], string?]>([
+      ["when a setting leaves a feature that stays", set(one(", budget_policy_id: b")), set(one()), ["- materialized_features.[c.s.one].budget_policy_id"], [WARNED]],
+      ["when a feature is added", set(one()), set(two, one()), ["+ materialized_features.[c.s.two]"], [WARNED]],
+      ["not when a feature is removed", set(one(), two), set(two), ["- materialized_features.[c.s.one]"], [undefined]],
+      ["not when they only change places", set(one(), two), set(two, one()), [], []],
+      ["not when a feature gets an offline store", set(one()), set(one(offline)), ["+ materialized_features.[c.s.one].offline_store_config"], [undefined]],
+      ["when a feature loses its offline store", set(one(offline)), set(one()), ["- materialized_features.[c.s.one].offline_store_config"], [WARNED]],
+      ["when a block without settings is added", set(one()), set(one(trigger)), ["+ materialized_features.[c.s.one].external_trigger"], [WARNED]],
+      ["not when one of two entries for a feature gets an offline store", set(one(), one(STREAMED)), set(one(offline), one(STREAMED)), ["- materialized_features", "+ materialized_features"], [undefined, undefined]],
+      ["not when one of two entries for a feature is removed", set(one(), one(STREAMED)), set(one(STREAMED)), ["- materialized_features"], [undefined]],
+      ["when one of two entries for a feature loses a setting", set(one(", budget_policy_id: b"), one(STREAMED)), set(one(), one(STREAMED)), ["- materialized_features", "+ materialized_features"], [WARNED, WARNED]],
+      ["not for that block before v1.33.0", set(one()), set(one(trigger)), ["+ materialized_features.[c.s.one].external_trigger"], [undefined], "v1.32.0"],
+    ])("%s", (_, before, after, rows, warnings, cliVersion = "v1.33.0") => {
+      const { changes } = compare(before, after, { cliVersion });
+      expect(changes.map((change) => `${{ added: "+", removed: "-", changed: "~" }[change.change]} ${settingOf(change)}`)).toEqual(rows);
+      expect(changes.map(({ warning }) => warning)).toEqual(warnings);
+    });
   });
 
   test("a type nobody tested gives no warning", () => {

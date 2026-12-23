@@ -30,7 +30,7 @@ export interface SchemaSetting {
   values: unknown[] | undefined;
 }
 
-export const NAME_FIELDS = ["task_key", "job_cluster_key", "environment_key", "label", "name", "principal", "key"];
+export const NAME_FIELDS = ["task_key", "job_cluster_key", "environment_key", "label", "name", "principal", "feature_name", "key"];
 
 export class BundleSchema {
   private constructor(private readonly root: SchemaNode) {}
@@ -72,7 +72,7 @@ export class BundleSchema {
     const walk = (start: SchemaNode, path: string[], inside: string[]): SchemaSetting[] => {
       const { node, ref } = this.resolve(start);
       let chain = inside;
-      if (ref && !ref.includes("/slice/") && !ref.includes("/map/") && ref.includes("github.com")) {
+      if (ref && !ref.includes("/slice/") && !ref.includes("/map/") && ref.startsWith("#/$defs/github.com/")) {
         if (inside.filter((name) => name === ref).length >= 2) return [];
         chain = [...inside, ref];
       }

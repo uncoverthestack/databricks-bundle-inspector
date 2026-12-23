@@ -13,7 +13,7 @@ import { cliIsAtLeast } from "./cliVersion.js";
  * The bundle diff (#102) on every setting of every resource type in the CLI's schema: each one
  * changed, added, removed and left alone, read by the real CLI.
  */
-const describeDiff = cliIsAtLeast(1, 20, 0) ? describe : describe.skip;
+const describeDiff = cliIsAtLeast(1, 26, 0) ? describe : describe.skip;
 
 let folder: string;
 let schema: BundleSchema;

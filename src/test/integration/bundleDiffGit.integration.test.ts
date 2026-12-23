@@ -13,7 +13,7 @@ import { cliIsAtLeast } from "./cliVersion.js";
  * expect written down for each case. Every case makes its own repositories, so they run together.
  */
 
-const hasDiff = cliIsAtLeast(1, 20, 0);
+const hasDiff = cliIsAtLeast(1, 26, 0);
 const environmentBefore = { ...process.env };
 let folder: string;
 let made = 0;
@@ -606,10 +606,6 @@ const cannotCompare: Case[] = [
     ["a secret written in one target", withResources(secret("same")), withResources(secret("same"), { targets: { dev: {}, prod: { resources: secret("hunter2") } } }), { rows: { "~ secrets.s.value": ["prod"] } }],
   ])("%s that changed is found, and never in the answer", async (_, before, after, expected) => {
     const compared = await edit(before, after)();
-    if (compared.status === "compared") {
-      // From a CLI older than this setting.
-      compared.notAnalyzed = compared.notAnalyzed.filter((item) => !(item.code === "cliWarning" && item.message === "unknown field: sensitive"));
-    }
     expect(shown(compared)).toEqual(expected);
     expect(JSON.stringify(compared)).not.toContain("hunter2");
   });
@@ -664,6 +660,6 @@ const cannotCompare: Case[] = [
 (hasDiff ? describe.skip : describe)(`the bundle diff on an older CLI (${databricksCli})`, () => {
   test("says which release it needs", async () => {
     const { me } = await branch();
-    expect(await me.compare()).toMatchObject({ status: "cannotCompare", reason: { code: "cliTooOld", needed: "v1.20.0" } });
+    expect(await me.compare()).toMatchObject({ status: "cannotCompare", reason: { code: "cliTooOld", needed: "v1.26.0" } });
   });
 });

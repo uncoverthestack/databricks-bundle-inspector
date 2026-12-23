@@ -20,7 +20,7 @@ import { startFakeWorkspace, type FakeWorkspace } from "./fakeWorkspace.js";
  * overrides nor fills in variables, and does both itself. Here the CLI does them too, signed in to a
  * pretend workspace, and the two answers must be the same.
  */
-const describeDiff = cliIsAtLeast(1, 20, 0) ? describe : describe.skip;
+const describeDiff = cliIsAtLeast(1, 26, 0) ? describe : describe.skip;
 
 type Block = Record<string, unknown>;
 const isBlock = (value: unknown): value is Block => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -397,8 +397,7 @@ describeDiff(`the bundle diff and the CLI resolve a target the same way (${datab
     expect(all.filter(({ result }) => result === "same").length).toBeGreaterThan(all.length / 2);
   }, 300_000);
 
-  // From the first release that hides sensitive variables.
-  (cliIsAtLeast(1, 24, 0) ? test : test.skip)("the unit tests' stand-in for a signed-out CLI gives what the CLI gives", async () => {
+  test("the unit tests' stand-in for a signed-out CLI gives what the CLI gives", async () => {
     const samples: Record<string, string>[] = [
       { "databricks.yml": "bundle: { name: t }\nresources: { jobs: { a: { name: one, schedule: , tags: { x: \"1\" } } } }\n" },
       {
@@ -416,8 +415,7 @@ describeDiff(`the bundle diff and the CLI resolve a target the same way (${datab
     }
   });
 
-  // Older releases take a few of these settings as plain text.
-  (cliIsAtLeast(1, 26, 0) ? test : test.skip)("every setting the CLI reads as a path is known, and no other", async () => {
+  test("every setting the CLI reads as a path is known, and no other", async () => {
     const texts = schema.types().flatMap((type) => schema.settings(type)).filter((setting) => setting.kind === "string" && !setting.values && !WORKSPACE_FOLDERS.has(nameOf(setting)));
     const wrong: string[] = [];
     const readAsPath = async (batch: SchemaSetting[]): Promise<boolean[] | undefined> => {
