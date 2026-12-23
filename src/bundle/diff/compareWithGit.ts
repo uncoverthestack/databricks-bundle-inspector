@@ -30,8 +30,11 @@ import {
 } from "./gitVersions.js";
 import { loadVersion, rootFileIn } from "./loadVersion.js";
 
-/** The first release without the Terraform engine, so there is one way of deploying to describe. */
-const OLDEST_CLI_FOR_DIFF = "v1.20.0";
+/**
+ * From v1.20.0 there is no Terraform engine, so one way of deploying to describe. From v1.26.0 the
+ * CLI also prints every setting written as `false`: before, adding one looked like no change.
+ */
+const OLDEST_CLI_FOR_DIFF = "v1.26.0";
 
 export interface CompareOptions {
   /** The folder with `databricks.yml`. */

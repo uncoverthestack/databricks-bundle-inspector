@@ -13,7 +13,7 @@ import { cliIsAtLeast } from "./cliVersion.js";
  * expect written down for each case. Every case makes its own repositories, so they run together.
  */
 
-const hasDiff = cliIsAtLeast(1, 20, 0);
+const hasDiff = cliIsAtLeast(1, 26, 0);
 const environmentBefore = { ...process.env };
 let folder: string;
 let made = 0;
@@ -491,7 +491,7 @@ const whatADeployDoes: Case[] = [
   ["a reference to another schema", row("~ volumes.v.schema_name", RECREATED), deployed("volumes", "v", { schema_name: "${resources.schemas.b.name}" })],
   ["another schema's name written out", row("~ volumes.v.schema_name", RECREATED), deployed("volumes", "v", { schema_name: "hr" })],
   ["a schema renamed that a volume and a model point to", hasDiff && cliIsAtLeast(1, 27, 0) ? row("~ schemas.a.name") : row("~ schemas.a.name", RECREATED), deployed("schemas", "a", { name: "sales2" })],
-  ["the default volume type written out", row("+ volumes.v.volume_type"), deployed("volumes", "v", { volume_type: "MANAGED" })],
+  ["the default volume type written out", NOTHING, deployed("volumes", "v", { volume_type: "MANAGED" })],
   ["another volume type", row("+ volumes.v.volume_type", RECREATED), deployed("volumes", "v", { volume_type: "EXTERNAL" })],
   ["a catalog in capitals", row("~ volumes.v.catalog_name", RECREATED), deployed("volumes", "v", { catalog_name: "WORKSPACE" })],
   ["a dashboard's folder without /Workspace", NOTHING, deployed("dashboards", "d", { parent_path: "/Users/me" })],
@@ -606,10 +606,6 @@ const cannotCompare: Case[] = [
     ["a secret written in one target", withResources(secret("same")), withResources(secret("same"), { targets: { dev: {}, prod: { resources: secret("hunter2") } } }), { rows: { "~ secrets.s.value": ["prod"] } }],
   ])("%s that changed is found, and never in the answer", async (_, before, after, expected) => {
     const compared = await edit(before, after)();
-    if (compared.status === "compared") {
-      // From a CLI older than this setting.
-      compared.notAnalyzed = compared.notAnalyzed.filter((item) => !(item.code === "cliWarning" && item.message === "unknown field: sensitive"));
-    }
     expect(shown(compared)).toEqual(expected);
     expect(JSON.stringify(compared)).not.toContain("hunter2");
   });
@@ -664,6 +660,6 @@ const cannotCompare: Case[] = [
 (hasDiff ? describe.skip : describe)(`the bundle diff on an older CLI (${databricksCli})`, () => {
   test("says which release it needs", async () => {
     const { me } = await branch();
-    expect(await me.compare()).toMatchObject({ status: "cannotCompare", reason: { code: "cliTooOld", needed: "v1.20.0" } });
+    expect(await me.compare()).toMatchObject({ status: "cannotCompare", reason: { code: "cliTooOld", needed: "v1.26.0" } });
   });
 });

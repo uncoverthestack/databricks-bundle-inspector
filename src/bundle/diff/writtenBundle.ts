@@ -230,10 +230,6 @@ export class WrittenBundle {
   variableDefault(name: string): unknown {
     return this.topLevelValue(["variables", name, "default"]);
   }
-  isSensitive(name: string): boolean {
-    return String(this.topLevelValue(["variables", name, "sensitive"])) === "true";
-  }
-
   variableLocation(name: string, target: string | undefined): DiffLocation | undefined {
     const place = this.variable(name, target)[0];
     // The value's own line, when it isn't written straight after the name.

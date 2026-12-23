@@ -59,6 +59,10 @@ const RECREATED_BEFORE: Readonly<Record<string, string>> = {
   "schemas.name": "v1.27.0",
   "registered_models.name": "v1.29.0",
 };
+/** The other way round: a change recreates the resource from this release on. */
+const RECREATED_SINCE: Readonly<Record<string, string>> = {
+  "materialization_sets.materialized_features.[].external_trigger": "v1.33.0",
+};
 
 export function mayBeDeleted(type: string): boolean {
   return DELETED_WITH_BUNDLE.has(type);
@@ -76,16 +80,18 @@ function onList(type: string, setting: string): readonly string[] | undefined {
 export function mayBeRecreated(type: string, change: ValueChange, resourceNow: Body, cliVersion: string | undefined, same: SameValue): boolean {
   // The deploy stops with an error instead, so nothing is lost.
   if (isRecord(resourceNow.lifecycle) && String(resourceNow.lifecycle.prevent_destroy) === "true") return false;
-  const inside = change.lists
-    ? changedSettings(change.lists.before, change.lists.after, change.setting.replace(/\.\[\]$/, ""), same)
-    : changedSettings(change.before, change.after, change.setting, same);
+  const isListed = (setting: string) => onList(type, setting) !== undefined;
+  const { lists } = change;
+  // An item that came or went may have an answer of its own: a feature taken out of its set only updates the set.
+  const byPosition = lists && !(isListed(change.setting) && lists.before.length !== lists.after.length);
+  const inside = byPosition
+    ? changedSettings(lists.before, lists.after, change.setting.replace(/\.\[\]$/, ""), same, isListed)
+    : changedSettings(change.before, change.after, change.setting, same, isListed);
   return inside.some(({ setting, change: how }) => {
-    // MANAGED is what a volume without the setting already is.
-    if (type === "volumes" && setting === "volume_type") {
-      return String(change.before ?? "MANAGED") !== String(change.after ?? "MANAGED");
-    }
     const until = RECREATED_BEFORE[`${type}.${setting}`];
     if (until) return how === "changed" && cliVersion !== undefined && isAtLeastVersion(cliVersion, until) === false;
+    const since = RECREATED_SINCE[`${type}.${setting}`];
+    if (since && cliVersion !== undefined && isAtLeastVersion(cliVersion, since) === false) return false;
     return onList(type, setting)?.includes(how) ?? false;
   });
 }

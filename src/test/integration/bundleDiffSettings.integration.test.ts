@@ -13,7 +13,7 @@ import { cliIsAtLeast } from "./cliVersion.js";
  * The bundle diff (#102) on every setting of every resource type in the CLI's schema: each one
  * changed, added, removed and left alone, read by the real CLI.
  */
-const describeDiff = cliIsAtLeast(1, 20, 0) ? describe : describe.skip;
+const describeDiff = cliIsAtLeast(1, 26, 0) ? describe : describe.skip;
 
 let folder: string;
 let schema: BundleSchema;
@@ -81,8 +81,6 @@ async function changesOf(type: string, tried: Tried[]): Promise<Map<string, Reco
 
 /** A change's path the way the schema has it. */
 const settingOf = ({ path: parts }: BundleChange) => parts.map((part) => (typeof part === "string" ? part : "[]"));
-/** A volume without a type is a MANAGED one already, so writing that out is no reason to warn. */
-const isDefaultVolumeType = ({ type, path: parts }: SchemaSetting) => type === "volumes" && parts[0] === "volume_type";
 
 function problem(setting: SchemaSetting, found: Record<"changed" | "added" | "removed" | "same", BundleChange[]>): string | undefined {
   const expected = setting.path.map((part) => (part === "{k}" ? "k" : part));
@@ -99,7 +97,7 @@ function problem(setting: SchemaSetting, found: Record<"changed" | "added" | "re
     if (!asItem && (!only || others.length > 0 || !onPath(only) || only.change !== how)) return `${how}: ${JSON.stringify(found[how])}`;
     if (!found[how].every(({ location }) => location)) return `${how}: no line to open`;
     const warned = found[how].some(({ warning }) => warning === "mayBeRecreated");
-    if (warned !== (listed?.includes(how) ?? false) && !isDefaultVolumeType(setting)) return `${how}: recreate warning ${warned}, on the list ${listed}`;
+    if (warned !== (listed?.includes(how) ?? false)) return `${how}: recreate warning ${warned}, on the list ${listed}`;
   }
   if (valuePairs(setting).length === 0) return undefined;
   const { changed } = found;

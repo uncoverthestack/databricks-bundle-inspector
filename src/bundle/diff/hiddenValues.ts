@@ -22,11 +22,7 @@ function eachEntry(section: unknown, change: (entry: unknown, name: string) => u
  * `compareVersions` compares them and leaves them out of its answer.
  */
 export function withHiddenValues(config: ParsedBundleConfig, written: WrittenBundle): ParsedBundleConfig {
-  const variables = eachEntry(config.variables, (entry, name) => {
-    const whole = putBack(entry, "default", () => written.variableDefault(name));
-    // A CLI older than `sensitive` leaves the setting out.
-    return isRecord(whole) && written.isSensitive(name) ? { ...whole, sensitive: true } : whole;
-  });
+  const variables = eachEntry(config.variables, (entry, name) => putBack(entry, "default", () => written.variableDefault(name)));
   const resources = eachEntry(config.resources, (group, type) =>
     type === "secrets" ? eachEntry(group, (entry, key) => putBack(entry, "value", () => written.secretValue(key))) : group,
   );

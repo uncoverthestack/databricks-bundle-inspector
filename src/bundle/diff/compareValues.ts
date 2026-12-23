@@ -97,22 +97,37 @@ function compareBlocks(
   ];
 }
 
-/** Every single setting that differs inside two values, list items by position, as `bundle plan` compares them. */
-export function changedSettings(before: unknown, after: unknown, setting: string, same: SameValue): { setting: string; change: SettingChange }[] {
-  if (before !== undefined && after !== undefined && sameValue(before, after, setting, same)) return [];
+/**
+ * Every single setting that differs inside two values, list items by position, as `bundle plan`
+ * compares them. A block that came or went and that `isOne` knows is not looked into.
+ */
+export function changedSettings(
+  before: unknown,
+  after: unknown,
+  setting: string,
+  same: SameValue,
+  isOne: (setting: string) => boolean,
+): { setting: string; change: SettingChange }[] {
+  const change = before === undefined ? "added" : after === undefined ? "removed" : "changed";
+  if (change === "changed" && sameValue(before, after, setting, same)) return [];
+  if (change !== "changed" && isOne(setting)) return [{ setting, change }];
   const block = [before, after].some(isRecord);
   const list = [before, after].some(Array.isArray);
   const fits = (value: unknown) => value === undefined || (block ? isRecord(value) : Array.isArray(value));
   if ((block || list) && fits(before) && fits(after)) {
     const keys = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]);
-    return [...keys].flatMap((key) =>
-      changedSettings(
-        (before as Record<string, unknown> | undefined)?.[key],
-        (after as Record<string, unknown> | undefined)?.[key],
-        block ? join(setting, key) : `${setting}.[]`,
-        same,
-      ),
-    );
+    // A block without settings, such as `snapshot: {}`, is a setting itself.
+    if (keys.size > 0) {
+      return [...keys].flatMap((key) =>
+        changedSettings(
+          (before as Record<string, unknown> | undefined)?.[key],
+          (after as Record<string, unknown> | undefined)?.[key],
+          block ? join(setting, key) : `${setting}.[]`,
+          same,
+          isOne,
+        ),
+      );
+    }
   }
-  return [{ setting, change: before === undefined ? "added" : after === undefined ? "removed" : "changed" }];
+  return [{ setting, change }];
 }
