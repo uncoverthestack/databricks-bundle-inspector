@@ -659,6 +659,7 @@ A value in `run_job_task.job_parameters` refers to `{{job.parameter.<name>}}`, w
 - **Fix:** write `{{job.parameters.<name>}}`.
 - **Scope:** the reference as the whole value or inside other text (`run-{{job.parameter.source}}`), in a direct Run Job task or a for-each task's inner Run Job task. Each value is reported once.
 - **Limits:** only these forms failed live. A spaced (`{{ job.parameter.x }}`) or bracketed form was not tested and is not reported. In other task fields deploy fails instead: `reference_singular_plural`. Other unfamiliar brace text is not treated as a mistake: `{{not_a_reference}}` reaches the child job as literal text. Other malformed reference forms have not been tested.
+- **Not reported:** a value whose name is also one of this job's parameters. The job parameter replaces it before the reference is read, and the run passes (probe `working_same_name`, Free Edition and a trial workspace, Databricks CLI v1.33.0, 2026-12-23).
 - **Checked:** Free Edition, Databricks CLI v1.30.0, 2026-12-07, two runs each: an undeclared name, a declared name, inside other text and in a loop's inner task all failed at run time; the same job written with `{{job.parameters.source}}` ran, and the child job received the resolved value. First seen in the #788 live matrix (2026-12-04, two runs).
 
 ### `run_job_parameter_reference_with_dot`
@@ -670,6 +671,7 @@ A value in `run_job_task.job_parameters` has a dot in a `{{job.parameters.…}}`
 - **Fix:** rename the parameter without a dot, for example `a_b`, and use that name in the reference.
 - **Scope:** the reference as the whole value or inside other text, in a direct Run Job task or a for-each task's inner Run Job task. In other task fields the same reference fails at deploy and is `job_parameter_reference_with_dot`. A dotted name is not also reported as `run_job_parameter_not_declared`.
 - **Limits:** only `{{job.parameters.a.b}}` with no spaces or brackets failed live. The spaced (`{{ job.parameters.a.b }}`) and bracketed (`{{job.parameters.[a.b]}}`) forms were not tested and are not reported here.
+- **Not reported:** a value whose name is also one of this job's parameters. The job parameter replaces it before the reference is read, and the run passes (probe `working_same_name`, Free Edition and a trial workspace, Databricks CLI v1.33.0, 2026-12-23).
 - **Checked:** Free Edition, Databricks CLI v1.30.0, 2026-12-08, two runs, and again with the live probe on CLI v1.31.0, 2026-12-10, two runs. A reference to a name without a dot resolved, and the child job received the parent's value.
 
 ### `run_job_reference_singular_plural`
@@ -688,6 +690,7 @@ A value in `run_job_task.job_parameters` has a reference with a singular where D
 - **Fix:** write the form the finding suggests.
 - **Scope:** only the words in the table, in that place, as the whole value or inside other text, with or without spaces, in a direct Run Job task or a for-each task's inner one. Names you choose (task keys, value keys) are never judged: `{{tasks.load.values.value}}` is right. `{{job.parameter.x}}` is `run_job_parameter_singular`.
 - **Limits:** other misspelled references, such as `{{job.start_time.isodate}}`, are not reported. `output.row` is reported only for a SQL task's output; other tasks were not tested. Names with a hyphen are not reported: Databricks doesn't read `{{tasks.my-load.value.rows}}` as a reference and passes it on as text (same runs). Names in backticks were not tested and are not reported.
+- **Not reported:** a value whose name is also one of this job's parameters. The job parameter replaces it before the reference is read, and the run passes (probe `working_same_name`, Free Edition and a trial workspace, Databricks CLI v1.33.0, 2026-12-23).
 - **Checked:** Free Edition, Databricks CLI v1.32.0, 2026-12-22, two runs each, next to the correct forms, which ran and passed the value on.
 
 ### `reference_singular_plural`
@@ -699,6 +702,7 @@ The same mistakes in another task field, and `{{job.parameter.x}}` where `{{job.
 - **Fix:** write the form the finding suggests.
 - **Scope:** the same fields as `unknown_job_parameter`, also in a for-each task's inner task.
 - **Limits:** as for `run_job_reference_singular_plural`. A reference to a task that isn't in the job is `unknown_task_reference` only.
+- **A job parameter of the same name** changes nothing here: deploy rejects the reference before it could be replaced (Free Edition, Databricks CLI v1.33.0, 2026-12-23).
 - **Checked:** Free Edition, Databricks CLI v1.32.0, 2026-12-22, two deploys each, next to the correct forms, which deployed and ran.
 
 ### `run_job_notebook_params_reference`

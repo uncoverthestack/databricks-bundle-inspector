@@ -18,7 +18,7 @@ const task = (id: string | undefined) => id?.split(".").slice(2).join(".");
 
 describe("references with a singular for a plural (#902)", () => {
   test("passed to another job: each form is an error that says the run fails, on its line", async () => {
-    const found = (await inspect()).filter((issue) => issue.kind === PASSED_ON);
+    const found = (await inspect()).filter((issue) => issue.kind === PASSED_ON && !issue.taskId?.includes(".replaced."));
     expect(Object.fromEntries(found.map((issue) => [task(issue.taskId), issue.title]))).toEqual({
       "passed_on.tasks.value": "{{tasks.load.value.rows}} may not exist. Did you mean {{tasks.load.values.rows}}?",
       "passed_on.tasks.task": "{{task.load.values.rows}} may not exist. Did you mean {{tasks.load.values.rows}}?",
@@ -38,7 +38,7 @@ describe("references with a singular for a plural (#902)", () => {
   });
 
   test("in other task fields: each form is an error with deploy's own message", async () => {
-    const found = (await inspect()).filter((issue) => issue.kind === IN_TASK);
+    const found = (await inspect()).filter((issue) => issue.kind === IN_TASK && !issue.taskId?.includes(".replaced."));
     expect(found.map((issue) => task(issue.taskId)).sort()).toEqual(
       ["condition", "embedded", "job_parameter", "loop", "loop_inputs", "row", "spaced", "task", "types", "value"].map((key) => `in_task.tasks.${key}`),
     );
@@ -62,6 +62,12 @@ describe("references with a singular for a plural (#902)", () => {
   test("a task that isn't in the job is reported once, as an unknown task", async () => {
     expect((await near()).filter((issue) => issue.taskId?.endsWith(".unknown_task") && issue.severity === "error").map((issue) => issue.kind))
       .toEqual(["unknown_task_reference"]);
+  });
+
+  test("near miss (run_job_reference_singular_plural, run_job_parameter_singular, run_job_parameter_reference_with_dot): a job parameter of the same name replaces a Run Job value", async () => {
+    const errors = (await inspect()).filter((issue) => issue.taskId?.startsWith("resources.jobs.replaced.") && issue.severity === "error");
+    // Under another name nothing replaces it. In a notebook task deploy rejects it either way.
+    expect(errors.map((issue) => [task(issue.taskId), issue.kind])).toEqual([["replaced.tasks.run_job_other_name", PASSED_ON], ["replaced.tasks.notebook", IN_TASK]]);
   });
 
   test("only the listed words in their own place count, never a name that looks alike", () => {

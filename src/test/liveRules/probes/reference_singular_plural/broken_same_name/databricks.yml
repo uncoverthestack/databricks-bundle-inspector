@@ -1,0 +1,27 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      # Deploy checks the reference before this job parameter could replace it.
+      parameters:
+        - name: v
+          default: job
+        - name: source
+          default: parent-sentinel
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: call
+          depends_on:
+            - task_key: load
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              v: "{{tasks.load.value.rows}}"

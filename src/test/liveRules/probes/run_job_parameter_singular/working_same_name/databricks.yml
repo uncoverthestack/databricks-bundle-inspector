@@ -1,0 +1,34 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    child:
+      name: __NAME__-child
+      parameters:
+        - name: rows
+          default: child
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ./read.py
+    probe:
+      name: __NAME__
+      # The run uses this value: a job parameter replaces a task's value of the same name.
+      parameters:
+        - name: rows
+          default: job
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: call
+          depends_on:
+            - task_key: load
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              rows: "{{job.parameter.rows}}"

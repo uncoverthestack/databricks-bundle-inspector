@@ -656,6 +656,113 @@
             "task_key": "loop"
           }
         ]
+      },
+      "replaced": {
+        "name": "replaced",
+        "parameters": [
+          {
+            "default": "from-the-job",
+            "name": "v"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./load.py"
+            },
+            "task_key": "load"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{tasks.load.value.rows}}"
+              }
+            },
+            "task_key": "run_job_value"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{job.parameter.v}}"
+              }
+            },
+            "task_key": "run_job_parameter"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "v": "{{job.parameters.a.b}}"
+              }
+            },
+            "task_key": "run_job_dot"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              }
+            ],
+            "for_each_task": {
+              "inputs": "[\"a\"]",
+              "task": {
+                "run_job_task": {
+                  "job_id": "${resources.jobs.child.id}",
+                  "job_parameters": {
+                    "v": "{{tasks.load.value.rows}}"
+                  }
+                },
+                "task_key": "run_job_loop_inner"
+              }
+            },
+            "task_key": "run_job_loop"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              }
+            ],
+            "run_job_task": {
+              "job_id": "${resources.jobs.child.id}",
+              "job_parameters": {
+                "w": "{{tasks.load.value.rows}}"
+              }
+            },
+            "task_key": "run_job_other_name"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "load"
+              }
+            ],
+            "notebook_task": {
+              "base_parameters": {
+                "v": "{{tasks.load.value.rows}}"
+              },
+              "notebook_path": "./show.py"
+            },
+            "task_key": "notebook"
+          }
+        ]
       }
     }
   },

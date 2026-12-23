@@ -53,6 +53,15 @@ describe("a hyphenated name without backticks (#1124)", () => {
     expect((await inspect("passed_as_text")).filter((issue) => issue.severity === "error")).toEqual([]);
   });
 
+  test("a hyphenated value key of a task that isn't in the job is one mistake, not two", async () => {
+    const found = (await inspect("missing_task")).filter((issue) => issue.severity !== "info").map((issue) => `${task(issue.taskId)}:${issue.kind}`);
+    expect(found.sort()).toEqual([
+      // Two references, and the second one is real: deploy fails on it.
+      `both:${AS_TEXT}`, "both:unknown_task_reference",
+      `bare:${AS_TEXT}`, "hyphen_in_backticks:unknown_task_reference", "no_hyphen:unknown_task_reference", `quoted_task:${AS_TEXT}`,
+    ].sort());
+  });
+
   test("in a condition and a loop's inputs deploy fails, so it is an error", async () => {
     const found = (await inspect("refused")).filter((issue) => issue.severity === "error");
     expect(found.map((issue) => [issue.kind, task(issue.taskId), issue.title])).toEqual([

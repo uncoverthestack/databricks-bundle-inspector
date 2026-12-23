@@ -1,7 +1,7 @@
 {
   "check": "run_job_reference_singular_plural",
   "issue": 902,
-  "note": "docs/checks.md#run_job_reference_singular_plural: Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each.",
+  "note": "docs/checks.md#run_job_reference_singular_plural: Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each. The working_same_name variants: Databricks CLI v1.33.0, 2026-12-23, two or more runs each, on Free Edition and a trial workspace.",
   "variants": {
     "broken": {
       "validate": "pass",
@@ -46,6 +46,16 @@
       "failsWith": "Some iterations failed"
     },
     "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_same_name": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_same_name_loop": {
       "validate": "pass",
       "deploy": "pass",
       "run": "pass"

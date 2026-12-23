@@ -1284,8 +1284,11 @@ export function findJobSettingProblems(
             ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "run_job_task", "notebook_params", ...(key === undefined ? [] : [key])], options)),
           });
         }
+        // A job parameter of the same name replaces the value before it is resolved, so a wrong
+        // reference there never fails the run (live, CLI v1.33.0, 2026-12-23).
+        const usedJobParameters = Object.entries(record(runJob.job_parameters)).filter(([key]) => !known.includes(key));
         // `{{job.parameter.x}}` (singular) deploys, then the run fails resolving it (#790).
-        for (const [key, value] of Object.entries(record(runJob.job_parameters))) {
+        for (const [key, value] of usedJobParameters) {
           const name = typeof value === "string" ? SINGULAR_JOB_PARAMETER.exec(value)?.[1] : undefined;
           if (name === undefined) continue;
           findings.push({
@@ -1302,7 +1305,7 @@ export function findJobSettingProblems(
           if (typeof value === "string") passedAsText(value, prefix, ["run_job_task", "job_parameters", key], inTask);
         }
         // "value" for "values" and the like, passed to another job: deploy passes, the run fails (#902).
-        for (const [key, value] of Object.entries(record(runJob.job_parameters))) {
+        for (const [key, value] of usedJobParameters) {
           if (typeof value !== "string") continue;
           for (const mistake of wordFormMistakes(value)) {
             // `{{job.parameter.x}}` here is run_job_parameter_singular, above.
@@ -1323,7 +1326,7 @@ export function findJobSettingProblems(
         }
         // A dotted name passes deploy here, then the run fails, even when the caller declares it (#939).
         const dottedNames = new Set<string>();
-        for (const [key, value] of Object.entries(record(runJob.job_parameters))) {
+        for (const [key, value] of usedJobParameters) {
           if (typeof value !== "string") continue;
           for (const [, name] of value.matchAll(PLAIN_DOTTED_JOB_PARAMETER)) {
             if (!name) continue;
@@ -1453,14 +1456,15 @@ export function findJobSettingProblems(
           }
 
           // Any field of a task that doesn't exist fails deploy, task values too, here and in
-          // a notebook's parameters (#871, #926). An unquoted hyphen has its own
-          // finding, above.
+          // a notebook's parameters (#871, #926). An unquoted hyphen has its own finding, above.
           if (taskNamesKnown) {
             for (const match of text.matchAll(TASK_REFERENCE)) {
               const referenced = match[1] ?? match[2]!;
               const field = match[3]!;
               if (knownTaskNames.has(referenced)) continue;
               if (match[2]?.includes("-") === true) continue;
+              // Nor is one with a hyphenated value key a reference: it is passed on as text, and deploy passes (#1124).
+              if (path[0] !== "condition_task" && path[0] !== "for_each_task" && unquotedReferences(match[0]).length > 0) continue;
               const kind = "unknown_task_reference";
               if (reported.has(`${kind}:${referenced}:${prefix.length}`)) continue;
               reported.add(`${kind}:${referenced}:${prefix.length}`);
