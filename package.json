@@ -129,6 +129,11 @@
         "title": "Open Bundle Changes"
       },
       {
+        "command": "databricksBundleInspector.sidebar.compareWith",
+        "title": "Compare with Another Branch",
+        "icon": "$(git-branch)"
+      },
+      {
         "command": "databricksBundleInspector.chooseProfile",
         "title": "Choose Databricks Login Profile",
         "icon": "$(edit)"
@@ -309,6 +314,10 @@
           "when": "false"
         },
         {
+          "command": "databricksBundleInspector.sidebar.compareWith",
+          "when": "false"
+        },
+        {
           "command": "databricksBundleInspector.sidebar.checkAgain",
           "when": "false"
         },
@@ -379,6 +388,11 @@
         {
           "command": "databricksBundleInspector.sidebar.openSignInTerminal",
           "when": "view == databricksBundleInspector.bundles && viewItem == graph.signIn",
+          "group": "inline"
+        },
+        {
+          "command": "databricksBundleInspector.sidebar.compareWith",
+          "when": "view == databricksBundleInspector.bundles && viewItem == changes.pick",
           "group": "inline"
         },
         {
@@ -470,6 +484,7 @@
     "test:e2e:overview": "npm run test:e2e -- --suite overview --fixture src/test/e2e/fixtures/overview",
     "test:e2e:pipeline-flow": "npm run test:e2e -- --suite pipelineFlow --fixture src/test/e2e/fixtures/pipeline-flow",
     "test:e2e:lakebase-branches": "npm run test:e2e -- --suite lakebaseBranches --fixture src/test/fixtures/lakebase-branches",
+    "test:e2e:bundle-changes": "npm run test:e2e -- --suite bundleChanges --fixture src/test/e2e/fixtures/bundle-changes",
     "test:e2e:runtime-secrets": "npm run test:e2e -- --suite runtimeSecrets --fixture src/test/fixtures/runtime-secrets"
   },
   "dependencies": {

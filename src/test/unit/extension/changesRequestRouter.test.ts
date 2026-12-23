@@ -19,6 +19,8 @@ describe("a request from the Bundle Changes tab", () => {
     { type: "selectTarget", target: "dev" },
     { type: "selectTarget", target: null },
     { type: "compareWith", choice: "lastCommit" },
+    { type: "compareWith", choice: "branch" },
+    { type: "compareWith", choice: "branch", branch: "develop" },
     { type: "compareAgain" },
     { type: "openFile", path: "/b/a.py", line: 3, column: undefined },
     { type: "openLocation", location },

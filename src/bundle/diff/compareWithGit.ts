@@ -41,7 +41,7 @@ const OLDEST_CLI_FOR_DIFF = "v1.26.0";
 export interface CompareOptions {
   /** The folder with `databricks.yml`. */
   bundleRoot: string;
-  /** Compare with where the work split from this branch, such as `origin/develop`, instead of the branch it was made from. */
+  /** Compare with where the work split from this branch, such as `origin/develop`, instead of what `startingPoint` finds. */
   branch?: string;
   /** Compare with this commit instead: `HEAD` for what isn't committed yet. */
   commit?: string;

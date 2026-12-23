@@ -80,6 +80,7 @@ import {
 } from "./telemetry/events.js";
 import { BranchStarts } from "./extension/branchStarts.js";
 import { ChangesPanel } from "./extension/changesPanel.js";
+import type { PickedBranch } from "./extension/changesSession.js";
 import { openFileFromPanel } from "./extension/openFile.js";
 import { isBundlePath, isOpenFilePathAllowed } from "./extension/paths.js";
 import {
@@ -139,6 +140,7 @@ import {
   BUNDLES_VIEW,
   BundlesTreeProvider,
   CHANGES_COMMAND,
+  COMPARE_WITH_COMMAND,
   CHOOSE_CLI_COMMAND,
   OPEN_PROBLEMS_COMMAND,
   OPEN_NOT_CHECKED_COMMAND,
@@ -877,11 +879,20 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   let contextMenuSelection = "";
 
   // The branch each bundle's changes are counted from, and the tab that shows them (#1145).
-  const branchStarts = new BranchStarts(() => refreshSidebar?.());
+  const PICKED_BRANCHES_KEY = "bundleChanges.pickedBranches";
+  const pickedBranches = () => extensionContext.workspaceState.get<Record<string, PickedBranch>>(PICKED_BRANCHES_KEY, {});
+  const branchStarts = new BranchStarts({ onChange: () => refreshSidebar?.(), pickedBranch: (bundleRoot) => pickedBranches()[bundleRoot] });
   const changesPanel = new ChangesPanel({
     extensionUri: extensionContext.extensionUri,
     cliPath: currentConfiguredCliPath,
     branchStart: (bundleRoot) => branchStarts.look(bundleRoot),
+    pickedBranch: (bundleRoot) => pickedBranches()[bundleRoot],
+    pickBranch: (bundleRoot, branch) => {
+      const { [bundleRoot]: before, ...others } = pickedBranches();
+      if (before?.ref === branch?.ref) return;
+      void extensionContext.workspaceState.update(PICKED_BRANCHES_KEY, branch ? { ...others, [bundleRoot]: { name: branch.name, ref: branch.ref } } : others);
+      void branchStarts.look(bundleRoot);
+    },
     onSelection: (text) => (contextMenuSelection = text),
   });
   extensionContext.subscriptions.push(changesPanel);
@@ -1773,6 +1784,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         const shown = displayedInspection.current;
         return shown ? { bundleRoot: shown.data.bundleRoot, checkedAt: shown.checkedAt.toISOString() } : undefined;
       }),
+      // What the Bundle Changes tab was last sent (#1145).
+      vscode.commands.registerCommand("databricksBundleInspector.test.changesMessage", () => changesPanel.lastSent),
       // What the sidebar shows: its rows' text, as the views are built from it.
       vscode.commands.registerCommand("databricksBundleInspector.test.telemetryEvents", () => [...loggedEvents]),
       vscode.commands.registerCommand("databricksBundleInspector.test.sidebar", () => {
@@ -1783,7 +1796,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
             root: bundle.root,
             ...bundleRow(bundle),
             graph: graphRow(bundle),
-            changes: changesRow(branchStarts.known(bundle.root) ?? { leftIt: false }),
+            changes: changesRow(branchStarts.known(bundle.root) ?? {}),
             problems: problemsRow(bundle),
             notChecked: notCheckedRow(bundle),
             targets: targetsRow(bundle),
@@ -2125,6 +2138,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       return openGraph(element.root);
     }),
     vscode.commands.registerCommand(CHANGES_COMMAND, (element?: BundlesElement) => element && changesPanel.open(element.root)),
+    vscode.commands.registerCommand(COMPARE_WITH_COMMAND, (element?: BundlesElement) => element && changesPanel.pickBranch(element.root)),
     vscode.commands.registerCommand("databricksBundleInspector.openChanges", () => openChanges()),
     vscode.commands.registerCommand("databricksBundleInspector.sidebar.checkAgain", (element?: BundlesElement) => {
       if (!element) return undefined;

@@ -12,12 +12,14 @@ export type CompareChoice = "start" | "branch" | "lastCommit";
 
 export interface ComparedWith {
   choice: CompareChoice;
-  /** As people say it, without `origin/`. Not known until the first comparison is done. */
+  /** As people say it, without `origin/`. Not known until the first comparison is done, or when Git has no record of it. */
   branch?: string;
-  /** The branch `start` compares with, for its entry in the menu while something else is picked. */
+  /** The branch `start` compares with, for its entry in the menu. Without one there is no such entry. */
   startBranch?: string;
   /** The current branch was made from it. Not so on that branch itself, or with no branch checked out. */
   leftIt?: boolean;
+  /** Other branches to offer, by name. */
+  others?: string[];
 }
 
 export type ChangesState =
@@ -35,8 +37,8 @@ export type ChangesMessage = { type: "bundleChanges"; bundleRoot: string; bundle
 export type ChangesRequest =
   | { type: "webviewReady" }
   | { type: "selectTarget"; target: string | null }
-  /** `branch` opens the list of branches. */
-  | { type: "compareWith"; choice: CompareChoice }
+  /** `branch` is one of the names offered, or opens the list of every branch without one. */
+  | { type: "compareWith"; choice: CompareChoice; branch?: string }
   | { type: "compareAgain" }
   /** A file of today's bundle, as the graph names it. */
   | { type: "openFile"; path: string; line: number | undefined; column: number | undefined }

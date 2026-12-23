@@ -30,7 +30,8 @@ jest.mock(
 );
 
 import { BundlesTreeProvider } from "../../../extension/sidebarView.js";
-import type { SidebarBundle } from "../../../extension/sidebar.js";
+import type { RowStart } from "../../../extension/branchStarts.js";
+import { changesRow, type SidebarBundle } from "../../../extension/sidebar.js";
 
 const bundle = (root: string): SidebarBundle => ({
   root,
@@ -56,7 +57,7 @@ describe("BundlesTreeProvider", () => {
         return roots.map(bundle);
       },
       { light: {} as never, dark: {} as never },
-      () => ({ branch: "main", leftIt: true }),
+      () => ({ start: { branch: "main", leftIt: true, others: [] } }),
     );
     const render = () => {
       const top = tree.getChildren();
@@ -88,7 +89,7 @@ describe("BundlesTreeProvider", () => {
     const asked: string[] = [];
     const tree = new BundlesTreeProvider(() => ["/w/a", "/w/b", "/w/plain"].map(bundle), { light: {} as never, dark: {} as never }, (root) => {
       asked.push(root);
-      return root === "/w/plain" ? undefined : { branch: "main", leftIt: true };
+      return root === "/w/plain" ? undefined : { start: { branch: "main", leftIt: true, others: [] } };
     });
     const [a, , plain] = tree.getChildren();
     for (const element of tree.getChildren()) tree.getTreeItem(element);
@@ -98,9 +99,23 @@ describe("BundlesTreeProvider", () => {
     expect(asked).not.toContain("/w/b");
     const row = tree.getTreeItem(tree.element("changes", "/w/a"));
     expect(row).toMatchObject({
-      label: "Changes vs main",
+      label: "Changes",
+      description: "vs main",
+      contextValue: "changes",
       tooltip: "Compares this bundle with where your branch left main. Click to see what changed.",
       command: { command: "databricksBundleInspector.sidebar.openChanges", arguments: [{ kind: "changes", root: "/w/a" }] },
     });
+  });
+
+  const develop = { name: "develop", ref: "refs/heads/develop", isOnServer: false };
+  test.each<[string, RowStart, string, boolean]>([
+    ["vs trunk", { start: { branch: "trunk", ref: "refs/remotes/azure/trunk", leftIt: true, others: [] } }, "Compares this bundle with where your branch left trunk. Click to see what changed.", false],
+    ["vs develop", { start: { branch: "main", leftIt: true, others: [] }, picked: develop }, "Compares this bundle with the last commit shared with develop. Click to see what changed.", true],
+    ["vs last commit", { start: { leftIt: false, isLastCommit: true, others: [] } }, "Compares this bundle with your last commit. Click to see what changed.", false],
+    ["pick a branch", { start: { leftIt: false, others: [develop] } }, "This repository has no main or master branch. Click to pick the branch to compare this bundle with.", true],
+    // Git hasn't answered yet, or can't.
+    ["", {}, "Click to see what changed in this bundle.", false],
+  ])("beside Changes it says '%s', and never main by itself", (description, start, tooltip, canPick) => {
+    expect(changesRow(start)).toEqual({ description, tooltip, canPick });
   });
 });

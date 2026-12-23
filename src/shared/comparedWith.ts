@@ -8,7 +8,10 @@ export function oldVersionWords({ choice, branch, leftIt }: ComparedWith): strin
   return leftIt ? `where your branch left ${branch}` : `the last commit shared with ${branch}`;
 }
 
-/** The menu's own entry, such as `Changes vs main`. */
-export function comparedWithLabel({ choice, branch }: ComparedWith): string {
-  return choice === "lastCommit" ? "Changes vs last commit" : branch === undefined ? "Changes on this branch" : `Changes vs ${branch}`;
+/** The same in two words, such as `vs trunk`. Nothing while no branch is known: `main` is never assumed. */
+export function versusWords({ choice, branch }: ComparedWith): string | undefined {
+  return choice === "lastCommit" ? "vs last commit" : branch === undefined ? undefined : `vs ${branch}`;
 }
+
+/** Git has no record of the branch this one was made from, and there is no `main` or `master`: only the user can say. */
+export const needsBranch = ({ choice, branch, others }: ComparedWith): boolean => choice === "start" && branch === undefined && others !== undefined;

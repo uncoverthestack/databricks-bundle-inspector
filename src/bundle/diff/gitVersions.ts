@@ -102,76 +102,17 @@ export async function commitOf(folder: string, ref: string): Promise<string | un
   return ref.startsWith("-") ? undefined : ask(folder, "rev-parse", "-q", "--verify", `${ref}^{commit}`);
 }
 
-/**
- * The branch the current one was made from: VS Code's record in the Git settings, then Git's own log
- * of how the branch was made. The steps of `getBranchBase` in VS Code's Git extension, but nothing is
- * written, and the branch's own copy on the server is never the answer: after a second clone, Git's
- * log names exactly that, and the comparison would say nothing changed.
- */
-async function recordedBase(folder: string): Promise<string | undefined> {
-  const branch = await ask(folder, "symbolic-ref", "-q", "--short", "HEAD");
-  if (!branch) return undefined;
-  const remotes = (await ask(folder, "remote"))?.split("\n") ?? [];
-  const onServer = async (name: string | undefined): Promise<string | undefined> => {
-    if (!name || remotes.some((remote) => name === `${remote}/${branch}`)) return undefined;
-    return (await ask(folder, "rev-parse", "-q", "--verify", `refs/remotes/${name}`)) ? name : undefined;
-  };
-  const upstream = async (name: string) => onServer(await ask(folder, "rev-parse", "--abbrev-ref", `${name}@{upstream}`));
+const checkedOutBranch = (folder: string) => ask(folder, "symbolic-ref", "-q", "--short", "HEAD");
 
-  const recorded = await onServer(await ask(folder, "config", "--get", `branch.${branch}.vscode-merge-base`));
-  if (recorded) return recorded;
-
-  const log = async (ref: string, pattern: string) =>
-    (await ask(folder, "reflog", "show", "--format=%gs", `--grep-reflog=${pattern}`, ref, "--"))?.split("\n") ?? [];
-  const created = await log(`refs/heads/${branch}`, "branch: Created from *.");
-  const from = created.length === 1 ? /Created from (.*)$/.exec(created[0]!)?.[1] : undefined;
-  if (!from) return undefined;
-  if (from !== "HEAD") {
-    return (await onServer(from.replace(/^refs\/remotes\//, ""))) ?? (await upstream(from.replace(/^refs\/heads\//, "")));
-  }
-  // Made from whatever was checked out: the last switch to this branch says what that was.
-  const switches = (await log("HEAD", "checkout: moving from .* to .*")).filter((line) => line.endsWith(` to ${branch}`));
-  const previous = /moving from (\S+) to /.exec(switches.at(-1) ?? "")?.[1];
-  return previous ? upstream(previous) : undefined;
+/** The servers this repository knows, `origin` first: people call theirs `upstream` or `azure` too. */
+async function serverNames(folder: string): Promise<string[]> {
+  const names = (await ask(folder, "remote"))?.split("\n") ?? [];
+  return [...names.filter((name) => name === "origin"), ...names.filter((name) => name !== "origin")];
 }
 
-type StartingPoint = { branch: string; commit: string } | { branch?: string; commit?: undefined };
-
-/** The commit where the branch started, as a pull request compares: the last one it shares with the branch it came from. */
-export async function startingPoint(folder: string, chosen?: string): Promise<StartingPoint> {
-  const candidates = chosen !== undefined
-    ? [async () => chosen]
-    : [
-        () => recordedBase(folder),
-        () => ask(folder, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"),
-        ...["origin/main", "origin/master", "main", "master"].map((name) => async () => name),
-      ];
-  for (const candidate of candidates) {
-    const branch = await candidate();
-    if (!branch || !(await commitOf(folder, branch))) continue;
-    const commit = (await ask(folder, "merge-base", branch, "HEAD"))?.split("\n")[0];
-    return commit ? { branch, commit } : { branch };
-  }
-  return {};
-}
-
-export interface BranchStart {
-  /** The branch the work started from, as people say it: `main` for `origin/main`. Not known in a repository with one odd branch. */
-  branch?: string;
-  /** The same as Git says it. */
-  ref?: string;
-  /** The checked-out branch was made from it. Not so on that branch itself, or with no branch checked out. */
-  leftIt: boolean;
-}
-
-/** What `startingPoint` compares with, in the words a menu needs. */
-export async function branchStart(folder: string): Promise<BranchStart> {
-  const [{ branch: ref }, current, remotes] = await Promise.all([startingPoint(folder), ask(folder, "symbolic-ref", "-q", "--short", "HEAD"), ask(folder, "remote")]);
-  if (ref === undefined) return { leftIt: false };
-  const remote = remotes?.split("\n").find((name) => ref.startsWith(`${name}/`));
-  const short = remote === undefined ? ref : ref.slice(remote.length + 1);
-  // On `main`, `origin/main` is another thing: what isn't pushed yet is the difference.
-  return { branch: short === current ? ref : short, ref, leftIt: current !== undefined && current !== short };
+/** What Git's own log of a branch, or of HEAD, says happened: the entries that match, the newest first. */
+async function gitLog(folder: string, ref: string, pattern: string): Promise<string[]> {
+  return (await ask(folder, "reflog", "show", "--format=%gs", `--grep-reflog=${pattern}`, ref, "--"))?.split("\n") ?? [];
 }
 
 export interface Branch {
@@ -182,6 +123,127 @@ export interface Branch {
   isOnServer: boolean;
 }
 
+const branchOf = (ref: string): Branch => ({ name: ref.replace(/^refs\/(?:heads|remotes)\//, ""), ref, isOnServer: ref.startsWith("refs/remotes/") });
+
+/**
+ * The branch the current one was made from: VS Code's record in the Git settings, then Git's own log
+ * of how the branch was made. The steps of `getBranchBase` in VS Code's Git extension, but nothing is
+ * written, and the branch's own copy on the server is never the answer: after a second clone, Git's
+ * log names exactly that, and the comparison would say nothing changed. A branch the server never had
+ * is an answer too, as in a repository without a server.
+ */
+async function recordedBase(folder: string, branch: string, servers: readonly string[]): Promise<Branch | undefined> {
+  const existing = async (ref: string) => ((await ask(folder, "rev-parse", "-q", "--verify", ref)) ? branchOf(ref) : undefined);
+  const onServer = async (name: string | undefined) => (!name || servers.some((server) => name === `${server}/${branch}`) ? undefined : existing(`refs/remotes/${name}`));
+  /** A branch as Git's log names it: its copy on the server, or the branch itself when it never had one. */
+  const named = async (name: string) => {
+    const upstream = await onServer(await ask(folder, "rev-parse", "--abbrev-ref", `${name}@{upstream}`));
+    if (upstream || name === branch) return upstream;
+    // Merged and deleted on the server: what is left here is out of date.
+    return (await ask(folder, "config", "--get", `branch.${name}.merge`)) ? undefined : existing(`refs/heads/${name}`);
+  };
+
+  const recorded = await onServer(await ask(folder, "config", "--get", `branch.${branch}.vscode-merge-base`));
+  if (recorded) return recorded;
+
+  const created = await gitLog(folder, `refs/heads/${branch}`, "branch: Created from *.");
+  const from = created.length === 1 ? /Created from (.*)$/.exec(created[0]!)?.[1] : undefined;
+  if (!from) return undefined;
+  if (from !== "HEAD") return (await onServer(from.replace(/^refs\/remotes\//, ""))) ?? named(from.replace(/^refs\/heads\//, ""));
+  // Made from whatever was checked out: the last switch to this branch says what that was.
+  const switches = (await gitLog(folder, "HEAD", "checkout: moving from .* to .*")).filter((line) => line.endsWith(` to ${branch}`));
+  const previous = /moving from (\S+) to /.exec(switches.at(-1) ?? "")?.[1];
+  return previous ? named(previous) : undefined;
+}
+
+/** The branch each server says is its first, such as `refs/remotes/origin/trunk`. */
+const serverDefaults = async (folder: string, servers: readonly string[]) =>
+  (await Promise.all(servers.map((server) => ask(folder, "symbolic-ref", "-q", `refs/remotes/${server}/HEAD`)))).filter((ref) => ref !== undefined);
+
+/**
+ * What a branch is compared with when nobody picked: the branch Git recorded that it was made from,
+ * else `main` or `master`. With neither there is no answer, and one is asked for: no other name is a
+ * safe guess. A branch made from no other is compared with its copy on the server, or with its last
+ * commit when there is none.
+ */
+async function defaultBase(folder: string, current: string | undefined, servers: readonly string[]): Promise<Branch | "lastCommit" | undefined> {
+  const recorded = current === undefined ? undefined : await recordedBase(folder, current, servers);
+  if (recorded) return recorded;
+  const own = `refs/heads/${current}`;
+  const usual = ["main", "master"].flatMap((name) => servers.map((server) => `refs/remotes/${server}/${name}`));
+  for (const ref of [...usual, "refs/heads/main", "refs/heads/master"]) {
+    if (await commitOf(folder, ref)) return ref === own ? "lastCommit" : branchOf(ref);
+  }
+  if (current === undefined) return undefined;
+
+  const copies = servers.map((server) => `refs/remotes/${server}/${current}`);
+  const [branches, defaults, first] = await Promise.all([otherBranches(folder), serverDefaults(folder, servers), gitLog(folder, own, "commit (initial).*")]);
+  const isMadeFromNone = first.length > 0 || defaults.some((ref) => copies.includes(ref)) || branches.every(({ ref }) => copies.includes(ref));
+  return isMadeFromNone ? (branches.find(({ ref }) => copies.includes(ref)) ?? "lastCommit") : undefined;
+}
+
+/** With a commit and no branch, the start is the last commit: this branch was made from no other. */
+type StartingPoint = { branch?: string; commit: string } | { branch?: string; commit?: undefined };
+
+/** The commit where the branch started, as a pull request compares: the last one it shares with the branch it came from. */
+export async function startingPoint(folder: string, chosen?: string): Promise<StartingPoint> {
+  let base = chosen !== undefined ? { name: chosen, ref: chosen } : undefined;
+  if (!base) {
+    const [head, current, servers] = await Promise.all([lastCommit(folder), checkedOutBranch(folder), serverNames(folder)]);
+    const found = head === undefined ? undefined : await defaultBase(folder, current, servers);
+    if (head !== undefined && found === "lastCommit") return { commit: head };
+    if (found !== "lastCommit") base = found;
+  }
+  if (!base || !(await commitOf(folder, base.ref))) return {};
+  const commit = (await ask(folder, "merge-base", base.ref, "HEAD"))?.split("\n")[0];
+  return { branch: base.name, ...(commit ? { commit } : {}) };
+}
+
+/** Enough to have the right one among them. Every branch is in the list "another branch" opens. */
+const BRANCHES_TO_OFFER = 4;
+
+export interface BranchStart {
+  /** The branch the work is compared with, as people say it: `trunk` for `origin/trunk`. Not known when Git has no record of it and there is no `main` or `master`. */
+  branch?: string;
+  /** Its full name in Git. */
+  ref?: string;
+  /** The checked-out branch was made from it. Not so on that branch itself, or with no branch checked out. */
+  leftIt: boolean;
+  /** The checked-out branch was made from no other, and the server has no copy of it: the last commit is the start. */
+  isLastCommit?: true;
+  /** The checked-out branch. */
+  current?: string;
+  /** Other branches to offer, by the names people say: the server's first one, then the last one worked on. */
+  others: Branch[];
+}
+
+/** What `startingPoint` compares with, and what else could be, in the words a menu needs. */
+export async function branchStart(folder: string): Promise<BranchStart> {
+  const [head, current, servers] = await Promise.all([lastCommit(folder), checkedOutBranch(folder), serverNames(folder)]);
+  if (head === undefined) return { leftIt: false, others: [] };
+  const [base, branches, defaults] = await Promise.all([defaultBase(folder, current, servers), otherBranches(folder), serverDefaults(folder, servers)]);
+  const short = ({ name, isOnServer }: Branch) => {
+    const server = isOnServer ? servers.find((candidate) => name.startsWith(`${candidate}/`)) : undefined;
+    return server === undefined ? name : name.slice(server.length + 1);
+  };
+  const baseName = base === undefined || base === "lastCommit" ? undefined : short(base);
+  // One entry for a branch and its copy on the server, which is where a pull request goes.
+  const byName = new Map<string, Branch>();
+  const first = branches.filter(({ ref }) => defaults.includes(ref));
+  for (const branch of [...first, ...branches]) {
+    const name = short(branch);
+    if (name === current || name === baseName) continue;
+    if (!byName.get(name)?.isOnServer) byName.set(name, { ...branch, name });
+  }
+  return {
+    ...(current !== undefined ? { current } : {}),
+    leftIt: baseName !== undefined && current !== undefined && current !== baseName,
+    // On `main`, `origin/main` is another thing: what isn't pushed yet is the difference.
+    ...(base === "lastCommit" ? { isLastCommit: true as const } : base ? { branch: baseName === current ? base.name : baseName!, ref: base.ref } : {}),
+    others: [...byName.values()].slice(0, BRANCHES_TO_OFFER),
+  };
+}
+
 /** Every branch but the one checked out, the last one worked on first. */
 export async function otherBranches(folder: string): Promise<Branch[]> {
   const current = await ask(folder, "symbolic-ref", "-q", "HEAD");
@@ -189,7 +251,7 @@ export async function otherBranches(folder: string): Promise<Branch[]> {
   return found.split("\n").flatMap((line) => {
     const [ref = "", pointsTo] = line.split("\0");
     // `origin/HEAD` is another name for one of the others.
-    return ref === "" || pointsTo || ref === current ? [] : [{ name: ref.replace(/^refs\/(?:heads|remotes)\//, ""), ref, isOnServer: ref.startsWith("refs/remotes/") }];
+    return ref === "" || pointsTo || ref === current ? [] : [branchOf(ref)];
   });
 }
 

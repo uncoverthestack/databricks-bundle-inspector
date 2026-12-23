@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, jest, test } from "@jest/globals";
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { existsSync, realpathSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type * as CliModule from "../../../databricksCli/validateDatabricksCli.js";
@@ -112,6 +112,16 @@ describe("a branch compared with where it started", () => {
     await mine.git("checkout", "-q", "develop");
     await mine.git("checkout", "-qb", "next");
     expect(await compare(mine)).toMatchObject({ base: { branch: "origin/develop" } });
+  });
+
+  test("on the only branch, what isn't committed yet, and no branch is named", async () => {
+    const repository = await GitRepository.create(path.join(folder, String(made++)), BEFORE);
+    await repository.git("branch", "-m", "main", "trunk");
+    await repository.write({ "resources/c.yml": jobs({ c: "three" }) });
+    const diff = await compare(repository);
+    expect(names(diff)).toEqual(["added c"]);
+    expect(diff).toMatchObject({ base: { commit: await repository.git("rev-parse", "HEAD") } });
+    expect(diff).not.toHaveProperty("base.branch");
   });
 
   test("changed Python files, for a bundle that has some", async () => {
@@ -255,6 +265,29 @@ describe("when there is nothing to compare, the reason", () => {
     const { diff, oldCommit } = await compareToDraw({ bundleRoot: broken.root });
     expect([diff.status, oldCommit]).toEqual(["cannotCompare", await broken.git("rev-parse", "main")]);
     expect(await compareToDraw({ bundleRoot: broken.root, branch: "nope" })).not.toHaveProperty("oldCommit");
+  });
+
+  test("the line of an error is given from the bundle folder, however the CLI writes the path", async () => {
+    const failing = (written: (root: string) => string) =>
+      mockValidate.mockImplementation(async (root) => ({
+        ok: false,
+        error: { error: "Bundle validation failed", bundleDir: root, bundleName: "t", diagnostics: [{ severity: "error", message: "bad", path: written(root), line: 4 }] },
+      }));
+    const repository = await branch();
+    const linked = path.join(folder, `linked-${made++}`);
+    await symlink(repository.root, linked, "junction");
+    const place = async (bundleRoot: string) => {
+      const { diff } = await compareToDraw({ bundleRoot });
+      return diff.status === "cannotCompare" && diff.reason.code === "notLoaded" ? diff.reason.location?.file : diff;
+    };
+    failing((root) => path.join(root, "resources", "b.yml"));
+    expect([await place(repository.root), await place(linked)]).toEqual(["resources/b.yml", "resources/b.yml"]);
+    failing((root) => path.join(realpathSync(root), "resources", "b.yml"));
+    expect(await place(linked)).toBe("resources/b.yml");
+    failing(() => path.join("resources", "b.yml"));
+    expect(await place(repository.root)).toBe("resources/b.yml");
+    failing((root) => path.join(path.dirname(root), "shared.yml"));
+    expect(await place(repository.root)).toBe("../shared.yml");
   });
 
   test("a preinit script, when files are included", async () => {

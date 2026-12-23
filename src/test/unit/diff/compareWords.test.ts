@@ -1,21 +1,21 @@
 import { describe, expect, test } from "@jest/globals";
 import type { CannotCompare, NotAnalyzed } from "../../../bundle/diff/bundleDiff.js";
-import { comparedWithLabel, oldVersionWords } from "../../../shared/comparedWith.js";
+import { needsBranch, oldVersionWords, versusWords } from "../../../shared/comparedWith.js";
 import { cannotCompareWords, listed, noChangesWords, notComparedNotes } from "../../../webview/lib/compareWords.js";
 import type { ComparedWith } from "../../../shared/changesMessages.js";
 
-const FROM_MAIN: ComparedWith = { choice: "start", branch: "main", leftIt: true };
+const FROM_MAIN: ComparedWith = { choice: "start", branch: "main", startBranch: "main", leftIt: true };
 
 describe("what the bundle is compared with", () => {
-  test.each<[ComparedWith, string, string]>([
-    [FROM_MAIN, "Changes vs main", "where your branch left main"],
-    [{ choice: "branch", branch: "develop", leftIt: true }, "Changes vs develop", "where your branch left develop"],
+  test.each<[ComparedWith, string | undefined, string]>([
+    [FROM_MAIN, "vs main", "where your branch left main"],
+    [{ choice: "branch", branch: "develop", leftIt: true }, "vs develop", "where your branch left develop"],
     // On main itself, or with no branch checked out.
-    [{ choice: "start", branch: "origin/main" }, "Changes vs origin/main", "the last commit shared with origin/main"],
-    [{ choice: "lastCommit" }, "Changes vs last commit", "your last commit"],
-    [{ choice: "start" }, "Changes on this branch", "where your branch started"],
+    [{ choice: "start", branch: "origin/main" }, "vs origin/main", "the last commit shared with origin/main"],
+    [{ choice: "lastCommit" }, "vs last commit", "your last commit"],
+    [{ choice: "start" }, undefined, "where your branch started"],
   ])("%j", (comparedWith, label, words) => {
-    expect([comparedWithLabel(comparedWith), oldVersionWords(comparedWith)]).toEqual([label, words]);
+    expect([versusWords(comparedWith), oldVersionWords(comparedWith)]).toEqual([label, words]);
   });
 });
 
@@ -55,6 +55,23 @@ describe("why nothing could be compared", () => {
     expect(REASONS.filter((reason) => offersOf(reason).length > 0).map((reason) => ("version" in reason ? `${reason.code} ${reason.version}` : reason.code))).toEqual([
       "noBranch", "noBranch", "noCommonCommit", "noBundle old", "notLoaded old", "preinitScript old",
     ]);
+  });
+
+  test("the branch it is compared with by itself is offered only when there is one", () => {
+    expect(cannotCompareWords({ code: "noBundle", version: "old" }, { choice: "lastCommit" }).offers).toEqual(["branch"]);
+    expect(cannotCompareWords({ code: "noBundle", version: "old" }, { choice: "lastCommit", startBranch: "trunk" }).offers).toEqual(["start", "branch"]);
+  });
+
+  test("without a main or master the branches there are can be picked, and that is no fault", () => {
+    const unknown: ComparedWith = { choice: "start", leftIt: false, others: ["trunk", "develop"] };
+    expect([needsBranch(unknown), needsBranch(FROM_MAIN), needsBranch({ choice: "start" })]).toEqual([true, false, false]);
+    expect(cannotCompareWords({ code: "noBranch", lastCommit: "c" }, unknown)).toEqual({
+      title: "Pick a branch to compare with.",
+      next: "This repository has no main or master branch.",
+      offers: ["branch", "lastCommit"],
+      branches: ["trunk", "develop"],
+    });
+    expect(cannotCompareWords({ code: "noBranch", branch: "gone", lastCommit: "c" }, { choice: "branch", branch: "gone", others: ["trunk"] })).toMatchObject({ title: "Branch gone was not found.", branches: ["trunk"] });
   });
 
   test("a new bundle is said to be new, with where it wasn't", () => {

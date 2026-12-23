@@ -6,7 +6,7 @@
 import type { CannotCompare, DiffLocation, DiffResource, DiffVersion, FileReason, NotAnalyzed } from "../../bundle/diff/bundleDiff.js";
 import type { Layer } from "../../bundle/diff/layers.js";
 import type { ComparedWith, CompareChoice } from "../../shared/changesMessages.js";
-import { oldVersionWords } from "../../shared/comparedWith.js";
+import { needsBranch, oldVersionWords } from "../../shared/comparedWith.js";
 import { plural } from "./changeWords.js";
 import { resourceGroupWords } from "./overviewView.js";
 
@@ -34,11 +34,13 @@ export interface CannotCompareWords {
   location?: DiffLocation;
   /** Other things to compare with, when one of those may work. */
   offers: CompareChoice[];
+  /** Branches to offer by name. */
+  branches?: string[];
 }
 
 export function cannotCompareWords(reason: CannotCompare, comparedWith: ComparedWith): CannotCompareWords {
   const inVersion = (version: DiffVersion) => (version === "old" ? "The old version" : "This bundle");
-  const others = (["start", "branch", "lastCommit"] as const).filter((choice) => choice !== comparedWith.choice || choice === "branch");
+  const others = (["start", "branch", "lastCommit"] as const).filter((choice) => choice === "branch" || (choice !== comparedWith.choice && (choice !== "start" || comparedWith.startBranch !== undefined)));
   switch (reason.code) {
     case "noCli":
       return { title: "The Databricks CLI is needed to compare.", next: reason.message, offers: [] };
@@ -53,10 +55,14 @@ export function cannotCompareWords(reason: CannotCompare, comparedWith: Compared
     case "noCommits":
       return { title: "This repository has no commits yet.", next: "Commit the bundle once. Later changes are compared with that.", offers: [] };
     case "noBranch":
+      if (needsBranch(comparedWith)) {
+        return { title: "Pick a branch to compare with.", next: "This repository has no main or master branch.", offers: others, branches: comparedWith.others ?? [] };
+      }
       return {
         title: reason.branch === undefined ? "No branch to compare with was found." : `Branch ${reason.branch} was not found.`,
         next: "Pick what to compare with.",
         offers: others,
+        branches: comparedWith.others ?? [],
       };
     case "noCommonCommit":
       return {

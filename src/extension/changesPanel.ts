@@ -7,7 +7,7 @@ import { drawChanges } from "../bundle/diff/drawChanges.js";
 import { headLog, oldFile, otherBranches, type Branch, type BranchStart } from "../bundle/diff/gitVersions.js";
 import type { ChangesMessage, CompareChoice } from "../shared/changesMessages.js";
 import { routeChangesRequest } from "./changesRequestRouter.js";
-import { ChangesSession } from "./changesSession.js";
+import { ChangesSession, type PickedBranch } from "./changesSession.js";
 import { OLD_VERSION_SCHEME, OldVersionFiles, oldVersionUri } from "./oldVersionFiles.js";
 import { openFileFromPanel, showFile } from "./openFile.js";
 import { getWebviewContent, getWebviewPaths } from "./webviewPanel.js";
@@ -19,6 +19,8 @@ export interface ChangesPanelParts {
   extensionUri: vscode.Uri;
   cliPath(): string | undefined;
   branchStart(bundleRoot: string): Promise<BranchStart | undefined>;
+  pickedBranch(bundleRoot: string): PickedBranch | undefined;
+  pickBranch(bundleRoot: string, branch: PickedBranch | undefined): void;
   /** Text selected in the tab when it was right-clicked, for the menu's Copy. */
   onSelection(text: string): void;
 }
@@ -37,6 +39,8 @@ export class ChangesPanel implements vscode.Disposable {
       compare: compareToDraw,
       draw: drawChanges,
       branchStart: parts.branchStart,
+      pickedBranch: parts.pickedBranch,
+      pickBranch: parts.pickBranch,
       cliPath: parts.cliPath,
       publish: (message) => {
         this.lastSent = message;
@@ -63,12 +67,27 @@ export class ChangesPanel implements vscode.Disposable {
     return this.session.selectTarget(target);
   }
 
-  async compareWith(choice: CompareChoice): Promise<void> {
+  async compareWith(choice: CompareChoice, name?: string): Promise<void> {
     if (choice !== "branch") return this.session.compareWith({ choice });
     const { bundleRoot } = this.session;
     if (bundleRoot === undefined) return;
-    const branch = await pickBranch(bundleRoot);
-    if (branch && this.session.bundleRoot === bundleRoot) await this.session.compareWith({ choice, branch });
+    if (name === undefined) return this.pickBranch(bundleRoot, false);
+    const branch = this.session.offered(name);
+    if (branch) await this.session.compareWith({ choice, branch });
+  }
+
+  /** Lists every branch, and compares the bundle with the one picked. From the sidebar, that opens the tab. */
+  async pickBranch(bundleRoot: string, opens = true): Promise<void> {
+    const [branch, start] = await Promise.all([askForBranch(bundleRoot), this.parts.branchStart(bundleRoot)]);
+    if (!branch) return;
+    // The branch it is compared with anyway is no pick to remember.
+    const isStart = branch.ref === start?.ref;
+    const isOpen = this.session.bundleRoot === bundleRoot;
+    if (isOpen) void this.session.compareWith(isStart ? { choice: "start" } : { choice: "branch", branch });
+    else if (opens) this.parts.pickBranch(bundleRoot, isStart ? undefined : branch);
+    if (!opens) return;
+    if (isOpen) this.panel?.reveal();
+    else await this.open(bundleRoot);
   }
 
   /** Either version's line. The old version opens read-only, and its tab says that it is the old one. */
@@ -123,7 +142,7 @@ export class ChangesPanel implements vscode.Disposable {
       routeChangesRequest(message, {
         webviewReady: () => this.session.replay(),
         selectTarget: ({ target }) => void this.selectTarget(target),
-        compareWith: ({ choice }) => void this.compareWith(choice).catch(sayWhy("list the branches")),
+        compareWith: ({ choice, branch }) => void this.compareWith(choice, branch).catch(sayWhy("list the branches")),
         compareAgain: () => void this.session.compareAgain(),
         openFile: (request) => void openFileFromPanel(request, this.session.bundleRoot),
         openLocation: ({ location }) => this.openLocation(location),
@@ -176,13 +195,13 @@ const oldLabel = (file: string) => `${path.basename(file)} (old version)`;
 const sayWhy = (what: string) => (error: unknown) =>
   void vscode.window.showWarningMessage(`Could not ${what}: ${error instanceof Error ? error.message : String(error)}`);
 
-async function pickBranch(bundleRoot: string): Promise<Branch | undefined> {
+async function askForBranch(bundleRoot: string): Promise<Branch | undefined> {
   const items = otherBranches(bundleRoot).then((branches) =>
     branches.map((branch) => ({ label: branch.name, description: branch.isOnServer ? "remote" : "local", iconPath: new vscode.ThemeIcon("git-branch"), branch })),
   );
   const picked = await vscode.window.showQuickPick(items, {
     title: "Compare with another branch",
-    placeHolder: "Changes are counted from the last commit you share with it",
+    placeHolder: "Your pick is remembered for this bundle",
   });
   return picked?.branch;
 }

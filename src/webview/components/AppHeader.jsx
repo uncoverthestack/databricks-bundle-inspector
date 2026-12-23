@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronDown, ClipboardCopy } from "lucide-react";
 import GraphModeToggle from "./GraphModeToggle";
 import SearchBox from "./SearchBox";
-import { comparedWithLabel } from "../../shared/comparedWith";
+import { needsBranch, versusWords } from "../../shared/comparedWith";
 import { UI_COLOR } from "../lib/vscodeTheme";
 import { WAITING_VALUE } from "../lib/waitingTarget";
 
@@ -40,7 +40,7 @@ import { WAITING_VALUE } from "../lib/waitingTarget";
  *   onCopyReviewSummary?: () => void,
  *   onCopyReviewReport?: () => void,
  *   copyReviewTitle?: string,
- *   changes?: { comparedWith: import("../../shared/changesMessages").ComparedWith, onCompareWith: (choice: import("../../shared/changesMessages").CompareChoice) => void },
+ *   changes?: { comparedWith: import("../../shared/changesMessages").ComparedWith, onCompareWith: (choice: import("../../shared/changesMessages").CompareChoice, branch?: string) => void },
  * }} props
  */
 export default function AppHeader({
@@ -243,22 +243,34 @@ export default function AppHeader({
  * @param {NonNullable<Parameters<typeof AppHeader>[0]["changes"]>} props
  */
 function CompareMenu({ comparedWith, onCompareWith }) {
-  const { choice, startBranch } = comparedWith;
+  const { choice, startBranch, others = [] } = comparedWith;
+  const shown = versusWords(comparedWith);
+  const label = shown === undefined ? (needsBranch(comparedWith) ? "Pick a branch" : "Changes") : `Changes ${shown}`;
   return (
     <select
       aria-label="Compare with"
       title="What this bundle is compared with"
       value={choice}
-      onChange={(event) => onCompareWith(event.target.value === "another" ? "branch" : event.target.value === "lastCommit" ? "lastCommit" : "start")}
+      onChange={({ target: { value } }) => {
+        if (value.startsWith(OFFERED)) onCompareWith("branch", value.slice(OFFERED.length));
+        else onCompareWith(value === "another" ? "branch" : value === "lastCommit" ? "lastCommit" : "start");
+      }}
       className="w-24 min-w-24 max-w-max grow cursor-pointer truncate rounded-md border border-accent/40 bg-accent/10 px-2 py-1 text-xs font-medium text-link-active outline-none focus:border-accent"
     >
-      <option value="start">{choice === "start" ? comparedWithLabel(comparedWith) : `vs ${startBranch ?? "where your branch started"}`}</option>
-      {choice === "branch" && <option value="branch">{comparedWithLabel(comparedWith)}</option>}
+      {choice === "start" ? <option value="start">{label}</option> : startBranch !== undefined && <option value="start">vs {startBranch}</option>}
+      {choice === "branch" && <option value="branch">{label}</option>}
+      {others.map((name) => (
+        <option key={name} value={OFFERED + name}>
+          vs {name}
+        </option>
+      ))}
       <option value="another">vs another branch…</option>
-      <option value="lastCommit">{choice === "lastCommit" ? comparedWithLabel(comparedWith) : "vs last commit"}</option>
+      <option value="lastCommit">{choice === "lastCommit" ? label : "vs last commit"}</option>
     </select>
   );
 }
+/** Before the name of a branch the menu offers, so none can be mistaken for the menu's other entries. */
+const OFFERED = "offered:";
 
 const COPY_BUTTON =
   "inline-flex shrink-0 items-center gap-1.5 rounded-md border border-line bg-widget px-2 py-1 text-xs text-fg-soft outline-none hover:border-line-strong hover:bg-hover hover:text-fg focus:border-accent";

@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import type { BranchStart } from "../bundle/diff/gitVersions.js";
+import type { RowStart } from "./branchStarts.js";
 import {
   bundleRow,
   changesRow,
@@ -26,6 +26,7 @@ export const OPEN_PROBLEMS_COMMAND = "databricksBundleInspector.sidebar.openProb
 export const OPEN_NOT_CHECKED_COMMAND = "databricksBundleInspector.sidebar.openNotChecked";
 export const INSPECT_COMMAND = "databricksBundleInspector.sidebar.inspect";
 export const CHANGES_COMMAND = "databricksBundleInspector.sidebar.openChanges";
+export const COMPARE_WITH_COMMAND = "databricksBundleInspector.sidebar.compareWith";
 export const SIGN_IN_COMMAND = "databricksBundleInspector.sidebar.openSignInTerminal";
 
 /** A row of the Bundles view. Rows are things (a bundle, its graph, its problems, its targets); actions are icons on them. */
@@ -83,7 +84,7 @@ export class BundlesTreeProvider implements vscode.TreeDataProvider<BundlesEleme
   constructor(
     private readonly bundles: () => SidebarBundle[],
     private readonly inspectIcon: { light: vscode.Uri; dark: vscode.Uri },
-    private readonly branchStart: (root: string) => BranchStart | undefined,
+    private readonly branchStart: (root: string) => RowStart | undefined,
   ) {}
 
   refresh(): void {
@@ -181,8 +182,11 @@ export class BundlesTreeProvider implements vscode.TreeDataProvider<BundlesEleme
         return created;
       }
       case "changes": {
-        const row = changesRow(this.branchStart(element.root) ?? { leftIt: false });
-        const created = item(row.label);
+        const row = changesRow(this.branchStart(element.root) ?? {});
+        const created = item("Changes");
+        // The branch button shows only when there is a branch to pick.
+        if (row.canPick) created.contextValue = "changes.pick";
+        created.description = row.description;
         created.tooltip = row.tooltip;
         created.iconPath = new vscode.ThemeIcon("git-compare");
         created.command = { command: CHANGES_COMMAND, title: "Open Bundle Changes", arguments: [element] };

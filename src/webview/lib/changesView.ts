@@ -4,6 +4,7 @@ import type { Wire } from "../../bundle/diff/bundleDiff.js";
 import type { BundleGraph, ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
 import { resolveExpressionForPreview } from "../../bundle/targetResolution.js";
 import type { ChangesMessage } from "../../shared/changesMessages.js";
+import { needsBranch } from "../../shared/comparedWith.js";
 import { moreIn, placeChanges, scopeOf, type MoreInTarget, type PlacedChange } from "./bundleChanges.js";
 import { mergeGraphs, mergeOverviews, type ChangedGraph, type ChangedOverview } from "./changedDrawing.js";
 import { displayResolvedValue } from "./headerItems.js";
@@ -33,10 +34,16 @@ export function isChangesMessage(data: unknown): data is ChangesMessage {
  */
 export function nextChanges(previous: ChangesInTab | undefined, message: ChangesMessage): ChangesInTab {
   if (message.state === "compared") return { latest: message, view: message };
+  const isUnknown = needsBranch(message.comparedWith);
+  // The branches to pick from stay where they are while a save is looked at: there is still nothing to compare with.
+  if (isUnknown && message.state === "comparing" && previous?.latest.state === "cannotCompare" && previous.latest.bundleRoot === message.bundleRoot && needsBranch(previous.latest.comparedWith)) {
+    return previous;
+  }
   const view = previous?.view;
   const { choice, branch } = message.comparedWith;
   const isSame =
     view !== undefined &&
+    !isUnknown &&
     view.bundleRoot === message.bundleRoot &&
     view.comparedWith.choice === choice &&
     (branch === undefined || view.comparedWith.branch === branch);

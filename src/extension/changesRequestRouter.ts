@@ -34,7 +34,9 @@ export function routeChangesRequest(raw: unknown, handlers: ChangesHandlers): vo
       if (typeof request.target === "string" || request.target === null) handlers.selectTarget({ type, target: request.target });
       return;
     case "compareWith":
-      if (CHOICES.includes(request.choice)) handlers.compareWith({ type, choice: request.choice as CompareChoice });
+      if (CHOICES.includes(request.choice)) {
+        handlers.compareWith({ type, choice: request.choice as CompareChoice, ...(typeof request.branch === "string" ? { branch: request.branch } : {}) });
+      }
       return;
     case "compareAgain":
       return handlers.compareAgain({ type });

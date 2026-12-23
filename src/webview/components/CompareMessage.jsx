@@ -1,5 +1,6 @@
 // @ts-check
-import { oldVersionWords } from "../../shared/comparedWith";
+import { GitBranch } from "lucide-react";
+import { oldVersionWords, versusWords } from "../../shared/comparedWith";
 import { cannotCompareWords } from "../lib/compareWords";
 
 /** @typedef {import("../../shared/changesMessages").ChangesMessage} ChangesMessage */
@@ -10,9 +11,9 @@ const BUTTON =
 
 /** @param {ChangesMessage["comparedWith"]} comparedWith @returns {Record<CompareChoice, string>} */
 const offerWords = ({ startBranch }) => ({
-  start: `Compare with ${startBranch ?? "where your branch started"}`,
-  branch: "Pick a branch",
-  lastCommit: "Compare with last commit",
+  start: `Compare with ${startBranch}`,
+  branch: "Another branch…",
+  lastCommit: "Last commit",
 });
 
 /** What went wrong, in words. Nothing while a comparison is running. */
@@ -29,7 +30,7 @@ function wordsOf(message) {
  * @param {{
  *   message: ChangesMessage,
  *   asRow?: boolean,
- *   onCompareWith: (choice: CompareChoice) => void,
+ *   onCompareWith: (choice: CompareChoice, branch?: string) => void,
  *   onCompareAgain: () => void,
  *   onOpenLocation: (location: import("../../bundle/diff/bundleDiff").DiffLocation) => void,
  * }} props
@@ -39,11 +40,11 @@ export default function CompareMessage({ message, asRow = false, onCompareWith, 
   if (!words) {
     return asRow ? null : (
       <div role="status" data-compare-state={message.state} className="flex flex-1 items-center justify-center p-6 text-sm text-fg-soft">
-        Comparing with {oldVersionWords(message.comparedWith)}…
+        {versusWords(message.comparedWith) ? `Comparing with ${oldVersionWords(message.comparedWith)}…` : "Comparing…"}
       </div>
     );
   }
-  const { title, next, message: own, location, offers } = words;
+  const { title, next, message: own, location, offers, branches = [] } = words;
   const offered = offerWords(message.comparedWith);
   const content = (
     <>
@@ -64,14 +65,22 @@ export default function CompareMessage({ message, asRow = false, onCompareWith, 
         </button>
       )}
       <div className="flex flex-wrap gap-2 pt-1">
+        {branches.map((name) => (
+          <button key={`branch ${name}`} type="button" data-compare-with-branch={name} className={`${BUTTON} inline-flex max-w-full items-center gap-1.5`} onClick={() => onCompareWith("branch", name)}>
+            <GitBranch size={13} aria-hidden="true" className="shrink-0" />
+            <span className="truncate">{name}</span>
+          </button>
+        ))}
         {offers.map((choice) => (
           <button key={choice} type="button" data-compare-with={choice} className={BUTTON} onClick={() => onCompareWith(choice)}>
             {offered[choice]}
           </button>
         ))}
-        <button type="button" data-compare-again className={BUTTON} onClick={onCompareAgain}>
-          Compare again
-        </button>
+        {branches.length === 0 && (
+          <button type="button" data-compare-again className={BUTTON} onClick={onCompareAgain}>
+            Compare again
+          </button>
+        )}
       </div>
     </>
   );

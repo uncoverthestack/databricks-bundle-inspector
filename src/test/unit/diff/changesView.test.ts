@@ -21,9 +21,19 @@ describe("the last comparison that worked", () => {
     ["another bundle", comparing(MAIN, "/other")],
     ["another choice", comparing({ choice: "lastCommit" })],
     ["another branch", comparing({ choice: "start", branch: "develop" })],
+    ["a branch that is no longer known", comparing({ choice: "start", others: ["develop"] })],
   ])("is dropped for %s", (_name, message) => {
     expect(nextChanges(before, message)).toEqual({ latest: message });
   });
+});
+
+test("the branches to pick from stay while a save is looked at, and go once one is picked", () => {
+  const unknown: ComparedWith = { choice: "start", others: ["trunk"] };
+  const asking = nextChanges(undefined, { ...about(unknown), state: "cannotCompare", reason: { code: "noBranch", lastCommit: "c" } });
+  expect(nextChanges(asking, comparing(unknown))).toBe(asking);
+  for (const message of [comparing({ choice: "branch", branch: "trunk" }), comparing(unknown, "/other")]) {
+    expect(nextChanges(asking, message)).toEqual({ latest: message });
+  }
 });
 
 test("only a whole message of this tab is drawn", () => {

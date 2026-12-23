@@ -43,8 +43,10 @@ const CANVAS = {
  * @param {ChangesInTab & { post: (request: ChangesRequest) => void }} props
  */
 export default function ChangesApp({ latest, view, post }) {
+  /** @param {CompareChoice} choice @param {string} [branch] */
+  const onCompareWith = (choice, branch) => post({ type: "compareWith", choice, ...(branch !== undefined ? { branch } : {}) });
   const actions = {
-    onCompareWith: (/** @type {CompareChoice} */ choice) => post({ type: "compareWith", choice }),
+    onCompareWith,
     onCompareAgain: () => post({ type: "compareAgain" }),
     onOpenLocation: (/** @type {DiffLocation} */ location) => post({ type: "openLocation", location }),
   };
@@ -54,7 +56,7 @@ export default function ChangesApp({ latest, view, post }) {
       <AppHeader
         {...NO_PLACES}
         bundleName={latest.bundleName}
-        changes={{ comparedWith: latest.comparedWith, onCompareWith: actions.onCompareWith }}
+        changes={{ comparedWith: latest.comparedWith, onCompareWith }}
       />
       <CompareMessage message={latest} {...actions} />
     </div>
@@ -85,7 +87,7 @@ const NO_PLACES = {
  *   view: ComparedMessage,
  *   latest: ChangesInTab["latest"],
  *   post: (request: ChangesRequest) => void,
- *   actions: { onCompareWith: (choice: CompareChoice) => void, onCompareAgain: () => void, onOpenLocation: (location: DiffLocation) => void },
+ *   actions: { onCompareWith: (choice: CompareChoice, branch?: string) => void, onCompareAgain: () => void, onOpenLocation: (location: DiffLocation) => void },
  * }} props
  */
 function Changes({ view, latest, post, actions }) {
