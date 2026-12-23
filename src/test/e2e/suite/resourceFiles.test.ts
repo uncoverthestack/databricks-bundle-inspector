@@ -19,6 +19,17 @@ async function waitFor(check: () => boolean | Promise<boolean>, label: string): 
   assert.fail(`Timed out waiting for ${label}`);
 }
 
+/**
+ * No check running or waiting to start. A save starts its own check: when that one is newer
+ * than Inspect's, it publishes the findings, which can be after Inspect returns (#1113).
+ */
+async function idle(): Promise<void> {
+  await waitFor(async () => {
+    const status = await vscode.commands.executeCommand<{ checksPending: boolean }>("databricksBundleInspector.test.statusBar");
+    return status?.checksPending === false;
+  }, "all pending checks to finish");
+}
+
 export function resourceFilesSuite() {
   describe("resource file entry points across bundles and edits", function () {
     this.timeout(120_000);
@@ -126,6 +137,7 @@ export function resourceFilesSuite() {
         await vscode.workspace.applyEdit(edit);
         await document.save();
         await inspectAlpha();
+        await idle();
       }
       try {
         // Either line ending: a Windows checkout has CRLF.

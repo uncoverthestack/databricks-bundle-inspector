@@ -1,0 +1,31 @@
+{
+  "check": "run_job_notebook_params_reference",
+  "issue": 940,
+  "note": "docs/checks.md#run_job_notebook_params_reference: Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each. literal_braces is deployment-only: text in braces that is not a reference is accepted.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "References can only be used in job parameters"
+    },
+    "broken_embedded": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "References can only be used in job parameters"
+    },
+    "broken_loop": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "References can only be used in job parameters"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "literal_braces": {
+      "validate": "pass",
+      "deploy": "pass"
+    }
+  }
+}

@@ -3,6 +3,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import type { ParsedBundleConfig } from "./graph/bundleGraph.js";
+import { VERSION_TIMEOUT_MS } from "../databricksCli/processRunner.js";
 import { resolveCurrentDatabricksCli } from "../databricksCli/validateDatabricksCli.js";
 import { bundleCliEnv, explainCodeNotRun, isRestrictedExecutionError, privateBundleTempDir } from "../databricksCli/restrictedExecution.js";
 import type {
@@ -178,6 +179,8 @@ function cliNotFoundMessage(failure: CliResolutionFailure): string {
       const printed = failure.versionOutput?.trim().slice(0, 60);
       return `The "databricks" command on your PATH is not the Databricks CLI${printed ? ` (it printed "${printed}")` : ""}. Install the Databricks CLI.`;
     }
+    case "no_answer":
+      return `This bundle hasn't been checked yet. The Databricks CLI took more than ${VERSION_TIMEOUT_MS / 1000} seconds to start. Try again in a moment.`;
     case "not_installed":
       return "Databricks CLI not found. Just installed it? Restart VS Code. Otherwise, locate it.";
   }

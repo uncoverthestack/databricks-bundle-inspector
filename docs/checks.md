@@ -18,9 +18,9 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 
 - [Files and paths](#files-and-paths): `missing_file`, `notebook_missing_extension`, `missing_pipeline_source`, `unsupported_pipeline_file`, `missing_library`, `not_a_notebook`, `file_is_a_notebook`, `notebook_byte_order_mark`, `path_is_a_folder`, `excluded_from_sync`, `path_not_checked`, `same_workspace_path`, `file_scan_failed`, `check_incomplete`
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`
-- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `triggers_with_legacy_trigger`, `continuous_trigger_combined`, `too_many_triggers`, `unknown_task_reference`, `task_reference_needs_quotes`, `reference_needs_backticks`, `environment_on_legacy_compute`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `task_without_type`, `task_reference_not_upstream`, `input_outside_for_each`, `input_key_not_in_loop_items`, `condition_task_in_for_each`, `run_job_unknown_job`, `condition_operand_not_number`, `condition_default_not_number`, `condition_op_invalid`, `condition_operand_missing`, `outcome_without_condition`, `invalid_outcome`, `outcome_missing`, `depends_on_both_outcomes`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `for_each_run_job_concurrency`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `run_job_parameter_singular`, `run_job_parameter_reference_with_dot`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
+- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `triggers_with_legacy_trigger`, `continuous_trigger_combined`, `too_many_triggers`, `unknown_task_reference`, `task_reference_needs_quotes`, `reference_needs_backticks`, `environment_on_legacy_compute`, `environment_on_run_job_task`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `task_without_type`, `task_reference_not_upstream`, `input_outside_for_each`, `input_key_not_in_loop_items`, `condition_task_in_for_each`, `run_job_unknown_job`, `condition_operand_not_number`, `condition_default_not_number`, `condition_op_invalid`, `condition_operand_missing`, `outcome_without_condition`, `invalid_outcome`, `outcome_missing`, `depends_on_both_outcomes`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `for_each_run_job_concurrency`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `run_job_parameter_singular`, `run_job_parameter_reference_with_dot`, `run_job_notebook_params_reference`, `run_job_notebook_params_rejected`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
 - [Compute](#compute): `runtime_end_of_support`
-- [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameters_not_checked`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_from_other_branch`, `task_value_from_condition_task`, `task_value_from_disabled_task`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`, `warehouse_notebook_not_sql`
+- [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameters_not_checked`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_from_other_branch`, `task_value_from_condition_task`, `task_value_from_disabled_task`, `task_value_key_not_set`, `task_value_not_primitive`, `secret_scope_name_mismatch`, `run_target_not_found`, `warehouse_notebook_not_sql`
 - [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `wheel_artifact_without_build`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `inspector_check_failed`
 
 ## Files and paths
@@ -407,6 +407,17 @@ A task uses `environment_key` with explicitly configured classic compute on a ru
 - **Checked:** CLI v1.30.0, 2026-12-06, two deployment-only tests on a classic-capable workspace. Removing the environment allowed deployment without starting a cluster; serverless controls deployed and ran twice on the serverless workspace.
 - **Limits:** existing clusters, unresolved runtime versions and runtime 19 or later are left alone. [Classic Environments mode](https://docs.databricks.com/aws/en/compute/environments-mode) supports newer standard compute, so combining a cluster and an environment is not itself a mistake.
 
+### `environment_on_run_job_task`
+
+A Run Job task sets `environment_key`.
+
+- **Severity:** error.
+- **Example:** `environment_key: default` beside `run_job_task`. Validate passes, then deploy fails with `A task environment can only be provided for task call using serverless compute or classic compute with environments mode enabled. Otherwise, configure libraries using dependent_libraries.`
+- **Fix:** remove `environment_key` from the task. Set the environment on the tasks of the job it runs.
+- **Scope:** a Run Job task, and a for-each task's inner Run Job task.
+- **Limits:** other task types were not tested and are not reported. An `environment_key` left as a variable is not judged. A task that also has another task type gets `multiple_task_types` instead.
+- **Checked:** Free Edition, Databricks CLI v1.32.0, 2026-12-22, two deploys each, directly and in a loop. The same Run Job task without the key deployed and ran, beside a notebook task that keeps it.
+
 ### `multiple_task_types`
 
 A task has more than one task type, such as `notebook_task` and `spark_python_task`. Usually a target sets a different type than the base task: a target's task settings are joined with the base task's by `task_key`, so the new type is added beside the old one rather than replacing it.
@@ -661,6 +672,28 @@ A value in `run_job_task.job_parameters` has a dot in a `{{job.parameters.…}}`
 - **Limits:** only `{{job.parameters.a.b}}` with no spaces or brackets failed live. The spaced (`{{ job.parameters.a.b }}`) and bracketed (`{{job.parameters.[a.b]}}`) forms were not tested and are not reported here.
 - **Checked:** Free Edition, Databricks CLI v1.30.0, 2026-12-08, two runs, and again with the live probe on CLI v1.31.0, 2026-12-10, two runs. A reference to a name without a dot resolved, and the child job received the parent's value.
 
+### `run_job_notebook_params_reference`
+
+A value in a Run Job task's older `notebook_params` field has a dynamic reference, such as `{{job.parameters.env}}`.
+
+- **Severity:** error.
+- **Example:** `notebook_params: {env: "{{job.parameters.env}}"}`. Validate passes, then deploy fails with `References can only be used in job parameters.`, even when the reference is correct.
+- **Fix:** move all of the task's `notebook_params` to `job_parameters`. A task can't use both.
+- **Scope:** references that start with `job.`, `task.`, `tasks.` or `workspace.`, and `{{input}}`, alone or inside other text, in a direct Run Job task or a for-each task's inner one. Reported once per task.
+- **Limits:** other text in braces, such as `{{not_a_reference}}`, deploys and is not reported. A misspelled reference (`{{job.nosuch}}`) fails deploy too, with `Invalid reference` instead. `{{ input }}` with a space before the closing braces was not tested and is not reported. Only `notebook_params` is checked: the other older fields (`jar_params`, `python_params`, `spark_submit_params`, `sql_params`) were not tested. When a target sets the task again, it is checked only once that target is picked.
+- **Checked:** Free Edition, Databricks CLI v1.32.0, 2026-12-22, two deploys for each form. A plain value deployed and ran, and the child notebook read it.
+
+### `run_job_notebook_params_rejected`
+
+A Run Job task uses the older `notebook_params` field where Databricks refuses it when the job runs.
+
+- **Severity:** error.
+- **Example:** `notebook_params: {env: prod}` sent to a job that declares `parameters`. Validate and deploy pass, then the task fails with `Cannot use legacy parameters (notebook_params, ...) because the job has job parameters configured. Use the 'job_parameters' field instead.` With `job_parameters` on the same task, it fails with `job_parameters can not be used in combination with notebook_params.`
+- **Fix:** use `job_parameters` only.
+- **Scope:** a direct Run Job task or a for-each task's inner one. Reported once per task, and not beside `run_job_notebook_params_reference`, which fails first and has the same fix.
+- **Limits:** the job it runs must be in the bundle for its parameters to be known. An empty `notebook_params` is accepted. Only `notebook_params` is checked: the other older fields were not tested. When a target sets the task again, it is checked only once that target is picked.
+- **Checked:** Free Edition, Databricks CLI v1.32.0, 2026-12-22, two runs each. `notebook_params` sent to a job without parameters ran, and the child notebook read the value.
+
 ### `job_parameter_reference_with_dot`
 
 A `{{job.parameters.…}}` reference has a dot after `parameters.`, such as `{{job.parameters.a.b}}`.
@@ -889,6 +922,16 @@ A task reads a key that the other task's code never sets. Databricks reports a m
 - **Own values:** a task reading its own key, `get(taskKey="<its own key>", key=...)`, fails the same way when its code never sets that key (checked with job runs on Databricks CLI v1.28.0).
 - **Limits:** only checked when all of that task's code was read, with no `%run` and no key known only at runtime. A read with a default is not reported. Reads inside a for-each task's own inner task are not checked.
 
+### `task_value_not_primitive`
+
+An if/else condition's `left` or `right` is a `{{tasks.<task>.values.<key>}}` that holds a list or dictionary. A condition compares only a number, text or true/false.
+
+- **Severity:** warning.
+- **When it fails:** validate and deploy pass; the condition fails when the job runs: `Failed to resolve references: The "left" operand of the if/else condition is a task value that is not primitive (numeric, string or boolean)`. Confirmed by the probe, Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each for a loop of two items, a loop of one item, a dictionary and a list. A number, and text that holds JSON, ran.
+- **Two cases:** a value set inside a for-each loop, which Databricks collects into a list with one item per iteration; and a value the task's code sets to a dictionary or list written in the call, such as `dbutils.jobs.taskValues.set(key="counts", value={"rows": 1})`.
+- **Fix:** set the one value to compare under its own key, and read that. For a loop, add a task after it that reads the list and sets a single value.
+- **Limits:** a value built any other way (a variable, a function call) is not checked, nor is a key also set to something else, nor a reference with text around it.
+
 ### `secret_scope_name_mismatch`
 
 Code reads a secret using a secret scope's resource key from the bundle instead of the scope's name, which may fail at runtime.
@@ -913,10 +956,12 @@ Checked by running a job on a serverless workspace (Databricks CLI v1.24.0), one
 
 A notebook that exists but that `bundle deploy` doesn't upload, for example because `.gitignore` matches it, gets [`excluded_from_sync`](#excluded_from_sync) instead.
 
+The `%run` lines of notebooks loaded with `%run` are checked too (#935), each from the folder of the notebook it is written in: `%run ./util` in `src/lib/helper.py` loads `src/lib/util.py`, not `src/util.py`. Checked by deploying and running (Free Edition, Databricks CLI v1.32.0, 2026-12-22, two runs each): a typo, a notebook present only in the first notebook's folder, a plain file, and a typo two notebooks down all failed with `Notebook not found`. The finding is on the line in the notebook that holds it.
+
 - **Severity:** error.
 - **Example:** `%run ./shared/helpers`, with no `shared/helpers.py` (or `.sql`, `.scala`, `.r`, `.ipynb`) next to the notebook.
 - **Fix:** point it at a notebook in the bundle, with a relative path (`./name` or `../folder/name`).
-- **Limits:** only paths written out as relative paths are checked, with or without quotes (`%run "./helper"`). Absolute workspace paths (`/Workspace/...`), bare names, and paths built at run time (`dbutils.notebook.run(name, ...)`, f-strings) aren't. Neither are relative paths that leave the bundle folder (`%run ../../../env_config` from `src/helper/`): they lead to a notebook in the workspace that the bundle doesn't deploy, which the local files can't show (#768). Such a `%run` is listed under "Not checked" as one the widget check couldn't follow, unless a notebook is at that path on this computer; a `dbutils.notebook.run` isn't listed. With `sync.paths` reaching above the bundle folder, a missing notebook in those synced folders isn't reported either. Only the task's own notebook is checked, not notebooks it pulls in with `%run`, whose own paths may resolve from the calling notebook's folder. Jobs with a `git_source` aren't checked.
+- **Limits:** only paths written out as relative paths are checked, with or without quotes (`%run "./helper"`). Absolute workspace paths (`/Workspace/...`), bare names, and paths built at run time (`dbutils.notebook.run(name, ...)`, f-strings) aren't. Neither are relative paths that leave the bundle folder (`%run ../../../env_config` from `src/helper/`): they lead to a notebook in the workspace that the bundle doesn't deploy, which the local files can't show (#768). Such a `%run` is listed under "Not checked" as one the widget check couldn't follow, unless a notebook is at that path on this computer; a `dbutils.notebook.run` isn't listed. With `sync.paths` reaching above the bundle folder, a missing notebook in those synced folders isn't reported either. A `dbutils.notebook.run` inside a notebook loaded with `%run` isn't checked: which folder it starts from wasn't tested. Jobs with a `git_source` aren't checked.
 
 ### `warehouse_notebook_not_sql`
 

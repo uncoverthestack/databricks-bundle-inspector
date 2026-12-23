@@ -106,6 +106,9 @@ describe(`Databricks pipeline SQL reference (snapshot of ${snapshot.checkedOn})`
       "catalog.schema.customers_snapshot -> customers (customers_snapshot_backfill)",
       "customers_cdc_events -> customers (customers_cdc)",
       "samples.wanderbricks.payments -> payments_window (payments_window_flow)",
+      // DEPENDS ON (orders_backfill) sets the order the flows run in; it isn't a read (#1105).
+      "orders_history -> orders (orders_backfill)",
+      "raw_data.orders -> orders (orders_live)",
     ]);
   });
 });

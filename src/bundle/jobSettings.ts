@@ -288,6 +288,12 @@ const PLAIN_DOTTED_JOB_PARAMETER = /\{\{job\.parameters\.([A-Za-z0-9_]+(?:\.[A-Z
 const SINGULAR_JOB_PARAMETER = /\{\{job\.parameter\.([A-Za-z0-9_-]+)\}\}/;
 
 /**
+ * A Databricks reference in a `run_job_task.notebook_params` value, which deploy refuses there
+ * (#940). Text in braces that isn't one, such as `{{not_a_reference}}`, deploys (live, CLI v1.32.0).
+ */
+const NOTEBOOK_PARAMS_REFERENCE = /\{\{\s*(?:(?:job|tasks?|workspace)\.[^{}]+|input(?:\.[^{}]+)?)\}\}/;
+
+/**
  * The job parameter names a text refers to, in order. A hyphen outside backticks makes it plain
  * text to Databricks, so it names none (live, CLI v1.32.0, #1124): `unquotedReferences` has those.
  */
@@ -538,6 +544,43 @@ function nonnegativeInt(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isInteger(value) && value >= 0) return value;
   if (typeof value === "string" && /^(0|[1-9]\d*)$/.test(value.trim())) return Number(value.trim());
   return undefined;
+}
+
+/**
+ * Why Databricks refuses a Run Job task's older `notebook_params`, or undefined when it doesn't
+ * (#940; live, CLI v1.32.0). One problem per task, the one hit first, as job_parameters fixes all.
+ */
+function legacyRunJobProblem(
+  runJob: Record<string, unknown>,
+  taskName: string,
+  jobs: Record<string, unknown>,
+): { kind: "run_job_notebook_params_reference" | "run_job_notebook_params_rejected"; title: string; fixHint: string; key?: string } | undefined {
+  const notebookParams = Object.entries(record(runJob.notebook_params));
+  if (notebookParams.length === 0) return undefined;
+  for (const [key, value] of notebookParams) {
+    const reference = typeof value === "string" ? NOTEBOOK_PARAMS_REFERENCE.exec(value)?.[0] : undefined;
+    if (reference === undefined) continue;
+    return {
+      kind: "run_job_notebook_params_reference",
+      key,
+      title: `Move "${key}" from notebook_params to job_parameters: deploy may fail on ${reference}.`,
+      fixHint: `Deploy fails with "References can only be used in job parameters." Move all of this task's notebook_params to job_parameters, since a task can't use both.`,
+    };
+  }
+  if (Object.keys(record(runJob.job_parameters)).length > 0) {
+    return {
+      kind: "run_job_notebook_params_rejected",
+      title: `Move notebook_params into job_parameters on task "${taskName}": the run may fail with both.`,
+      fixHint: `Deploy passes, then the task fails with "job_parameters can not be used in combination with notebook_params."`,
+    };
+  }
+  const child = typeof runJob.job_id === "string" ? BUNDLE_JOB_ID_REF.exec(runJob.job_id.trim())?.[1] : undefined;
+  if (child === undefined || !Object.hasOwn(jobs, child) || list(record(jobs[child]).parameters).length === 0) return undefined;
+  return {
+    kind: "run_job_notebook_params_rejected",
+    title: `Use job_parameters instead of notebook_params on task "${taskName}": job "${child}" has job parameters, so the run may fail.`,
+    fixHint: `Deploy passes, then the task fails with "Cannot use legacy parameters (notebook_params, ...) because the job has job parameters configured. Use the 'job_parameters' field instead."`,
+  };
 }
 
 const quotedList = (names: string[]) => names.map((name) => `"${name}"`).join(", ");
@@ -859,6 +902,19 @@ export function findJobSettingProblems(
           ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "environment_key"], options)),
         });}
         const types = TASK_PAYLOAD_KEYS.filter((type) => type !== "for_each_task" || prefix.length === 0).filter((type) => isMap(body[type]));
+        // Live, CLI v1.32.0 (#942): with two task types, multiple_task_types is the problem to fix first.
+        if (types.length === 1 && types[0] === "run_job_task" &&
+            typeof body.environment_key === "string" && body.environment_key && !unresolved(body.environment_key)) {
+          findings.push({
+            kind: "environment_on_run_job_task",
+            jobKey,
+            taskKey: graphKey,
+            subject: name,
+            title: `Remove environment_key from task "${name}": a Run Job task can't use it, so deploy may fail.`,
+            fixHint: `Deploy fails with "A task environment can only be provided for task ${name} using serverless compute or classic compute with environments mode enabled." Set the environment on the tasks of the job it runs.`,
+            ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "environment_key"], options)),
+          });
+        }
         if (types.length < 2) continue;
         const where = (sides: readonly boolean[]) =>
           types.map((type) => taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, type], options, sides)).find(Boolean);
@@ -1209,6 +1265,18 @@ export function findJobSettingProblems(
               ...location,
             });
           }
+        }
+        const legacy = legacyRunJobProblem(runJob, inTask, jobs);
+        // A target may set the task again, which the structural preview doesn't apply.
+        if (legacy && !(options.activeTarget === undefined && someTargetSetsTaskType(options, jobKey, taskKey))) {
+          const { key, ...finding } = legacy;
+          findings.push({
+            ...finding,
+            jobKey,
+            taskKey: graphKey,
+            subject: inTask,
+            ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "run_job_task", "notebook_params", ...(key === undefined ? [] : [key])], options)),
+          });
         }
         // `{{job.parameter.x}}` (singular) deploys, then the run fails resolving it (#790).
         for (const [key, value] of Object.entries(record(runJob.job_parameters))) {

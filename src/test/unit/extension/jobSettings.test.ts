@@ -1417,3 +1417,92 @@ describe("the triggers list (#261)", () => {
     expect(job(lines)).toEqual([]);
   });
 });
+
+// Live on CLI v1.32.0, 2026-12-22: src/test/liveRules/probes holds each broken and working bundle.
+describe("Run Job settings Databricks refuses (#940, #942)", () => {
+  const CHILD = "${resources.jobs.child.id}";
+  const jobs = (task: string[], child: string[] = [], rest = "") => `resources:
+  jobs:
+    child:
+${["tasks: []", ...child].map((l) => `      ${l}\n`).join("")}    j:
+      tasks:
+        - task_key: call
+${task.map((l) => `          ${l}\n`).join("")}${rest}`;
+  const runJob = (fields: string[]) => ["run_job_task:", `  job_id: ${CHILD}`, ...fields.map((f) => `  ${f}`)];
+  const inLoop = (lines: string[]) => ["for_each_task:", "  inputs: '[\"a\"]'", "  task:", "    task_key: inner", ...lines.map((l) => `    ${l}`)];
+  const DECLARES = ["parameters: [{ name: env, default: dev }]"];
+  const PLAIN = "notebook_params: { env: prod }";
+  const lineOf = (text: string, part: string) => text.split("\n").findIndex((l) => l.includes(part)) + 1;
+
+  test.each([["a direct task", (l: string[]) => l, "call"], ["a loop's inner task", inLoop, "inner"]] as const)(
+    "environment_key on %s fails deploy", (_case, wrap, name) => {
+      const text = jobs(wrap([...runJob([]), "environment_key: default"]));
+      expect(summary(check(text))).toEqual([
+        `environment_on_run_job_task @${lineOf(text, "environment_key")}: Remove environment_key from task "${name}": a Run Job task can't use it, so deploy may fail.`,
+      ]);
+    });
+
+  test.each([
+    ["no environment_key", runJob([])],
+    ["a notebook task", [NB, "environment_key: default"]],
+    ["a variable the preview leaves unresolved", [...runJob([]), "environment_key: ${var.env}"]],
+  ])("near miss (environment_on_run_job_task): %s is not reported", (_case, lines) => {
+    expect(kinds(check(jobs(lines)))).not.toContain("environment_on_run_job_task");
+  });
+
+  test.each([
+    "{{job.parameters.source}}", "run-{{job.start_time.iso_date}}", "{{ job.id }}", "{{task.name}}",
+    "{{tasks.call.values.x}}", "{{workspace.id}}",
+  ])("notebook_params with %s fails deploy", (value) => {
+    const text = jobs(runJob(["notebook_params:", "  plain: a", `  env: "${value}"`]));
+    const findings = check(text);
+    expect(summary(findings)).toEqual([
+      `run_job_notebook_params_reference @${lineOf(text, "env:")}: Move "env" from notebook_params to job_parameters: deploy may fail on ${value.replace("run-", "")}.`,
+    ]);
+    expect(findings[0]!.fixHint).toContain("References can only be used in job parameters.");
+  });
+
+  test("{{input}} in a loop's inner notebook_params fails deploy", () => {
+    expect(kinds(check(jobs(inLoop(runJob(['notebook_params: { env: "{{input}}" }'])))))).toEqual(["run_job_notebook_params_reference"]);
+  });
+
+  test("a reference is the one finding, even when the run would be refused too", () => {
+    expect(kinds(check(jobs(runJob(['notebook_params: { env: "{{job.id}}" }', "job_parameters: { a: b }"]), DECLARES)))).toEqual(["run_job_notebook_params_reference"]);
+  });
+
+  test.each(["prod", "{{not_a_reference}}", "{{inputs}}", "{{jobs.x}}"])(
+    "near miss (run_job_notebook_params_reference): %s is not reported", (value) => {
+      expect(check(jobs(runJob([`notebook_params: { env: "${value}" }`])))).toEqual([]);
+    });
+
+  test("notebook_params to a job that declares parameters fails the run", () => {
+    const text = jobs(runJob([PLAIN]), DECLARES);
+    expect(summary(check(text))).toEqual([
+      `run_job_notebook_params_rejected @${lineOf(text, "notebook_params")}: Use job_parameters instead of notebook_params on task "call": job "child" has job parameters, so the run may fail.`,
+    ]);
+    expect(kinds(check(jobs(inLoop(runJob([PLAIN])), DECLARES)))).toEqual(["run_job_notebook_params_rejected"]);
+  });
+
+  test("notebook_params beside job_parameters fails the run, also for a job outside the bundle", () => {
+    const both = ["job_parameters: { env: prod }", PLAIN];
+    expect(summary(check(jobs(runJob(both))))[0]).toContain('Move notebook_params into job_parameters on task "call": the run may fail with both.');
+    expect(kinds(check(jobs(["run_job_task:", "  job_id: 123", ...both.map((f) => `  ${f}`)])))).toEqual(["run_job_notebook_params_rejected"]);
+  });
+
+  test.each([
+    ["a child without parameters", runJob([PLAIN]), []],
+    ["a child with an empty list", runJob([PLAIN]), ["parameters: []"]],
+    ["an empty notebook_params", runJob(["notebook_params: {}", "job_parameters: { env: prod }"]), DECLARES],
+    ["an empty job_parameters", runJob([PLAIN, "job_parameters: {}"]), []],
+    ["a job outside the bundle", ["run_job_task:", "  job_id: 123", `  ${PLAIN}`], DECLARES],
+  ])("near miss (run_job_notebook_params_rejected): %s is not reported", (_case, task, child) => {
+    expect(check(jobs(task, child))).toEqual([]);
+  });
+
+  test("the preview leaves a task a target sets again to that target", () => {
+    const targets = { prod: { resources: { jobs: { j: { tasks: [{ task_key: "call", run_job_task: { notebook_params: { env: "x" } } }] } } } } };
+    const text = jobs(runJob(['notebook_params: { env: "{{job.id}}" }']));
+    expect(check(text, { targets })).toEqual([]);
+    expect(kinds(check(text, { targets, activeTarget: "prod" }))).toEqual(["run_job_notebook_params_reference"]);
+  });
+});

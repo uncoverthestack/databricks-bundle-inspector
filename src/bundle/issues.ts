@@ -314,9 +314,6 @@ function runTargetIssues(
     const fileNode = nodeWithId(graph, `file:${ref.resolvedPath ?? ref.path}`);
     const runs = fileNode?.codeFacts?.runTargets ?? [];
     for (const run of runs) {
-      // Only the task's own notebook: how a notebook reached with %run resolves its
-      // own %run paths wasn't tested.
-      if (ref.resolvedPath && path.resolve(run.file) !== path.resolve(ref.resolvedPath)) continue;
       const check = checkRunTarget(run.file, run.target, graph.notebookRule, bundleRoot);
       const how = run.kind === "run" ? "%run" : "dbutils.notebook.run";
       const shown = run.target === null ? "" : unquote(run.target);
