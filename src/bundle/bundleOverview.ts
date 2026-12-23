@@ -25,7 +25,7 @@ export interface OverviewGroupDefinition {
  * The schema coverage test fails when the CLI adds a resource group that is not listed here.
  */
 export const OVERVIEW_GROUPS: readonly OverviewGroupDefinition[] = [
-  { id: "workflows", name: "Workflows", column: "workloads", resourceGroups: ["jobs", "pipelines", "job_runs"] },
+  { id: "workflows", name: "Workflows", column: "workloads", resourceGroups: ["jobs", "pipelines", "job_runs", "zero_ops_agents"] },
   {
     id: "dashboards_alerts",
     name: "Dashboards and alerts",

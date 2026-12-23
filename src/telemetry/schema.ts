@@ -37,7 +37,7 @@ export const RESOURCE_TYPES: readonly string[] = [
   "job", "pipeline", "warehouse", "cluster", "secret_scope", "job_runs",
   "dashboards", "alerts", "genie_spaces", "genie_agents", "apps", "model_serving_endpoints",
   "vector_search_endpoints", "vector_search_indexes", "model_services",
-  "model_provider_services", "mcp_services", "instance_pools", "cluster_policies",
+  "model_provider_services", "mcp_services", "zero_ops_agents", "instance_pools", "cluster_policies",
   "secrets", "catalogs", "schemas", "volumes", "external_locations",
   "quality_monitors", "data_quality_monitors", "experiments", "models",
   "registered_models", "features", "feature_specs", "materialization_sets",

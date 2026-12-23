@@ -43,6 +43,7 @@ const KNOWN_RESOURCE_GAPS = [
   "secrets",
   "vector_search_endpoints",
   "vector_search_indexes",
+  "zero_ops_agents",
 ];
 
 const execFileAsync = promisify(execFile);

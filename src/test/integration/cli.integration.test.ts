@@ -62,9 +62,12 @@ describe(`the command-line tool (${cli})`, () => {
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       const { issues } = await inspectorFindings(result, dir);
-      const key = (kind: string, file: string | undefined, line: number | undefined) => `${kind}@${file ?? ""}:${line ?? ""}`;
-      const fromCore = issues.map((issue) => key(issue.kind, issue.file && path.relative(repoRoot, issue.file).split(path.sep).join("/"), issue.file ? issue.line : undefined)).sort();
-      const fromCli = json.bundles[0].findings.map((f: { code: string; file?: string; line?: number }) => key(f.code, f.file, f.line)).sort();
+      const key = (kind: string, file: string | undefined, line: number | undefined, task: string | undefined) => `${kind}@${file ?? ""}:${line ?? ""} ${task ?? ""}`;
+      const fromCore = issues.map((issue) => key(issue.kind, issue.file && path.relative(repoRoot, issue.file).split(path.sep).join("/"), issue.file ? issue.line : undefined, issue.taskName)).sort();
+      // A mistake in a notebook several tasks use is listed once and names them all (#935): no task is lost.
+      const fromCli = json.bundles[0].findings
+        .flatMap((f: { code: string; file?: string; line?: number; task?: string; tasks?: string[] }) => (f.tasks ?? [f.task]).map((task) => key(f.code, f.file, f.line, task)))
+        .sort();
 
       expect(fromCli).toEqual(fromCore);
       expect(fromCli.length).toBeGreaterThan(0);

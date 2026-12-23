@@ -1,0 +1,36 @@
+{
+  "check": "run_target_not_found",
+  "issue": 935,
+  "note": "docs/checks.md#run_target_not_found: a wrong %run in a notebook loaded with %run. Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each. broken: a typo. broken_caller_folder: the notebook is only in the first notebook's folder. broken_plain_file: no notebook header. broken_two_deep: a typo two notebooks down.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Notebook not found"
+    },
+    "broken_caller_folder": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Notebook not found"
+    },
+    "broken_plain_file": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Notebook not found"
+    },
+    "broken_two_deep": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Notebook not found"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

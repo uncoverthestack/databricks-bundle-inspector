@@ -84,3 +84,24 @@ resources:
         - task_key: run_bundle_top_missing
           notebook_task:
             notebook_path: ../src/jobs/run_bundle_top_missing.py
+        - task_key: nested_ok
+          notebook_task:
+            notebook_path: ../src/jobs/nested_ok.py
+        - task_key: nested_typo
+          notebook_task:
+            notebook_path: ../src/jobs/nested_typo.py
+        - task_key: nested_caller_folder
+          notebook_task:
+            notebook_path: ../src/jobs/nested_caller_folder.py
+        - task_key: nested_plain_file
+          notebook_task:
+            notebook_path: ../src/jobs/nested_plain_file.py
+        - task_key: nested_two_deep
+          notebook_task:
+            notebook_path: ../src/jobs/nested_two_deep.py
+        - task_key: nested_notebook_run
+          notebook_task:
+            notebook_path: ../src/jobs/nested_notebook_run.py
+        - task_key: nested_outside
+          notebook_task:
+            notebook_path: ../src/jobs/nested_outside.py
