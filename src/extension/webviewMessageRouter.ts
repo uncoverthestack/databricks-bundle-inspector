@@ -65,6 +65,9 @@ export function routeWebviewMessage(raw: unknown, handlers: WebviewHandlers): vo
     case "contextMenuSelection":
       if (typeof message.text === "string") handlers.contextMenuSelection({ type, text: message.text });
       return;
+    case "closeThanks":
+      handlers.closeThanks({ type });
+      return;
     case "telemetry":
       // The telemetry code checks the event and properties against its own list.
       handlers.telemetry({ type, event: message.event as string, properties: message.properties as Record<string, unknown> | undefined });
