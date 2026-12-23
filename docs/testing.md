@@ -71,7 +71,7 @@ You don't need to run these locally unless one fails on your pull request.
 | --- | --- | --- |
 | **CI**: Build, Test, Lint, Audit | Unit tests with coverage floors, semantic test, lint, webview type check, changelog check, build | Every pull request |
 | **CI**: Test (Windows) | Unit tests on Windows | Every pull request |
-| **CI**: CLI package | Builds and packs the command-line tool on each OS | Every pull request |
+| **CI**: CLI package | Builds and packs the command-line tool on each OS | Every pull request (Windows and Linux only for now) and every push to `main` |
 | **Databricks CLI compatibility** | The suites under "Through a real Databricks CLI" below, on Databricks CLI 0.299.2 and the latest | Every pull request, the merge queue, Mondays |
 | **Findings on real bundles** | The inspector before and after your change on about 870 real bundles | Pull requests that change the checks or the command-line tool |
 | **E2E** | Every VS Code end-to-end suite on Windows, Linux and macOS | The merge queue (Windows and Linux only for now) and releases (on a pull request only its summary job runs) |
