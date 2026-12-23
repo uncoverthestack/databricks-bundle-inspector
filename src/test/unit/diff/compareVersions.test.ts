@@ -1,0 +1,288 @@
+import { describe, expect, test } from "@jest/globals";
+import { parse } from "yaml";
+import { BundleDiffSchema, type BundleChange } from "../../../bundle/diff/bundleDiff.js";
+import { compareVersions, pythonModules, type VersionsToCompare, type VersionToCompare } from "../../../bundle/diff/compareVersions.js";
+import { withHiddenValues } from "../../../bundle/diff/hiddenValues.js";
+import { VariableFiller } from "../../../bundle/diff/resolvedResources.js";
+import { WrittenBundle } from "../../../bundle/diff/writtenBundle.js";
+import { signedOutConfig } from "../../signedOutCli.js";
+
+type Files = Record<string, string> | string;
+
+function version(name: "old" | "new", given: Files): VersionToCompare {
+  const files = typeof given === "string" ? { "databricks.yml": given } : given;
+  const written = new WrittenBundle(name, Object.entries(files).map(([file, text]) => ({ file, text })), (text, target) => String(new VariableFiller(config, target).text(text)));
+  const config = withHiddenValues(signedOutConfig(Object.values(files)), written);
+  return { config, written, warnings: [] };
+}
+function compare(old: Files, now: Files, more: Partial<VersionsToCompare> = {}) {
+  const result = compareVersions({ old: version("old", old), new: version("new", now), cliVersion: "v1.33.0", ...more });
+  BundleDiffSchema.parse({ schemaVersion: 1, status: "compared", base: { commit: "c" }, ...result });
+  return result;
+}
+const settingOf = ({ path }: BundleChange) => path.map((part) => (typeof part === "string" ? part : `[${part.value}]`)).join(".");
+/** `~ name: one > two` for each change. */
+const lines = (changes: readonly BundleChange[]) =>
+  changes.map((each) => `${{ added: "+", removed: "-", changed: "~" }[each.change]} ${settingOf(each) || each.resource.key}: ${[each.before, each.after].filter((value) => value !== undefined).map((value) => (typeof value === "object" ? JSON.stringify(value) : value)).join(" > ")}`);
+
+const TARGETS = "targets: { dev: {}, prod: {} }\n";
+const job = (settings: string, more = TARGETS) => `resources:\n  jobs:\n    a:\n${settings.split("\n").map((line) => `      ${line}`).join("\n")}\n${more}`;
+
+describe("the part of a job a change belongs to", () => {
+  test("a task, a dependency between tasks, shared compute, and the job itself", () => {
+    const { changes } = compare(
+      job("name: one\njob_clusters: [{ job_cluster_key: k, new_cluster: { num_workers: 1 } }]\ntasks:\n  - task_key: load\n  - task_key: clean\n    max_retries: 1"),
+      job("name: two\njob_clusters: [{ job_cluster_key: k, new_cluster: { num_workers: 2 } }]\ntasks:\n  - task_key: load\n  - task_key: clean\n    max_retries: 2\n    depends_on: [{ task_key: load }]"),
+    );
+    expect(Object.fromEntries(changes.map((change) => [settingOf(change), change.jobPart]))).toEqual({
+      name: { kind: "job" },
+      "job_clusters.[k].new_cluster.num_workers": { kind: "shared", list: "job_clusters", name: "k" },
+      "tasks.[clean].max_retries": { kind: "task", task: "clean" },
+      "tasks.[clean].depends_on.[load]": { kind: "edge", from: "load", to: "clean" },
+    });
+  });
+
+  test("the outcome a dependency waits for belongs to the same edge", () => {
+    const waits = (outcome: string) => job(`tasks:\n  - task_key: check\n  - task_key: go\n    depends_on: [{ task_key: check, outcome: "${outcome}" }]`);
+    const [change] = compare(waits("true"), waits("false")).changes;
+    expect(change).toMatchObject({ change: "changed", jobPart: { kind: "edge", from: "check", to: "go" }, before: "true", after: "false" });
+  });
+});
+
+describe("what counts as a change", () => {
+  test("list items with a name are matched by it, whatever their order", () => {
+    const tasks = (...items: string[]) => job(`tasks: [${items.join(", ")}]`);
+    expect(compare(tasks("{ task_key: a }", "{ task_key: b }"), tasks("{ task_key: b }", "{ task_key: a }")).changes).toEqual([]);
+  });
+
+  test("list items without a name are added or removed as a whole", () => {
+    const libraries = (...items: string[]) => job(`tasks: [{ task_key: t, libraries: [${items.join(", ")}] }]`);
+    const pandas = '{ pypi: { package: "pandas==1" } }';
+    const numpy = '{ pypi: { package: "numpy" } }';
+    expect(lines(compare(libraries(numpy, pandas), libraries('{ pypi: { package: "pandas==2" } }', numpy)).changes)).toEqual([
+      '- tasks.[t].libraries: {"pypi":{"package":"pandas==1"}}',
+      '+ tasks.[t].libraries: {"pypi":{"package":"pandas==2"}}',
+    ]);
+    expect(compare(libraries(numpy, pandas), libraries(pandas, numpy)).changes).toEqual([]);
+    expect(compare(libraries(numpy), libraries(numpy, numpy)).changes).toHaveLength(1);
+  });
+
+  test("a schedule replaced by a trigger is one removed and one added, without a warning", () => {
+    const { changes } = compare(job("schedule: { quartz_cron_expression: 0 0 1 * * ?, timezone_id: UTC }"), job("trigger: { periodic: { interval: 1, unit: DAYS } }"));
+    expect(changes.map(({ change, path: parts, warning }) => [change, parts, warning])).toEqual([["removed", ["schedule"], undefined], ["added", ["trigger"], undefined]]);
+  });
+
+  test("a number and the same number as text are one value, and an empty setting is no setting", () => {
+    expect(compare(job("timeout_seconds: 1200"), job('timeout_seconds: "1200"\nschedule:')).changes).toEqual([]);
+  });
+
+  test("a job that runs code from a Git repository keeps its paths", () => {
+    const text = job("git_source: { git_url: u, git_provider: gitHub, git_branch: main }\ntasks: [{ task_key: t, notebook_task: { notebook_path: src/n } }]");
+    expect(compare({ "databricks.yml": text }, { "databricks.yml": TARGETS, "resources/a.yml": text.replace(TARGETS, "") }).changes).toEqual([]);
+  });
+
+  test("a package's file moves with its YAML, a package's name doesn't", () => {
+    const environment = (...dependencies: string[]) => job(`environments: [{ environment_key: e, spec: { dependencies: [${dependencies.join(", ")}] } }]`, "");
+    const from = { "databricks.yml": TARGETS, "resources/a.yml": environment("../dist/x.whl", "-r ../req.txt", "pandas") };
+    const to = { "databricks.yml": TARGETS, "a.yml": environment("./dist/x.whl", "-r ./req.txt", "pandas") };
+    expect(compare(from, to).changes).toEqual([]);
+  });
+
+  test("resources with names every object has", () => {
+    const named = (key: string, name: string) => `resources: { jobs: { ${key}: { name: ${name} } } }\n${TARGETS}`;
+    for (const key of ["constructor", "toString", "hasOwnProperty"]) expect(lines(compare(named(key, "one"), named(key, "two")).changes)).toEqual(["~ name: one > two"]);
+    expect(lines(compare(TARGETS, named("constructor", "one")).changes)).toEqual(["+ constructor: "]);
+  });
+});
+
+describe("a target's own settings", () => {
+  const withDev = (base: string, dev: string, type = "jobs") => `resources: { ${type}: { a: ${base} } }\ntargets: { dev: { resources: { ${type}: { a: ${dev} } } }, prod: {} }\n`;
+
+  test("a change every target has is one entry, another value in one target is its own", () => {
+    const { changes } = compare(withDev("{ name: one, description: x }", "{ name: dev }"), withDev("{ name: two, description: y }", "{ name: dev }"));
+    expect(changes.map((change) => [settingOf(change), change.targets])).toEqual([
+      ["description", ["dev", "prod"]],
+      ["name", ["prod"]],
+    ]);
+  });
+
+  test("the line is the target's own when the setting is written there", () => {
+    const base = job("name: one", "targets:\n  dev:\n    resources:\n      jobs:\n        a:\n          name: dev\n  prod: {}\n");
+    const { changes } = compare(base, base.replace("name: dev", "name: dev2").replace("name: one", "name: two"));
+    expect(changes.map(({ targets, location }) => [targets, location?.line])).toEqual([[["dev"], 10], [["prod"], 4]]);
+  });
+
+  test("permissions keep the higher level for one group", () => {
+    const base = "{ permissions: [{ group_name: g, level: CAN_VIEW }] }";
+    const withLevel = (level: string) => withDev(base, `{ permissions: [{ group_name: g, level: ${level} }] }`);
+    expect(compare(withLevel("CAN_VIEW"), `resources: { jobs: { a: ${base} } }\n${TARGETS}`).changes).toEqual([]);
+    expect(compare(`resources: { jobs: { a: ${base} } }\n${TARGETS}`, withLevel("CAN_MANAGE")).changes.map(({ targets }) => targets)).toEqual([["dev"], ["dev"]]);
+  });
+
+  test("a privilege granted again is not a change", () => {
+    const grants = "{ grants: [{ principal: p, privileges: [SELECT] }] }";
+    expect(compare(`resources: { schemas: { a: ${grants} } }\n${TARGETS}`, withDev(grants, grants, "schemas")).changes).toEqual([]);
+  });
+
+  test("an app's resource is replaced, a pipeline's default cluster is joined", () => {
+    const app = withDev('{ resources: [{ name: r, description: d, secret: { key: k } }] }', "{ resources: [{ name: r, job: { id: 1 } }] }", "apps");
+    expect(lines(compare(app.replace("description: d, ", ""), app).changes)).toEqual(["+ resources.[r].description: d"]);
+    expect(compare(app.replace("description: d, ", ""), app).changes[0]!.targets).toEqual(["prod"]);
+    const pipeline = (label: string) => withDev("{ clusters: [{ num_workers: 1 }] }", `{ clusters: [{ ${label}node_type_id: n }] }`, "pipelines");
+    expect(compare(pipeline("label: default, "), pipeline("")).changes).toEqual([]);
+  });
+
+  test("an instance pool decides a cluster's machine", () => {
+    const cluster = (settings: string) => job(`tasks: [{ task_key: t, new_cluster: { ${settings} } }]`);
+    const pool = "instance_pool_id: p, aws_attributes: { instance_profile_arn: i, zone_id: ";
+    expect(compare(cluster(`${pool}a }, node_type_id: x`), cluster(`${pool}b }`)).changes).toEqual([]);
+    expect(compare(cluster("num_workers: 1"), cluster("num_workers: 1, driver_instance_pool_id: p")).changes).toEqual([]);
+  });
+
+  test("no target in common: what they all share is compared, and each target is listed", () => {
+    const { targets, changes, notAnalyzed } = compare(job("name: one", "targets: { dev: {} }\n"), job("name: two", "targets: { test: {} }\n"));
+    expect(targets).toEqual([]);
+    expect(changes).toMatchObject([{ change: "changed", targets: [] }]);
+    expect(notAnalyzed).toMatchObject([{ code: "target", target: "dev", version: "old" }, { code: "target", target: "test", version: "new" }]);
+  });
+});
+
+describe("variables", () => {
+  const withVariables = (name: string, variables: string) => `variables:\n${variables}\n${job(`name: ${name}`)}`;
+
+  test("a change made by a variable names it and the line it is set on", () => {
+    const { changes } = compare(withVariables("${var.x}", "  x:\n    default: one"), withVariables("${var.x}", "  x:\n    default: two"));
+    expect(changes).toMatchObject([{ before: "one", after: "two", location: { file: "databricks.yml", line: 7 }, variables: [{ name: "x", location: { line: 3 } }] }]);
+  });
+
+  test("through another variable, only the one that changed is named", () => {
+    const text = (value: string) => withVariables("job ${var.x}", `  x: { default: "\${var.y}!" }\n  y: { default: ${value} }`);
+    const [change] = compare(text("one"), text("two")).changes;
+    expect(change).toMatchObject({ before: "job one!", after: "job two!", variables: [{ name: "y" }] });
+  });
+
+  test("a variable two types of resource use is one change on each", () => {
+    const text = (value: string) => `variables: { c: { default: ${value} } }\nresources:\n  schemas: { s: { catalog_name: "\${var.c}" } }\n  volumes: { v: { catalog_name: "\${var.c}" } }\n${TARGETS}`;
+    expect(compare(text("one"), text("two")).changes).toMatchObject([
+      { resource: { type: "schemas" }, path: ["catalog_name"], variables: [{ name: "c" }] },
+      { resource: { type: "volumes" }, path: ["catalog_name"], variables: [{ name: "c" }] },
+    ]);
+  });
+
+  test("variables that lead back to themselves stay as written", () => {
+    expect(compare(withVariables("one", '  x: { default: "${var.x}" }'), withVariables("${var.x}", '  x: { default: "${var.x}" }')).changes).toMatchObject([{ after: "${var.x}" }]);
+  });
+
+  test("a value only a signed-in CLI knows is listed, not guessed", () => {
+    const lookup = "  w: { lookup: { warehouse: one } }";
+    const { changes, notAnalyzed } = compare(withVariables("${var.w}", lookup), withVariables("${var.w}", lookup.replace("one", "two")));
+    expect(changes).toMatchObject([{ change: "changed", variables: [{ name: "w" }] }]);
+    expect(notAnalyzed).toEqual([{ code: "needsSignIn", reference: "${var.w}", resources: [{ type: "jobs", key: "a" }] }]);
+  });
+});
+
+describe("secrets", () => {
+  const withSecret = (value: string | undefined, more = "") => `resources:\n  secrets:\n    s: { name: n${value === undefined ? "" : `, value: ${value}`} }\n${more}${TARGETS}`;
+
+  test("a new value is a change without its values", () => {
+    const { changes } = compare(withSecret("hunter1"), withSecret("hunter2"));
+    expect(changes).toMatchObject([{ change: "changed", path: ["value"], valueHidden: true }]);
+    expect(JSON.stringify(changes)).not.toContain("hunter");
+  });
+
+  test("a secret without a value is no change, though the CLI prints one", () => {
+    const { changes, notAnalyzed } = compare(withSecret(undefined), withSecret(undefined));
+    expect({ changes, notAnalyzed }).toEqual({ changes: [], notAnalyzed: [] });
+  });
+
+  test("its value is hidden everywhere else too", () => {
+    const withJob = (value: string) => withSecret(value, `  jobs: { a: { tags: { t: "x-${value}" } } }\n`);
+    const result = compare(withJob("hunter1"), withJob("hunter2"));
+    expect(result.changes.map(({ resource, valueHidden }) => [resource.type, valueHidden])).toEqual([["secrets", true], ["jobs", true]]);
+    expect(JSON.stringify(result)).not.toContain("hunter");
+  });
+
+  test("so is a variable marked sensitive", () => {
+    const text = (value: string) => `variables: { pw: { default: ${value}, sensitive: true } }\n${job("name: j-${var.pw}")}`;
+    const result = compare(text("hunter1"), text("hunter2"));
+    expect(result.changes).toMatchObject([{ valueHidden: true, variables: [{ name: "pw" }] }]);
+    expect(JSON.stringify(result)).not.toContain("hunter");
+  });
+
+  test("a variable marked sensitive for a CLI that doesn't know the setting", () => {
+    const text = (value: string) => `variables: { pw: { default: ${value}, sensitive: true } }\n${job("name: j-${var.pw}")}`;
+    const [old, now] = (["hunter1", "hunter2"] as const).map((value, index) => {
+      const { written } = version(index === 0 ? "old" : "new", text(value));
+      const printed = signedOutConfig([text(value).replace(", sensitive: true", "")]);
+      return { config: withHiddenValues(printed, written), written, warnings: [] };
+    });
+    const result = compareVersions({ old: old!, new: now! });
+    expect(result.changes).toMatchObject([{ valueHidden: true }]);
+    expect(JSON.stringify(result)).not.toContain("hunter");
+  });
+
+  test("a secret whose value comes from a sensitive variable", () => {
+    const text = (value: string) => `variables: { pw: { default: ${value}, sensitive: true } }\n${withSecret('"${var.pw}"')}`;
+    expect(compare(text("hunter1"), text("hunter2")).changes).toMatchObject([{ resource: { type: "secrets" }, valueHidden: true, variables: [{ name: "pw" }] }]);
+    expect(compare(text("hunter1"), text("hunter1")).changes).toEqual([]);
+  });
+
+  test("a value given only at deploy is listed", () => {
+    const text = `variables: { pw: {} }\n${withSecret('"${var.pw}"')}`;
+    expect(compare(text, text)).toMatchObject({ changes: [], notAnalyzed: [{ code: "secretValue", resource: { type: "secrets", key: "s" } }] });
+  });
+
+  test("a CLI warning that quotes one is not repeated", () => {
+    const now = { ...version("new", withSecret("hunter2")), warnings: [{ severity: "warning" as const, message: "odd value hunter2" }] };
+    expect(JSON.stringify(compare(withSecret("hunter1"), withSecret("hunter1"), { new: now as VersionToCompare }))).not.toContain("hunter");
+  });
+});
+
+describe("what a deployment may do", () => {
+  test("a renamed schema was created again only before v1.27.0", () => {
+    const schema = (name: string) => `resources: { schemas: { s: { name: ${name}, catalog_name: c } } }\n${TARGETS}`;
+    const warning = (cliVersion: string | undefined) => compare(schema("one"), schema("two"), { cliVersion }).changes[0]!.warning;
+    expect([warning("v1.26.0"), warning("v1.27.0"), warning(undefined)]).toEqual(["mayBeRecreated", undefined, undefined]);
+  });
+
+  test("a type nobody tested gives no warning", () => {
+    const text = `resources: { brand_new: { x: { name: n } } }\n${TARGETS}`;
+    expect(compare(text, TARGETS).changes).toEqual([expect.not.objectContaining({ warning: expect.anything() })]);
+    expect(compare(text.replace("brand_new", "volumes"), TARGETS).changes).toMatchObject([{ warning: "mayBeDeleted" }]);
+  });
+});
+
+describe("what is not compared is listed", () => {
+  test("a CLI warning in both versions once, an error's note not at all", () => {
+    const warnings = [
+      { severity: "warning" as const, message: "unknown field: nme", path: "resources\\a.yml", line: 3, column: 5 },
+      { severity: "error" as const, message: "no such target" },
+    ];
+    const [old, now] = (["old", "new"] as const).map((name) => ({ ...version(name, TARGETS), warnings: warnings as unknown as VersionToCompare["warnings"] }));
+    expect(compare(TARGETS, TARGETS, { old: old!, new: now! }).notAnalyzed).toEqual([
+      { code: "cliWarning", message: "unknown field: nme", versions: ["old", "new"], location: { version: "new", file: "resources/a.yml", line: 3, column: 5 } },
+    ]);
+  });
+
+  test("a changed section, for the targets it changed in", () => {
+    const text = (user: string) => `run_as: { user_name: me }\ntargets:\n  dev: {}\n  prod:\n    run_as: { user_name: ${user} }\n`;
+    expect(compare(text("one"), text("two")).notAnalyzed).toEqual([
+      { code: "bundleSettings", section: "run_as", targets: ["prod"], location: { version: "new", file: "databricks.yml", line: 5, column: 5 } },
+    ]);
+    expect(compare(text("one"), text("one")).notAnalyzed).toEqual([]);
+  });
+
+  test("the bundle's Python code, in either section it can be written in", () => {
+    const python = 'python: { resources: ["resources:load", "more.jobs:load"], mutators: ["change:all"] }\n';
+    expect(pythonModules(parse(python))).toEqual(["resources", "more.jobs", "change"]);
+    expect(pythonModules(parse(`experimental: { ${python.trim()} }`))).toEqual(["resources", "more.jobs", "change"]);
+    expect(pythonModules(parse('python: { resources: ["--output=x:y", 3] }'))).toEqual([]);
+    expect(compare(TARGETS, `${TARGETS}${python}`, { changedPythonFiles: ["resources/__init__.py"] }).notAnalyzed).toEqual([
+      { code: "pythonCode", changedFiles: ["resources/__init__.py"], versions: ["new"] },
+    ]);
+  });
+
+  test("files left out come first", () => {
+    expect(compare(TARGETS, TARGETS, { leftOut: [{ file: "me.yml", reason: "ignoredByGit" }] }).notAnalyzed).toEqual([{ code: "file", file: "me.yml", reason: "ignoredByGit" }]);
+  });
+});
