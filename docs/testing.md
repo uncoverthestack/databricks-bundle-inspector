@@ -74,7 +74,7 @@ You don't need to run these locally unless one fails on your pull request.
 | **CI**: CLI package | Builds and packs the command-line tool on each OS | Every pull request |
 | **Databricks CLI compatibility** | The suites under "Through a real Databricks CLI" below, on Databricks CLI 0.299.2 and the latest | Every pull request, the merge queue, Mondays |
 | **Findings on real bundles** | The inspector before and after your change on about 870 real bundles | Pull requests that change the checks or the command-line tool |
-| **E2E** | Every VS Code end-to-end suite on Windows, Linux and macOS | The merge queue and releases (on a pull request only its summary job runs) |
+| **E2E** | Every VS Code end-to-end suite on Windows, Linux and macOS | The merge queue (Windows and Linux only for now) and releases (on a pull request only its summary job runs) |
 | **Databricks Runtime dates** | Runtime end-of-support dates against the Databricks docs | Pull requests that touch them, weekly |
 
 None of them signs in to a Databricks workspace.
