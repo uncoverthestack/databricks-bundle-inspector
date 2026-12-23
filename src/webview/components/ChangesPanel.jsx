@@ -13,7 +13,8 @@ import { Before, OldNew, OpenDiff } from "./ChangeBits";
 const HEADING = "text-[10px] font-semibold uppercase tracking-[0.16em] text-muted";
 const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 const LINK = `max-w-full self-start break-all text-left text-[11px] text-link hover:text-link-active ${FOCUS}`;
-const PILL = "ml-auto shrink-0 rounded-full border border-line-strong px-1.5 text-[10px] text-fg-soft";
+// It names targets, which can be many: it wraps, and never makes the panel scroll sideways.
+const PILL = "ml-auto max-w-full shrink-0 rounded-lg border border-line-strong px-1.5 text-[10px] text-fg-soft";
 
 /** @param {{ location: DiffLocation | undefined, onOpen: OpenLocation }} props */
 function LineLink({ location, onOpen }) {
@@ -58,7 +59,7 @@ function Words({ change }) {
 /** @param {{ change: PlacedChange, allTargets: number }} props */
 function Only({ change, allTargets }) {
   const words = onlyWords(change, allTargets);
-  return words ? <span className={PILL}>{words}</span> : null;
+  return words ? <span className={PILL} data-only-in>{words}</span> : null;
 }
 
 /**
@@ -102,11 +103,11 @@ export function ChangeCard({ change, allTargets, onOpenLocation, place, onPick, 
     <div className={`flex gap-1.5 rounded-md border border-line bg-widget px-2 py-1.5 ${check ? "border-l-2 border-l-warning" : ""}`} data-change-card={change.id}>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5 wrap-anywhere">
         {onPick ? (
-          <button type="button" onClick={onPick} className={`flex items-baseline gap-2 rounded text-left hover:text-link-active ${FOCUS}`}>
+          <button type="button" onClick={onPick} className={`flex flex-wrap items-baseline gap-x-2 rounded text-left hover:text-link-active ${FOCUS}`}>
             {head}
           </button>
         ) : (
-          <div className="flex items-baseline gap-2">{head}</div>
+          <div className="flex flex-wrap items-baseline gap-x-2">{head}</div>
         )}
         <Values change={change} />
         {change.variable && <div className="text-[11px] text-fg-soft">From the variable {change.variable.name}</div>}
