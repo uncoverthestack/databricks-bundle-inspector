@@ -24,6 +24,8 @@ export interface SettingSection {
   rows: SettingRow[];
   /** A name the user typed (an artifact's key): the panel shows `kind` as the heading and this on its own line under it, uncut. */
   named?: { kind: string; name: string };
+  /** The labels are keys the user chose, so a folded section says how many, never one value without its key. */
+  keyed?: true;
 }
 
 export interface AlsoSetField {
@@ -357,6 +359,45 @@ export function serverlessSettings(jobs: ServerlessJob[], resolve: ResolveSettin
   }
   if (performance.length > 0) sections.push({ title: "Performance", rows: performance });
   return { sections, alsoSet: [] };
+}
+
+/**
+ * A pipeline's own settings for its details on the overview (issue 542): its channel, its
+ * `configuration`, and every other field the bundle sets, with its line. What the details
+ * already say in words (what it writes to, its code, how it runs) is not repeated.
+ */
+export function pipelineOwnSettings(
+  config: Record<string, unknown>,
+  resolve: ResolveSettingValue = (value) => value,
+  fieldLines?: Record<string, number>,
+  file?: string,
+): ComputeSettings {
+  const shown = new Set(["name", "catalog", "schema", "target", "libraries"]);
+  // Said in words only when true or false: one written as a variable the target gives no value is listed instead.
+  if (typeof config.continuous === "boolean") shown.add("continuous");
+  if (config.serverless === true) shown.add("serverless");
+  if (config.development === true) shown.add("development");
+
+  const sections: SettingSection[] = [];
+  const channel = row("Channel", config.channel, resolve, words);
+  // A default the YAML doesn't write is not the bundle's setting.
+  const channelAdded = fieldLines !== undefined && !("channel" in fieldLines) && config.channel === "CURRENT";
+  if (channel && !channelAdded) {
+    sections.push({ title: "Settings", rows: [channel] });
+    shown.add("channel");
+  }
+
+  const configuration = Object.entries(objectValue(config.configuration, resolve) ?? {}).map(
+    // An empty value is a real value: show it, not hide the key.
+    ([key, value]) =>
+      row(key, typeof value === "object" && value !== null ? JSON.stringify(value) : value, resolve) ?? { label: key, value: "Empty" },
+  );
+  if (configuration.length > 0) {
+    sections.push({ title: "Configuration", rows: configuration, keyed: true });
+    shown.add("configuration");
+  }
+
+  return { sections, alsoSet: alsoSet(config, shown, fieldLines), ...(file ? { file } : {}) };
 }
 
 /** Seconds in words: 7200 is "2 hours", 90 is "90 seconds", 0 is "None". */

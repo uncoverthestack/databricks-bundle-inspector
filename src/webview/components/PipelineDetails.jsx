@@ -1,4 +1,7 @@
 // @ts-check
+import FoldedSection from "./FoldedSection";
+import SettingsList, { SettingRows } from "./SettingsList";
+
 /** @typedef {import("../lib/pipelineView").PipelinePanel["otherIssues"][number]} PipelineIssue */
 
 /** @type {Partial<Record<import("../lib/pipelineView").SourceStatus, { label: string, className: string, title?: string }>>} */
@@ -38,7 +41,8 @@ function IssueLine({ issue }) {
 
 /**
  * A pipeline's details on the bundle overview (issue 436): what runs it, where it writes,
- * its settings, each source with its problems directly under it, and its data flow.
+ * its settings, each source with its problems directly under it, its data flow, then what
+ * else the bundle sets on it (issue 542): its configuration, folded, and links to the rest.
  * Each thing is said once.
  *
  * @param {{
@@ -48,11 +52,19 @@ function IssueLine({ issue }) {
  *   onOpenFile?: ((file: string, line?: number, column?: number) => void) | undefined,
  *   onOpenDataFlow: () => void,
  *   resolveName?: ((value: string) => string) | undefined,
+ *   settings?: import("../../bundle/computeSettings").ComputeSettings | undefined,
+ *   openSections?: Set<string> | undefined,
+ *   onToggleSection?: ((title: string) => void) | undefined,
+ *   children?: import("react").ReactNode,
  * }} props
  */
-export default function PipelineDetails({ view, panel, onSelectItem, onOpenFile, onOpenDataFlow, resolveName = (value) => value }) {
+export default function PipelineDetails({ view, panel, onSelectItem, onOpenFile, onOpenDataFlow, resolveName = (value) => value, settings, openSections, onToggleSection, children }) {
   /** @type {(file: string | undefined, line?: number, column?: number) => unknown} */
   const open = (file, line, column) => file && onOpenFile?.(file, line, column);
+  // Settings has its own place above the code; the other sections fold, below everything else.
+  const settingRows = settings?.sections.find((section) => section.title === "Settings")?.rows ?? [];
+  const folded = settings?.sections.filter((section) => section.title !== "Settings") ?? [];
+  const alsoSet = settings?.alsoSet ?? [];
   return (
     <div data-pipeline-details={view.key} className="flex flex-col gap-3">
       <div className="flex flex-col gap-1.5" data-pipeline-run-by>
@@ -91,6 +103,7 @@ export default function PipelineDetails({ view, panel, onSelectItem, onOpenFile,
       <div className="flex flex-col gap-1.5">
         <Heading>Settings</Heading>
         <div className="text-xs text-fg" data-pipeline-settings>{panel.settings}</div>
+        {settingRows.length > 0 && <SettingRows rows={settingRows} />}
       </div>
 
       <div className="flex flex-col gap-1.5" data-pipeline-code>
@@ -187,6 +200,26 @@ export default function PipelineDetails({ view, panel, onSelectItem, onOpenFile,
             >
               Open data flow ›
             </button>
+          )}
+        </div>
+      )}
+
+      {children}
+
+      {settings && (folded.length > 0 || alsoSet.length > 0) && (
+        <div className="flex flex-col" data-pipeline-own-settings>
+          {folded.map((section) => (
+            <FoldedSection
+              key={section.title}
+              section={section}
+              open={Boolean(openSections?.has(section.title))}
+              onToggle={() => onToggleSection?.(section.title)}
+            />
+          ))}
+          {alsoSet.length > 0 && (
+            <div className="border-t border-line pt-2">
+              <SettingsList settings={{ ...settings, sections: [] }} onOpenFile={open} />
+            </div>
           )}
         </div>
       )}

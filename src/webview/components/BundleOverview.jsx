@@ -205,9 +205,11 @@ function OverviewRow({ item, note, state, onHover, onToggle, onOpen, register, p
  *   onClose: () => void,
  *   pipelines: Pipelines | undefined,
  *   resolveName?: ((value: string) => string) | undefined,
+ *   openSections: Set<string>,
+ *   onToggleSection: (title: string) => void,
  * }} props
  */
-function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFile, onClose, pipelines, resolveName }) {
+function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFile, onClose, pipelines, resolveName, openSections, onToggleSection }) {
   // The bundle's settings card shows while no box is selected (issue 903); this goes back to it.
   const bundle = overview.bundle;
   const pipeline = item.kind === "pipeline" ? pipelines?.get(item.id) : undefined;
@@ -366,7 +368,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
           ))}
         </div>
       )}
-      {item.settings && <SettingsList settings={item.settings} onOpenFile={(file, line) => file && onOpenFile?.(file, line, undefined, item.kind)} />}
+      {!pipeline && item.settings && <SettingsList settings={item.settings} onOpenFile={(file, line) => file && onOpenFile?.(file, line, undefined, item.kind)} />}
       {pipeline && (
         <PipelineDetails
           view={pipeline.view}
@@ -375,9 +377,14 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
           onOpenFile={onOpenFile}
           onOpenDataFlow={() => onOpen?.(item)}
           resolveName={resolveName}
-        />
+          settings={item.settings}
+          openSections={openSections}
+          onToggleSection={onToggleSection}
+        >
+          {linkList("Uses", uses, "to")}
+        </PipelineDetails>
       )}
-      {linkList("Uses", uses, "to")}
+      {!pipeline && linkList("Uses", uses, "to")}
       {!pipeline && item.runtimeSecrets && item.runtimeSecrets.length > 0 && (
         // Secrets whose scope is set at run time (issue 535): listed, never joined into one box.
         <div className="flex flex-col gap-1.5" data-overview-runtime-secrets>
@@ -458,7 +465,8 @@ export default function BundleOverview({
 }) {
   const [hoverId, setHoverId] = useState(/** @type {string | null} */ (null));
   const setSelectedId = onSelect;
-  // The bundle card's opened sections, kept here so they stay open after visiting a box.
+  // The opened sections of the bundle card and of pipelines' details, kept here so they stay
+  // open from one box to the next.
   const [openSections, setOpenSections] = useState(() => /** @type {Set<string>} */ (new Set()));
   const toggleSection = (/** @type {string} */ title) =>
     setOpenSections((current) => {
@@ -770,6 +778,8 @@ export default function BundleOverview({
           onClose={() => setSelectedId(null)}
           pipelines={pipelines}
           resolveName={resolveName}
+          openSections={openSections}
+          onToggleSection={toggleSection}
         />
       )}
     </div>

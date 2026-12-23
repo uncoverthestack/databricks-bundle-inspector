@@ -300,6 +300,16 @@ export function pipelineFlowSuite() {
       assert.equal(shown.pythonBoxLink, false, "a Python-only pipeline's box has no link");
       await screenshot("pipeline-details");
 
+      // Its configuration is one folded line that opens on a click, and stays open from one
+      // pipeline to the next (issue 542).
+      const configuration = `${details("orders_etl")}.querySelector('[data-bundle-section="Configuration"]')`;
+      assert.match(await evaluate(`${configuration}.innerText`), /1 set/);
+      assert.equal(await evaluate(`${configuration}.innerText.includes("/Volumes/main/sales/landing")`), false);
+      await evaluate(`${configuration}.querySelector("button").click()`);
+      await waitFor(async () => await evaluate(`${configuration}.innerText.includes("/Volumes/main/sales/landing")`), "the configuration's values");
+      await evaluate(`${configuration}.scrollIntoView({ block: "center" })`);
+      await screenshot("pipeline-configuration");
+
       // A Python-only pipeline says why it has no data flow, and offers none.
       await evaluate(`document.querySelector('[data-overview-item="resources.pipelines.scores_py"]').click()`);
       await waitFor(async () => await evaluate(`Boolean(${details("scores_py")})`), "scores_py's details");
@@ -309,6 +319,7 @@ export function pipelineFlowSuite() {
       // The details' button opens the data flow page, and Copy review there describes the pipeline.
       await evaluate(`document.querySelector('[data-overview-item="${PIPELINE}"]').click()`);
       await waitFor(async () => await evaluate(`Boolean(document.querySelector('[data-pipeline-open-data-flow]'))`), "orders_etl's details again");
+      assert.equal(await evaluate(`${configuration}.querySelector("button").getAttribute("aria-expanded")`), "true", "still open after another pipeline");
       await evaluate(`document.querySelector('[data-pipeline-open-data-flow]').click()`);
       await waitFor(async () => await evaluate(`${picker}.value === "pipelines:orders_etl" && Boolean(document.querySelector('[data-data-flow-page="orders_etl"]'))`), "the data flow page");
       await vscode.env.clipboard.writeText("");
