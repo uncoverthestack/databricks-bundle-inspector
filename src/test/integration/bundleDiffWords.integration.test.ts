@@ -1,13 +1,15 @@
-import { beforeAll, expect, test } from "@jest/globals";
+import { beforeAll, describe, expect, test } from "@jest/globals";
 import { buildBundleOverview } from "../../bundle/bundleOverview.js";
 import { compareVersions } from "../../bundle/diff/compareVersions.js";
 import { WrittenBundle } from "../../bundle/diff/writtenBundle.js";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
 import { changeAsText, placeChanges, scopeOf } from "../../webview/lib/bundleChanges.js";
 import { OWN_NAMES, sentenceOf } from "../../webview/lib/changeWords.js";
-import { BundleSchema, inParallel, valuePairs } from "./bundleSchemaSettings.js";
+import { BundleSchema, databricksCli, inParallel, valuePairs } from "./bundleSchemaSettings.js";
+import { cliIsAtLeast } from "./cliVersion.js";
 
 /** Every setting of every resource type, from the CLI's own schema, must have words and a box in the Bundle Changes tab. */
+const describeDiff = cliIsAtLeast(1, 26, 0) ? describe : describe.skip;
 
 let schema: BundleSchema;
 beforeAll(async () => {
@@ -19,42 +21,44 @@ function version(name: "old" | "new", config: ParsedBundleConfig) {
   return { config, written: new WrittenBundle(name, [{ file: "databricks.yml", text: JSON.stringify(config) }], (text) => text), warnings: [] };
 }
 
-test("the settings whose names people choose are the ones in the schema", () => {
-  const chosen = new Set(schema.types().flatMap((type) => schema.settings(type).flatMap(({ path }) => path.flatMap((part, index) => (path[index + 1] === "{k}" ? [part] : [])))));
-  expect([...chosen].sort()).toEqual(Object.keys(OWN_NAMES).sort());
-});
-
-test("every type of resource has a box", async () => {
-  const boxless = await inParallel(schema.types(), async (type) => {
-    const graph = await extractBundleGraph(bundleOf(type, { name: "x" }), undefined);
-    const ids = buildBundleOverview(graph).groups.flatMap(({ items }) => items.map(({ id }) => id));
-    return ids.includes(`resources.${type}.r`) ? [] : [type];
+describeDiff(`the words of the Bundle Changes tab (${databricksCli})`, () => {
+  test("the settings whose names people choose are the ones in the schema", () => {
+    const chosen = new Set(schema.types().flatMap((type) => schema.settings(type).flatMap(({ path }) => path.flatMap((part, index) => (path[index + 1] === "{k}" ? [part] : [])))));
+    expect([...chosen].sort()).toEqual(Object.keys(OWN_NAMES).sort());
   });
-  expect(boxless.flat()).toEqual([]);
-});
 
-test("every change of every setting has a sentence with a name in it", () => {
-  const problems: string[] = [];
-  let sentences = 0;
-  for (const type of schema.types()) {
-    for (const setting of schema.settings(type)) {
-      const [pair] = valuePairs(setting);
-      if (!pair) continue;
-      const without = bundleOf(type, schema.resourceWith(setting));
-      const [one, two] = pair.map((value) => bundleOf(type, schema.resourceWith(setting, { value }))) as [ParsedBundleConfig, ParsedBundleConfig];
-      for (const [old, now] of [[one, two], [without, two], [one, without]] as const) {
-        const compared = compareVersions({ old: version("old", old), new: version("new", now), cliVersion: "v1.33.0" });
-        const changes = placeChanges(scopeOf({ schemaVersion: 1, status: "compared", base: { commit: "c" }, ...compared }, null), () => false, now);
-        for (const change of changes) {
-          sentences++;
-          const { name, holdsValue } = sentenceOf(change);
-          const text = changeAsText(change, 1);
-          const isTold = holdsValue ? change.before !== undefined || change.after !== undefined : name !== "";
-          if (!isTold || /undefined|\[object|\{k\}|~~~~|: $/.test(text)) problems.push(`${type}.${setting.path.join(".")}: ${text}`);
+  test("every type of resource has a box", async () => {
+    const boxless = await inParallel(schema.types(), async (type) => {
+      const graph = await extractBundleGraph(bundleOf(type, { name: "x" }), undefined);
+      const ids = buildBundleOverview(graph).groups.flatMap(({ items }) => items.map(({ id }) => id));
+      return ids.includes(`resources.${type}.r`) ? [] : [type];
+    });
+    expect(boxless.flat()).toEqual([]);
+  });
+
+  test("every change of every setting has a sentence with a name in it", () => {
+    const problems: string[] = [];
+    let sentences = 0;
+    for (const type of schema.types()) {
+      for (const setting of schema.settings(type)) {
+        const [pair] = valuePairs(setting);
+        if (!pair) continue;
+        const without = bundleOf(type, schema.resourceWith(setting));
+        const [one, two] = pair.map((value) => bundleOf(type, schema.resourceWith(setting, { value }))) as [ParsedBundleConfig, ParsedBundleConfig];
+        for (const [old, now] of [[one, two], [without, two], [one, without]] as const) {
+          const compared = compareVersions({ old: version("old", old), new: version("new", now), cliVersion: "v1.33.0" });
+          const changes = placeChanges(scopeOf({ schemaVersion: 1, status: "compared", base: { commit: "c" }, ...compared }, null), () => false, now);
+          for (const change of changes) {
+            sentences++;
+            const { name, holdsValue } = sentenceOf(change);
+            const text = changeAsText(change, 1);
+            const isTold = holdsValue ? change.before !== undefined || change.after !== undefined : name !== "";
+            if (!isTold || /undefined|\[object|\{k\}|~~~~|: $/.test(text)) problems.push(`${type}.${setting.path.join(".")}: ${text}`);
+          }
         }
       }
     }
-  }
-  expect(problems).toEqual([]);
-  expect(sentences).toBeGreaterThan(3000);
-}, 60_000);
+    expect(problems).toEqual([]);
+    expect(sentences).toBeGreaterThan(3000);
+  }, 60_000);
+});
