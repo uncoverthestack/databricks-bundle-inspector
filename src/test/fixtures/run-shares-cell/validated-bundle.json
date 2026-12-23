@@ -1,0 +1,205 @@
+{
+  "bundle": {
+    "name": "run-shares-cell"
+  },
+  "include": [
+    "resources/jobs.yml"
+  ],
+  "resources": {
+    "jobs": {
+      "also_in_own_cell": {
+        "name": "also_in_own_cell",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/also_in_own_cell.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "blank_below": {
+        "name": "blank_below",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/blank_below.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "code_above_no_widget": {
+        "name": "code_above_no_widget",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/code_above_no_widget.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "code_below": {
+        "name": "code_below",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/code_below.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "code_below_after_comment": {
+        "name": "code_below_after_comment",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/code_below_after_comment.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "code_in_next_cell": {
+        "name": "code_in_next_cell",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/code_in_next_cell.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "comment_above": {
+        "name": "comment_above",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/comment_above.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "comment_below": {
+        "name": "comment_below",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/comment_below.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "jupyter_code_below": {
+        "name": "jupyter_code_below",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/jupyter_code_below.ipynb"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "jupyter_own_cell": {
+        "name": "jupyter_own_cell",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/jupyter_own_cell.ipynb"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "magic_code_below": {
+        "name": "magic_code_below",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/magic_code_below.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "own_cell": {
+        "name": "own_cell",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/own_cell.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "text_cell": {
+        "name": "text_cell",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/text_cell.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "two_runs": {
+        "name": "two_runs",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/two_runs.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "value_below": {
+        "name": "value_below",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/value_below.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "widget_code_above": {
+        "name": "widget_code_above",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/widget_code_above.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "widget_passed": {
+        "name": "widget_passed",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "w": "b"
+              },
+              "notebook_path": "../src/widget_passed.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "default": {}
+  }
+}
