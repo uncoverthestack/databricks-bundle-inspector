@@ -33,6 +33,31 @@ const JobPartSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("job") }),
 ]);
 
+/** A resource, or the task or shared compute of a job that a wire starts or ends at. */
+const WireEndSchema = z.strictObject({
+  type: z.string(),
+  key: z.string(),
+  part: z
+    .discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("task"), task: z.string() }),
+      z.strictObject({ kind: z.literal("shared"), list: z.enum(["job_clusters", "environments"]), name: z.string() }),
+    ])
+    .optional(),
+});
+
+/** One connection, in the direction a change travels: to what uses the thing, or to the task after it. */
+const WireSchema = z.strictObject({
+  from: WireEndSchema,
+  to: WireEndSchema,
+  kind: z.enum(["uses", "runsAfter"]),
+  /**
+   * The targets that have it in each version, and neither key when that version doesn't have it.
+   * Empty when the two versions have no target in common.
+   */
+  old: z.array(z.string()).optional(),
+  new: z.array(z.string()).optional(),
+});
+
 const ChangeSchema = z.strictObject({
   resource: ResourceSchema,
   change: z.enum(["added", "removed", "changed"]),
@@ -55,6 +80,10 @@ const ChangeSchema = z.strictObject({
   variables: z.array(z.strictObject({ name: z.string(), location: LocationSchema.optional() })).optional(),
   /** Both say "may": the diff doesn't know what is deployed. */
   warning: z.enum(["mayBeDeleted", "mayBeRecreated"]).optional(),
+  /** After a rename or removal: the settings that named this resource in plain text, and still have the old name. */
+  oldNameIn: z
+    .array(z.strictObject({ resource: ResourceSchema, path: z.array(PathPartSchema), location: LocationSchema.optional() }))
+    .optional(),
 });
 
 const FileReasonSchema = z.enum([
@@ -84,6 +113,8 @@ const NotAnalyzedSchema = z.discriminatedUnion("code", [
   z.strictObject({ code: z.literal("secretValue"), resource: ResourceSchema }),
   /** A value the workspace fills in, such as a `lookup` or the current user. */
   z.strictObject({ code: z.literal("needsSignIn"), reference: z.string(), resources: z.array(ResourceSchema) }),
+  /** Renamed or removed resources that code can use by name: notebooks and other files aren't searched for the old name. */
+  z.strictObject({ code: z.literal("oldNameInCode"), resources: z.array(ResourceSchema) }),
   /** A changed section outside `resources`, until #1136 compares them. */
   z.strictObject({
     code: z.literal("bundleSettings"),
@@ -122,6 +153,8 @@ export const BundleDiffSchema = z.discriminatedUnion("status", [
     /** The targets both versions have. */
     targets: z.array(z.string()),
     changes: z.array(ChangeSchema),
+    /** Everything that is joined to something, changed or not. The views decide how much of it to show. */
+    wires: z.array(WireSchema),
     notAnalyzed: z.array(NotAnalyzedSchema),
   }),
   z.strictObject({
@@ -137,6 +170,8 @@ export type DiffResource = z.infer<typeof ResourceSchema>;
 export type PathPart = z.infer<typeof PathPartSchema>;
 export type JobPart = z.infer<typeof JobPartSchema>;
 export type BundleChange = z.infer<typeof ChangeSchema>;
+export type WireEnd = z.infer<typeof WireEndSchema>;
+export type Wire = z.infer<typeof WireSchema>;
 export type NotAnalyzed = z.infer<typeof NotAnalyzedSchema>;
 export type FileReason = z.infer<typeof FileReasonSchema>;
 export type CannotCompare = z.infer<typeof CannotCompareSchema>;

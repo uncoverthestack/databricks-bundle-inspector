@@ -210,6 +210,29 @@ export class VariableFiller {
   }
 }
 
+const REFERENCE = /(?<!\$)\$\{(resources\.[^}]+|bundle\.target)\}/g;
+const FOLDER_WITH_PREFIX = new Set(["dashboards.parent_path", "genie_spaces.parent_path"]);
+
+/** A single value with references to the bundle's own resources replaced by what they stand for. */
+export function writtenOut(value: unknown, type: string, setting: string, { resources }: ResolvedResources, target: string | undefined): string {
+  let text = String(value);
+  // A reference can lead to a setting that is one itself.
+  for (let hops = 0; hops < 5 && text.includes("${"); hops++) {
+    const next = text.replace(REFERENCE, (match, reference: string) => {
+      if (reference === "bundle.target") return target ?? match;
+      const [, group = "", key = "", ...rest] = reference.split(/\.|\[|\]/).filter((part) => part !== "");
+      let found: unknown = resources.get(group)?.get(key);
+      for (const part of rest) {
+        found = Array.isArray(found) ? found[Number(part)] : isRecord(found) ? own(found, part) : undefined;
+      }
+      return rest.length > 0 && found !== undefined && typeof found !== "object" ? String(found) : match;
+    });
+    if (next === text) break;
+    text = next;
+  }
+  return FOLDER_WITH_PREFIX.has(`${type}.${setting}`) && /^\/(?:Users|Shared)\//.test(text) ? `/Workspace${text}` : text;
+}
+
 /** A path from the bundle folder. Workspace, volume and cloud paths stay as they are. */
 function fromBundleFolder(text: string, folder: string): string {
   if (text === "" || text.startsWith("/") || text.startsWith("~") || text.startsWith("${") || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(text)) return text;
