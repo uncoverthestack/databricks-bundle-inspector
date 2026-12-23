@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "@jest/globals";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { drawChanges } from "../../../bundle/diff/drawChanges.js";
 import { versionToDraw } from "../../../bundle/diff/drawnVersion.js";
 import { withHiddenValues } from "../../../bundle/diff/hiddenValues.js";
 import { VariableFiller } from "../../../bundle/diff/resolvedResources.js";
@@ -84,6 +85,15 @@ targets:
     expect(drawn).toEqual(["../../../shared/a.py", ...paths.slice(1)]);
   });
 
+  test("a name or an ID a variable holds as a number is text, as the CLI prints it", () => {
+    const text = `variables: { id: { default: 1234567890 } }
+resources: { jobs: { a: { max_concurrent_runs: "\${var.id}", tasks: [{ task_key: "\${var.id}", sql_task: { warehouse_id: "\${var.id}" } }] } } }
+targets: { dev: {} }
+`;
+    const drawn = versionToDraw(version({ "databricks.yml": text }), "dev").resources?.jobs?.a;
+    expect(drawn).toEqual({ max_concurrent_runs: 1234567890, tasks: [{ task_key: "1234567890", sql_task: { warehouse_id: "1234567890" } }] });
+  });
+
   test("no secret is in it, whoever writes it down and wherever it is used", () => {
     const text = `variables: { key: { default: hunter-1, sensitive: true }, plain: { default: shown } }
 resources:
@@ -97,5 +107,31 @@ targets:
     expect(JSON.stringify(bundle.config)).toContain("hunter");
     for (const target of [undefined, "dev", "prod"]) expect(JSON.stringify(versionToDraw(bundle, target))).not.toContain("hunter");
     expect(versionToDraw(bundle, "dev").resources?.jobs?.a?.name).toBe("x [redacted] shown");
+  });
+});
+
+describe("both versions as a view draws them", () => {
+  const bundle = (task: string) => version({ "databricks.yml": `resources:
+  jobs:
+    first: { tasks: [{ task_key: load, notebook_task: { notebook_path: load.py } }, { task_key: next, run_job_task: { job_id: "\${resources.jobs.second.id}" }${task} }] }
+    second: { tasks: [{ task_key: t, notebook_task: { notebook_path: load.py } }] }
+targets: { dev: {} }
+` });
+
+  test("what the files say is only in today's graph, and what the settings say is in all three", async () => {
+    const root = path.join(folder, "from-code");
+    await mkdir(root);
+    await writeFile(path.join(root, "load.py"), '# Databricks notebook source\nkey = dbutils.secrets.get("vault", "key")\n');
+    const { now, settingsOnly, old } = await drawChanges({ versions: { old: bundle(""), new: bundle(", depends_on: [{ task_key: load }]") } }, root, "dev");
+    const lines = (graph: typeof now.graph) => graph.edges.map(({ source, target }) => `${source} > ${target}`);
+    const [fromCode, runsJob, waits] = [/ > .*vault/, /tasks\.next > resources\.jobs\.second$/, /tasks\.load > .*tasks\.next$/];
+    const found = [now.graph, settingsOnly.now, settingsOnly.old].map((graph) => [fromCode, runsJob, waits].map((line) => lines(graph).some((each) => line.test(each))));
+    expect(found).toEqual([
+      [true, true, true],
+      [false, true, true],
+      [false, true, false],
+    ]);
+    expect(now.config.resources?.jobs?.first?.tasks?.[1]).toHaveProperty("depends_on");
+    expect(old.resources?.jobs?.first?.tasks?.[1]).not.toHaveProperty("depends_on");
   });
 });

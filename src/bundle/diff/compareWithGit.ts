@@ -53,6 +53,8 @@ export interface Compared {
   diff: BundleDiff;
   /** Only when they were compared. */
   versions?: Record<DiffVersion, BundleVersion>;
+  /** As the CLI prints it: what a notebook is depends on it. */
+  cliVersion?: string;
 }
 
 /** Stops the comparison with the reason, from any depth. */
@@ -151,7 +153,11 @@ async function compare(options: CompareOptions, temp: string): Promise<Compared>
     leftOut: [...offLimits].filter(([file]) => used.has(file)).map(([file, reason]) => ({ file, reason })),
     changedFiles: (await changedFiles(bundleRoot, base.commit)).filter(({ file }) => !used.has(fromTop(folder, file))),
   });
-  return { diff: { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "compared", base, ...compared }, versions: { old: old.version, new: now.version } };
+  return {
+    diff: { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "compared", base, ...compared },
+    versions: { old: old.version, new: now.version },
+    ...(cli.versionOutput !== undefined ? { cliVersion: cli.versionOutput } : {}),
+  };
 }
 
 /**

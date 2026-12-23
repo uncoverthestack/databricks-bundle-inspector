@@ -75,6 +75,9 @@ export function withOverride(base: unknown, override: unknown): unknown {
   return out;
 }
 
+/** A name as text. A variable can put a block where a name belongs, and a block here has no text of its own. */
+const nameText = (value: unknown) => (typeof value === "object" && value !== null ? JSON.stringify(value) : String(value ?? ""));
+
 function joinItems(type: string, body: Body): void {
   for (const [list, { name, replace }] of Object.entries(own(JOINED_LISTS, type) ?? {})) {
     const items = body[list];
@@ -84,7 +87,7 @@ function joinItems(type: string, body: Body): void {
       // A pipeline cluster without a label is the default one, and labels ignore case.
       const isLabel = name === "label";
       const entry = isLabel && !item.label ? { ...item, label: "default" } : item;
-      const id = isLabel ? String(entry.label).toLowerCase() : String(entry[name] ?? "");
+      const id = isLabel ? nameText(entry.label).toLowerCase() : nameText(entry[name]);
       const earlier = joined.get(id);
       joined.set(id, earlier && !replace ? (withOverride(earlier, entry) as Record<string, unknown>) : entry);
     }
