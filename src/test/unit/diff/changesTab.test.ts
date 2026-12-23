@@ -15,8 +15,8 @@ const ChangesApp = (() => {
   return mod.exports.default;
 })();
 
-async function opened(old: string, now: string) {
-  const { diff, drawn } = await changedBundle(old, now);
+async function opened(old: Parameters<typeof changedBundle>[0], now: Parameters<typeof changedBundle>[1], options: Parameters<typeof changedBundle>[2] = {}) {
+  const { diff, drawn } = await changedBundle(old, now, options);
   const view = { state: "compared", bundleName: "shop", comparedWith: { choice: "branch", branch: "main" }, target: null, diff, drawn };
   const html = renderToStaticMarkup(React.createElement(ChangesApp, { latest: view, view, post: () => {} }));
   return {
@@ -57,6 +57,32 @@ targets: { dev: {} }
     expect(html.match(/data-joined-check="24"/g)).toHaveLength(1);
     expect(html).not.toContain("data-change-card");
     expect(words).toContain("Variable catalog shop → store The next deploy may delete and recreate 23 schemas and 1 volume. databricks.yml:1 Schemas s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 and 13 more Volume v1");
+  });
+
+  test("gives every \"and 3 more\" an arrow and a click that shows them", async () => {
+    // More than fits of everything: files, code files, targets with changes of their own, warnings, folded and single resources.
+    const text = (value: number): Record<string, string> => ({
+      "databricks.yml": `include: [parts/*.yml]
+variables: { catalog: { default: shop${value} }, node: { default: size${value} } }
+resources:
+  schemas:
+${many(12, (index) => `    s${index}: { name: s${index}, catalog_name: "\${var.catalog}" }`)}
+targets:
+${many(7, (index) => `  t${index}: { resources: { jobs: { own_${index}: { name: own${value} } } } }`)}
+`,
+      ...Object.fromEntries(Array.from({ length: 14 }, (_, index) => [`parts/p${index}.yml`, `resources: { jobs: { job_${index}: { name: "job ${index * value}", description: "\${var.node}" } } }\n`])),
+    });
+    const { html } = await opened(text(1), text(2), { changedFiles: Array.from({ length: 9 }, (_, index) => ({ file: `src/f${index}.py`, change: "changed" as const })) });
+    const all = html.match(/and \d+ more/g)!.length;
+    const buttons = [...html.matchAll(/<button[^>]*data-more="true"[^>]*>(?:(?!<\/button>).)*<\/button>/gs)].map(([button]) => button);
+    const words = buttons.map((button) => button.replace(/<[^>]+>/g, "").trim());
+    expect(words).toEqual(["and 4 more targets", "and 9 more", "and 2 more", "and 11 more", "and 3 more", "and 4 more"]);
+    // Once shown and, for all but the targets, once more with what they are, for a screen reader.
+    expect(all).toBe(words.length + 5);
+    for (const button of buttons) {
+      expect(button).toContain('aria-expanded="false"');
+      expect(button).toContain("<svg");
+    }
   });
 
   test("never says a resource it leaves out has no changes when a variable changed it", async () => {

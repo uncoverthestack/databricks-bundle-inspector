@@ -311,8 +311,8 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
           type="button"
           data-overview-back-to-bundle
           onClick={onClose}
-          title={`Back to ${bundle.label} bundle settings`}
-          className="flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-md px-1.5 py-0.5 text-xs text-link hover:bg-hover hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          title={changes ? "Back to all changes" : `Back to ${bundle.label} bundle settings`}
+          className="flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-md px-1.5 py-0.5 text-sm font-semibold text-link hover:bg-hover hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           <span aria-hidden="true">‹</span>
           <span className="min-w-0 truncate">{bundle.label}</span>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
 import type { ChangesMessage } from "../../../shared/changesMessages.js";
@@ -313,8 +313,17 @@ export function bundleChangesSuite() {
 
     it("with more than ten resources, each is one line that opens its box, and the list stays open", async () => {
       const schemas = Array.from({ length: 14 }, (_, index) => `    extra_${index}:\n      catalog_name: shop\n      name: extra_${index}\n`).join("");
+      const code = Array.from({ length: 9 }, (_, index) => file(`src/more_${index}.py`));
+      for (const name of code) writeFileSync(name, "print(1)\n");
       await edit("resources/data.yml", "schemas:\n", `schemas:\n${schemas}`);
       await until(async () => (await evaluate('document.querySelector("[data-short-list]") !== null')) as boolean, "the short list");
+      const codeFiles = () => evaluate('document.querySelectorAll("[data-not-compared] [data-changed-file]").length');
+      assert.equal(await codeFiles(), 5);
+      await click("[data-not-compared] [data-more]");
+      await until(async () => ((await codeFiles()) as number) > 9, "every code file");
+      await screenshot("every-code-file");
+      await click("[data-not-compared] [data-more]");
+      await until(async () => (await codeFiles()) === 5, "the first code files");
       const lines = () => evaluate('document.querySelectorAll("[data-short-list] [data-changed-resource]").length');
       assert.equal(await lines(), 10);
       await click("[data-more-lines]");
@@ -323,8 +332,15 @@ export function bundleChangesSuite() {
       const all = await lines();
       await click('[data-short-list] [data-changed-resource="resources.jobs.nightly"]');
       await until(async () => (await text("[data-change-section]")).includes("country"), "what changed in the job");
-      await click(box("jobs.nightly"));
+      const back = "[data-overview-back-to-bundle]";
+      const sizeOf = async (selector: string) => Number.parseFloat((await evaluate(`getComputedStyle(document.querySelector('${selector}')).fontSize`)) as string);
+      assert.equal(await evaluate(`document.querySelector('${back}').title`), "Back to all changes");
+      assert.ok((await sizeOf(back)) > (await sizeOf("[data-change-section] [data-change-line]")), "the way back is larger than the links below it");
+      await screenshot("way-back");
+      await click(back);
       await until(async () => (await lines()) === all, "the list as it was");
+      assert.equal(await sizeOf("[data-go-to-target]"), await sizeOf("[data-more]"), "Show in prod is as large as and 3 more");
+      for (const name of code) rmSync(name);
       await edit("resources/data.yml", `schemas:\n${schemas}`, "schemas:\n");
       await until(async () => (await evaluate('document.querySelector("[data-short-list]") === null')) as boolean, "every change written out again");
     });

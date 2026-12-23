@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { changedFiles, checksOf, countEdits, foldAlike, joinedWords, onlyWords, resourceLines, variableWords } from "../lib/bundleChanges";
 import { LAYER_WORDS, plural, sentenceOf } from "../lib/changeWords";
-import { Before, OldNew, OpenDiff } from "./ChangeBits";
+import { Before, MoreButton, OldNew, OpenDiff } from "./ChangeBits";
 
 /** @typedef {import("../lib/bundleChanges").PlacedChange} PlacedChange */
 /** @typedef {import("../lib/bundleChanges").MoreInTarget} MoreInTarget */
@@ -14,6 +14,8 @@ import { Before, OldNew, OpenDiff } from "./ChangeBits";
 const HEADING = "text-[10px] font-semibold uppercase tracking-[0.16em] text-muted";
 const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 const LINK = `max-w-full self-start break-all text-left text-[11px] text-link hover:text-link-active ${FOCUS}`;
+// Leads to another view: as heavy as "and 3 more", so it isn't passed over beside plain text. A long target name wraps.
+const GO = `max-w-full rounded text-left text-xs font-semibold text-link wrap-anywhere hover:text-link-active ${FOCUS}`;
 // It names targets, which can be many: it wraps, and never makes the panel scroll sideways.
 const PILL = "ml-auto max-w-full shrink-0 rounded-lg border border-line-strong px-1.5 text-[10px] text-fg-soft";
 
@@ -240,7 +242,7 @@ export function OnTheJob({ count, onShow }) {
   return (
     <div data-on-the-job className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-line px-4 py-2 text-xs text-fg-soft">
       <span>{plural(count, "change")} on the job itself, not on a task</span>
-      <button type="button" className={`text-[11px] text-link hover:text-link-active ${FOCUS}`} onClick={onShow}>
+      <button type="button" className={GO} onClick={onShow}>
         {count === 1 ? "Show it" : "Show them"} ›
       </button>
     </div>
@@ -252,28 +254,29 @@ export function OnTheJob({ count, onShow }) {
  * @param {{ more: readonly MoreInTarget[], where?: string, onTarget: (target: string) => void, row?: boolean }} props
  */
 export function MoreIn({ more, where = "", onTarget, row = false }) {
+  const [open, setOpen] = useState(false);
   if (more.length === 0) return null;
   return (
     <div
       data-more-in
       className={row ? "flex shrink-0 flex-wrap items-center gap-x-6 gap-y-1 border-b border-line px-4 py-2" : "flex flex-col gap-1 rounded-md border border-line bg-widget px-2 py-1.5"}
     >
-      {more.slice(0, 3).map(({ target, changes }) => {
+      {(open ? more : more.slice(0, 3)).map(({ target, changes }) => {
         const checks = checksOf(changes).length;
         return (
           <span key={target} className="flex flex-wrap items-center gap-x-2 text-xs text-fg-soft">
-            <span>
+            <span className="min-w-0 wrap-anywhere">
               <span className="font-semibold text-fg">{target}</span> has {plural(countEdits(changes), "more change")}
               {where}
               {checks > 0 && `, ${checks} to check before you deploy`}
             </span>
-            <button type="button" data-go-to-target={target} className={`ml-auto text-[11px] text-link hover:text-link-active ${FOCUS}`} onClick={() => onTarget(target)}>
+            <button type="button" data-go-to-target={target} className={`ml-auto ${GO}`} onClick={() => onTarget(target)}>
               Show in {target} ›
             </button>
           </span>
         );
       })}
-      {more.length > 3 && <span className="text-[11px] text-muted">and {plural(more.length - 3, "more target")}</span>}
+      {more.length > 3 && <MoreButton open={open} count={more.length - 3} noun={more.length === 4 ? "target" : "targets"} sayNoun={!open} onOpen={setOpen} />}
     </div>
   );
 }
@@ -306,12 +309,8 @@ function FoldedChange({ fold: { list, boxes, variables, isAlike }, boxLabel, onP
             </button>
           );
         })}
-        {boxes.length > 3 && (
-          <button type="button" aria-expanded={open} className={LINK} onClick={() => setOpen(!open)}>
-            {open ? "Show fewer" : `and ${boxes.length - 3} more`}
-          </button>
-        )}
       </span>
+      {boxes.length > 3 && <MoreButton open={open} count={boxes.length - 3} noun="resources" onOpen={setOpen} />}
     </div>
   );
 }
@@ -344,12 +343,10 @@ function JoinedCard({ check, boxLabel, openLists, onPick, onOpenLocation, allTar
                     {boxLabel(change.owner)}
                   </button>
                 ))}
-                {resources.length > MOST_WRITTEN_OUT && (
-                  <button type="button" aria-expanded={open} aria-label={open ? `Show fewer ${words}` : `and ${resources.length - MOST_WRITTEN_OUT} more ${words}`} data-more-names={kind} className={LINK} onClick={() => openLists.set(name, !open)}>
-                    {open ? "Show fewer" : `and ${resources.length - MOST_WRITTEN_OUT} more`}
-                  </button>
-                )}
               </span>
+              {resources.length > MOST_WRITTEN_OUT && (
+                <MoreButton data-more-names={kind} open={open} count={resources.length - MOST_WRITTEN_OUT} noun={words} onOpen={(next) => openLists.set(name, next)} />
+              )}
             </div>
           );
         })}
@@ -378,11 +375,7 @@ function ChangedFiles({ changes, onOpenDiff }) {
           <OpenDiff file={file} onOpen={onOpenDiff} />
         </div>
       ))}
-      {files.length > MAX_FILES && (
-        <button type="button" aria-expanded={open} className={LINK} onClick={() => setOpen(!open)}>
-          {open ? "Show fewer" : `and ${files.length - MAX_FILES} more`}
-        </button>
-      )}
+      {files.length > MAX_FILES && <MoreButton open={open} count={files.length - MAX_FILES} noun="files" onOpen={setOpen} />}
     </div>
   );
 }
@@ -410,11 +403,27 @@ function ShortList({ changes, boxLabel, openLists, onPick }) {
         </button>
       ))}
       {lines.length > MOST_WRITTEN_OUT && (
-        <button type="button" aria-expanded={open} data-more-lines className={`${LINK} px-1.5 py-1`} onClick={() => openLists.set("resources", !open)}>
-          {open ? "Show fewer" : `and ${lines.length - MOST_WRITTEN_OUT} more`}
-        </button>
+        <div className="flex px-1.5 py-1">
+          <MoreButton data-more-lines open={open} count={lines.length - MOST_WRITTEN_OUT} noun="resources" onOpen={(next) => openLists.set("resources", next)} />
+        </div>
       )}
     </div>
+  );
+}
+
+/** @param {{ files: import("../lib/compareWords").NotComparedNote["files"], onOpenDiff: (file: string) => void }} props */
+function NotComparedFiles({ files, onOpenDiff }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      {(open ? files : files.slice(0, MAX_FILES)).map(({ name, change }) => (
+        <button key={name} type="button" className={LINK} title={`Open what changed in ${name}`} data-changed-file={change} onClick={() => onOpenDiff(name)}>
+          {change === "removed" ? <Before>{name}</Before> : name}
+          {change === "added" && <span className="text-added"> + new</span>}
+        </button>
+      ))}
+      {files.length > MAX_FILES && <MoreButton open={open} count={files.length - MAX_FILES} noun="files" onOpen={setOpen} />}
+    </>
   );
 }
 
@@ -427,13 +436,7 @@ function NotCompared({ notes, onOpenLocation, onOpenDiff }) {
       {notes.map(({ text, files, location }, index) => (
         <div key={index} className="flex flex-col gap-0.5 wrap-anywhere">
           <div className="text-xs text-fg-soft">{text}</div>
-          {files.slice(0, MAX_FILES).map(({ name, change }) => (
-            <button key={name} type="button" className={LINK} title={`Open what changed in ${name}`} data-changed-file={change} onClick={() => onOpenDiff(name)}>
-              {change === "removed" ? <Before>{name}</Before> : name}
-              {change === "added" && <span className="text-added"> + new</span>}
-            </button>
-          ))}
-          {files.length > MAX_FILES && <span className="text-[11px] text-muted">and {files.length - MAX_FILES} more</span>}
+          <NotComparedFiles files={files} onOpenDiff={onOpenDiff} />
           <LineLink location={location} onOpen={onOpenLocation} />
         </div>
       ))}
