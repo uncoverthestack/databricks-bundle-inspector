@@ -97,6 +97,7 @@ v1.30.0 (December 5, 2026), the working variant passed and the other failed at r
 | Anything | `npm run verify` |
 | How the inspector reads Databricks CLI output | `npm run test:semantic:cli` (needs the `databricks` CLI on your PATH) |
 | Variables or targets | `npm run test:variables:cli` |
+| Comparing two versions of a bundle (`src/bundle/diff/`) | `npm run test:semantic:cli` and `npm run test:schema-coverage` |
 | Notebook detection | `npm run test:notebook-rule:cli` |
 | Panel, graph or overview (`src/webview/`) | The matching E2E suite, see [Running end-to-end tests](e2e-tests.md) |
 | A check | Follow [Adding a check](adding-a-check.md): live probe with `npm run live-rules`, near-miss test, corpus check |
@@ -273,7 +274,7 @@ Without a profile, these tests are skipped, not failed. They don't deploy anythi
 | `npm run test:semantic:cli:matrix` | The same on several CLI versions. Install them first with `npm run cli:install-matrix` |
 | `npm run test:variables:cli` | Variable values per target, against a fake workspace (or yours, with a profile) |
 | `npm run test:notebook-rule:cli` | Which files the CLI treats as notebooks |
-| `npm run test:schema-coverage` | Every resource and task type in the CLI's schema is known to the inspector |
+| `npm run test:schema-coverage` | Every resource and task type in the CLI's schema is known to the inspector. For every setting in the schema, the bundle diff finds a change to it and applies a target's override as the CLI does |
 | `npm run test:recorded-fixtures:cli` | Recorded fixture output still matches the CLI |
 | `npm run test:runtime-dates` | Runtime dates against the docs (reads the network) |
 | `npm run check:pipeline-sql-reference` | Pipeline SQL reference list against the docs. `update:pipeline-sql-reference` rewrites it |
