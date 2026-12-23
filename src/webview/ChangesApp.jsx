@@ -2,6 +2,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import AppHeader from "./components/AppHeader";
 import BundleOverview from "./components/BundleOverview";
+import { OpenDiff } from "./components/ChangeBits";
 import { ChangesPanel, ChangeSection, FurtherAlong, LayerRow, MoreIn, OnTheJob } from "./components/ChangesPanel";
 import CompareMessage from "./components/CompareMessage";
 import JobGraph from "./components/JobGraph";
@@ -10,7 +11,7 @@ import TaskDetails from "./components/TaskDetails";
 import UsesRow from "./components/UsesRow";
 import { buildJobUses } from "../bundle/jobUses";
 import { oldVersionWords } from "../shared/comparedWith";
-import { boxMark, boxOf, changesOn, markOf, reachOf } from "./lib/bundleChanges";
+import { boxMark, boxOf, changedFiles, changesOn, markOf, reachOf } from "./lib/bundleChanges";
 import { changesAsText } from "./lib/changesAsText";
 import { markWaits } from "./lib/changedDrawing";
 import { placeOnDrawing } from "./lib/changesView";
@@ -163,6 +164,7 @@ function Changes({ view, latest, post, actions }) {
   }
   /** @type {(file: string, line?: number | null, column?: number | null) => void} */
   const openFile = (file, line, column) => post({ type: "openFile", path: file, line: line ?? undefined, column: column ?? undefined });
+  const openDiff = (/** @type {string} */ file) => post({ type: "openDiff", file });
 
   // ── A job's graph ──
   const { flowNodes, flowEdges, jobNode } = useMemo(() => {
@@ -212,20 +214,11 @@ function Changes({ view, latest, post, actions }) {
   /** @param {string} id */
   function boxDetails(id) {
     const { own, oldNames } = changesOn(shown, id);
-    const files = [...new Set(own.flatMap(({ variable, location }) => (variable?.location ?? location)?.file ?? []))];
+    const files = changedFiles(own);
     return (
       <>
-        {files.map((file) => (
-          <button
-            key={file}
-            type="button"
-            data-open-diff={file}
-            title={`See the old and the new ${file} side by side`}
-            onClick={() => post({ type: "openDiff", file })}
-            className="max-w-full self-start break-all text-left text-xs text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            Open diff{files.length > 1 && ` of ${file.split("/").pop()}`}
-          </button>
+        {files.map(({ file }) => (
+          <OpenDiff key={file} file={file} words={files.length > 1 ? `Open diff of ${file.split("/").pop()}` : "Open diff"} onOpen={openDiff} />
         ))}
         <ChangeSection
           changes={[...own, ...oldNames]}
@@ -388,7 +381,7 @@ function Changes({ view, latest, post, actions }) {
                     onPick={({ box }) => setSelectedBox(box)}
                     onTarget={goToTarget}
                     onOpenLocation={actions.onOpenLocation}
-                    onOpenDiff={(file) => post({ type: "openDiff", file })}
+                    onOpenDiff={openDiff}
                   />
                 ),
               }}

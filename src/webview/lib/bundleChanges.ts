@@ -398,6 +398,24 @@ export function foldAlike(changes: readonly PlacedChange[]): { folds: Fold[]; re
   return { folds, rest: changes.filter(({ id }) => !folded.has(id)) };
 }
 
+/** The file a change is written in: for a value from a variable, the variable's own. */
+const fileOf = ({ variable, location }: PlacedChange): string | undefined => (variable?.location ?? location)?.file;
+
+export interface ChangedFile {
+  file: string;
+  count: number;
+}
+
+/** Each file the changes are written in, once, with the most changed one first. */
+export function changedFiles(changes: readonly PlacedChange[]): ChangedFile[] {
+  const counts = new Map<string, number>();
+  for (const change of changes) {
+    const file = fileOf(change);
+    if (file !== undefined) counts.set(file, (counts.get(file) ?? 0) + 1);
+  }
+  return [...counts].map(([file, count]) => ({ file, count })).sort((a, b) => b.count - a.count || a.file.localeCompare(b.file));
+}
+
 /** A change on one line of plain Markdown. */
 export function changeAsText(change: PlacedChange, allTargets: number): string {
   const { lead, name, holdsValue, tail } = sentenceOf(change);

@@ -71,3 +71,20 @@ export function ChangeTag({ words }) {
     </span>
   );
 }
+
+/** The old and the new file side by side. A real button: as a link it was missed. */
+/** @param {{ file: string, words?: string, onOpen: (file: string) => void }} props */
+export function OpenDiff({ file, words = "Open diff", onOpen }) {
+  return (
+    <button
+      type="button"
+      data-open-diff={file}
+      title={`See the old and the new ${file} side by side`}
+      onClick={() => onOpen(file)}
+      className="inline-flex max-w-full shrink-0 items-center gap-1.5 self-start rounded-md border border-line-strong bg-widget px-2 py-1 text-left text-xs font-medium text-fg hover:bg-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+    >
+      <Diff size={13} className="shrink-0" aria-hidden="true" />
+      <span className="min-w-0 break-all">{words}</span>
+    </button>
+  );
+}

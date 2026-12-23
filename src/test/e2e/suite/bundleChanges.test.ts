@@ -249,8 +249,19 @@ export function bundleChangesSuite() {
       await backToTab();
     });
 
+    it("a changed file opens as a diff before any box is picked", async () => {
+      await says("resources/jobs.yml", "[data-changed-files]");
+      await screenshot("changed-files");
+      await click('[data-changed-files] [data-open-diff="resources/jobs.yml"]');
+      await until(() => activeTab()?.input instanceof vscode.TabInputTextDiff, "the diff");
+      assert.equal(activeTab()!.label, "jobs.yml (old version ↔ now)");
+      await backToTab();
+    });
+
     it("Open diff shows both versions side by side, a notebook as a notebook", async () => {
       await click(box("jobs.nightly"));
+      await until(async () => (await text("[data-change-section]")) !== "", "what changed in the job");
+      await screenshot("open-diff-of-a-box");
       await click('[data-open-diff="resources/jobs.yml"]');
       await until(() => activeTab()?.input instanceof vscode.TabInputTextDiff, "the diff");
       const { original, modified } = activeTab()!.input as vscode.TabInputTextDiff;
