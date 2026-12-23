@@ -20,6 +20,7 @@ async function opened(old: string, now: string) {
   const view = { state: "compared", bundleName: "shop", comparedWith: { choice: "branch", branch: "main" }, target: null, diff, drawn };
   const html = renderToStaticMarkup(React.createElement(ChangesApp, { latest: view, view, post: () => {} }));
   return {
+    html,
     boxes: [...html.matchAll(/data-overview-item="([^"]+)"/g)].map(([, id]) => id!.replace("resources.", "")),
     words: html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
   };
@@ -42,6 +43,20 @@ describe("the Bundle Changes tab when it opens on a big bundle", () => {
     const { boxes, words } = await opened(bundle(), bundle({ catalog: "store", node: "big" }));
     expect(boxes).toEqual(expect.arrayContaining(["schemas.raw", "jobs.job_1", "jobs.job_40"]));
     expect(words).not.toContain("with no changes");
+  });
+
+  test("names ten resources of a kind in one warning, and says how many more there are", async () => {
+    const text = (catalog: string) => `variables: { catalog: { default: ${catalog} } }
+resources:
+  schemas:
+${many(23, (index) => `    s${index}: { name: s${index}, catalog_name: "\${var.catalog}" }`)}
+  volumes: { v1: { name: v1, schema_name: s, catalog_name: "\${var.catalog}" } }
+targets: { dev: {} }
+`;
+    const { words, html } = await opened(text("shop"), text("store"));
+    expect(html.match(/data-joined-check="24"/g)).toHaveLength(1);
+    expect(html).not.toContain("data-change-card");
+    expect(words).toContain("Variable catalog shop → store The next deploy may delete and recreate 23 schemas and 1 volume. databricks.yml:1 Schemas s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 and 13 more Volume v1");
   });
 
   test("never says a resource it leaves out has no changes when a variable changed it", async () => {

@@ -104,7 +104,11 @@ function Changes({ view, latest, post, actions }) {
   const [pickedTask, setPickedTask] = useState(/** @type {string | null} */ (null));
   const [focusRequest, setFocusRequest] = useState(/** @type {{ nodeId: string, nonce: number } | null} */ (null));
   const [pickedLayer, setPickedLayer] = useState(/** @type {PlacedChange["layer"] | "all"} */ ("all"));
-  const [listOpen, setListOpen] = useState(false);
+  const [openedLists, setOpenedLists] = useState(() => /** @type {ReadonlySet<string>} */ (new Set()));
+  const openLists = {
+    has: (/** @type {string} */ id) => openedLists.has(id),
+    set: (/** @type {string} */ id, /** @type {boolean} */ open) => setOpenedLists((current) => new Set(open ? [...current, id] : [...current].filter((one) => one !== id))),
+  };
   const [searchValue, setSearchValue] = useState("");
   // A big bundle opens on what changed: most of its boxes are off the screen.
   const [pickedMode, setPickedMode] = useState(() => /** @type {"all" | "issues"} */ (showsAllLines(overview) ? "all" : "issues"));
@@ -385,8 +389,7 @@ function Changes({ view, latest, post, actions }) {
                     onTarget={goToTarget}
                     onOpenLocation={actions.onOpenLocation}
                     onOpenDiff={openDiff}
-                    listOpen={listOpen}
-                    onListOpen={setListOpen}
+                    openLists={openLists}
                   />
                 ),
               }}

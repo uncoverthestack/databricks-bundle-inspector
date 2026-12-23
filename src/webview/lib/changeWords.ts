@@ -19,7 +19,12 @@ export const LAYER_WORDS: Readonly<Record<Layer, string>> = {
   other: "Other",
 };
 
-export const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
+const severalOf = (word: string): string => (/[^aeiou]y$/.test(word) ? `${word.slice(0, -1)}ies` : /(?:ch|sh|x)$/.test(word) ? `${word}es` : `${word}s`);
+
+export const plural = (count: number, word: string): string => `${count} ${count === 1 ? word : severalOf(word)}`;
+
+/** Such as `a, b and c`. */
+export const listed = (words: readonly string[]): string => [words.slice(0, -1).join(", "), ...words.slice(-1)].filter(Boolean).join(" and ");
 
 /** One item of a list: `permissions` to `permission`. */
 const oneOf = (list: string): string => (Object.hasOwn(OWN_NAMES, list) ? OWN_NAMES[list]! : list === "env" ? "environment variable" : resourceGroupWords(list));
