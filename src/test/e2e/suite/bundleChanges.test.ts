@@ -223,6 +223,17 @@ export function bundleChangesSuite() {
       await until(async () => (await targetShown()) === "prod", "the changes of prod");
       await says("Target: prod", "[data-changes-panel]");
       await screenshot("target-prod");
+      // Many targets in one label, put in by hand: this bundle has two.
+      const sideways = await evaluate(`(() => {
+        const panel = document.querySelector("[data-changes-panel]");
+        const label = panel.querySelector("[data-only-in]");
+        const words = label.textContent;
+        label.textContent = "differs in preprod, prod, prod_eu, prod_us, staging, test, uat";
+        const over = panel.scrollWidth - panel.clientWidth;
+        label.textContent = words;
+        return over;
+      })()`);
+      assert.equal(sideways, 0, "a label with many targets wraps");
       await pick("Target", "");
       await until(async () => (await targetShown()) === null, "the structural preview");
       await says("Structural preview", "[data-changes-panel]");
