@@ -1,0 +1,8 @@
+resources:
+  jobs:
+    two_levels:
+      name: two_levels
+      tasks:
+        - task_key: run
+          notebook_task:
+            notebook_path: ../../../src/notebook.py

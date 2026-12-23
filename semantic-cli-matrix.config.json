@@ -68,6 +68,11 @@
       "baseline": "src/test/fixtures/baselines/include-mistakes.semantic.json"
     },
     {
+      "name": "include-double-star",
+      "fixture": "src/test/fixtures/include-double-star",
+      "baseline": "src/test/fixtures/baselines/include-double-star.semantic.json"
+    },
+    {
       "name": "task-graph",
       "fixture": "src/test/fixtures/task-graph",
       "baseline": "src/test/fixtures/baselines/task-graph.semantic.json"

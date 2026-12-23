@@ -1,0 +1,58 @@
+{
+  "bundle": "include-double-star",
+  "jobs": [
+    {
+      "key": "one_level",
+      "name": "one_level",
+      "trigger": "Not specified",
+      "runAs": "Not specified",
+      "tasks": [
+        {
+          "key": "run",
+          "type": "Notebook",
+          "source": "../../src/notebook.py",
+          "dependsOn": [],
+          "dependents": [],
+          "compute": [
+            "Serverless / inherited compute"
+          ],
+          "files": [
+            {
+              "path": "../../src/notebook.py",
+              "status": "found"
+            }
+          ],
+          "variables": [],
+          "libraries": []
+        }
+      ],
+      "edges": [],
+      "documentation": {
+        "canGenerate": true,
+        "decision": "warn",
+        "blockingIssueCount": 0,
+        "warningIssueCount": 2
+      }
+    }
+  ],
+  "issues": [
+    {
+      "severity": "warning",
+      "kind": "resource_not_included",
+      "title": "\"levels/one/two/deep.job.yml\" defines resources, but no include entry loads it, so they won't be deployed.",
+      "file": "levels/one/two/deep.job.yml",
+      "line": 1
+    },
+    {
+      "severity": "warning",
+      "kind": "resource_not_included",
+      "title": "\"levels/top.job.yml\" defines resources, but no include entry loads it, so they won't be deployed.",
+      "file": "levels/top.job.yml",
+      "line": 1
+    }
+  ],
+  "detectedReferences": {
+    "secretScopes": [],
+    "widgets": []
+  }
+}

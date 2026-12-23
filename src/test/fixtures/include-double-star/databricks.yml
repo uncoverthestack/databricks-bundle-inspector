@@ -1,0 +1,6 @@
+bundle:
+  name: include-double-star
+
+# `**` is one folder level in an include pattern, the same as `*`: only levels/one/loaded.job.yml loads.
+include:
+  - levels/**/*.yml
