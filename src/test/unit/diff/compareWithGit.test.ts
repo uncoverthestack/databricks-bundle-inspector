@@ -159,8 +159,9 @@ describe("code files, which aren't compared", () => {
 
   test("a file stored through a filter counts once it is staged, and the filter's program is not started", async () => {
     const repository = await branch({ ...BEFORE, "a.py": "1\n", "b.py": "1\n", ".gitattributes": "*.py filter=mine\n" });
-    const started = path.join(repository.root, "started");
-    for (const kind of ["clean", "smudge", "process"]) await repository.git("config", `filter.mine.${kind}`, `node -e "require('fs').writeFileSync(${JSON.stringify(started).replaceAll('"', "'")}, '')"`);
+    // With "/" on Windows too: this goes through a shell and JavaScript, which both drop a "\".
+    const started = path.join(repository.root, "started").replaceAll("\\", "/");
+    for (const kind of ["clean", "smudge", "process"]) await repository.git("config", `filter.mine.${kind}`, `node -e "require('fs').writeFileSync('${started}', '')"`);
     await repository.git("config", "filter.mine.required", "true");
     await repository.write({ "a.py": "2\n" });
     expect(await codeIn(repository)).toEqual([]);
