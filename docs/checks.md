@@ -18,9 +18,9 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 
 - [Files and paths](#files-and-paths): `missing_file`, `notebook_missing_extension`, `missing_pipeline_source`, `unsupported_pipeline_file`, `missing_library`, `not_a_notebook`, `file_is_a_notebook`, `notebook_byte_order_mark`, `path_is_a_folder`, `excluded_from_sync`, `path_not_checked`, `same_workspace_path`, `file_scan_failed`, `check_incomplete`
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`
-- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `triggers_with_legacy_trigger`, `continuous_trigger_combined`, `too_many_triggers`, `unknown_task_reference`, `task_reference_needs_quotes`, `environment_on_legacy_compute`, `environment_on_run_job_task`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `task_without_type`, `task_reference_not_upstream`, `input_outside_for_each`, `input_key_not_in_loop_items`, `condition_task_in_for_each`, `run_job_unknown_job`, `condition_operand_not_number`, `condition_default_not_number`, `condition_op_invalid`, `condition_operand_missing`, `outcome_without_condition`, `invalid_outcome`, `outcome_missing`, `depends_on_both_outcomes`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `for_each_run_job_concurrency`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `run_job_parameter_singular`, `run_job_parameter_reference_with_dot`, `run_job_reference_singular_plural`, `reference_singular_plural`, `run_job_notebook_params_reference`, `run_job_notebook_params_rejected`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
+- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `triggers_with_legacy_trigger`, `continuous_trigger_combined`, `too_many_triggers`, `unknown_task_reference`, `task_reference_needs_quotes`, `reference_needs_backticks`, `environment_on_legacy_compute`, `environment_on_run_job_task`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `task_without_type`, `task_reference_not_upstream`, `input_outside_for_each`, `input_key_not_in_loop_items`, `condition_task_in_for_each`, `run_job_unknown_job`, `condition_operand_not_number`, `condition_default_not_number`, `condition_op_invalid`, `condition_operand_missing`, `outcome_without_condition`, `invalid_outcome`, `outcome_missing`, `depends_on_both_outcomes`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `for_each_run_job_concurrency`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `run_job_parameter_singular`, `run_job_parameter_reference_with_dot`, `run_job_notebook_params_reference`, `run_job_notebook_params_rejected`, `run_job_reference_singular_plural`, `reference_singular_plural`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `job_only_in_target`, `alert_column_not_found`
 - [Compute](#compute): `runtime_end_of_support`
-- [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameters_not_checked`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_from_other_branch`, `task_value_from_condition_task`, `task_value_from_disabled_task`, `task_value_key_not_set`, `secret_scope_name_mismatch`, `run_target_not_found`, `warehouse_notebook_not_sql`
+- [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameters_not_checked`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_from_other_branch`, `task_value_from_condition_task`, `task_value_from_disabled_task`, `task_value_key_not_set`, `task_value_not_primitive`, `secret_scope_name_mismatch`, `run_target_not_found`, `warehouse_notebook_not_sql`
 - [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `wheel_artifact_without_build`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `inspector_check_failed`
 
 ## Files and paths
@@ -372,17 +372,30 @@ A task refers to a task that isn't in its job, such as `{{tasks.injest.run_id}}`
 - **Fix:** use a task key from this job.
 - **Checked:** `result_state` and `error_code` in a condition on CLI v1.30.0, 2026-12-06; `run_id` in a condition and in a notebook's `base_parameters` on CLI v1.31.0, 2026-12-11 (#926). Twice each, with controls using the existing task that deploy and run. The same fields as `unknown_job_parameter` are read, and any task field counts (`run_id`, `execution_count`, `notebook_path`, `output...`): #926 saw each of these fail deploy.
 - **Task values:** `{{tasks.injest.values.ready}}` fails deploy the same way, plain and with the key in backticks (live, CLI v1.31.0, 2026-12-11, twice each, #926), also in a job with `git_source` (#926 on CLI v1.30.0). In code, a read of a missing task is `task_value_unknown_task`'s.
-- **Limits:** a key with an unquoted hyphen outside a condition wasn't tested and gets no finding. A task's `description` is not read.
+- **Limits:** a key with an unquoted hyphen is `reference_needs_backticks` or `task_reference_needs_quotes` instead. A task's `description` is not read.
 
 ### `task_reference_needs_quotes`
 
-A condition operand references a task key containing a hyphen without backticks.
+A condition operand or a loop's `inputs` references a name containing a hyphen without backticks.
 
 - **Severity:** error.
-- **Example:** `{{tasks.my-task.values.x}}` validates but fails deploy; ``{{tasks.`my-task`.values.x}}`` deploys and runs.
-- **Fix:** put backticks around the task key inside the reference.
-- **Checked:** CLI v1.30.0, 2026-12-06, twice with bare and quoted task keys. Quoted value references also participate in missing-key checks: a missing key fails the run, with two paired controls.
-- **Limits:** this quoting check covers condition operands. Other reference locations have not been confirmed.
+- **Example:** `{{tasks.my-task.values.x}}` validates but fails deploy; ``{{tasks.`my-task`.values.x}}`` deploys and runs. In `for_each_task.inputs` deploy fails with `The JSON string in the inputs field should be an array of primitives or objects.`
+- **Fix:** put backticks around the name inside the reference, as the finding shows.
+- **Scope:** a task key, a task value key and a job parameter name.
+- **Checked:** task keys in a condition on CLI v1.30.0, 2026-12-06; value keys and job parameters in a condition, and all three in a loop's inputs, on CLI v1.32.0, 2026-12-22 (#1124). Twice each, bare and quoted. Quoted value references also participate in missing-key checks: a missing key fails the run, with two paired controls.
+- **Limits:** in other fields deploy passes: `reference_needs_backticks`.
+
+### `reference_needs_backticks`
+
+A `{{...}}` reference has a name with a hyphen and no backticks around it, so Databricks doesn't read it as a reference. Deploy passes, and the task gets the text itself instead of the value.
+
+- **Severity:** warning. The run can finish as a success, with the wrong value.
+- **Example:** `rows: "{{tasks.my-load.values.rows}}"`. The notebook receives `{{tasks.my-load.values.rows}}`. Nothing reports it: not validate, deploy or the run.
+- **Fix:** put backticks around the name, as the finding shows: ``{{tasks.`my-load`.values.rows}}``. Databricks documents this under [dynamic value references](https://docs.databricks.com/aws/en/jobs/dynamic-value-references).
+- **Scope:** task keys in `tasks.<key>.values.<key>`, `result_state`, `error_code`, `run_id` and `output.rows`; task value keys; `job.parameters.<name>`; and `input.<key>` inside a loop. Fields: `notebook_task.base_parameters`, `spark_python_task.parameters`, `python_wheel_task.parameters` and `named_parameters`, `sql_task.parameters`, `dbt_task.commands` and `run_job_task.job_parameters`, also in a for-each task's inner task. Each reference is reported once per task.
+- **Not reported:** a notebook, SQL or Run Job parameter with the same name as one of the job's parameters, because the job's value replaces it (live, two runs each). A wheel's named parameter is left alone in the same case, which wasn't tested.
+- **Limits:** yes or no: a hyphen, and no backticks. Whether the name exists is not judged here; once it has backticks, the other checks read it. Other fields of a task (`output.first_row.<column>`) were not tested and are not reported. In a condition or a loop's inputs deploy fails: `task_reference_needs_quotes`.
+- **Checked:** Free Edition, CLI v1.32.0, 2026-12-22, two runs each, next to the same references with backticks, which passed the value on (#1124).
 
 ### `environment_on_legacy_compute`
 
@@ -937,6 +950,16 @@ A task reads a key that the other task's code never sets. Databricks reports a m
 - **For-each tasks:** values set inside a for-each loop are read by the inner task's key, as a list with one item per iteration ([For each docs](https://docs.databricks.com/aws/en/jobs/tasks/for-each)). After a for-each task `loop` whose inner task `inner` sets `result`, `get(taskKey="loop", key="result")` fails the run with `No task values with key "result" were found`, and `get(taskKey="inner", key="result")` works. `{{tasks.loop.values.result}}` in the YAML fails the same run with `Task value referenced by 'tasks.loop.values.result' was not found`, and `{{tasks.inner.values.result}}` works (checked with job runs on Databricks CLI v1.28.0). A read by the loop's key is reported, with the inner task's key as the suggestion.
 - **Own values:** a task reading its own key, `get(taskKey="<its own key>", key=...)`, fails the same way when its code never sets that key (checked with job runs on Databricks CLI v1.28.0).
 - **Limits:** only checked when all of that task's code was read, with no `%run` and no key known only at runtime. A read with a default is not reported. Reads inside a for-each task's own inner task are not checked.
+
+### `task_value_not_primitive`
+
+An if/else condition's `left` or `right` is a `{{tasks.<task>.values.<key>}}` that holds a list or dictionary. A condition compares only a number, text or true/false.
+
+- **Severity:** warning.
+- **When it fails:** validate and deploy pass; the condition fails when the job runs: `Failed to resolve references: The "left" operand of the if/else condition is a task value that is not primitive (numeric, string or boolean)`. Confirmed by the probe, Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each for a loop of two items, a loop of one item, a dictionary and a list. A number, and text that holds JSON, ran.
+- **Two cases:** a value set inside a for-each loop, which Databricks collects into a list with one item per iteration; and a value the task's code sets to a dictionary or list written in the call, such as `dbutils.jobs.taskValues.set(key="counts", value={"rows": 1})`.
+- **Fix:** set the one value to compare under its own key, and read that. For a loop, add a task after it that reads the list and sets a single value.
+- **Limits:** a value built any other way (a variable, a function call) is not checked, nor is a key also set to something else, nor a reference with text around it.
 
 ### `secret_scope_name_mismatch`
 

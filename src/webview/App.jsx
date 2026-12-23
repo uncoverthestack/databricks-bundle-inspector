@@ -1823,6 +1823,7 @@ function SignInBanner({ signIn, fallbackMessage, onOpenTerminal, onCheckAgain, o
  *   onCopyReviewSummary: (markdown: string) => void,
  *   onCopyReviewReport: (jobKey: string) => void,
  *   onTelemetry: (event: string, properties?: Record<string, unknown>) => void,
+ *   onCloseThanks?: (() => void) | undefined,
  * }} props
  */
 export default function App({
@@ -1852,6 +1853,8 @@ export default function App({
   onCopyReviewSummary,
   onCopyReviewReport,
   onTelemetry,
+  // Set while the year-end thank-you card shows (issue 1132).
+  onCloseThanks,
 }) {
   const colorMode = useVscodeColorMode();
   const [selectedNodeId, setSelectedNodeId] = useState(null);
@@ -2556,6 +2559,7 @@ export default function App({
               onOpenGroup={(id) => setOverviewOpenedGroups((current) => new Set(current).add(id))}
               pipelines={pipelineModels}
               resolveName={resolveName}
+              onCloseThanks={onCloseThanks}
             />
           ) : flowNodes.length === 0 ? (
             <div

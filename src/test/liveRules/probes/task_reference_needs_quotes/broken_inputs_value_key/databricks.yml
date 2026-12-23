@@ -1,0 +1,29 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: my-load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: load
+          notebook_task:
+            notebook_path: ./load.py
+        - task_key: loop
+          depends_on:
+            - task_key: my-load
+            - task_key: load
+          for_each_task:
+            inputs: "{{tasks.load.values.my-list}}"
+            task:
+              task_key: loop_inner
+              notebook_task:
+                notebook_path: ./show.py
+                base_parameters:
+                  v: "{{input}}"

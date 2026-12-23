@@ -1,5 +1,4 @@
 import { afterAll, describe, expect, test } from "@jest/globals";
-import { spawnSync } from "node:child_process";
 import { cp, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +6,7 @@ import { enrichGraphWithFileContent } from "../../bundle/graph/enrichGraph.js";
 import { extractBundleGraph } from "../../bundle/graph/bundleGraph.js";
 import { buildInspectorIssues } from "../../bundle/issues.js";
 import { validateBundle } from "../../bundle/validateBundle.js";
+import { cliIsAtLeast } from "./cliVersion.js";
 
 const cli = process.env.SEMANTIC_CLI_COMMAND?.trim() || "databricks";
 const FIXTURE = path.resolve("src/test/fixtures/job-environments");
@@ -15,15 +15,6 @@ const created: string[] = [];
 afterAll(async () => {
   await Promise.all(created.map((dir) => rm(dir, { recursive: true, force: true })));
 });
-
-/** Whether the CLI under test is this version or newer. */
-function cliIsAtLeast(...minimum: [number, number, number]): boolean {
-  const output = spawnSync(cli, ["--version"], { encoding: "utf-8" });
-  const version = `${output.stdout ?? ""}${output.stderr ?? ""}`.match(/(\d+)\.(\d+)\.(\d+)/)?.slice(1, 4).map(Number);
-  if (!version) throw new Error(`Could not read the version of ${cli}`);
-  for (let i = 0; i < 3; i++) if (version[i] !== minimum[i]) return version[i]! > minimum[i]!;
-  return true;
-}
 
 /**
  * Job environments that `bundle validate` accepts and Databricks rejects (#418). Each

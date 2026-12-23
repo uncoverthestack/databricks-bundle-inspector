@@ -1,6 +1,7 @@
 import type { YamlLocation } from "./sourceLocations.js";
 import { suggestName } from "./nameSuggestion.js";
 import { wordFormMistakes, type WordFormMistake } from "./referenceWordForms.js";
+import { unquotedReferences } from "./referenceBackticks.js";
 import { TASK_PAYLOAD_KEYS } from "./resources/task.js";
 import {
   dependencyLocation,
@@ -273,9 +274,10 @@ const JOB_PARAMETER_REFERENCE = /\{\{\s*job\.parameters\.(?:\[([^\]]*)\]|`([^`]*
 
 /**
  * `{{job.parameters.a.b}}` with no spaces or brackets: the only dotted form whose Run Job
- * failure was seen live (#939). Spaced and bracketed forms are left to the other checks.
+ * failure was seen live (#939). Spaced and bracketed forms are left to the other checks. With a
+ * hyphen, as in `a-b.c`, it is only text and the reference itself fails nothing (live, #1124).
  */
-const PLAIN_DOTTED_JOB_PARAMETER = /\{\{job\.parameters\.([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+)\}\}/g;
+const PLAIN_DOTTED_JOB_PARAMETER = /\{\{job\.parameters\.([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+)\}\}/g;
 
 /**
  * `{{job.parameter.x}}` in a Run Job value, "parameter" without the s, alone or inside other
@@ -292,9 +294,14 @@ const SINGULAR_JOB_PARAMETER = /\{\{job\.parameter\.([A-Za-z0-9_-]+)\}\}/;
  */
 const NOTEBOOK_PARAMS_REFERENCE = /\{\{\s*(?:(?:job|tasks?|workspace)\.[^{}]+|input(?:\.[^{}]+)?)\}\}/;
 
-/** The job parameter names a text refers to, in order. */
+/**
+ * The job parameter names a text refers to, in order. A hyphen outside backticks makes it plain
+ * text to Databricks, so it names none (live, CLI v1.32.0, #1124): `unquotedReferences` has those.
+ */
 export function jobParameterReferences(text: string): string[] {
-  return [...text.matchAll(JOB_PARAMETER_REFERENCE)].map((match) => match[1] ?? match[2] ?? match[3]!);
+  return [...text.matchAll(JOB_PARAMETER_REFERENCE)]
+    .filter((match) => match[2] !== undefined || !(match[1] ?? match[3]!).includes("-"))
+    .map((match) => match[1] ?? match[2] ?? match[3]!);
 }
 
 /**
@@ -1131,6 +1138,29 @@ export function findJobSettingProblems(
           : []),
       ];
       const reported = new Set<string>();
+      // Databricks passes the reference on as text, and nothing says so (#1124).
+      const passedAsText = (text: string, prefix: string[], path: (string | number)[], inTask: string) => {
+        // A job parameter of the same name replaces the task's value, so its text is never used:
+        // seen in a notebook, SQL and Run Job task; named_parameters weren't tested.
+        const name = path.at(-1);
+        if (typeof name === "string" && known.includes(name)) return;
+        for (const { written, corrected } of unquotedReferences(text)) {
+          // Outside a loop `{{input.x}}` has its own check.
+          if (written.startsWith("input.") && prefix.length === 0) continue;
+          const identity = `backticks\u0000${written}\u0000${prefix.length}`;
+          if (reported.has(identity)) continue;
+          reported.add(identity);
+          findings.push({
+            kind: "reference_needs_backticks",
+            jobKey,
+            taskKey: graphKey,
+            subject: `${written}${prefix.length ? "#inner" : ""}`,
+            title: `{{${written}}} may be passed on as plain text. Did you mean {{${corrected}}}?`,
+            fixHint: `A name with a hyphen needs backticks. Without them, deploy passes and task "${inTask}" gets this text instead of the value.`,
+            ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
+          });
+        }
+      };
       // When task types conflict, the multiple_task_types finding explains the ambiguity.
       const innerTypes = Object.entries(inner).filter(([key, value]) => key.endsWith("_task") && isSet(value));
       const commonKeys = innerTypes.length === 1 ? commonForEachItemKeys(inputs) : undefined;
@@ -1268,6 +1298,9 @@ export function findJobSettingProblems(
             ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "run_job_task", "job_parameters", key], options)),
           });
         }
+        for (const [key, value] of Object.entries(record(runJob.job_parameters))) {
+          if (typeof value === "string") passedAsText(value, prefix, ["run_job_task", "job_parameters", key], inTask);
+        }
         // "value" for "values" and the like, passed to another job: deploy passes, the run fails (#902).
         for (const [key, value] of Object.entries(record(runJob.job_parameters))) {
           if (typeof value !== "string") continue;
@@ -1333,21 +1366,25 @@ export function findJobSettingProblems(
           }
         }
         for (const { path, text } of fields) {
-          if (path[0] === "condition_task") {
-            for (const match of text.matchAll(/\{\{\s*tasks\.(?:`([\w-]+)`|([\w-]+))\.(result_state|error_code|values\.[\w-]+)\s*\}\}/g)) {
-              const referenced = match[1] ?? match[2]!;
-              const bareHyphen = match[2]?.includes("-") === true;
-              if (!bareHyphen) continue;
-              const kind = "task_reference_needs_quotes";
-              if (reported.has(`${kind}:${referenced}:${prefix.length}`)) continue;
-              reported.add(`${kind}:${referenced}:${prefix.length}`);
-              findings.push({
-                kind, jobKey, taskKey: graphKey, subject: `${referenced}${prefix.length ? "#inner" : ""}`,
-                title: `Quote task key "${referenced}" in this reference: deploy may reject the hyphen.`,
-                fixHint: `Use {{tasks.\`${referenced}\`.${match[3]}}}: task keys containing hyphens need backticks in condition references.`,
-                ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
-              });
+          // A condition and a loop's inputs are read at deploy, which fails on the text (#871, #1124).
+          if (path[0] === "condition_task" || path[0] === "for_each_task") {
+            const refused = path[0] === "condition_task" || WHOLE_DYNAMIC_REFERENCE.test(text) ? unquotedReferences(text) : [];
+            for (const { corrected, names } of refused) {
+              for (const { what, name } of names) {
+                const kind = "task_reference_needs_quotes";
+                const identity = what === "task key" ? name : `${what} ${name}`;
+                if (reported.has(`${kind}:${identity}:${prefix.length}`)) continue;
+                reported.add(`${kind}:${identity}:${prefix.length}`);
+                findings.push({
+                  kind, jobKey, taskKey: graphKey, subject: `${identity}${prefix.length ? "#inner" : ""}`,
+                  title: `Quote ${what} "${name}" in this reference: deploy may reject the hyphen.`,
+                  fixHint: `Use {{${corrected}}}: names containing hyphens need backticks in ${path[0] === "condition_task" ? "condition references" : "the inputs of a loop"}.`,
+                  ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
+                });
+              }
             }
+          } else {
+            passedAsText(text, prefix, path, inTask);
           }
 
           const input = prefix.length === 0 ? INPUT_REFERENCE.exec(text)?.[0] : undefined;
@@ -1371,7 +1408,8 @@ export function findJobSettingProblems(
           if (prefix.length > 0 && inputPath && commonKeys !== undefined && !targetChangesLoopReference(options, jobKey, taskKey, path)) {
             for (const match of text.matchAll(INPUT_KEY_REFERENCE)) {
               const key = match[1]!;
-              if (commonKeys.has(key)) continue;
+              // With a hyphen it is only text, which reference_needs_backticks reports (#1124).
+              if (commonKeys.has(key) || key.includes("-")) continue;
               if (reported.has(`input_key_not_in_loop_items:${key}`)) continue;
               reported.add(`input_key_not_in_loop_items:${key}`);
               const suggestion = suggestName(key, suggestedKeys);
@@ -1392,7 +1430,7 @@ export function findJobSettingProblems(
             for (const match of text.matchAll(TASK_REFERENCE)) {
               const referenced = match[1] ?? match[2]!;
               const field = match[3]!;
-              // A for-each inner task as the one read, and an unquoted hyphen, weren't tested.
+              // A for-each inner task as the one read wasn't tested; an unquoted hyphen has its own finding.
               if (!RUN_STATE_FIELDS.has(field) || !keyed.has(referenced) || upstream.has(referenced)) continue;
               if (match[2]?.includes("-") === true) continue;
               if (reported.has(`task_reference_not_upstream:${referenced}:${prefix.length}`)) continue;
@@ -1415,8 +1453,8 @@ export function findJobSettingProblems(
           }
 
           // Any field of a task that doesn't exist fails deploy, task values too, here and in
-          // a notebook's parameters (#871, #926). An unquoted hyphen outside a condition
-          // wasn't tested.
+          // a notebook's parameters (#871, #926). An unquoted hyphen has its own
+          // finding, above.
           if (taskNamesKnown) {
             for (const match of text.matchAll(TASK_REFERENCE)) {
               const referenced = match[1] ?? match[2]!;

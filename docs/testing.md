@@ -33,6 +33,9 @@ new processes, twice in each. It reports the first and the repeat check, with th
 the inspector's, and the inspector's peak memory. It needs the `databricks` CLI and no
 sign-in, and it is not part of `npm run verify` or CI.
 
+The run stops when the generated bundle doesn't give the findings it expects. CI checks that
+on a small one (`perfBundle.integration.test.ts`), without measuring time.
+
 To compare a change, save the numbers before it and compare after it, on the same machine:
 
 ```sh

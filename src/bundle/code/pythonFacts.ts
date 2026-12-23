@@ -25,6 +25,8 @@ export interface PythonArgumentFact {
   value: string | null;
   /** The value is the literal `None`. */
   isNone: boolean;
+  /** The value is a dictionary or list written in the call, `{...}` or `[...]` (#922). Set for `taskValues.set` only. */
+  collection?: "dictionary" | "list";
   /** `*args` or `**kwargs`: the positions of later arguments are not known. */
   splat?: true;
   /**
@@ -831,6 +833,8 @@ function readFacts(root: SyntaxNode): PythonFacts {
   };
   for (const call of calls) {
     call.args.forEach((arg, index) => {
+      const type = call.argNodes[index]?.type;
+      if (call.module === "jobs.taskValues" && (type === "dictionary" || type === "list")) arg.collection = type;
       const read = widgetReadOf(call.argNodes[index] ?? null);
       if (read) arg.widgetRead = read;
     });

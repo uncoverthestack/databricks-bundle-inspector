@@ -178,6 +178,45 @@ export function overviewSuite() {
       }
     });
 
+    // Early, so the tests after it measure the side panel without the card. Can go with the card.
+    it("the thank-you card fits a wide and a narrow panel, and closing it is final (#1132)", async function () {
+      if (new Date() >= new Date(2027, 0, 11)) this.skip();
+      const box = (selector: string) =>
+        evaluate(`(() => { const el = document.querySelector('${selector}'); if (!el) return null; const { top, bottom, left, right, height } = el.getBoundingClientRect(); return { top, bottom, left, right, height, cut: el.scrollWidth > el.clientWidth }; })()`) as Promise<{ top: number; bottom: number; left: number; right: number; height: number; cut: boolean } | null>;
+      const card = () => box("[data-thanks-card]");
+      try {
+        await sizer.set({ width: 1280, height: STANDARD_PANEL.height });
+        await sleep(300);
+        await waitFor(async () => Boolean(await card()), "the thank-you card");
+        // The test window's own notifications would cover the card in the pictures.
+        await vscode.commands.executeCommand("notifications.clearAll");
+        await screenshot("thanks-wide");
+        const [wide, side, settings] = [(await card())!, (await box("[data-bundle-settings-panel]"))!, (await box("[data-bundle-settings-body]"))!];
+        const places = JSON.stringify({ wide, side, settings });
+        assert.ok(wide.top >= settings.bottom && wide.bottom <= side.bottom && side.bottom - wide.bottom <= 24, `at the bottom of the side panel, under the settings: ${places}`);
+        assert.equal(wide.cut, false, `nothing cut: ${places}`);
+
+        await sizer.set({ width: 420, height: STANDARD_PANEL.height });
+        await sleep(300);
+        await screenshot("thanks-narrow");
+        const line = (await card())!;
+        assert.ok(line.height <= 36 && !line.cut, `one line in a narrow panel: ${JSON.stringify(line)}`);
+
+        const events = (await logged()).length;
+        await evaluate(`document.querySelector("[data-thanks-card] button").click()`);
+        await waitFor(async () => (await card()) === null, "the card closed");
+        assert.equal((await logged()).length, events, "closing it sends nothing");
+
+        // A new panel asks the extension again.
+        await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+        await openOverview();
+        await sleep(500);
+        assert.equal(await card(), null, "the card stays closed in a new panel");
+      } finally {
+        await sizer.set(STANDARD_PANEL);
+      }
+    });
+
     it("shows a box for every resource, and the line the bundle has", async () => {
       await waitFor(async () => (await read()).links.length === 2, "the cluster's line to its secret scope and the volume's to its schema");
       const shown = await read();

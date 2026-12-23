@@ -152,8 +152,9 @@ export function generateBundle(root: string, size: BundleSize): void {
       "          default: ${var.catalog}",
       "        - name: run_date",
       "          default: \"2026-01-01\"",
-      // Reads the bundle's own schema by its written name, which development mode renames.
-      ...(j % MISTAKE_EVERY_JOB === 0 ? ["        - name: source_schema", "          default: bronze_raw"] : []),
+      // Names a table in the bundle's own schema as written, which development mode renames.
+      // Dotted: a plain name counts only where SQL uses it as a schema (#1000).
+      ...(j % MISTAKE_EVERY_JOB === 0 ? ["        - name: source_table", "          default: bronze_raw.orders"] : []),
       "      tasks:",
     ];
     const task = (key: string, dependsOn: string | undefined, lines: string[], outcome?: string) => {

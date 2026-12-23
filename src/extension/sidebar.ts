@@ -196,9 +196,12 @@ export interface ProblemsRow extends ChildRow {
 export function problemsRow(bundle: SidebarBundle): ProblemsRow {
   const scope = "The Problems panel and the status bar count the structural preview: your bundle with no target applied, checked without signing in.";
   if (bundle.state === "cli_missing") {
+    const slow = bundle.cliIssue?.problem === "no_answer";
     return {
-      description: "not checked",
-      tooltip: "Not checked: the Databricks CLI couldn't be used. Choose or locate it under Settings, below.",
+      description: slow ? "not checked yet" : "not checked",
+      tooltip: slow
+        ? "Not checked yet: the Databricks CLI is taking a while to start. Use Check Again on the bundle."
+        : "Not checked: the Databricks CLI couldn't be used. Choose or locate it under Settings, below.",
       status: "unknown",
       canOpen: false,
     };
@@ -339,6 +342,8 @@ export function cliCandidates(found: {
 /** A candidate after `--version`: undefined `version` when it isn't the Databricks CLI. */
 export interface CheckedCli extends CliCandidate {
   isDatabricksCli: boolean;
+  /** It was stopped for taking too long, so what it is stays unknown (#1075). */
+  slow?: boolean;
   version: string | undefined;
 }
 
@@ -349,14 +354,14 @@ export interface CliChoice {
   inUse: boolean;
 }
 
-/** The CLI picker's rows: Databricks CLIs only, the one in use first and ticked. */
+/** The CLI picker's rows: Databricks CLIs, and files too slow to say what they are, the one in use first and ticked. */
 export function cliChoices(checked: readonly CheckedCli[], inUsePath: string | undefined): CliChoice[] {
   return checked
-    .filter((cli) => cli.isDatabricksCli)
+    .filter((cli) => cli.isDatabricksCli || cli.slow)
     .map((cli) => {
       const inUse = cli.path === inUsePath;
       const tooOld = isOlderThanSupported(cli.version);
-      const parts = [CLI_SOURCE_LABELS[cli.source], inUse ? "in use" : undefined, tooOld ? `older than ${MIN_SUPPORTED_CLI_VERSION}` : undefined];
+      const parts = [CLI_SOURCE_LABELS[cli.source], inUse ? "in use" : undefined, cli.slow ? "slow to start" : undefined, tooOld ? `older than ${MIN_SUPPORTED_CLI_VERSION}` : undefined];
       return {
         path: cli.path,
         label: cli.version ?? "version unknown",
@@ -414,7 +419,9 @@ export function cliRow(cli: SidebarCli): SettingRow {
   return {
     label,
     description: cliProblemWords(cli.issue),
-    tooltip: "Databricks Bundle Inspector checks bundles with the Databricks CLI. Click to choose or locate one, or open the install guide.",
+    tooltip: cli.issue.problem === "no_answer"
+      ? "The Databricks CLI is taking a while to start. Use Check Again on a bundle, or click to choose another one."
+      : "Databricks Bundle Inspector checks bundles with the Databricks CLI. Click to choose or locate one, or open the install guide.",
     warning: true,
   };
 }
@@ -425,6 +432,7 @@ function cliProblemWords(issue: CliIssue): string {
     const legacy = legacyCliVersion(issue.versionOutput ?? "");
     return legacy ? `found the legacy pip CLI (${legacy})` : `"databricks" is another program`;
   }
+  if (issue.problem === "no_answer") return "found, but slow to start";
   return "not found";
 }
 
@@ -442,6 +450,9 @@ export function profileRow(profile: string | undefined): SettingRow {
 /** A line above the bundles when none of them could be checked for want of a CLI. */
 export function bundlesMessage(bundles: readonly SidebarBundle[]): string | undefined {
   if (bundles.length === 0 || !bundles.every((bundle) => bundle.state === "cli_missing")) return undefined;
+  if (bundles.some((bundle) => bundle.cliIssue?.problem === "no_answer")) {
+    return "Not checked yet: the Databricks CLI is taking a while to start. Use Check Again on a bundle.";
+  }
   const notInstalled = bundles.every((bundle) => !bundle.cliIssue || bundle.cliIssue.problem === "not_installed");
   return notInstalled
     ? "Databricks Bundle Inspector checks bundles with the Databricks CLI, and couldn't find it. See Settings below."

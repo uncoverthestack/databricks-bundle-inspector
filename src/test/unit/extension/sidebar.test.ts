@@ -285,6 +285,18 @@ describe("cliRow", () => {
     expect(cliRow({ ok: false, issue: { problem: "not_installed" } }).warning).toBe(true);
   });
 
+  test("a CLI that is only slow is not called missing (#1075)", () => {
+    const row = cliRow({ ok: false, issue: { problem: "no_answer" } });
+    expect(row.description).toBe("found, but slow to start");
+    expect(row.tooltip).not.toMatch(/install/i);
+    const slow = bundle({ state: "cli_missing", cliIssue: { problem: "no_answer" } });
+    expect(bundlesMessage([slow])).toBe(
+      "Not checked yet: the Databricks CLI is taking a while to start. Use Check Again on a bundle.",
+    );
+    expect(problemsRow(slow)).toMatchObject({ description: "not checked yet", status: "unknown" });
+    expect(problemsRow(slow).tooltip).toContain("Check Again");
+  });
+
   test("says it is looking before the first lookup ends", () => {
     expect(cliRow(undefined).description).toBe("looking…");
   });
@@ -430,6 +442,14 @@ describe("cliChoices", () => {
       { path: "/old/databricks", label: "v0.240.0", description: "cliPath setting · older than v0.299.0", inUse: false },
     ]);
   });
+});
+
+test("cliChoices keeps a CLI that is only slow, and says so (#1075)", () => {
+  expect(
+    cliChoices([{ path: "/usr/local/bin/databricks", source: "path", isDatabricksCli: false, slow: true, version: undefined }], undefined),
+  ).toEqual([
+    { path: "/usr/local/bin/databricks", label: "version unknown", description: "on PATH · slow to start", inUse: false },
+  ]);
 });
 
 describe("typedCliPath", () => {
