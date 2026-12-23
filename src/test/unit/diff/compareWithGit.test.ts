@@ -24,6 +24,9 @@ import { signedOutConfigIn } from "../../signedOutCli.js";
 
 /** Real git, and a stand-in for the CLI. The same cases and more run on the real CLI in `bundleDiffGit.integration.test.ts`. */
 
+// Each test starts git many times, which is slow on a busy Windows machine.
+jest.setTimeout(60_000);
+
 const environmentBefore = { ...process.env };
 let folder: string;
 let temp: string;
