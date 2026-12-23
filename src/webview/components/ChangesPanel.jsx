@@ -112,8 +112,9 @@ export function ChangeCard({ change, allTargets, onOpenLocation, place, onPick, 
         {change.variable && <div className="text-[11px] text-fg-soft">From the variable {change.variable.name}</div>}
         {change.note && <div className="text-[11px] text-fg-soft">{change.note}</div>}
         {check && <div className="mt-0.5 text-[11px] leading-snug text-fg-soft">{check.text}</div>}
+        {/* In VS Code's own colours for code, which has a background of its own. */}
         {code.map((line) => (
-          <code key={line} className="font-mono text-[11px] text-fg">{line}</code>
+          <code key={line} className="font-mono text-[11px]">{line}</code>
         ))}
         {check?.places.map((item, index) => <LineLink key={index} location={item.location} onOpen={onOpenLocation} />)}
         {!check?.places.length && <LineLink location={change.variable?.location ?? change.location} onOpen={onOpenLocation} />}

@@ -55,8 +55,19 @@ export function mergeOverviews(now: BundleOverview, settings: Record<"now" | "ol
   const oldNameOf = ({ from, to }: { from: string; to: string }) =>
     changes.find(({ box, renames, check }) => renames && box === to && check?.places.some((place) => place.box === from))?.before;
 
+  // A place left on an old name leads out of the bundle now, to a box of its own. That is the same
+  // fact as the line to the renamed resource, so it is told once.
+  const leadsToOldName = (link: { from: string; to: string }) => {
+    const outside = shown.get(link.to);
+    if (!outside || !isOutside(outside) || oldSettings.has(linkKey(link))) return false;
+    return lost.some((other) => other.from === link.from && shown.get(other.to)?.kind === outside.kind && oldNameOf(other) === outside.label.split(".").at(-1));
+  };
+  const nowDrawn = now.links.filter((link) => !leadsToOldName(link));
+  const told = new Set(now.links.filter(leadsToOldName).map(({ to }) => to));
+  for (const { to } of nowDrawn) told.delete(to);
+
   const links = new Map<string, LinkChange>();
-  for (const link of now.links) {
+  for (const link of nowDrawn) {
     const key = linkKey(link);
     if (nowSettings.has(key) && !oldSettings.has(key) && isWritten(link.to)) links.set(key, { state: "added" });
   }
@@ -65,7 +76,11 @@ export function mergeOverviews(now: BundleOverview, settings: Record<"now" | "ol
     links.set(linkKey(link), oldName !== undefined ? { state: "oldName", oldName } : { state: "removed" });
   }
   return {
-    overview: { ...now, groups, links: [...now.links, ...lost] },
+    overview: {
+      ...now,
+      groups: groups.map((group) => ({ ...group, items: group.items.filter(({ id }) => !told.has(id)) })).filter(({ items }) => items.length > 0),
+      links: [...nowDrawn, ...lost],
+    },
     gone: new Set([...onlyOld].filter((item) => !isOutside(item)).map(({ id }) => id)),
     notes: new Map([...itemsOf(now).map((item) => [item.id, itemNote(now, item)] as const), ...[...onlyOld].map((item) => [item.id, itemNote(old, item)] as const)]),
     links,

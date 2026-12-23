@@ -2,7 +2,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import BundleSettingsPanel, { BundleProblemIcon } from "./BundleSettingsPanel";
 import { Before, ChangeBadge, ChangeTag, MarkedName, OldNew } from "./ChangeBits";
-import { LineSign } from "./ChangedLines";
+import { LineSign, LineWord } from "./ChangedLines";
 import PipelineDetails from "./PipelineDetails";
 import ProblemBadge from "./ProblemBadge";
 import SeverityIcon from "./SeverityIcon";
@@ -534,8 +534,11 @@ export default function BundleOverview({
     return ids;
   }, [openedGroups, localOpened, overview, selectedId]);
   const openGroup = (/** @type {string} */ id) => (onOpenGroup ? onOpenGroup(id) : setLocalOpened((current) => new Set(current).add(id)));
-  /** @typedef {{ key: string, d: string, from: string, to: string, kind: OverviewLink["kind"] }} LinkPath */
+  /** @typedef {{ key: string, d: string, from: string, to: string, kind: OverviewLink["kind"], isInColumn: boolean }} LinkPath */
   const [paths, setPaths] = useState(/** @type {LinkPath[]} */ ([]));
+  const [canvasWidth, setCanvasWidth] = useState(0);
+  // The changed line under the pointer, on the Bundle Changes tab.
+  const [pointedLine, setPointedLine] = useState(/** @type {string | null} */ (null));
   const canvasRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const rowElements = useRef(/** @type {Map<string, HTMLElement>} */ (new Map()));
 
@@ -601,8 +604,9 @@ export default function BundleOverview({
       if (!from || !to) continue;
       const y1 = from.top + from.height / 2 - origin.top;
       const y2 = to.top + to.height / 2 - origin.top;
+      const isInColumn = Math.abs(from.left - to.left) < 1;
       let d;
-      if (Math.abs(from.left - to.left) < 1) {
+      if (isInColumn) {
         // Same column. Stacked columns share one left edge too, and get no lines.
         if (itemById.get(link.from)?.column !== itemById.get(link.to)?.column) continue;
         const leftColumn = itemById.get(link.from)?.column === "workloads";
@@ -620,8 +624,9 @@ export default function BundleOverview({
         const middle = (x1 + x2) / 2;
         d = `M${x1} ${y1} C${middle} ${y1} ${middle} ${y2} ${x2} ${y2}`;
       }
-      next.push({ key: linkKey(link), d, from: link.from, to: link.to, kind: link.kind });
+      next.push({ key: linkKey(link), d, from: link.from, to: link.to, kind: link.kind, isInColumn });
     }
+    setCanvasWidth(origin.width);
     setPaths((previous) =>
       previous.length === next.length && previous.every((path, index) => path.d === next[index]?.d && path.key === next[index]?.key)
         ? previous
@@ -734,7 +739,7 @@ export default function BundleOverview({
             {/* In a pass of its own, so no line is drawn over a sign. */}
             {changes && paths.map((path) => {
               const change = changes.links.get(path.key);
-              return change && <LineSign key={path.key} d={path.d} change={change} faded={isFaded(path, isActive(path))} />;
+              return change && <LineSign key={path.key} d={path.d} change={change} faded={isFaded(path, isActive(path))} right={canvasWidth} hasRoom={!path.isInColumn} onPoint={(isOn) => setPointedLine(isOn ? path.key : null)} />;
             })}
           </svg>
           {COLUMNS.map((column) => {
@@ -777,7 +782,7 @@ export default function BundleOverview({
                         register={register}
                         pipelines={pipelines}
                         changes={changes}
-                        tagOnLine={paths.some(({ key, from }) => from === item.id && changes?.links.get(key)?.state === "oldName")}
+                        tagOnLine={paths.some(({ key, from, isInColumn }) => from === item.id && !isInColumn && changes?.links.get(key)?.state === "oldName")}
                       />
                     ))}
                   </div>
@@ -817,6 +822,15 @@ export default function BundleOverview({
               </section>
             );
           })}
+          {changes && (
+            // Over the boxes, which would cover the start of a word beside them.
+            <svg aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 h-full w-full">
+              {paths.filter(({ key }) => key === pointedLine).map(({ key, d }) => {
+                const change = changes.links.get(key);
+                return change && <LineWord key={key} d={d} change={change} right={canvasWidth} />;
+              })}
+            </svg>
+          )}
         </div>
       </div>
       {!selected && changes?.panel}
