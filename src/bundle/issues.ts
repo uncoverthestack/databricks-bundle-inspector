@@ -41,6 +41,7 @@ import { pipelineGlobIssue, pipelineUploadCheck, syncExclusionIssue, taskUploadI
 import { taskValueIssues } from "./taskValueChecks.js";
 import { alertColumnIssues, pipelineSelectionIssues } from "./pipelineAndAlertChecks.js";
 import { resourcePathIssues } from "./resourcePathChecks.js";
+import { rejectedResourceKey } from "./resourceKeys.js";
 import { schemaRenameIssues, schemasRenamedBySomeTarget, schemasRenamedByTarget } from "./schemaRenameChecks.js";
 
 import { type InspectorIssue } from "./analysis/findings.js";
@@ -1259,6 +1260,9 @@ function buildInspectorIssuesIndexed(
       ) {
         continue;
       }
+      // From CLI v1.33.0 it names a key resource_key_has_dot already names, with a new name for it (#577).
+      const rejectedKey = rejectedResourceKey(diagnostic.message ?? "");
+      if (rejectedKey !== undefined && graph.resourceKeyFindings?.some((finding) => finding.key === rejectedKey)) continue;
       const normalized = validationDiagnosticIssue(issue, diagnostic);
       const resourceId = resourceIdFromYamlPath(diagnostic.yamlPath);
       issues.push({
@@ -1284,7 +1288,8 @@ function buildInspectorIssuesIndexed(
   issues.push(...includeIssues(parsedBundle, bundleRoot));
   issues.push(...jobStructureIssues(graph));
   issues.push(...runtimeSupportIssues(graph));
-  // Neither the preview nor a real target's validate reports it; deploy does (#511).
+  // The preview never reports it. Validate with a target does from CLI v1.33.0, and its line for
+  // the same key is left out above; before that only deploy fails (#511).
   issues.push(...resourceKeyIssues(graph, bundleRoot));
   for (const { name, location, missingBuild, targetNames } of graph.wheelArtifactChecks ?? []) {
     if (!missingBuild) continue;
