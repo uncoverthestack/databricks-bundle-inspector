@@ -46,6 +46,15 @@ function directOutcomes(task: BundleGraphNode | undefined): Map<string, string> 
   }
   return result;
 }
+/**
+ * The side of an if/else condition that is exactly this read, `left` or `right` (#922). Text
+ * around the reference isn't followed: what it turns into wasn't tested.
+ */
+function conditionSide(reader: BundleGraphNode, yamlPath: string | undefined): "left" | "right" | undefined {
+  const side = /\.condition_task\.(left|right)$/.exec(yamlPath ?? "")?.[1] as "left" | "right" | undefined;
+  const written = side && (reader.data as { condition_task?: Record<string, unknown> } | undefined)?.condition_task?.[side];
+  return typeof written === "string" && /^\{\{[^{}]*\}\}$/.test(written.trim()) ? side : undefined;
+}
 const isMapValue = (value: unknown): boolean => typeof value === "object" && value !== null && !Array.isArray(value);
 
 export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
@@ -80,6 +89,15 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
       return undefined;
     }
     return new Set(usages.flatMap((usage) => usage.sets.map((set) => set.key!)));
+  };
+
+  /** What every `taskValues.set` of this key in the task's code writes as its value, when each is a dictionary or list. */
+  const collectionSetBy = (task: BundleGraphNode, key: string): "dictionary" | "list" | undefined => {
+    if (!keysSetBy(task)?.has(key)) return undefined;
+    const sets = (task.taskData?.fileReferences ?? []).flatMap(
+      (ref) => nodeById.get(`file:${ref.resolvedPath ?? ref.path}`)?.codeFacts?.taskValueUsage?.sets.filter((set) => set.key === key) ?? [],
+    );
+    return sets.every((set) => set.collection) ? sets[0]?.collection : undefined;
   };
 
   for (const [, tasks] of tasksByJob) {
@@ -235,6 +253,17 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
               title: `Task "${read.taskKey}" may not set value "${read.key}".${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
               fixHint: `The task's code has no dbutils.jobs.taskValues.set(key="${read.key}", ...). Databricks reports a missing key as an error when the job runs.`,
             });
+            continue;
+          }
+          // A loop's values are collected into a list, which a condition can't compare (#922).
+          const side = conditionSide(reader, read.yamlPath);
+          if (side) {
+            issues.push({
+              ...base,
+              kind: "task_value_not_primitive",
+              title: `This condition may fail: task value ${valueName} from "${read.taskKey}", inside for-each task "${loopKey}", is a list.`,
+              fixHint: `A loop's values are collected into a list, one item per iteration, and an if/else condition compares only a number, text or true/false. The run fails with "The "${side}" operand of the if/else condition is a task value that is not primitive". Add a task after "${loopKey}" that reads the list and sets a single value, and compare that.`,
+            });
           }
           continue;
         }
@@ -324,6 +353,17 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             kind: "task_value_key_not_set",
             title: `Task "${read.taskKey}" may not set value "${read.key}".${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
             fixHint: `The task's code has no dbutils.jobs.taskValues.set(key="${read.key}", ...). Databricks reports a missing key as an error when the job runs.`,
+          });
+          continue;
+        }
+        const side = conditionSide(reader, read.yamlPath);
+        const collection = side && read.key ? collectionSetBy(tasks.get(read.taskKey)!, read.key) : undefined;
+        if (collection) {
+          issues.push({
+            ...base,
+            kind: "task_value_not_primitive",
+            title: `This condition may fail: task "${read.taskKey}" sets value ${valueName} to a ${collection}.`,
+            fixHint: `An if/else condition compares only a number, text or true/false. The run fails with "The "${side}" operand of the if/else condition is a task value that is not primitive". Set the one value to compare under its own key in "${read.taskKey}", and read that.`,
           });
         }
       }
