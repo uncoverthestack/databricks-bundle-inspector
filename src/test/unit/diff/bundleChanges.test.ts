@@ -87,7 +87,7 @@ ${TARGETS}`;
   test("a secret's value is never in the words", async () => {
     const secret = (value: string) => `resources: { secrets: { key: { scope: s, key: key, value: ${value} } } }\n${TARGETS}`;
     const { changes } = await changedBundle(secret("hunter-1"), secret("hunter-2"));
-    expect(said(changes, 2)).toEqual(["secret key: value changed: (value hidden)"]);
+    expect(said(changes, 2)).toEqual(["secret key: value changed: ****"]);
     expect(JSON.stringify(changes)).not.toContain("hunter");
   });
 
