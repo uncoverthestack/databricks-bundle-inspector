@@ -1,7 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { buildBundleOverview } from "../bundle/bundleOverview.js";
 import type { ChangedFile } from "../bundle/diff/bundleDiff.js";
 import { compareVersions } from "../bundle/diff/compareVersions.js";
 import { drawChanges } from "../bundle/diff/drawChanges.js";
@@ -9,8 +8,7 @@ import { withHiddenValues } from "../bundle/diff/hiddenValues.js";
 import { VariableFiller } from "../bundle/diff/resolvedResources.js";
 import { WrittenBundle } from "../bundle/diff/writtenBundle.js";
 import type { ComparedDiff } from "../shared/changesMessages.js";
-import { placeChanges, scopeOf } from "../webview/lib/bundleChanges.js";
-import { mergeGraphs, mergeOverviews } from "../webview/lib/changedDrawing.js";
+import { placeOnDrawing } from "../webview/lib/changesView.js";
 import { signedOutConfig } from "./signedOutCli.js";
 
 function version(name: "old" | "new", text: string) {
@@ -30,11 +28,8 @@ export async function changedBundle(old: string, now: string, { target = null, c
       await writeFile(path.join(root, file), text);
     }
     const drawn = await drawChanges({ versions, cliVersion: "v1.33.0" }, root, target ?? undefined);
-    const overviews = { now: buildBundleOverview(drawn.now.graph), settings: { now: buildBundleOverview(drawn.settingsOnly.now), old: buildBundleOverview(drawn.settingsOnly.old) } };
-    const boxes = new Set(Object.values({ ...overviews.settings, today: overviews.now }).flatMap(({ groups }) => groups.flatMap(({ items }) => items.map(({ id }) => id))));
-    const place = (which: string | null) => placeChanges(scopeOf(diff, which), (id) => boxes.has(id), drawn.now.config);
-    const changes = place(target);
-    return { diff, drawn, place, changes, overview: mergeOverviews(overviews.now, overviews.settings, changes), graph: mergeGraphs(drawn.now.graph, drawn.settingsOnly) };
+    const { all, more, changed, merged } = placeOnDrawing({ diff, target, drawn });
+    return { diff, drawn, changes: all, more, overview: changed, graph: merged };
   } finally {
     await rm(root, { recursive: true, force: true });
   }

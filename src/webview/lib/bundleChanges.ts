@@ -271,14 +271,16 @@ export interface ChangeMark {
   count: number;
   title?: string;
   tag?: string;
+  /** The box's line says the tag's words too, so the tag is only for when no line is drawn. */
+  tagIsOnLine?: true;
   rename?: { before?: string; after?: string };
   isNew: boolean;
   gone: boolean;
 }
 
-/** Whether a resource or a task is new or gone. Picking one kind of change never hides that. */
+/** Whether a resource, a task or a job's own cluster is new or gone. Picking one kind of change never hides that. */
 export function wholeOf(all: readonly PlacedChange[], id: string): Pick<ChangeMark, "isNew" | "gone"> {
-  const change = all.find(({ whole, taskId, owner }) => whole && (taskId ?? owner) === id);
+  const change = all.find(({ whole, form, taskId, owner, box }) => (whole ? (taskId ?? owner) === id : form === "whole" && box === id && owner !== id));
   return { isNew: change?.change === "added", gone: change?.change === "removed" };
 }
 
@@ -291,6 +293,21 @@ export function markOf(all: readonly PlacedChange[], shown: readonly PlacedChang
     ...(rename ? { rename: { ...(rename.before !== undefined ? { before: rename.before } : {}), ...(rename.after !== undefined ? { after: rename.after } : {}) } } : {}),
     ...wholeOf(all, id),
   };
+}
+
+/** The changes a box's details list: its own, those of a cluster it shows, and a rename it doesn't follow yet. */
+export function changesOn(shown: readonly PlacedChange[], id: string): { own: PlacedChange[]; oldNames: PlacedChange[] } {
+  const own = shown.filter(({ owner, box }) => owner === id || box === id);
+  return { own, oldNames: shown.filter((change) => !own.includes(change) && change.check?.places.some((place) => place.box === id)) };
+}
+
+/** What a box on the overview shows. */
+export function boxMark(all: readonly PlacedChange[], shown: readonly PlacedChange[], id: string): ChangeMark {
+  const { own, oldNames } = changesOn(shown, id);
+  // A cluster inside a job is marked, and not counted again: the job counts every change in it.
+  if (own.length > 0 && own.every(({ owner }) => owner !== id)) return { count: 0, title: `Changed. Counted on ${own[0]!.ownerKey}.`, ...wholeOf(all, id) };
+  const mark = markOf(all, own, id);
+  return mark.tag === undefined && oldNames.length > 0 ? { ...mark, tag: "uses old name", tagIsOnLine: true } : mark;
 }
 
 /** Which targets a change reaches, when it is not all of them. */

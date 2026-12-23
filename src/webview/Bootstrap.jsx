@@ -1,6 +1,8 @@
 // @ts-check
 import { useEffect, useState } from "react";
 import App from "./App";
+import ChangesApp from "./ChangesApp";
+import { isChangesMessage, nextChanges } from "./lib/changesView";
 import { contextMenuContext } from "./lib/textSelection";
 import { PROFILE_SOURCES } from "./lib/signsInAs";
 import { nextInitialResource, panelResetKey, resourceForBundle } from "./lib/jobSelection";
@@ -53,6 +55,8 @@ export default function Bootstrap() {
   const [focusList, setFocusList] = useState(/** @type {"notChecked" | null} */ (null));
   // The year-end thank-you card (issue 1132); kept here, since App starts afresh for each bundle.
   const [showThanks, setShowThanks] = useState(false);
+  // Only in the Bundle Changes tab (issue 1145), which gets no bundle data of its own kind.
+  const [changes, setChanges] = useState(/** @type {import("./lib/changesView").ChangesInTab | undefined} */ (undefined));
   const [initialResource, setInitialResource] = useState(/** @type {(import("../bundle/resourceFiles").GraphResource & { nonce: number, bundleRoot: string | undefined }) | null} */ (null));
 
   useEffect(() => {
@@ -66,6 +70,10 @@ export default function Bootstrap() {
     function handleMessage(event) {
       const { data } = event;
       if (typeof data !== "object" || data === null) {
+        return;
+      }
+      if (isChangesMessage(data)) {
+        setChanges((previous) => nextChanges(previous, data));
         return;
       }
       if (
@@ -168,6 +176,8 @@ export default function Bootstrap() {
       document.removeEventListener("contextmenu", handleContextMenu);
     };
   }, []);
+
+  if (changes) return <ChangesApp key={changes.latest.bundleRoot} {...changes} post={(request) => vscodeApi?.postMessage(request)} />;
 
   if (!parsedBundle) {
     return (

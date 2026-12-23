@@ -15,9 +15,10 @@ import { Check } from "lucide-react";
  *   issueCount?: number | undefined,
  *   noteCount?: number | undefined,
  *   nothingToFilterNote?: string | undefined,
- * }} props
+ *   changes?: boolean | undefined,
+ * }} props `changes`: it filters on what changed (issue 1145), so its count is not a problem.
  */
-export default function GraphModeToggle({ value, onChange, issueCount = 0, noteCount = 0, nothingToFilterNote }) {
+export default function GraphModeToggle({ value, onChange, issueCount = 0, noteCount = 0, nothingToFilterNote, changes = false }) {
   const [noteShown, setNoteShown] = useState(false);
   const issuesUnavailable = Boolean(nothingToFilterNote) && issueCount + noteCount === 0;
   /** @type {Array<{ value: "all" | "issues", label: string, count?: number | undefined, notes?: number | undefined }>} */
@@ -25,7 +26,7 @@ export default function GraphModeToggle({ value, onChange, issueCount = 0, noteC
     { value: "all", label: "All" },
     {
       value: "issues",
-      label: "Issues",
+      label: changes ? "Changed" : "Issues",
       count: issueCount > 0 ? issueCount : undefined,
       notes: noteCount > 0 ? noteCount : undefined,
     },
@@ -65,9 +66,7 @@ export default function GraphModeToggle({ value, onChange, issueCount = 0, noteC
                 data-issue-count
                 className={[
                   "ml-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none",
-                  active
-                    ? "bg-error/20 text-fg-strong"
-                    : "bg-error/15 text-fg-strong",
+                  changes ? "bg-fg/10 text-fg-strong" : active ? "bg-error/20 text-fg-strong" : "bg-error/15 text-fg-strong",
                 ].join(" ")}
               >
                 {option.count}

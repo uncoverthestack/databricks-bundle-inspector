@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { changeAsText, foldAlike, markOf, moreIn, onlyWords, reachOf, scopeOf, type PlacedChange } from "../../../webview/lib/bundleChanges.js";
+import { boxMark, changeAsText, changesOn, foldAlike, markOf, onlyWords, reachOf, scopeOf, type PlacedChange } from "../../../webview/lib/bundleChanges.js";
 import { changesAsText } from "../../../webview/lib/changesAsText.js";
 import { shortened, valueText } from "../../../webview/lib/changeWords.js";
 import { notComparedNotes } from "../../../webview/lib/compareWords.js";
@@ -118,16 +118,15 @@ ${job("max_concurrent_runs: 1, tasks: [{ task_key: t, max_retries: 1 }]", "targe
 ${job("max_concurrent_runs: 2, tasks: [{ task_key: t, max_retries: 2 }]", "targets:\n  dev: { resources: { jobs: { nightly: { max_concurrent_runs: 3 } } } }\n  prod: { resources: { jobs: { nightly: { timeout_seconds: 20 } } } }\n")}`;
 
   test("each target has its own changes, and the preview says where another value is", async () => {
-    const { place } = await changedBundle(old, now);
-    expect(said(place(null), 2)).toEqual([
+    const [{ changes, more }, dev] = await Promise.all([changedBundle(old, now), changedBundle(old, now, { target: "dev" })]);
+    expect(said(changes, 2)).toEqual([
       "job nightly: max_concurrent_runs changed: ~~1~~ → 2 (differs in dev)",
       "job nightly, task t: max_retries changed: ~~1~~ → 2",
     ]);
-    expect(said(place("dev"), 2)).toEqual([
+    expect(said(dev.changes, 2)).toEqual([
       "job nightly: max_concurrent_runs changed: ~~1~~ → 3 (differs in prod)",
       "job nightly, task t: max_retries changed: ~~1~~ → 2",
     ]);
-    const more = moreIn(place(null), ["dev", "prod"].map((target) => ({ target, changes: place(target) })));
     expect(more.map(({ target, changes }) => [target, said(changes, 2)])).toEqual([["prod", ["job nightly: timeout_seconds changed: ~~10~~ → 20 (prod only)"]]]);
   });
 
@@ -193,8 +192,8 @@ describe("one edit in many places", () => {
 resources: { jobs: { ${["a", "b", "c"].map((key) => `${key}: { max_concurrent_runs: ${retries}, tasks: [{ task_key: t, new_cluster: { num_workers: "\${var.size}" } }] }`).join(", ")} } }
 targets: { dev: {} }
 `;
-    const { place } = await changedBundle(jobs(1, 1), jobs(2, 5));
-    const { folds, rest } = foldAlike(place("dev"));
+    const { changes } = await changedBundle(jobs(1, 1), jobs(2, 5), { target: "dev" });
+    const { folds, rest } = foldAlike(changes);
     expect(rest).toEqual([]);
     expect(folds.map(({ list, boxes }) => [list[0]!.variable?.name, boxes.length, changeAsText(list[0]!, 1)])).toEqual([
       [undefined, 3, "max_concurrent_runs changed: ~~1~~ → 2"],
@@ -243,11 +242,10 @@ resources:
   jobs: { ${["a", "b", "c"].map((key) => `${key}: { max_concurrent_runs: ${retries}, tasks: [{ task_key: q, sql_task: { warehouse_id: "\${var.w}" } }] }`).join(", ")} }
 targets: { dev: {}, prod: { resources: { jobs: { a: { timeout_seconds: ${retries} } } } } }
 `;
-  const { place, diff } = await changedBundle(bundle("raw", 1, "one"), bundle("landing", 2, "two"), { target: "dev", changedFiles: [{ file: "src/a.py", change: "changed" }, { file: "src/b.py", change: "removed" }] });
-  const changes = place("dev");
+  const { changes, more, diff } = await changedBundle(bundle("raw", 1, "one"), bundle("landing", 2, "two"), { target: "dev", changedFiles: [{ file: "src/a.py", change: "changed" }, { file: "src/b.py", change: "removed" }] });
   const text = changesAsText({
     bundleName: "shop", comparedWith: "where your branch left main", target: "dev", allTargets: 2, changes,
-    more: moreIn(changes, [{ target: "prod", changes: place("prod") }]), notes: notComparedNotes(diff.notAnalyzed, "dev", diff.targets), noChanges: "No settings changed",
+    more, notes: notComparedNotes(diff.notAnalyzed, "dev", diff.targets), noChanges: "No settings changed",
   });
   expect(text).toBe(`**Changes in shop**, target dev, compared with where your branch left main:
 
@@ -260,4 +258,41 @@ Not compared:
 
 - 2 code files changed: src/a.py, ~~src/b.py~~
 - Notebooks and other files may still use the old name of schema raw. Search for it there.`);
+});
+
+describe("what a box on the overview shows", () => {
+  const bundle = (schema: string, workers: number, extra = "") => `resources:
+  schemas: { raw: { name: ${schema}, catalog_name: main } }
+  pipelines: { clean: { catalog: main, schema: raw, name: ${workers > 1 ? "Clean" : "clean"} } }
+  jobs:
+    nightly:
+      job_clusters: [{ job_cluster_key: main, new_cluster: { num_workers: ${workers} } }${extra}]
+      tasks: [{ task_key: load, job_cluster_key: main, notebook_task: { notebook_path: a.py } }${extra ? ", { task_key: more, job_cluster_key: extra, notebook_task: { notebook_path: a.py } }" : ""}]
+targets: { dev: {} }
+`;
+
+  test("a cluster inside a job is marked, and counted on the job only", async () => {
+    const { changes } = await changedBundle(bundle("raw", 1), bundle("raw", 2, ", { job_cluster_key: extra, new_cluster: { num_workers: 1 } }"));
+    const mark = (id: string) => boxMark(changes, changes, `resources.jobs.nightly${id}`);
+    expect(mark("")).toMatchObject({ count: 3, isNew: false });
+    expect(mark(".job_clusters.main")).toEqual({ count: 0, title: "Changed. Counted on nightly.", isNew: false, gone: false });
+    expect(mark(".job_clusters.extra")).toEqual({ count: 0, title: "Changed. Counted on nightly.", isNew: true, gone: false });
+    // Picking another kind of change takes the badge away, never the fact that the cluster is new.
+    expect(boxMark(changes, [], "resources.jobs.nightly.job_clusters.extra")).toEqual({ count: 0, isNew: true, gone: false });
+  });
+
+  test("what still uses an old name says so, next to its own changes, and lists the rename", async () => {
+    const { changes } = await changedBundle(bundle("raw", 1), bundle("landing", 2));
+    expect(boxMark(changes, changes, "resources.pipelines.clean")).toMatchObject({ count: 1, tag: "uses old name", tagIsOnLine: true });
+    const { own, oldNames } = changesOn(changes, "resources.pipelines.clean");
+    expect([own, oldNames].map((list) => said(list))).toEqual([["pipeline clean: name changed: ~~clean~~ → Clean"], ["schema raw: name changed: ~~raw~~ → landing"]]);
+    expect(changesOn(changes, "resources.schemas.raw").oldNames).toEqual([]);
+  });
+
+  test("the last use of a cluster removed leaves it out of the count of any other box", async () => {
+    const { changes, overview } = await changedBundle(bundle("raw", 1, ", { job_cluster_key: extra, new_cluster: { num_workers: 1 } }"), bundle("raw", 1));
+    expect([...overview.gone]).toEqual(["resources.jobs.nightly.job_clusters.extra"]);
+    expect(boxMark(changes, changes, "resources.jobs.nightly.job_clusters.extra")).toMatchObject({ count: 0, gone: true });
+    expect(boxMark(changes, changes, "resources.jobs.nightly")).toMatchObject({ count: 2, gone: false });
+  });
 });

@@ -1,0 +1,438 @@
+// @ts-check
+import { useCallback, useMemo, useRef, useState } from "react";
+import AppHeader from "./components/AppHeader";
+import BundleOverview from "./components/BundleOverview";
+import { ChangesPanel, ChangeSection, FurtherAlong, LayerRow, MoreIn, OnTheJob } from "./components/ChangesPanel";
+import CompareMessage from "./components/CompareMessage";
+import JobGraph from "./components/JobGraph";
+import RemovedTask from "./components/RemovedTask";
+import TaskDetails from "./components/TaskDetails";
+import UsesRow from "./components/UsesRow";
+import { buildJobUses } from "../bundle/jobUses";
+import { boxMark, boxOf, changesOn, markOf, reachOf } from "./lib/bundleChanges";
+import { changesAsText } from "./lib/changesAsText";
+import { markWaits } from "./lib/changedDrawing";
+import { placeOnDrawing } from "./lib/changesView";
+import { noChangesWords, notComparedNotes, oldVersionWords } from "./lib/compareWords";
+import { buildDagFlow } from "./lib/dagFlow";
+import { buildDisplayEdges } from "./lib/displayEdges";
+import { buildDisplayNodes, buildDisplayVariants } from "./lib/displayNodes";
+import { buildSearchItems } from "./lib/headerItems";
+import { OVERVIEW_VALUE, parseSelectionValue, selectionValue } from "./lib/jobSelection";
+import { showsAllLines, typeWords } from "./lib/overviewView";
+import { buildPipelineView, pipelineKeysOf, pipelinePanel } from "./lib/pipelineView";
+import { UI_COLOR } from "./lib/vscodeTheme";
+
+/** @typedef {import("../shared/changesMessages").ChangesRequest} ChangesRequest */
+/** @typedef {import("../shared/changesMessages").CompareChoice} CompareChoice */
+/** @typedef {import("../bundle/diff/bundleDiff").DiffLocation} DiffLocation */
+/** @typedef {import("./lib/changesView").ComparedMessage} ComparedMessage */
+/** @typedef {import("./lib/changesView").ChangesInTab} ChangesInTab */
+/** @typedef {import("./lib/bundleChanges").PlacedChange} PlacedChange */
+
+const CANVAS = {
+  backgroundColor: UI_COLOR.surface,
+  backgroundImage: `radial-gradient(circle at 1px 1px, color-mix(in srgb, ${UI_COLOR.fg} 6%, transparent) 1px, transparent 0)`,
+  backgroundSize: "16px 16px",
+};
+
+/**
+ * The Bundle Changes tab (issue 1145): the inspector's own overview and job graph, with what
+ * changed marked on them. It shows no problems, notes or checks, which stay on the inspector's tab.
+ * @param {ChangesInTab & { post: (request: ChangesRequest) => void }} props
+ */
+export default function ChangesApp({ latest, view, post }) {
+  const actions = {
+    onCompareWith: (/** @type {CompareChoice} */ choice) => post({ type: "compareWith", choice }),
+    onCompareAgain: () => post({ type: "compareAgain" }),
+    onOpenLocation: (/** @type {DiffLocation} */ location) => post({ type: "openLocation", location }),
+  };
+  if (view) return <Changes view={view} latest={latest} post={post} actions={actions} />;
+  return (
+    <div className="flex h-screen flex-col overflow-hidden" style={{ backgroundColor: UI_COLOR.surface }}>
+      <AppHeader
+        {...NO_PLACES}
+        bundleName={latest.bundleName}
+        changes={{ comparedWith: latest.comparedWith, onCompareWith: actions.onCompareWith }}
+      />
+      <CompareMessage message={latest} {...actions} />
+    </div>
+  );
+}
+
+const nothing = () => undefined;
+/** The header while there is no bundle to pick anything in. */
+/** @type {Omit<Parameters<typeof AppHeader>[0], "changes" | "bundleName">} */
+const NO_PLACES = {
+  targetLabel: "",
+  targetMode: null,
+  selectedTarget: undefined,
+  onTargetChange: nothing,
+  selectedValue: "",
+  onPickerChange: nothing,
+  showTaskTools: false,
+  searchValue: "",
+  searchItems: [],
+  onSearchChange: nothing,
+  onSearchSelect: nothing,
+  graphMode: "all",
+  onGraphModeChange: nothing,
+};
+
+/**
+ * @param {{
+ *   view: ComparedMessage,
+ *   latest: ChangesInTab["latest"],
+ *   post: (request: ChangesRequest) => void,
+ *   actions: { onCompareWith: (choice: CompareChoice) => void, onCompareAgain: () => void, onOpenLocation: (location: DiffLocation) => void },
+ * }} props
+ */
+function Changes({ view, latest, post, actions }) {
+  const { diff, target, drawn, comparedWith, bundleName } = view;
+  const { graph, config } = drawn.now;
+  const { targets } = diff;
+  const { all, more, wires, changed, merged, resolveName } = useMemo(() => placeOnDrawing(view), [view]);
+  const { overview, gone, notes, links } = changed;
+  const itemById = useMemo(() => new Map(overview.groups.flatMap(({ items }) => items).map((item) => [item.id, item])), [overview]);
+
+  const [pickedJob, setPickedJob] = useState("");
+  const [selectedBox, setSelectedBox] = useState(/** @type {string | null} */ (null));
+  const [pickedTask, setPickedTask] = useState(/** @type {string | null} */ (null));
+  const [focusRequest, setFocusRequest] = useState(/** @type {{ nodeId: string, nonce: number } | null} */ (null));
+  const [pickedLayer, setPickedLayer] = useState(/** @type {PlacedChange["layer"] | "all"} */ ("all"));
+  const [searchValue, setSearchValue] = useState("");
+  // A big bundle opens on what changed: most of its boxes are off the screen.
+  const [pickedMode, setPickedMode] = useState(() => /** @type {"all" | "issues"} */ (showsAllLines(overview) ? "all" : "issues"));
+  const [openedGroups, setOpenedGroups] = useState(() => /** @type {Set<string>} */ (new Set()));
+  const overviewScroll = useRef(/** @type {number | null} */ (null));
+  const [usesHoverId, setUsesHoverId] = useState(/** @type {string | null} */ (null));
+  const [usesPin, setUsesPin] = useState(/** @type {{ job: string, id: string | null }} */ ({ job: "", id: null }));
+  // The target asked for, until its drawing is here.
+  const [asked, setAsked] = useState(/** @type {{ target: string | null, before: ComparedMessage } | null} */ (null));
+  const waitingFor = asked?.before === view && latest === view ? asked : null;
+
+  const jobs = useMemo(() => new Map(graph.nodes.flatMap((node) => (node.nodeType === "job" && node.resourceKey ? [[node.resourceKey, node]] : []))), [graph]);
+  // A save or another target can take the open job, the task or the kind away.
+  const jobKey = jobs.has(pickedJob) ? pickedJob : "";
+  const jobId = jobKey ? boxOf({ type: "jobs", key: jobKey }) : "";
+  const jobTasks = useMemo(() => new Map(merged.graph.nodes.filter((node) => node.nodeType === "task" && node.parentId === jobId).map((node) => [node.id, node])), [merged, jobId]);
+  const selectedTask = pickedTask !== null && jobTasks.has(pickedTask) ? pickedTask : null;
+  // Inside a job, the kinds and the counts are that job's own.
+  const here = useMemo(() => (jobId ? all.filter(({ owner }) => owner === jobId) : all), [all, jobId]);
+  const layer = here.some((change) => change.layer === pickedLayer) ? pickedLayer : "all";
+  const isPicked = useCallback((/** @type {PlacedChange} */ change) => layer === "all" || change.layer === layer, [layer]);
+  const shown = useMemo(() => here.filter(isPicked), [here, isPicked]);
+  const mode = shown.length > 0 ? pickedMode : "all";
+
+  const selectTask = useCallback((/** @type {string} */ nodeId) => {
+    setPickedTask(nodeId);
+    setFocusRequest({ nodeId, nonce: Date.now() });
+  }, []);
+  const clearTask = useCallback(() => {
+    setPickedTask(null);
+    setFocusRequest(null);
+  }, []);
+  const handleNodeClick = useCallback(
+    (/** @type {unknown} */ _event, /** @type {{ id: string, selected?: boolean }} */ node) => (node.selected ? clearTask() : selectTask(node.id)),
+    [clearTask, selectTask],
+  );
+
+  function openPlace(/** @type {string} */ key) {
+    setPickedJob(key);
+    clearTask();
+    setSearchValue("");
+  }
+  function openJob(/** @type {import("../bundle/bundleOverview").OverviewItem} */ item) {
+    if (!item.resourceKey || !jobs.has(item.resourceKey)) return;
+    const kept = selectedBox ? itemById.get(selectedBox) : undefined;
+    // A selected warehouse, cluster or secret scope the job uses stays lit in its Uses row.
+    if (kept && overview.links.some((link) => link.from === item.id && link.to === kept.id && link.kind === "uses")) {
+      setUsesPin({ job: item.resourceKey, id: kept.usesId ?? kept.id });
+    }
+    if (!selectedBox) setSelectedBox(item.id);
+    openPlace(item.resourceKey);
+  }
+  function goToTarget(/** @type {string | null} */ next) {
+    setPickedLayer("all");
+    clearTask();
+    setAsked({ target: next, before: view });
+    post({ type: "selectTarget", target: next });
+  }
+  /** @type {(file: string, line?: number | null, column?: number | null) => void} */
+  const openFile = (file, line, column) => post({ type: "openFile", path: file, line: line ?? undefined, column: column ?? undefined });
+
+  // ── A job's graph ──
+  const { flowNodes, flowEdges, jobNode } = useMemo(() => {
+    if (!jobKey) return { flowNodes: [], flowEdges: [], jobNode: null };
+    const flow = buildDagFlow(merged.graph, jobKey, config, target, []);
+    return { ...flow, flowEdges: markWaits(flow.flowEdges, merged, new Set(flow.flowNodes.map(({ id }) => id))) };
+  }, [merged, jobKey, config, target]);
+  const markedNodes = useMemo(
+    () => flowNodes.map((node) => ({ ...node, data: { .../** @type {object} */ (node.data), mark: markOf(all, shown.filter(({ taskId }) => taskId === node.id), node.id) } })),
+    [flowNodes, all, shown],
+  );
+  const changedTasks = useMemo(() => new Set(markedNodes.filter(({ data }) => data.mark.count > 0).map(({ id }) => id)), [markedNodes]);
+  const jobUses = useMemo(() => (jobNode ? buildJobUses(graph, jobNode.id, resolveName) : []), [graph, jobNode, resolveName]);
+  const usesPinnedId = usesPin.job === jobKey ? usesPin.id : null;
+  const activeUses = jobUses.find(({ id }) => id === (usesHoverId ?? usesPinnedId));
+  const usesTaskIds = useMemo(() => (activeUses ? new Set(activeUses.taskIds) : null), [activeUses]);
+  const focusedTaskIds = usesTaskIds ?? ((mode === "issues" || layer !== "all") && changedTasks.size > 0 ? changedTasks : null);
+  const variants = useMemo(() => buildDisplayVariants(markedNodes), [markedNodes]);
+  const displayNodes = useMemo(
+    () => buildDisplayNodes(markedNodes, variants, { selectedNodeId: selectedTask, focusedTaskIds, graphMode: mode, issueTaskIds: changedTasks }),
+    [markedNodes, variants, selectedTask, focusedTaskIds, mode, changedTasks],
+  );
+  const displayEdges = useMemo(
+    () => buildDisplayEdges(/** @type {import("./lib/displayEdges").FlowEdgeLike[]} */ (flowEdges), { selectedNodeId: selectedTask, focusedTaskIds, usesTaskIds }),
+    [flowEdges, selectedTask, focusedTaskIds, usesTaskIds],
+  );
+
+  // ── The overview ──
+  const pipelines = useMemo(
+    () =>
+      new Map(
+        pipelineKeysOf(config).flatMap((key) => {
+          const model = buildPipelineView(graph, config, key);
+          if (!model) return [];
+          // Its data flow is read from code, and the old code isn't read: there is nothing to compare.
+          const { dataFlow: _dataFlow, ...panel } = pipelinePanel(model, resolveName);
+          return [[model.id, { view: model, panel }]];
+        }),
+      ),
+    [graph, config, resolveName],
+  );
+  const moreOn = (/** @type {string} */ id) =>
+    more.map((item) => ({ ...item, changes: item.changes.filter(({ owner }) => owner === id) })).filter(({ changes }) => changes.length > 0);
+  const boxLabel = (/** @type {string} */ id) => itemById.get(id)?.label ?? id.split(".").slice(2).join(".");
+  const changedBoxes = useMemo(() => new Set(shown.flatMap(({ owner, box, check }) => [owner, box, ...(check?.places ?? []).map((place) => place.box)])), [shown]);
+
+  /** @param {string} id */
+  function boxDetails(id) {
+    const { own, oldNames } = changesOn(shown, id);
+    const files = [...new Set(own.flatMap(({ variable, location }) => (variable?.location ?? location)?.file ?? []))];
+    return (
+      <>
+        {files.map((file) => (
+          <button
+            key={file}
+            type="button"
+            data-open-diff={file}
+            title={`See the old and the new ${file} side by side`}
+            onClick={() => post({ type: "openDiff", file })}
+            className="max-w-full self-start break-all text-left text-xs text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            Open diff{files.length > 1 && ` of ${file.split("/").pop()}`}
+          </button>
+        ))}
+        <ChangeSection
+          changes={[...own, ...oldNames]}
+          selected={id}
+          allTargets={targets.length}
+          onOpenLocation={actions.onOpenLocation}
+          onOpenTask={(taskId) => {
+            const item = itemById.get(id);
+            if (!item) return;
+            openJob(item);
+            selectTask(taskId);
+          }}
+        />
+        <MoreIn more={moreOn(id)} where=" here" onTarget={goToTarget} />
+      </>
+    );
+  }
+  /** What the box's changes are connected to, past the boxes its own lines already lead to. */
+  /** @param {string} id */
+  function boxReach(id) {
+    const direct = new Set(overview.links.flatMap(({ from, to }) => (from === id ? [to] : to === id ? [from] : [])));
+    const reach = reachOf(changesOn(shown, id).own, wires, target).filter(({ box }) => box !== id && !direct.has(box));
+    return <FurtherAlong reach={reach} onSelect={setSelectedBox} />;
+  }
+
+  const noChanges = noChangesWords(diff.notAnalyzed, more.length > 0);
+  const jobMore = jobId ? moreOn(jobId) : [];
+  // The bundle's own notes, not a job's: they say nothing about which resource they are about.
+  const notCompared = jobId ? [] : notComparedNotes(diff.notAnalyzed, target, targets, layer);
+  const searchItems = jobNode
+    ? buildSearchItems(merged.graph, jobNode, config, target, [])
+    : [...itemById.values()].map((item) => ({
+        id: `overview:${item.id}`,
+        overviewId: item.id,
+        label: item.label,
+        subtitle: typeWords(item),
+        kind: item.kind,
+        source: item.source,
+        issueCount: 0,
+        problemTone: /** @type {const} */ ("none"),
+      }));
+  const jobOptions = [...jobs].map(([key, node]) => {
+    const name = node.data?.name;
+    const label = typeof name === "string" ? resolveName(name).trim() : "";
+    return { value: selectionValue({ group: "jobs", key }), key, label: label && label !== key ? `${key} (${label})` : key };
+  });
+  const removedTask = selectedTask !== null && !graph.nodes.some(({ id }) => id === selectedTask) ? jobTasks.get(selectedTask) : undefined;
+  const taskChanges = selectedTask !== null && (
+    <>
+      <ChangeSection changes={shown.filter(({ taskId }) => taskId === selectedTask)} selected={selectedTask} allTargets={targets.length} onOpenLocation={actions.onOpenLocation} />
+      <FurtherAlong reach={reachOf(shown.filter(({ taskId }) => taskId === selectedTask), wires, target, true)} />
+    </>
+  );
+
+  return (
+    <div className="relative flex h-screen flex-col overflow-hidden" style={{ backgroundColor: UI_COLOR.surface }} data-changes-tab={target ?? ""}>
+      <AppHeader
+        bundleName={bundleName}
+        changes={{ comparedWith: latest.comparedWith, onCompareWith: actions.onCompareWith }}
+        targetLabel={target ?? "structural preview"}
+        targetTitle={target === null ? "No target is applied. Pick one to see what changes there." : `What changes in ${target}`}
+        targetMode={target === null ? "probe" : "target"}
+        targetOptions={targets}
+        selectedTarget={target}
+        waitingTarget={waitingFor ? (waitingFor.target === null ? "structural preview…" : `target: ${waitingFor.target}…`) : null}
+        onTargetChange={(next) => goToTarget(next || null)}
+        pickerGroups={jobOptions.length > 0 ? [{ label: "Jobs", options: jobOptions }] : []}
+        selectedValue={jobKey ? selectionValue({ group: "jobs", key: jobKey }) : OVERVIEW_VALUE}
+        onPickerChange={(value) => openPlace(parseSelectionValue(value)?.key ?? "")}
+        overviewValue={OVERVIEW_VALUE}
+        {...(jobKey ? { onBack: () => openPlace("") } : { searchPlaceholder: "Find a resource" })}
+        searchValue={searchValue}
+        searchItems={searchItems}
+        onSearchChange={setSearchValue}
+        onSearchSelect={(item) => {
+          setSearchValue(item.label);
+          if ("overviewId" in item && item.overviewId !== undefined) setSelectedBox(item.overviewId);
+          else if (item.taskId !== undefined) selectTask(item.taskId);
+        }}
+        graphMode={mode}
+        onGraphModeChange={setPickedMode}
+        issueCount={shown.length}
+        {...(shown.length === 0 ? { nothingToFilterNote: jobKey ? "No changes in this job." : `${noChanges}.` } : {})}
+        onCopyReviewSummary={() =>
+          post({
+            type: "copyChanges",
+            markdown: changesAsText({
+              bundleName,
+              comparedWith: oldVersionWords(comparedWith),
+              target,
+              allTargets: targets.length,
+              changes: shown,
+              more: jobId ? jobMore : more,
+              notes: notCompared,
+              noChanges: jobKey ? "No changes in this job" : noChanges,
+            }),
+          })
+        }
+        copyReviewTitle="Copy the changes in view as Markdown"
+      />
+      {latest !== view && <CompareMessage message={latest} asRow {...actions} />}
+      <LayerRow changes={here} layer={layer} onLayer={setPickedLayer} />
+      {jobKey && (
+        <>
+          <OnTheJob count={shown.filter(({ taskId }) => taskId === undefined).length} onShow={() => { setSelectedBox(jobId); openPlace(""); }} />
+          <MoreIn row more={jobMore} where=" in this job" onTarget={goToTarget} />
+          <UsesRow
+            items={jobUses}
+            activeId={usesHoverId ?? usesPinnedId}
+            pinnedId={usesPinnedId}
+            onHover={setUsesHoverId}
+            onTogglePin={(id) => setUsesPin({ job: jobKey, id: usesPinnedId === id ? null : id })}
+            markOf={(item) => markOf(all, all.filter((change) => isPicked(change) && (change.box === item.id || change.owner === item.id)), item.id)}
+          />
+        </>
+      )}
+      <div className="flex flex-1 overflow-hidden">
+        <div className="relative flex-1 overflow-hidden">
+          {!jobKey ? (
+            <BundleOverview
+              overview={overview}
+              background={CANVAS}
+              selectedId={selectedBox}
+              onSelect={setSelectedBox}
+              onOpen={openJob}
+              onOpenFile={openFile}
+              find={searchValue}
+              problemsOnly={mode === "issues"}
+              onShowAll={() => setPickedMode("all")}
+              scrollMemoryRef={overviewScroll}
+              openedGroups={openedGroups}
+              onOpenGroup={(id) => setOpenedGroups((current) => new Set(current).add(id))}
+              pipelines={pipelines}
+              resolveName={resolveName}
+              changes={{
+                boxes: changedBoxes,
+                lit: layer === "all" ? null : changedBoxes,
+                gone,
+                notes,
+                links,
+                markOf: (id) => {
+                  const mark = boxMark(all, shown, id);
+                  return gone.has(id) ? { ...mark, gone: true } : mark;
+                },
+                detailsOf: ({ id }) => boxDetails(id),
+                afterLinksOf: ({ id }) => boxReach(id),
+                panel: (
+                  <ChangesPanel
+                    bundle={bundleName}
+                    comparedWith={oldVersionWords(comparedWith)}
+                    comparing={latest.state === "comparing"}
+                    changes={shown}
+                    total={all.length}
+                    noChanges={noChanges}
+                    target={target}
+                    targets={targets}
+                    more={more}
+                    notes={notCompared}
+                    boxLabel={boxLabel}
+                    onPick={({ box }) => setSelectedBox(box)}
+                    onTarget={goToTarget}
+                    onOpenLocation={actions.onOpenLocation}
+                    onOpenDiff={(file) => post({ type: "openDiff", file })}
+                  />
+                ),
+              }}
+            />
+          ) : displayNodes.length === 0 ? (
+            <div className="flex h-full items-center justify-center text-sm text-muted" style={CANVAS}>
+              This job has no tasks.
+            </div>
+          ) : (
+            <JobGraph
+              jobId={jobId}
+              nodes={displayNodes}
+              edges={displayEdges}
+              flowNodes={flowNodes}
+              hasSelection={selectedTask !== null}
+              focusRequest={focusRequest}
+              onNodeClick={handleNodeClick}
+              onPaneClick={clearTask}
+              background={CANVAS}
+            />
+          )}
+        </div>
+        {removedTask ? (
+          <RemovedTask name={removedTask.displayName} type={removedTask.taskTypeLabel} onClose={clearTask}>
+            {taskChanges}
+          </RemovedTask>
+        ) : (
+          selectedTask !== null && (
+            <TaskDetails
+              nodeId={selectedTask}
+              graph={graph}
+              parsedBundle={config}
+              targetName={target}
+              inspectorIssues={[]}
+              onSelectTask={selectTask}
+              pipelineKeys={pipelineKeysOf(config)}
+              onSelectPipeline={(/** @type {string} */ key) => {
+                setSelectedBox(boxOf({ type: "pipelines", key }));
+                openPlace("");
+              }}
+              onClose={clearTask}
+              onOpenFile={openFile}
+              changes={taskChanges}
+            />
+          )
+        )}
+      </div>
+    </div>
+  );
+}

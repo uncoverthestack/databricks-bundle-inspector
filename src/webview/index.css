@@ -34,6 +34,9 @@ body {
   --ui-warning: color-mix(in srgb, var(--vscode-editorWarning-foreground, #facc15) 70%, var(--ui-ink));
   --ui-info: color-mix(in srgb, var(--vscode-editorInfo-foreground, #38bdf8) 70%, var(--ui-ink));
   --ui-ok: color-mix(in srgb, var(--vscode-charts-green, #4ade80) 70%, var(--ui-ink));
+  /* Old and new text on the Bundle Changes tab (issue 1145), in the colours VS Code gives changed files. */
+  --ui-added: color-mix(in srgb, var(--vscode-gitDecoration-addedResourceForeground, #81b88b) 90%, var(--ui-ink));
+  --ui-gone: color-mix(in srgb, var(--vscode-gitDecoration-deletedResourceForeground, #c74e39) 75%, var(--ui-ink));
   --ui-line: var(--vscode-panel-border, #292524);
   --ui-line-soft: color-mix(in srgb, var(--ui-line) 55%, transparent);
   --ui-line-strong: color-mix(in srgb, var(--ui-fg) 35%, transparent);
@@ -60,6 +63,7 @@ body {
 /* Light and High Contrast Light. */
 body[data-vscode-theme-kind$="light"] {
   --ui-ink: #000000;
+  --ui-gone: var(--vscode-gitDecoration-deletedResourceForeground, #ad0707);
   --ui-box-line: color-mix(in srgb, var(--ui-ink) 45%, var(--ui-surface));
   --kind-workload: #5b21b6;
   --kind-code: #0f7564;
@@ -101,6 +105,8 @@ body[data-vscode-theme-kind^="vscode-high-contrast"] {
   --color-warning: var(--ui-warning);
   --color-info: var(--ui-info);
   --color-ok: var(--ui-ok);
+  --color-added: var(--ui-added);
+  --color-gone: var(--ui-gone);
 }
 
 html,

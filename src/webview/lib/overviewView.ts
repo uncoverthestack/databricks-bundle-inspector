@@ -214,20 +214,19 @@ export function findMatches(overview: BundleOverview, query: string): Set<string
 
 /** The boxes with an error or warning, and the boxes linked to those, which give them context. */
 export function problemContext(overview: BundleOverview): Set<string> {
-  const ids = new Set<string>();
-  for (const item of allItems(overview)) {
-    if (item.problems.errors + item.problems.warnings === 0) continue;
-    ids.add(item.id);
-    for (const id of linkedIds(overview, item.id)) ids.add(id);
-  }
+  return contextOf(overview, new Set(allItems(overview).filter(({ problems }) => problems.errors + problems.warnings > 0).map(({ id }) => id)));
+}
+
+/** These boxes and the boxes linked to them. */
+export function contextOf(overview: BundleOverview, boxes: ReadonlySet<string>): Set<string> {
+  const ids = new Set(boxes);
+  for (const id of boxes) for (const linked of linkedIds(overview, id)) ids.add(linked);
   return ids;
 }
 
 /** The matches and what they link to: what stays lit while a search is typed. */
 export function litByFind(overview: BundleOverview, matches: Set<string>): Set<string> {
-  const ids = new Set(matches);
-  for (const id of matches) for (const linked of linkedIds(overview, id)) ids.add(linked);
-  return ids;
+  return contextOf(overview, matches);
 }
 
 /**

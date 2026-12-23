@@ -14,6 +14,8 @@ export interface ComparedWith {
   choice: CompareChoice;
   /** As people say it, without `origin/`. Not known until the first comparison is done. */
   branch?: string;
+  /** The branch `start` compares with, for its entry in the menu while something else is picked. */
+  startBranch?: string;
   /** The current branch was made from it. Not so on that branch itself, or with no branch checked out. */
   leftIt?: boolean;
 }
