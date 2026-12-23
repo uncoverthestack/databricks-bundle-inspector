@@ -149,3 +149,63 @@ resources:
         - task_key: main
           notebook_task:
             notebook_path: ../src/never_runs.py
+    removed_same_cell:
+      name: removed_same_cell
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/removed_same_cell.py
+    all_removed_same_cell:
+      name: all_removed_same_cell
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/all_removed_same_cell.py
+    removed_earlier_cell:
+      name: removed_earlier_cell
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/removed_earlier_cell.py
+    all_removed_earlier_cell:
+      name: all_removed_earlier_cell
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/all_removed_earlier_cell.py
+    read_before_removed:
+      name: read_before_removed
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/read_before_removed.py
+    removed_then_created:
+      name: removed_then_created
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/removed_then_created.py
+    removed_then_dynamic_create:
+      name: removed_then_dynamic_create
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/removed_then_dynamic_create.py
+    removed_maybe:
+      name: removed_maybe
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/removed_maybe.py
+    other_removed:
+      name: other_removed
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/other_removed.py
+    removed_guarded:
+      name: removed_guarded
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ../src/removed_guarded.py

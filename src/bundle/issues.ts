@@ -313,12 +313,16 @@ function runTargetIssues(
     if (ref.referenceType !== "notebook" || ref.source === "GIT" || !ref.exists) continue;
     const fileNode = nodeWithId(graph, `file:${ref.resolvedPath ?? ref.path}`);
     const runs = fileNode?.codeFacts?.runTargets ?? [];
+    // The same %run can be in two cells of one notebook, each a problem of its own.
+    const sharedCells = new Map<string | null, number>();
     for (const run of runs) {
       // Only the task's own notebook: the shared cell wasn't tested in notebooks reached with %run.
       const ownNotebook = !ref.resolvedPath || path.resolve(run.file) === path.resolve(ref.resolvedPath);
       if (ownNotebook && run.textBelow !== undefined) {
+        const nth = (sharedCells.get(run.target) ?? 0) + 1;
+        sharedCells.set(run.target, nth);
         issues.push({
-          id: `run-shares-cell:${task.id}:${run.file}:${run.target}`,
+          id: `run-shares-cell:${task.id}:${run.file}:${run.target}${nth > 1 ? `:${nth}` : ""}`,
           severity: "error",
           kind: "run_shares_cell",
           title: "This line is in the same cell as the %run above it, so the run may fail.",
@@ -388,20 +392,31 @@ function runTargetIssues(
 
 /**
  * Widgets the notebook started by a `dbutils.notebook.run` reads and the call doesn't pass
- * (#936): the started notebook fails, and so does the task. Shown on the call, where the fix goes.
+ * (#936): the started notebook fails, and so does the task. Shown where the fix goes: on the call, or on the read of a widget that notebook has removed.
  */
 function notebookRunWidgetIssues(
   run: RunTarget,
   shown: string,
   base: Pick<InspectorIssue, "taskId" | "taskName" | "yamlPath">,
 ): InspectorIssue[] {
-  return (run.unsetWidgets ?? []).map(({ name, beforeCreate }) => {
+  return (run.unsetWidgets ?? []).map(({ name, beforeCreate, removedAt }) => {
     const pass = `{${JSON.stringify(name)}: "<value>"}`;
-    return {
+    const common = {
       ...base,
       id: `notebook-run-widget-not-set:${base.taskId}:${run.file}:${shown}:${name}`,
       severity: "warning" as const,
       kind: "widget_not_set" as const,
+    };
+    if (removedAt) {
+      return {
+        ...common,
+        title: `Notebook "${shown}", run with dbutils.notebook.run, may read widget "${name}" after removing it.`,
+        fixHint: `That notebook removes the widget and then reads it in the same cell, where even a value passed in the call is gone. Read it before removing it, or move the read to a later cell.`,
+        ...issueLocation(removedAt.file, removedAt.line),
+      };
+    }
+    return {
+      ...common,
       title: `Notebook "${shown}", run with dbutils.notebook.run, reads widget "${name}", which may not be set.`,
       fixHint: beforeCreate
         ? `That notebook reads the widget before creating it. Move the line that creates it above the read, or pass it in this call's arguments: ${pass}.`

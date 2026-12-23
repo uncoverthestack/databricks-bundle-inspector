@@ -55,4 +55,17 @@ describe("widgets a dbutils.notebook.run call doesn't pass (#936)", () => {
   test("a read before the widget is created says to move the line", () => {
     expect(findings("read_before_create")[0]?.fixHint).toContain("before creating it");
   });
+
+  test.each(["removed_same_cell", "all_removed_same_cell"])("%s: a passed widget the notebook removes and reads in one cell, shown on that read", (job) => {
+    const [issue, ...others] = findings(job);
+    expect(others).toEqual([]);
+    expect(issue).toMatchObject({
+      title: `Notebook "./child_${job}", run with dbutils.notebook.run, may read widget "x" after removing it.`,
+      file: path.join(ROOT, `src/child_${job}.py`), line: 3,
+    });
+  });
+
+  test.each(["removed_earlier_cell", "all_removed_earlier_cell", "read_before_removed", "removed_then_created", "removed_then_dynamic_create", "removed_maybe", "other_removed", "removed_guarded"])("near miss (widget_not_set): %s", (job) => {
+    expect(findings(job)).toEqual([]);
+  });
 });

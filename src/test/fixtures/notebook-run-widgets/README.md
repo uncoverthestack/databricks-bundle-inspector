@@ -28,6 +28,16 @@ Fixture for a notebook started with `dbutils.notebook.run` that reads a widget t
 | `arguments_splat` | nothing |
 | `path_variable` | nothing |
 | `never_runs` | nothing |
+| `removed_same_cell` | `widget_not_set` for `x`, on the read |
+| `all_removed_same_cell` | `widget_not_set` for `x`, on the read |
+| `removed_earlier_cell` | nothing |
+| `all_removed_earlier_cell` | nothing |
+| `read_before_removed` | nothing |
+| `removed_then_created` | nothing |
+| `removed_then_dynamic_create` | nothing |
+| `removed_maybe` | nothing |
+| `other_removed` | nothing |
+| `removed_guarded` | nothing |
 
 What Databricks does is in the live probe `notebook_run_widget_not_passed` (src/test/liveRules/probes).
 

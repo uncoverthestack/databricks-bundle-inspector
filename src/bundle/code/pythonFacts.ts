@@ -49,7 +49,7 @@ export interface PythonCallFact {
   end: number;
   /** Whether the receiver is known to be `dbutils` (or, for `sdk.secrets`, a `WorkspaceClient`). */
   known: boolean;
-  /** A widget read that runs whenever the file gets there: no function, branch, loop or `try` around it. */
+  /** A widget read, `remove` or `removeAll` that runs whenever the file gets there: no function, branch, loop or `try` around it. */
   unconditional?: true;
   /** Latest direct invocation of a locally defined helper containing this read. */
   executedAt?: number;
@@ -276,6 +276,7 @@ function stringValue(node: SyntaxNode): string | null {
   return decodedString(text.slice(prefix.length + quote.length, text.length - quote.length), prefix);
 }
 
+const WIDGET_REMOVALS = new Set(["remove", "removeAll"]);
 const WIDGET_READS = new Set(["get", "getArgument"]);
 
 /** Parents under which a call still runs as soon as the file reaches it. */
@@ -827,7 +828,7 @@ function readFacts(root: SyntaxNode): PythonFacts {
     calls.push({
       ...fact, args, start: node.startIndex, end: node.endIndex, node, argNodes,
       ...(executedAt !== undefined ? { executedAt } : {}),
-      ...(isWidgetRead && runsWhenReached(node) ? { unconditional: true } : {}),
+      ...((isWidgetRead || (fact.module === "widgets" && WIDGET_REMOVALS.has(fact.method))) && runsWhenReached(node) ? { unconditional: true } : {}),
       ...(inFalseBranch(node) ? { inFalseBranch: true } : {}),
       ...(guarded ? { guarded: true } : {}),
       ...(literalMembershipOnly ? { literalMembershipOnly: true } : {}),

@@ -7,6 +7,28 @@
   ],
   "resources": {
     "jobs": {
+      "all_removed_earlier_cell": {
+        "name": "all_removed_earlier_cell",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/all_removed_earlier_cell.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "all_removed_same_cell": {
+        "name": "all_removed_same_cell",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/all_removed_same_cell.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
       "arguments_key_variable": {
         "name": "arguments_key_variable",
         "tasks": [
@@ -189,6 +211,17 @@
           }
         ]
       },
+      "other_removed": {
+        "name": "other_removed",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/other_removed.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
       "passed": {
         "name": "passed",
         "tasks": [
@@ -228,6 +261,83 @@
           {
             "notebook_task": {
               "notebook_path": "../src/read_before_create.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "read_before_removed": {
+        "name": "read_before_removed",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/read_before_removed.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "removed_earlier_cell": {
+        "name": "removed_earlier_cell",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/removed_earlier_cell.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "removed_guarded": {
+        "name": "removed_guarded",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/removed_guarded.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "removed_maybe": {
+        "name": "removed_maybe",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/removed_maybe.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "removed_same_cell": {
+        "name": "removed_same_cell",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/removed_same_cell.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "removed_then_created": {
+        "name": "removed_then_created",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/removed_then_created.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "removed_then_dynamic_create": {
+        "name": "removed_then_dynamic_create",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/removed_then_dynamic_create.py"
             },
             "task_key": "main"
           }
