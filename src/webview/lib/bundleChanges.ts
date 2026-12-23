@@ -403,7 +403,7 @@ export function changeAsText(change: PlacedChange, allTargets: number): string {
   const { lead, name, holdsValue, tail } = sentenceOf(change);
   const { before, after } = change;
   const value = change.hidden
-    ? "(value hidden)"
+    ? "****"
     : [before === undefined ? "" : `~~${before}~~`, after ?? ""].filter(Boolean).join(" → ");
   const sentence = holdsValue ? [lead, value, tail].filter(Boolean).join(" ") : `${[lead, name, tail].filter(Boolean).join(" ")}: ${value}`;
   const only = onlyWords(change, allTargets);
