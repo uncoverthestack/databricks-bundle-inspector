@@ -118,8 +118,9 @@ It compares the files on your disk, saved but not necessarily committed, with wh
 - **What to compare with** is the first menu. It starts with the branch Git recorded yours was made from, whatever it is called. When Git has no record, it is `main`, or else `master`. When there is neither, or Git knows your branch started with work they don't have, the tab asks you to pick one of the branches you have. Your pick is remembered for that bundle. **vs last commit** shows only what you haven't committed. On a branch made from no other, such as `main` itself, it compares with that branch on the server, or with your last commit when there is no server.
 - **Target** starts at the structural preview, as in the graph. The panel says which one you are looking at, and which other targets have more changes.
 - **Marks on the drawing**: old and removed text is red and struck through, new text is green. Point at a changed line to see what happened to it: added, removed, or, in yellow, that a resource still uses the old name of one you renamed.
-- **Check before you deploy**, at the top of the panel, lists removed resources that a deploy may delete, settings that may make it delete and create a resource again, and names that something else in the bundle still uses in their old form.
-- Click a file and line to open it. A line that is gone opens in the old version, which is read-only. For notebooks and other code files the tab only says that they changed; **Open diff** shows how.
+- **Changed files**, at the top of the panel, lists each file with a change. **Open diff** shows its old and new version side by side. With more than five files, the rest are behind a link. Click a box for the files of that resource alone.
+- **Check before you deploy**, below it, lists removed resources that a deploy may delete, settings that may make it delete and create a resource again, and names that something else in the bundle still uses in their old form.
+- Click a file and line to open it. A line that is gone opens in the old version, which is read-only. For notebooks and other code files the tab only says that they changed; click one to see how.
 - **Copy changes** copies what is in view as Markdown.
 
 What couldn't be compared is listed at the end of the panel, such as resources defined in Python. It needs Git and Databricks CLI `v1.26.0` or newer.

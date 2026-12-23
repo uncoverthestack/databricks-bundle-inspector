@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { boxMark, changeAsText, changesOn, foldAlike, markOf, onlyWords, reachOf, scopeOf, type PlacedChange } from "../../../webview/lib/bundleChanges.js";
+import { boxMark, changeAsText, changedFiles, changesOn, foldAlike, markOf, onlyWords, reachOf, scopeOf, type PlacedChange } from "../../../webview/lib/bundleChanges.js";
 import { changesAsText } from "../../../webview/lib/changesAsText.js";
 import { shortened, valueText } from "../../../webview/lib/changeWords.js";
 import { notComparedNotes } from "../../../webview/lib/compareWords.js";
@@ -205,6 +205,32 @@ targets: { dev: {} }
     const schemas = (...keys: string[]) => `resources: { schemas: { ${keys.map((key) => `${key}: { name: ${key}, catalog_name: main }`).join(", ")} } }\n${TARGETS}`;
     const { changes } = await changedBundle(schemas("a"), schemas("a", "b", "c", "d"));
     expect(foldAlike(changes)).toMatchObject({ folds: [], rest: [{}, {}, {}] });
+  });
+});
+
+describe("the files the changes are written in", () => {
+  const at = (file: string | undefined, variableFile?: string) =>
+    ({
+      ...(file === undefined ? {} : { location: { file, line: 1, column: 1, version: "now" } }),
+      ...(variableFile === undefined ? {} : { variable: { name: "size", location: { file: variableFile, line: 1, column: 1, version: "now" } } }),
+    }) as unknown as PlacedChange;
+
+  test("each file once, the most changed first, then by name", () => {
+    expect(changedFiles([at("b.yml"), at("a.yml"), at("jobs/c.yml"), at("jobs/c.yml")])).toEqual([
+      { file: "jobs/c.yml", count: 2 },
+      { file: "a.yml", count: 1 },
+      { file: "b.yml", count: 1 },
+    ]);
+  });
+
+  test("a value from a variable counts for the file of the variable, and a change with no line for none", () => {
+    expect(changedFiles([at("jobs.yml", "variables.yml"), at(undefined)])).toEqual([{ file: "variables.yml", count: 1 }]);
+    expect(changedFiles([])).toEqual([]);
+  });
+
+  test("a real comparison names the file of a removed job too", async () => {
+    const { changes } = await changedBundle(job("max_concurrent_runs: 1"), TARGETS);
+    expect(changedFiles(changes)).toEqual([{ file: "databricks.yml", count: changes.length }]);
   });
 });
 

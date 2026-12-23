@@ -1,8 +1,8 @@
 // @ts-check
 import { useState } from "react";
-import { foldAlike, onlyWords } from "../lib/bundleChanges";
+import { changedFiles, foldAlike, onlyWords } from "../lib/bundleChanges";
 import { LAYER_WORDS, plural, sentenceOf } from "../lib/changeWords";
-import { Before, OldNew } from "./ChangeBits";
+import { Before, OldNew, OpenDiff } from "./ChangeBits";
 
 /** @typedef {import("../lib/bundleChanges").PlacedChange} PlacedChange */
 /** @typedef {import("../lib/bundleChanges").MoreInTarget} MoreInTarget */
@@ -304,6 +304,33 @@ function FoldedChange({ fold: { list, boxes }, boxLabel, onPick, onOpenLocation,
 
 const MAX_FILES = 5;
 
+/** Every file with a change in view, once: how to see the changes as they are written. */
+/** @param {{ changes: readonly PlacedChange[], onOpenDiff: (file: string) => void }} props */
+function ChangedFiles({ changes, onOpenDiff }) {
+  const [open, setOpen] = useState(false);
+  const files = changedFiles(changes);
+  if (files.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-1.5" data-changed-files={files.length}>
+      <div className={HEADING}>Changed files</div>
+      {(open ? files : files.slice(0, MAX_FILES)).map(({ file, count }) => (
+        <div key={file} className="flex items-center gap-2">
+          <div className="min-w-0 flex-1 text-xs text-fg wrap-anywhere">
+            {file}
+            <div className="text-[11px] text-muted">{plural(count, "change")}</div>
+          </div>
+          <OpenDiff file={file} onOpen={onOpenDiff} />
+        </div>
+      ))}
+      {files.length > MAX_FILES && (
+        <button type="button" aria-expanded={open} className={LINK} onClick={() => setOpen(!open)}>
+          {open ? "Show fewer" : `and ${files.length - MAX_FILES} more`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** @param {{ notes: readonly import("../lib/compareWords").NotComparedNote[], onOpenLocation: OpenLocation, onOpenDiff: (file: string) => void }} props */
 function NotCompared({ notes, onOpenLocation, onOpenDiff }) {
   if (notes.length === 0) return null;
@@ -378,6 +405,7 @@ export function ChangesPanel({ bundle, comparedWith, comparing, changes, total, 
           {others.length > 3 ? "No other target has more changes." : `${others.join(" and ")} ${others.length === 1 ? "has" : "have"} no other changes.`}
         </div>
       )}
+      <ChangedFiles changes={changes} onOpenDiff={onOpenDiff} />
       {checks.length > 0 && (
         <div className="flex flex-col gap-1.5" data-check-before-deploy>
           <div className={HEADING}>Check before you deploy</div>
