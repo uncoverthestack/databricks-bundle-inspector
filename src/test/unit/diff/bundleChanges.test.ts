@@ -370,12 +370,26 @@ ${TARGETS}`;
   const tasks = changes.filter(({ whole, taskId }) => whole && taskId?.startsWith("resources.jobs.nightly."));
   expect(tasks.map(({ change }) => change)).toEqual(["removed", "added"]);
   // Shown as stars, with a number for the second one, or the two tasks would be one box.
-  expect(tasks.map(({ taskId }) => taskId!.split(".").at(-1))).toEqual(["****", "****2"]);
-  expect(text).toContain("\\*\\*\\*\\*2");
+  expect(tasks.map(({ taskId }) => taskId!.split(".").at(-1))).toEqual(["****", "****(2)"]);
+  expect(text).toContain("\\*\\*\\*\\*(2)");
   expect(text).not.toContain("****");
   for (const { taskId, change } of tasks) {
     expect(graph.graph.nodes.map(({ id }) => id)).toContain(taskId);
     const wait = graph.graph.edges.find(({ source, target: to }) => source === taskId && to === "resources.jobs.nightly.tasks.b");
     expect(wait && graph.stateOf(wait.id)).toBe(change);
   }
+});
+
+test("a task with a secret in its name is never the same box as another task", async () => {
+  const bundle = (retries: number) => `variables: { a: { default: sentinel-a, sensitive: true }, b: { default: sentinel-b, sensitive: true } }
+resources:
+  jobs:
+    nightly:
+      tasks:
+${["\${var.a}", "\${var.b}", "\${var.a}2", "\${var.a}_2", "\${var.a}\${var.b}", "\${var.b}\${var.a}", "hidden_1", "hidden_2"].map((key) => `        - { task_key: "${key}", max_retries: ${retries}, notebook_task: { notebook_path: n } }`).join("\n")}
+${TARGETS}`;
+  const { changes, graph } = await changedBundle(bundle(1), bundle(2));
+  expect(new Set(changes.map(({ taskId }) => taskId)).size).toBe(8);
+  expect(graph.graph.nodes.filter(({ nodeType }) => nodeType === "task")).toHaveLength(8);
+  expect(JSON.stringify([changes, graph.graph])).not.toContain("sentinel");
 });

@@ -43,7 +43,8 @@ const escaped = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 /**
  * Puts a stand-in where a name has a secret in it, so a task named after one can still be drawn,
  * joined and told from another. The same secret always gets the same stand-in: `****`, and
- * `****2` for a second one, or two tasks named after different secrets would be one box. Names only the YAML's author can write (a
+ * `****(2)` for a second one, or two tasks named after different secrets would be one box. Deploy
+ * refuses `*` and `(` in a task key, so no real task has such a name. Names only the YAML's author can write (a
  * resource's key, a variable, a target, a file) and the CLI's own setting names stay as they are.
  */
 export class SecretNames {
@@ -51,7 +52,7 @@ export class SecretNames {
   private readonly pattern: RegExp | undefined;
 
   constructor(secrets: readonly string[]) {
-    this.standIns = new Map(secrets.map((secret, index) => [secret, index === 0 ? "****" : `****${index + 1}`]));
+    this.standIns = new Map(secrets.map((secret, index) => [secret, index === 0 ? "****" : `****(${index + 1})`]));
     const longestFirst = [...secrets].sort((a, b) => b.length - a.length);
     const [withReference, plain] = [longestFirst.filter((secret) => secret.includes("${")), longestFirst.filter((secret) => !secret.includes("${"))];
     // In one pass, so a stand-in is never searched. A reference is skipped as a whole: its text is a name, not a value.
