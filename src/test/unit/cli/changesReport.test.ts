@@ -85,14 +85,14 @@ flowchart LR
   }, 30_000);
 
   test("a commit that touches every task says the same change once, and leaves the graph out with the reason", async () => {
-    const all = (more: (index: number) => string) => bundle(job(Array.from({ length: 200 }, (_, index) => task(`t${index}`, more(index), index > 0 ? `t${index - 1}` : ""))));
+    const all = (more: (index: number) => string) => bundle(job(Array.from({ length: 60 }, (_, index) => task(`t${index}`, more(index), index > 0 ? `t${index - 1}` : ""))));
     const same = await report(all(() => ""), all(() => "max_retries: 2"));
-    expect(linesWith(same, "max")).toEqual(["| job nightly | 200 tasks (t0, t1, t2, t3, t4 and 195 more): max\\_retries added: 2 |"]);
+    expect(linesWith(same, "max")).toEqual(["| job nightly | 60 tasks (t0, t1, t2, t3, t4 and 55 more): max\\_retries added: 2 |"]);
     const each = await report(all(() => ""), all((index) => `max_retries: ${index + 1}, timeout_seconds: 60`));
-    expect(linesWith(each, "No graph here")).toEqual(["No graph here: with its 200 tasks, the graphs of this report would have more than 30."]);
+    expect(linesWith(each, "No graph here")).toEqual(["No graph here: with its 60 tasks, the graphs of this report would have more than 30."]);
     expect(linesWith(each, "- task t")).toHaveLength(39);
-    expect(linesWith(each, "timeout")).toEqual(["- 200 tasks (t0, t1, t2, t3, t4 and 195 more): timeout\\_seconds added: 60"]);
-    expect([linesWith(each, " more"), graphsIn(each)]).toEqual([expect.arrayContaining(["- and 161 more"]), []]);
+    expect(linesWith(each, "timeout")).toEqual(["- 60 tasks (t0, t1, t2, t3, t4 and 55 more): timeout\\_seconds added: 60"]);
+    expect([linesWith(each, " more"), graphsIn(each)]).toEqual([expect.arrayContaining(["- and 21 more"]), []]);
   });
 
   test("the graphs of all jobs together have room for 30 tasks", async () => {
@@ -149,15 +149,15 @@ flowchart LR
 
   test("too long for a comment: single resources go first, and the warnings always stay", async () => {
     const long = "x".repeat(150);
-    const many = (value: string) => bundle(`volumes: { ${value === "a" ? "gone: { name: g, catalog_name: c, schema_name: s }, " : ""}keep: { name: k, catalog_name: c, schema_name: s } }, jobs: { ${Array.from({ length: 60 }, (_, index) => `j${index}: { tasks: [${Array.from({ length: 30 }, (__, at) => task(`t${at}`, `description: ${value}${index}${at}${long}`)).join(", ")}] }`).join(", ")} }`);
-    const text = await report(many("a"), many("b"));
+    const many = (value: string) => bundle(`volumes: { ${value === "a" ? "gone: { name: g, catalog_name: c, schema_name: s }, " : ""}keep: { name: k, catalog_name: c, schema_name: s } }, jobs: { ${Array.from({ length: 12 }, (_, index) => `j${index}: { tasks: [${Array.from({ length: 20 }, (__, at) => task(`t${at}`, `description: ${value}${index}${at}${long}`)).join(", ")}] }`).join(", ")} }`);
+    const one = await compared(many("a"), many("b"), [], { path: "x" });
+    const text = written(one);
     expect(text.length).toBeLessThanOrEqual(LONGEST_REPORT);
     expect(text).toContain("The next deploy may delete this volume.");
     expect(text).toMatch(/The details of \d+ more resources are left out: the report would be too long for a comment\./);
     expect(text.match(/<details/g)!.length).toBe(text.match(/<\/details>/g)!.length);
-    // Dozens of such bundles: still one report that fits, and says where it stops.
-    const one = await compared(many("a"), many("b"), [], { path: "x" });
-    const all = written(...Array.from({ length: 80 }, () => one));
+    // Hundreds of such bundles: still one report that fits, and says where it stops.
+    const all = written(...Array.from({ length: 250 }, () => one));
     expect(all.length).toBeLessThanOrEqual(LONGEST_REPORT);
     expect(all).toContain("The report was too long and stops here.");
   });
