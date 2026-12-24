@@ -104,7 +104,8 @@ function compareBlocks(
 
 /**
  * Every single setting that differs inside two values, list items by position, as `bundle plan`
- * compares them. A block that came or went and that `isOne` knows is not looked into.
+ * compares them. A block that came or went and that `isOne` knows is not looked into. An empty text
+ * is the same as no setting there, except as an item of a list.
  */
 export function changedSettings(
   before: unknown,
@@ -113,6 +114,10 @@ export function changedSettings(
   same: SameValue,
   isOne: (setting: string) => boolean,
 ): { setting: string; change: SettingChange }[] {
+  if (!setting.endsWith("[]") && (before === "" || after === "")) {
+    return changedSettings(before === "" ? undefined : before, after === "" ? undefined : after, setting, same, isOne);
+  }
+  if (before === undefined && after === undefined) return [];
   const change = before === undefined ? "added" : after === undefined ? "removed" : "changed";
   if (change === "changed" && sameValue(before, after, setting, same)) return [];
   if (change !== "changed" && isOne(setting)) return [{ setting, change }];

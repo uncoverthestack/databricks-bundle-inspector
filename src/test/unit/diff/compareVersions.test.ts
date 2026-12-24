@@ -388,6 +388,21 @@ describe("what a deployment may do", () => {
     });
   });
 
+  // Each asked of Databricks CLI v1.33.0 (#1137).
+  test.each<[string, string, string, string, string | undefined]>([
+    ["a pipeline's ingestion taken out as a whole", "pipelines", "name: p, ingestion_definition: { objects: [] , connector_type: CDC }", "name: p", "mayBeRecreated"],
+    ["one setting of that ingestion", "pipelines", "name: p, ingestion_definition: { connector_type: CDC }", "name: p, ingestion_definition: { connector_type: QUERY_BASED }", undefined],
+    ["a serving endpoint's config added as a whole", "model_serving_endpoints", "name: e", "name: e, config: { served_entities: [{ name: a, entity_name: m }] }", "mayBeRecreated"],
+    ["one more model in that config", "model_serving_endpoints", "name: e, config: { served_entities: [{ name: a }] }", "name: e, config: { served_entities: [{ name: a }, { name: b }] }", undefined],
+    ["an empty text added", "catalogs", "name: c", 'name: c, storage_root: ""', undefined],
+    ["an empty text taken out", "catalogs", 'name: c, storage_root: ""', "name: c", undefined],
+    ["a text that becomes empty", "catalogs", "name: c, storage_root: s3://x", 'name: c, storage_root: ""', "mayBeRecreated"],
+    ["a secret scope's kind taken out", "secret_scopes", "name: s, backend_type: DATABRICKS", "name: s", "mayBeRecreated"],
+  ])("%s", (_, type, before, after, warning) => {
+    const bundle = (body: string) => `resources: { ${type}: { x: { ${body} } } }\n${TARGETS}`;
+    expect(compare(bundle(before), bundle(after), { cliVersion: "v1.33.0" }).changes.map((change) => change.warning)).toEqual([warning]);
+  });
+
   test("a type nobody tested gives no warning", () => {
     const text = `resources: { brand_new: { x: { name: n } } }\n${TARGETS}`;
     expect(compare(text, TARGETS).changes).toEqual([expect.not.objectContaining({ warning: expect.anything() })]);

@@ -6,7 +6,8 @@ import { isRecord, type Body } from "./resolvedResources.js";
 /**
  * The resource types a deploy was seen to delete when they leave the bundle, on every CLI release
  * from v1.20.0 to v1.33.0. Not `job_runs` (nothing is deleted) or `postgres_snapshot_schedules`
- * (its schedule is switched off). A type a later CLI adds gives no warning until it is tested.
+ * (its schedule is switched off). A type a later CLI adds gives no warning until it is tested:
+ * `docs/databricks-cli-facts.txt` has the answer for each type (#1137).
  */
 const DELETED_WITH_BUNDLE = new Set([
   "alerts",

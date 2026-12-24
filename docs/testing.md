@@ -98,11 +98,26 @@ v1.30.0 (December 5, 2026), the working variant passed and the other failed at r
 | How the inspector reads Databricks CLI output | `npm run test:semantic:cli` (needs the `databricks` CLI on your PATH) |
 | Variables or targets | `npm run test:variables:cli` |
 | Comparing two versions of a bundle (`src/bundle/diff/`) | `npm run test:semantic:cli` and `npm run test:schema-coverage` |
+| What a deploy does with a setting, or the lists behind the delete and recreate warnings (`recreateSettings.ts`, `deployWarnings.ts`) | `npm run test:cli-facts`, see [below](#what-a-deploy-does-with-every-setting) |
 | Notebook detection | `npm run test:notebook-rule:cli` |
 | Panel, graph or overview (`src/webview/`) | The matching E2E suite, see [Running end-to-end tests](e2e-tests.md) |
 | A check | Follow [Adding a check](adding-a-check.md): live probe with `npm run live-rules`, near-miss test, corpus check |
 | The command-line tool (`src/cli/`) | `npm run build:cli`, then `node cli/dist/cli.cjs check <folder>` |
 | A recorded fixture's bundle | `npm run fixtures:update:validated-bundle -- --fixture <folder>` |
+
+## What a deploy does with every setting
+
+[databricks-cli-facts.txt](databricks-cli-facts.txt) records what the Databricks CLI does when a resource leaves the bundle, and when each setting of each resource type is changed, added or removed: update the resource, or delete it and create it again. The Bundle Changes tab warns from these answers.
+
+`npm run test:cli-facts` asks the installed CLI again, for every type and setting in `databricks bundle schema`, and fails with the lines that differ. It takes about a minute and needs no sign-in: the CLI talks to a pretend workspace on your computer. The weekly CLI workflow runs it on the latest release.
+
+When a new release differs:
+
+1. Run `npm run cli-facts:update` with that release on your PATH, and read the diff.
+2. Run `npm run test:unit`. `cliFacts.test.ts` names each setting whose warning no longer agrees.
+3. Change the list. When the answer differs between releases the diff supports (v1.26.0 and later), name the release in `deployWarnings.ts`, as for `schemas.name`.
+
+A line that says "not tested" means the pretend workspace couldn't tell. The tab gives no warning for it.
 
 ## Stress test SQL file parameters
 
