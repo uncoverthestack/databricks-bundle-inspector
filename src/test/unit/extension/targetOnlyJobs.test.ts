@@ -4,7 +4,8 @@ import path from "node:path";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { buildInspectorIssues } from "../../../bundle/issues.js";
 import { parseYamlLocations, type YamlLocationMap } from "../../../bundle/sourceLocations.js";
-import { findTargetOnlyJobs } from "../../../bundle/targetOnlyJobs.js";
+import { findTargetOnlyJobs, findTargetOnlyResources } from "../../../bundle/targetOnlyJobs.js";
+import { bundleContents, describeContents } from "../../../extension/statusBar.js";
 import { buildIssueItems } from "../../../webview/lib/issueItems.js";
 import { targetOnlyJobNotes } from "../../../webview/lib/targetOnlyJobNotes.js";
 
@@ -79,5 +80,27 @@ describe("jobs only a target writes, with no target picked", () => {
   test("three targets are listed in full", () => {
     const notes = targetOnlyJobNotes([{ jobKey: "j", targets: ["dev", "test", "prod"] }]);
     expect(notes.map((note) => note.title)).toEqual(['Job "j" is only in targets "dev", "test" and "prod": pick one to check it.']);
+  });
+});
+
+describe("resources only targets write, for the status bar's count (#1192)", () => {
+  test("the recorded bundle: each job once, also when two targets write it, and in the status bar's words", async () => {
+    const graph = await extractBundleGraph(preview(), ROOT);
+    expect(graph.targetOnlyResources).toEqual({ count: 2, targets: ["dev", "prod"] });
+    expect(describeContents(bundleContents(graph))).toBe("3 resources: 1 job (1 task), plus 2 only in targets. 1 local file");
+  });
+
+  test("any type counts, and the same key in two types is two resources", () => {
+    const output = {
+      resources: { schemas: { raw: {} } },
+      targets: { prod: { resources: { schemas: { sales: {} }, volumes: { sales: {} }, dashboards: null } }, empty: null },
+    };
+    expect(findTargetOnlyResources(output)).toEqual({ count: 2, targets: ["prod"] });
+  });
+
+  test("near miss: a target that only changes the bundle's own resource adds nothing", () => {
+    const output = { resources: { schemas: { raw: {} } }, targets: { dev: { resources: { schemas: { raw: { comment: "x" } } } } } };
+    expect(findTargetOnlyResources(output)).toBeUndefined();
+    expect(findTargetOnlyResources({ resources: { schemas: { raw: {} } } })).toBeUndefined();
   });
 });

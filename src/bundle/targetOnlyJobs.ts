@@ -21,6 +21,36 @@ export interface TargetOnlyJob {
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 
+/** Resources of any type that only targets write, for the status bar's count (#1192). */
+export interface TargetOnlyResources {
+  /** Each resource once, also when several targets write it. */
+  count: number;
+  /** Every target that writes one of them, in the order the bundle lists them. */
+  targets: string[];
+}
+
+/**
+ * Counts what `resources` leaves out with no target picked. A target that only changes a
+ * resource the bundle already has adds nothing. Undefined when there are none.
+ */
+export function findTargetOnlyResources(cliOutput: unknown): TargetOnlyResources | undefined {
+  const bundle = record(cliOutput);
+  const own = record(bundle.resources);
+  const found = new Set<string>();
+  const targets = new Set<string>();
+  for (const [target, settings] of Object.entries(record(bundle.targets))) {
+    for (const [group, resources] of Object.entries(record(record(settings).resources))) {
+      const ownKeys = record(own[group]);
+      for (const key of Object.keys(record(resources))) {
+        if (Object.hasOwn(ownKeys, key)) continue;
+        found.add(`${group}.${key}`);
+        targets.add(target);
+      }
+    }
+  }
+  return found.size > 0 ? { count: found.size, targets: [...targets] } : undefined;
+}
+
 /** A picked target's output has no `targets`, so this finds nothing then. */
 export function findTargetOnlyJobs(cliOutput: unknown, keyLines: ReadonlyMap<string, YamlLocationMap>): TargetOnlyJob[] {
   const bundle = record(cliOutput);

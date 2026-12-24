@@ -343,10 +343,22 @@ describe("describeContents", () => {
     [{ resources: { apps: 1, dashboards: 3 }, tasks: 0, files: 0 }, "4 resources: 3 dashboards, 1 app"],
     [{ resources: { sql_warehouses: 1, postgres_branches: 2 }, tasks: 0, files: 0 }, "3 resources: 2 Postgres branches, 1 SQL warehouse"],
     [{ resources: { postgres_data_apis: 2, mcp_services: 1 }, tasks: 0, files: 0 }, "3 resources: 2 Postgres data APIs, 1 MCP service"],
+    [{ resources: { jobs: 2 }, targetOnly: { count: 3, targets: ["prod"] }, tasks: 4, files: 1 }, "5 resources: 2 jobs (4 tasks), plus 3 only in prod. 1 local file"],
+    [{ resources: { jobs: 2 }, targetOnly: { count: 1, targets: ["dev", "prod"] }, tasks: 4, files: 0 }, "3 resources: 2 jobs (4 tasks), plus 1 only in targets"],
+    [{ resources: {}, targetOnly: { count: 3, targets: ["prod"] }, tasks: 0, files: 0 }, "3 resources, only in prod"],
+    [
+      { resources: { jobs: 1, apps: 1, alerts: 1, volumes: 2, schemas: 3 }, targetOnly: { count: 2, targets: ["dev"] }, tasks: 0, files: 0 },
+      "10 resources: 1 job, 3 schemas, 2 volumes, 1 app and 1 more, plus 2 only in dev",
+    ],
     [{ resources: {}, tasks: 0, files: 2 }, "2 local files"],
     [{ resources: {}, tasks: 0, files: 0 }, ""],
   ])("%o -> %s", (contents, text) => {
     expect(describeContents(contents)).toBe(text);
+  });
+
+  test("the text counts what only targets write too (#1192)", () => {
+    const contents = { resources: { jobs: 2 }, targetOnly: { count: 3, targets: ["prod"] }, tasks: 4, files: 0 };
+    expect(one("checked", none, { contents })?.text).toBe("$(pass) Bundle: no problems · 5 resources");
   });
 
   test("names the first few types and counts the rest, so it stays short", () => {
