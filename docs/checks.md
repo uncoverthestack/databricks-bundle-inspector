@@ -14,7 +14,7 @@ Suggestions for parameter, widget, task and environment names ignore letter case
 
 **Codes never change.** Once a code has shipped, it is not renamed or removed, so you can rely on it in notes, searches or scripts.
 
-How a new check is confirmed before it ships: [Adding a check](adding-a-check.md).
+How a new check is confirmed before it ships: [Adding a check](adding-a-check.md). What Databricks did with each mistake on a real workspace: [the tested rules](tested-rules.md).
 
 - [Files and paths](#files-and-paths): `missing_file`, `notebook_missing_extension`, `missing_pipeline_source`, `unsupported_pipeline_file`, `missing_library`, `not_a_notebook`, `file_is_a_notebook`, `notebook_byte_order_mark`, `path_is_a_folder`, `excluded_from_sync`, `path_not_checked`, `same_workspace_path`, `file_scan_failed`, `check_incomplete`
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`

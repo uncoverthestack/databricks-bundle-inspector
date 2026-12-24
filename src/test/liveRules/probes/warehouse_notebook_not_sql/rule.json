@@ -1,6 +1,8 @@
 {
   "check": "warehouse_notebook_not_sql",
   "issue": 934,
+  "mistake": "A notebook that runs on a SQL warehouse has a Python cell",
+  "happens": "SQL warehouses \"only support executing SQL cells\"",
   "note": "docs/checks.md#warehouse_notebook_not_sql: serverless SQL warehouse, Databricks CLI v1.31.0, 2026-12-11.",
   "variants": {
     "broken": {

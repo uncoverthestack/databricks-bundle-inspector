@@ -1,6 +1,8 @@
 {
   "check": "condition_operand_missing",
   "issue": 648,
+  "mistake": "An if/else condition has a `left` side and no `right` side",
+  "happens": "`validate` only warns. The missing side counts as empty and the false branch runs",
   "note": "docs/checks.md#condition_operand_missing: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. Nothing fails: validate warns, the missing side counts as empty, and the false branch runs.",
   "variants": {
     "broken": {

@@ -1,6 +1,8 @@
 {
   "check": "run_shares_cell",
   "issue": 935,
+  "mistake": "A notebook cell has `%run` with more text below it",
+  "happens": "\"Failed to parse %run command\"",
   "note": "docs/checks.md#run_shares_cell: Free Edition, Databricks CLI v1.32.0, 2026-12-22, two runs per variant. Text below %run in its cell: Python code, code after # MAGIC, a comment, a second %run, and a Jupyter cell. The blank_above variants: Databricks CLI v1.33.0, 2026-12-23, two or more runs each, on Free Edition and a trial workspace. Classic compute, Databricks CLI v1.33.0, 2026-12-24: the broken variants, except broken_ipynb_blank_above (not run there), failed the same way in 2 runs each; working and working_ipynb_blank_above passed in 1 each.",
   "variants": {
     "broken": {

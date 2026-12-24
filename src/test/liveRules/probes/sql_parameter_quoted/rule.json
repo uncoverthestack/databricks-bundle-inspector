@@ -1,6 +1,8 @@
 {
   "check": "sql_parameter_quoted",
   "issue": 484,
+  "mistake": "A SQL file puts quotes around a parameter: `'{{region}}'`",
+  "happens": "The query fails: Databricks adds quotes of its own",
   "note": "docs/checks.md#sql_parameter_quoted: run fails, needs a warehouse named \"Serverless Starter Warehouse\" (Databricks CLI v1.28.0, 2026-11-26, 2 runs).",
   "variants": {
     "broken": {

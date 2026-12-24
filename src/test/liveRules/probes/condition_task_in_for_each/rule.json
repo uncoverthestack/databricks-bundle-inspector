@@ -1,6 +1,8 @@
 {
   "check": "condition_task_in_for_each",
   "issue": 928,
+  "mistake": "A loop's inner task is an if/else condition",
+  "happens": "\"cannot be an If/else condition task\"",
   "note": "docs/checks.md#condition_task_in_for_each: Databricks CLI v1.31.0, 2026-12-11.",
   "variants": {
     "broken": {

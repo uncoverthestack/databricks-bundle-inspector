@@ -1,6 +1,8 @@
 {
   "check": "secret_variable_has_default",
   "issue": 648,
+  "mistake": "A secret's value is a variable with a default",
+  "happens": "\"Variable used for secret value must not have a default value\"",
   "note": "docs/checks.md#secret_variable_has_default: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. The value of the working one is passed when deploying, never written in the bundle.",
   "variants": {
     "broken": {

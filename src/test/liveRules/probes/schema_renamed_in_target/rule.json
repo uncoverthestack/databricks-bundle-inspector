@@ -1,6 +1,8 @@
 {
   "check": "schema_renamed_in_target",
   "issue": 648,
+  "mistake": "SQL has a schema's name written out, and development mode deploys that schema with a prefix",
+  "happens": "`SCHEMA_NOT_FOUND`",
   "note": "docs/checks.md#schema_renamed_in_target: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. Needs a warehouse named \"Serverless Starter Warehouse\". Development mode puts dev_<user>_ before the schema's name.",
   "variants": {
     "broken": {

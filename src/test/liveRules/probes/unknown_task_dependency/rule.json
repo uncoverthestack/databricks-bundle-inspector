@@ -1,6 +1,8 @@
 {
   "check": "unknown_task_dependency",
   "issue": 648,
+  "mistake": "A task depends on a misspelled task",
+  "happens": "\"job specification does not contain task with key 'laod'\"",
   "note": "docs/checks.md#unknown_task_dependency: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless.",
   "variants": {
     "broken": {

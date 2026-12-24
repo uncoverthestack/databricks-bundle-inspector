@@ -1,6 +1,8 @@
 {
   "check": "condition_default_not_number",
   "issue": 919,
+  "mistake": "A greater than condition reads a job parameter whose default is `abc`",
+  "happens": "\"is not a valid number\"",
   "note": "docs/checks.md#condition_default_not_number: Databricks CLI v1.31.0, 2026-12-11.",
   "variants": {
     "broken": {

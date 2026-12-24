@@ -1,6 +1,8 @@
 {
   "check": "notebook_byte_order_mark",
   "issue": 589,
+  "mistake": "A notebook file starts with an invisible byte order mark",
+  "happens": "The run fails",
   "note": "docs/checks.md#notebook_byte_order_mark: deploy passes, the run fails (CLI v1.28.0).",
   "variants": {
     "broken": {

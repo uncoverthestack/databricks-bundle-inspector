@@ -1,6 +1,8 @@
 {
   "check": "variable_in_script_content",
   "issue": 648,
+  "mistake": "A script's `content` uses `${bundle.name}`",
+  "happens": "\"Found ${bundle.name} in script probe.content\"",
   "note": "docs/checks.md#variable_in_script_content: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. bundle run runs the script on this computer.",
   "variants": {
     "broken": {

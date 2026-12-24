@@ -1,6 +1,8 @@
 {
   "check": "environment_on_run_job_task",
   "issue": 942,
+  "mistake": "A Run Job task has an `environment_key`",
+  "happens": "Refused: a Run Job task can't have an environment",
   "note": "docs/checks.md#environment_on_run_job_task: Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each. The working bundle keeps the environment on a notebook task beside the Run Job task.",
   "variants": {
     "broken": {

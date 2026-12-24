@@ -1,6 +1,8 @@
 {
   "check": "same_workspace_path",
   "issue": 648,
+  "mistake": "Two notebooks differ only in their extension: `dup.py` and `dup.sql`",
+  "happens": "\"both src/dup.py and src/dup.sql point to the same remote file location\"",
   "note": "docs/checks.md#same_workspace_path: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. A plain .py file keeps its extension, so the working one has the same two names.",
   "variants": {
     "broken": {

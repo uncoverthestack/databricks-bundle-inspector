@@ -1,6 +1,8 @@
 {
   "check": "excluded_from_sync",
   "issue": 480,
+  "mistake": "A pipeline's code imports a Python file that `sync.exclude` leaves out",
+  "happens": "The update fails: `ModuleNotFoundError` in the pipeline's log",
   "note": "docs/checks.md#excluded_from_sync: Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant. The pipeline's own log says ModuleNotFoundError, No module named 'common' and 'utilities'.",
   "tables": [
     "workspace.default.__NAME__"

@@ -1,6 +1,8 @@
 {
   "check": "excluded_from_sync",
   "issue": 871,
+  "mistake": "`.gitignore` has `src/*`, then `!src/nb.py` to keep a notebook",
+  "happens": "The notebook isn't uploaded: \"Unable to access the notebook\"",
   "note": "Databricks CLI v1.30.0, 2026-12-06, two runs per variant. DEFAULT serverless. Validate and deploy pass; the ignored file is absent at run. Temporary jobs and workspace folders removed.",
   "variants": {
     "broken": {

@@ -1,6 +1,8 @@
 {
   "check": "task_value_from_other_branch",
   "issue": 924,
+  "mistake": "A task on one branch of a condition reads a value set on the other branch",
+  "happens": "The value \"was not found\"",
   "note": "docs/checks.md#task_value_from_other_branch: Free Edition, Databricks CLI v1.30.0, 2026-12-08. gate is false; the broken producer runs only when it is true. The working producer is on the false branch.",
   "variants": {
     "broken": {

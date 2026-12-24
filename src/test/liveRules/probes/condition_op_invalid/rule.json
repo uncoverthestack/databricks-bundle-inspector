@@ -1,6 +1,8 @@
 {
   "check": "condition_op_invalid",
   "issue": 916,
+  "mistake": "An if/else condition has `op: EQUALS` instead of `EQUAL_TO`",
+  "happens": "Refused, naming `condition_task.op`",
   "note": "docs/checks.md#condition_op_invalid: Databricks CLI v1.31.0, 2026-12-14.",
   "variants": {
     "broken": {

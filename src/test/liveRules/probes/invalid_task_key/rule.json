@@ -1,6 +1,8 @@
 {
   "check": "invalid_task_key",
   "issue": 237,
+  "mistake": "A `task_key` ends with a space",
+  "happens": "\"contains an invalid character\"",
   "note": "docs/checks.md#invalid_task_key: confirmed by the probe, Databricks CLI v1.28.0, 2026-11-26, 2 runs.",
   "variants": {
     "broken": {

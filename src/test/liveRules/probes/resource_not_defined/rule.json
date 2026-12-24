@@ -1,6 +1,8 @@
 {
   "check": "resource_not_defined",
   "issue": 648,
+  "mistake": "A job's key has nothing under it",
+  "happens": "\"job nightly is not defined\"",
   "note": "docs/checks.md#resource_not_defined: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless.",
   "variants": {
     "broken": {

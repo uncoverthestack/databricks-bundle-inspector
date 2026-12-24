@@ -1,6 +1,8 @@
 {
   "check": "run_job_notebook_params_reference",
   "issue": 940,
+  "mistake": "A Run Job task's older `notebook_params` has a reference in it",
+  "happens": "\"References can only be used in job parameters\"",
   "note": "docs/checks.md#run_job_notebook_params_reference: Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each. literal_braces is deployment-only: text in braces that is not a reference is accepted.",
   "variants": {
     "broken": {

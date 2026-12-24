@@ -1,6 +1,8 @@
 {
   "check": "task_value_key_not_set",
   "issue": 601,
+  "mistake": "A task reads a task value of its own that it never sets",
+  "happens": "\"No task values with key\"",
   "note": "docs/checks.md#task_value_key_not_set: a task reading its own value that it never sets fails the run (CLI v1.28.0).",
   "variants": {
     "broken": {

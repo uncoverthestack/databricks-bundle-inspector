@@ -1,6 +1,8 @@
 {
   "check": "serverless_pipeline_clusters",
   "issue": 238,
+  "mistake": "A serverless pipeline also sets `clusters`",
+  "happens": "\"You cannot provide cluster settings when using serverless compute.\"",
   "note": "docs/checks.md#serverless_pipeline_clusters: confirmed by the probe, Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant.",
   "variants": {
     "broken": {

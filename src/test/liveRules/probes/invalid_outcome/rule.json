@@ -1,6 +1,8 @@
 {
   "check": "invalid_outcome",
   "issue": 237,
+  "mistake": "A task waits for the outcome `\"True\"` instead of `\"true\"`",
+  "happens": "\"invalid outcome\"",
   "note": "docs/checks.md#invalid_outcome: confirmed by the probe, Databricks CLI v1.28.0, 2026-11-26, 2 runs.",
   "variants": {
     "broken": {

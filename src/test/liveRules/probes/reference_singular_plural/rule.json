@@ -1,6 +1,8 @@
 {
   "check": "reference_singular_plural",
   "issue": 902,
+  "mistake": "A task reads `{{tasks.load.value.rows}}` instead of `values`",
+  "happens": "\"Invalid reference: 'tasks.load.value.rows'. 'value' is unknown.\"",
   "note": "docs/checks.md#reference_singular_plural: Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each. broken_same_name: Databricks CLI v1.33.0, 2026-12-23, one deploy on Free Edition and one on a trial workspace.",
   "variants": {
     "broken": {

@@ -1,6 +1,8 @@
 {
   "check": "continuous_trigger_combined",
   "issue": 261,
+  "mistake": "A `triggers` list has a `continuous` entry and another entry",
+  "happens": "\"A continuous trigger cannot be combined with any other trigger\"",
   "note": "docs/checks.md#continuous_trigger_combined: deploy fails (CLI v1.32.0).",
   "variants": {
     "broken": {

@@ -4,6 +4,8 @@ Many checks rest on what Databricks did when a small bundle was deployed and run
 
 Each folder in `probes/` is one rule: `rule.json` says which finding code it backs and what each step does, and `broken/` and `working/` are the bundles. The working bundle is the control: it must deploy and run.
 
+`mistake` and `happens` in `rule.json` say in plain words what is wrong in `broken/` and what comes of it. [docs/tested-rules.md](../../../docs/tested-rules.md) lists them for everyone: after changing a probe, `npm run tested-rules:update` writes it again, and a unit test fails when it is out of date.
+
 ```sh
 npm run live-rules -- --profile <profile>
 npm run live-rules -- --profile <profile> --probe widget_removed_then_read --runs 1

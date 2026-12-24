@@ -1,6 +1,8 @@
 {
   "check": "variable_in_bundle_name",
   "issue": 648,
+  "mistake": "`bundle.name` uses `${...}`",
+  "happens": "`validate` only warns. When the name changes, the bundle is deployed again beside the first one",
   "note": "docs/checks.md#variable_in_bundle_name: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. Nothing fails: validate warns. The harm comes with a second name, when the bundle is deployed again beside the first.",
   "variants": {
     "broken": {

@@ -1,6 +1,8 @@
 {
   "check": "notebook_missing_extension",
   "issue": 650,
+  "mistake": "A notebook's path has no extension: `./nb` for `nb.py`",
+  "happens": "`Did you mean \"nb.py\"?`",
   "note": "Live, Databricks CLI v1.28.0, 2026-11-26, profile with serverless, 3 runs: validate stops: 'notebook \"nb\" not found. Did you mean \"nb.py\"?'. Control deployed and ran.",
   "variants": {
     "broken": {

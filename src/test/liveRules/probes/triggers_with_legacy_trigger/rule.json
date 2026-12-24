@@ -1,6 +1,8 @@
 {
   "check": "triggers_with_legacy_trigger",
   "issue": 261,
+  "mistake": "A job has a `triggers` list and a `schedule`",
+  "happens": "\"The 'triggers' field cannot be set together with any of 'schedule', 'trigger', or 'continuous'\"",
   "note": "docs/checks.md#triggers_with_legacy_trigger: deploy fails (CLI v1.32.0).",
   "variants": {
     "broken": {

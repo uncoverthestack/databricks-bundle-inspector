@@ -1,6 +1,8 @@
 {
   "check": "file_is_a_notebook",
   "issue": 650,
+  "mistake": "A Python file task points at a notebook",
+  "happens": "The file \"is a notebook\"",
   "note": "Live, Databricks CLI v1.28.0, 2026-11-26, profile with serverless, 3 runs: validate stops: \"expected a file ... but got a notebook\". Control deployed and ran.",
   "variants": {
     "broken": {

@@ -1,6 +1,8 @@
 {
   "check": "outcome_missing",
   "issue": 945,
+  "mistake": "A task depends on an if/else condition without saying which outcome",
+  "happens": "\"does not specify an outcome\"",
   "note": "docs/checks.md#outcome_missing: Free Edition, Databricks CLI v1.30.0, 2026-12-08.",
   "variants": {
     "broken": {

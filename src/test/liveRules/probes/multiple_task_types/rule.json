@@ -1,6 +1,8 @@
 {
   "check": "multiple_task_types",
   "issue": 646,
+  "mistake": "A target gives a task a `notebook_task` when it already has a `spark_python_task`",
+  "happens": "The target's notebook is dropped and the Python file runs",
   "note": "docs/checks.md#multiple_task_types: the target's notebook is dropped, the base Python file runs (CLI v1.28.0).",
   "variants": {
     "broken": {

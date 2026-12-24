@@ -1,6 +1,8 @@
 {
   "check": "run_job_unknown_job",
   "issue": 938,
+  "mistake": "A Run Job task's `job_id` refers to a misspelled job",
+  "happens": "\"no such node\"",
   "note": "docs/checks.md#run_job_unknown_job: Databricks CLI v1.31.0, 2026-12-11.",
   "variants": {
     "broken": {

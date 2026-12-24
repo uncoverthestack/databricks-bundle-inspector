@@ -1,6 +1,8 @@
 {
   "check": "widget_not_set",
   "issue": 602,
+  "mistake": "A notebook removes a widget, then reads it",
+  "happens": "The run fails",
   "note": "docs/checks.md#widget_not_set: a widget removed and then read fails the run (CLI v1.28.0).",
   "variants": {
     "broken": {

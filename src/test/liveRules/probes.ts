@@ -106,6 +106,9 @@ export interface Probe {
   /** The finding code the rule backs, as in docs/checks.md. */
   check: string;
   issue: number;
+  /** The mistake in the `broken` bundle, and what comes of it, for docs/tested-rules.md. */
+  mistake: string;
+  happens: string;
   /** Where the rule is written down and when it was last confirmed. */
   note: string;
   variants: Record<string, VariantExpectation>;

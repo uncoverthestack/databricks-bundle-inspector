@@ -1,6 +1,8 @@
 {
   "check": "task_value_from_condition_task",
   "issue": 923,
+  "mistake": "A task reads a task value from an if/else condition, which sets none",
+  "happens": "The value \"was not found\"",
   "note": "docs/checks.md#task_value_from_condition_task: Free Edition, Databricks CLI v1.30.0, 2026-12-08. The broken variant waits on the condition's true outcome (a dependency on a condition needs one). The working variant reads the same key from a notebook task that sets it.",
   "variants": {
     "broken": {

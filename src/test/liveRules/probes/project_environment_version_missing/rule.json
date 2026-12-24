@@ -1,6 +1,8 @@
 {
   "check": "project_environment_version_missing",
   "issue": 648,
+  "mistake": "A project's `pyproject.toml` doesn't set an environment version",
+  "happens": "\"pyproject.toml must specify environment_version or base_environment\"",
   "note": "docs/checks.md#project_environment_version_missing: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless.",
   "variants": {
     "broken": {
