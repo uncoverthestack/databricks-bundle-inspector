@@ -16,6 +16,7 @@ import {
   showsAllLines,
   SMALL_BUNDLE_MAX_ITEMS,
   sourceSentence,
+  taskWords,
   typeWords,
   usedByWords,
 } from "../../../webview/lib/overviewView.js";
@@ -94,6 +95,11 @@ describe("overview wording", () => {
     ]);
     expect(typeWords(item("analytics"))).toBe("SQL warehouse");
     expect(typeWords(item("main", "bundle"))).toBe("Postgres branch");
+  });
+
+  test("task names are named as tasks, one or several (#1146)", () => {
+    expect(taskWords(["load"])).toBe("task load");
+    expect(taskWords(["load", "refresh"])).toBe("tasks load, refresh");
   });
 
   test("a job says how many tasks it has", () => {

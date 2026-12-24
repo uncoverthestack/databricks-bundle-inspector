@@ -209,6 +209,24 @@ describe("BundleOverview with the bundle settings card", () => {
     expect(html).toMatch(/data-overview-back-to-bundle[^>]*>.*overview_check/);
   });
 
+  test("Uses and Used by say which names are tasks, and give the type where no task is behind the link (#1146)", () => {
+    const link = (from: string, to: string, taskNames: string[]) => ({ from, to, kind: "uses" as const, taskIds: taskNames, taskNames });
+    const job = "resources.jobs.daily";
+    const cluster = "resources.clusters.shared_etl";
+    // The text of the row that opens the other end, without its tags.
+    const row = (selectedId: string, taskNames: string[]) => {
+      const html = renderOverview({ overview: { ...makeOverview(), links: [link(job, cluster, taskNames)] }, selectedId });
+      const title = selectedId === job ? "shared_etl" : "daily";
+      const details = html.slice(html.indexOf("data-overview-details"));
+      return (details.match(new RegExp(`<button[^>]*title="${title}"[\\s\\S]*?</button>`))?.[0] ?? "").replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
+    };
+
+    expect(row(job, ["load"])).toBe("|shared_etl|task load|");
+    expect(row(job, ["load", "refresh"])).toBe("|shared_etl|tasks load, refresh|");
+    expect(row(job, [])).toBe("|shared_etl|cluster|");
+    expect(row(cluster, ["load", "refresh"])).toBe("|daily|tasks load, refresh|");
+  });
+
   test("the back link carries the bundle's problem icon, without a count", () => {
     const html = renderOverview({ overview: makeOverview([{ severity: "error" }]), selectedId: "resources.jobs.daily" });
     const back = html.match(/<button[^>]*data-overview-back-to-bundle[\s\S]*?<\/button>/)?.[0] ?? "";

@@ -99,10 +99,10 @@ export function runtimeSecretsSuite() {
         boxes: [...document.querySelectorAll("[data-overview-item]")].map((box) => box.textContent),
       })`);
       assert.deepEqual(shown.lines, [
-        "From job parameter shared_scopec_shared, d_shared",
-        "From parameter task_scopef_variable",
-        "Set at run timea_built",
-        "Set at run timeb_built",
+        "From job parameter shared_scopetasks c_shared, d_shared",
+        "From parameter task_scopetask f_variable",
+        "Set at run timetask a_built",
+        "Set at run timetask b_built",
       ]);
       assert.equal(shown.boxes.some((text: string) => /run time|parameter/.test(text)), false, "no box for an unknown scope");
       await screenshot("overview-details");
