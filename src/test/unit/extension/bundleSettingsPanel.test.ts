@@ -267,3 +267,26 @@ describe("BundleOverview with the bundle settings card", () => {
     expect(renderOverview({ overview: partial, selectedId: "resources.jobs.daily" })).not.toContain("data-overview-back-to-bundle");
   });
 });
+
+describe("the details of a job that starts when another one finishes (#1215)", () => {
+  const Overview = loadWebviewComponent("src/webview/components/BundleOverview.jsx");
+  const job = (name: string) => ({ id: `resources.jobs.${name}`, nodeType: "job", displayName: name, resourceGroup: "jobs", resourceKey: name });
+  const overview = buildBundleOverview(
+    {
+      nodes: [job("load"), { ...job("report"), data: { trigger: { job_completion: { jobs: [{ workspace_id: "1", job_id: "${resources.jobs.load.id}" }] } } } }],
+      edges: [],
+    },
+    [],
+  );
+  const words = (name: string) =>
+    renderToStaticMarkup(React.createElement(Overview, { overview, selectedId: `resources.jobs.${name}`, onSelect: () => {}, onOpen: () => {} }))
+      .split("data-overview-details=")[1]!
+      .replace(/<[^>]+>/g, "|")
+      .replace(/\|+/g, "|");
+
+  test("each side names the other, and neither calls it used", () => {
+    expect(words("load")).toContain("|Starts|report|job|");
+    expect(words("report")).toContain("|Starts after|load|job|");
+    for (const name of ["load", "report"]) expect(words(name)).not.toMatch(/\|(Uses|Used by)\|/);
+  });
+});

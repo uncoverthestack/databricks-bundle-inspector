@@ -127,8 +127,11 @@ const ChangeSchema = EditSchema.extend({
   jobPart: JobPartSchema.optional(),
   /** Set when it is the files that changed: `path` is the setting that names them, and there is no `before` or `after`. */
   content: ContentSchema.optional(),
-  /** Both say "may": the diff doesn't know what is deployed. */
-  warning: z.enum(["mayBeDeleted", "mayBeRecreated"]).optional(),
+  /**
+   * All say "may": the diff doesn't know what is deployed. `mayStopDeploy` is a change that recreates
+   * a resource `prevent_destroy` protects.
+   */
+  warning: z.enum(["mayBeDeleted", "mayBeRecreated", "mayStopDeploy"]).optional(),
   /** After a rename or removal: the settings that named this resource in plain text, and still have the old name. */
   oldNameIn: z
     .array(z.strictObject({ resource: ResourceSchema, path: z.array(PathPartSchema), location: LocationSchema.optional() }))

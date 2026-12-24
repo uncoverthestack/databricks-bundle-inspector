@@ -111,6 +111,17 @@ describe("pipelineOwnSettings", () => {
       expect(workers(first, { autoscale: null })).toEqual([{ label: "Workers", value: "1 – 4, enhanced autoscaling" }]);
     });
 
+    test("a worker count beside autoscale isn't shown, as Databricks drops it (#1126, live)", () => {
+      const workers = (...clusters: unknown[]) => section(pipelineOwnSettings({ clusters }), "Compute");
+      const autoscale = { min_workers: 1, max_workers: 2 };
+      expect(workers({ num_workers: 1, autoscale })).toEqual([{ label: "Workers", value: "1 – 2, autoscaling" }]);
+      // Also when they come from two entries for the same cluster, such as the bundle's and a target's.
+      expect(workers({ autoscale }, { num_workers: 1 })).toEqual([{ label: "Workers", value: "1 – 2, autoscaling" }]);
+      expect(workers({ num_workers: 1 }, { label: "maintenance", autoscale })).toEqual([{ label: "Workers", value: "1" }, { label: "Maintenance workers", value: "1 – 2, autoscaling" }]);
+      // A variable with no value may turn out empty, so the count stays.
+      expect(workers({ num_workers: 1, autoscale: "${var.scale}" })).toEqual([{ label: "Workers", value: "1" }]);
+    });
+
     test("near miss: clusters with different labels stay apart", () => {
       expect(section(pipelineOwnSettings({ clusters: [{ autoscale: { min_workers: 1, max_workers: 4 } }, { label: "maintenance", autoscale: { min_workers: 2, max_workers: 3 } }] }), "Compute")).toEqual([
         { label: "Workers", value: "1 – 4, autoscaling" }, { label: "Maintenance workers", value: "2 – 3, autoscaling" },

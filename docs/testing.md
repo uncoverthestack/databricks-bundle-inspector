@@ -22,7 +22,8 @@ nonzero if it disagrees. It is not part of `npm run verify`.
 
 Add `-- --profile <free-edition-profile>` to deploy and run each variant twice on
 serverless first. The runner cleans up its jobs and files. Recorded on Free Edition with
-Databricks CLI v1.30.0, December 5, 2026. Classic compute was not tested.
+Databricks CLI v1.30.0, December 5, 2026. The same variants gave the same results on classic
+compute, Databricks CLI v1.33.0, December 24, 2026, two runs each.
 
 ## Measure speed on a large bundle
 

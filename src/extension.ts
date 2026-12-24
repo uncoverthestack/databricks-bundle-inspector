@@ -78,11 +78,7 @@ import { openFileFromPanel } from "./extension/openFile.js";
 import { isBundlePath, isOpenFilePathAllowed } from "./extension/paths.js";
 import {
   cliFileName,
-  cliOnPath,
   configureCliLookup,
-  lookupPathFiles,
-  realLookupEnvironment,
-  storedWindowsPath,
 } from "./databricksCli/cliCandidates.js";
 import {
   bundleProblemCount,
@@ -112,7 +108,6 @@ import {
   bundleRow,
   bundlesMessage,
   changesRow,
-  cliCandidates,
   cliChoices,
   cliRow,
   graphRow,
@@ -123,9 +118,7 @@ import {
   targetLine,
   targetsRow,
   typedCliPath,
-  type CliCandidate,
   type SidebarBundle,
-  type SidebarCli,
 } from "./extension/sidebar.js";
 import {
   BUNDLES_VIEW,
@@ -144,6 +137,8 @@ import {
 } from "./extension/sidebarView.js";
 import { NEW_ISSUE_URL, usageDocsUrl } from "./bundle/issueDocs.js";
 import { BundleRefreshQueue } from "./extension/bundleRefreshQueue.js";
+import { CheckActivity } from "./extension/checkActivity.js";
+import { CliInUse } from "./extension/cliInUse.js";
 import { RequestOwner } from "./extension/requestOwnership.js";
 import { BundleSession } from "./extension/bundleSession.js";
 import { BundleRefreshScheduler, type RefreshFlags } from "./extension/bundleRefreshScheduler.js";
@@ -242,70 +237,20 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   const bundleChecks = session.checks;
   /** Each bundle's last graph, for the SQL parameter hover. */
   const sqlPreviewIndex = new SqlPreviewIndex();
-  /** The Databricks CLI the checks use, for the sidebar's Settings. */
-  let sidebarCli: SidebarCli;
-  /** Counts each write of {@link sidebarCli}, so a lookup that a newer one overtook doesn't overwrite it. */
-  let sidebarCliWrites = 0;
-  /** Checks running now. The item turns only when one runs longer than a moment. */
-  let checksRunning = 0;
-  let showChecking = false;
-  let checkingTimer: ReturnType<typeof setTimeout> | undefined;
-  const CHECKING_DELAY_MS = 500;
+  const cliInUse = new CliInUse({ configuredPath: currentConfiguredCliPath, changed: () => refreshSidebar?.() });
+  const checkActivity = new CheckActivity({
+    changed: () => renderStatusBar(),
+    showProgress: (until) => void vscode.window.withProgress({ location: { viewId: BUNDLES_VIEW } }, () => until),
+  });
 
   // Set once the sidebar's views exist, at the end of activation.
   let refreshSidebar: (() => void) | undefined;
-  // Ends the progress bar on the Bundles view when the last check finishes.
-  let endViewProgress: (() => void) | undefined;
 
-  async function whileChecking<T>(run: () => Promise<T>): Promise<T> {
-    checksRunning++;
-    checkingTimer ??= setTimeout(() => {
-      showChecking = true;
-      renderStatusBar();
-    }, CHECKING_DELAY_MS);
-    if (!endViewProgress) {
-      // Made before withProgress runs its task, so a second check never starts a second bar.
-      const finished = new Promise<void>((resolve) => (endViewProgress = resolve));
-      void vscode.window.withProgress({ location: { viewId: BUNDLES_VIEW } }, () => finished);
-    }
-    try {
-      return await run();
-    } finally {
-      checksRunning--;
-      if (checksRunning === 0) {
-        clearTimeout(checkingTimer);
-        checkingTimer = undefined;
-        showChecking = false;
-        endViewProgress?.();
-        endViewProgress = undefined;
-        renderStatusBar();
-      }
-    }
-  }
-  /** Every bundle found in the open folders, checked or not, in the order found. */
-  const foundBundles = new Set<string>();
-
-  let lastStatusBarBundle: string | undefined;
+  const foundBundles = session.found;
   /** What the item shows now, for the e2e tests, which can't read the status bar. */
   let shownStatusBar: StatusBarView | undefined;
 
-  /**
-   * The bundle the item is about, and a click opens: the open file's. With no file in
-   * front (the graph, Settings), it stays on the bundle it was last about, so it does
-   * not jump to another bundle while the user looks at this one's graph.
-   */
-  function statusBarBundle(): string | undefined {
-    const roots = [...foundBundles];
-    const ofOpenFile = bundleForFile(
-      roots,
-      vscode.window.activeTextEditor?.document.uri.fsPath,
-      path.sep,
-    );
-    const remembered =
-      lastStatusBarBundle && foundBundles.has(lastStatusBarBundle) ? lastStatusBarBundle : undefined;
-    lastStatusBarBundle = ofOpenFile ?? remembered ?? roots[0];
-    return lastStatusBarBundle;
-  }
+  const statusBarBundle = () => session.bundleInView(vscode.window.activeTextEditor?.document.uri.fsPath);
 
   /**
    * The bundle an editor's file belongs to: the bundle file itself, or a file the bundle's
@@ -356,7 +301,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       statusBarItem.hide();
       return;
     }
-    const view = showChecking
+    const view = checkActivity.showing
       ? checkingView(
           baseView,
           vscode.workspace.getConfiguration("workbench").get("reduceMotion") === "on",
@@ -404,18 +349,13 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       return false;
     }
     if (!result.ok && result.error.cliProblem && options.cliPath === currentConfiguredCliPath()) {
-      // The check already says why; a lookup of a missing CLI isn't cached and would run again.
       // Not when the cliPath setting changed while it ran: its CLI is no longer the one in use.
-      sidebarCliWrites++;
-      sidebarCli = {
-        ok: false,
-        issue: {
-          problem: result.error.cliProblem,
-          ...(result.error.cliVersionOutput !== undefined ? { versionOutput: result.error.cliVersionOutput } : {}),
-        },
-      };
+      cliInUse.cannotRun({
+        problem: result.error.cliProblem,
+        ...(result.error.cliVersionOutput !== undefined ? { versionOutput: result.error.cliVersionOutput } : {}),
+      });
     } else {
-      void updateSidebarCli();
+      void cliInUse.lookUp();
     }
     if (result.ok && graph) {
       sqlPreviewIndex.set(bundleRoot, graph);
@@ -423,7 +363,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     observeProgress(bundleRoot, result, graph);
     foundBundles.add(bundleRoot);
     // The bundle whose graph was just opened is the one the user is looking at.
-    if (options.inspected) lastStatusBarBundle = bundleRoot;
+    if (options.inspected) session.lookAt(bundleRoot);
     renderStatusBar();
     return true;
   }
@@ -484,65 +424,11 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     return getConfiguredDatabricksCliPath(getConfiguration());
   }
 
-  /**
-   * Every place a CLI could come from, in the order the lookup tries them. With
-   * `withWindowsPath`, also the Path Windows has stored, which runs `reg query`.
-   */
-  async function cliCandidateList(withWindowsPath: boolean): Promise<CliCandidate[]> {
-    const lookup = realLookupEnvironment();
-    return cliCandidates({
-      setting: currentConfiguredCliPath(),
-      onPath: lookupPathFiles(lookup),
-      windowsPath:
-        withWindowsPath && lookup.platform === "win32"
-          ? lookupPathFiles(lookup, await storedWindowsPath(lookup))
-          : [],
-      databricksExtension: lookup.extraCandidates().filter((file) => lookup.isFile(file)),
-      ignoreCase: lookup.platform === "win32",
-    });
-  }
-
-  /** Finds the CLI the checks use, for the sidebar's Settings. Cached once found, so this runs nothing again. */
-  async function updateSidebarCli(): Promise<void> {
-    const write = ++sidebarCliWrites;
-    let found: SidebarCli;
-    try {
-      const cli = await resolveDatabricksCli(currentConfiguredCliPath());
-      if (cli.ok) {
-        // Say which file the checks run, and where it is from. Only a cliPath setting of just
-        // `databricks` is still a name.
-        const candidates = await cliCandidateList(false);
-        const byName = !cli.candidate.includes("/") && !cli.candidate.includes("\\");
-        const file = byName ? (cliOnPath(realLookupEnvironment()) ?? cli.candidate) : cli.candidate;
-        const same = (a: string, b: string) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
-        // A cliPath setting of just `databricks` still runs it by name, but from the setting.
-        const fromSetting = cli.candidate === currentConfiguredCliPath();
-        const source = fromSetting
-          ? "setting"
-          : (candidates.find((candidate) => same(candidate.path, file))?.source ??
-            (byName || process.platform !== "win32" ? "path" : "windowsPath"));
-        found = { ok: true, path: file, version: cli.versionOutput, source };
-      } else {
-        found = {
-          ok: false,
-          issue: { problem: cli.problem, ...(cli.versionOutput !== undefined ? { versionOutput: cli.versionOutput } : {}) },
-        };
-      }
-    } catch (error) {
-      console.warn("[BundleInspector] looking up the CLI for the sidebar failed:", error);
-      found = undefined;
-    }
-    // A lookup started later, or a check that said why the CLI can't be used, wins.
-    if (write !== sidebarCliWrites) return;
-    sidebarCli = found;
-    refreshSidebar?.();
-  }
-
   extensionContext.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("databricksBundleInspector.cliPath")) {
         invalidateDatabricksCliCache();
-        void updateSidebarCli();
+        void cliInUse.lookUp();
         changesPanel.bundleChanged();
       }
       if (event.affectsConfiguration("databricksBundleInspector.profile")) refreshSidebar?.();
@@ -603,7 +489,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       }
       await session.watches.beforeCheck(bundleRoot, stillOpen);
       const cliPath = currentConfiguredCliPath();
-      const { result, graph, current } = await whileChecking(() =>
+      const { result, graph, current } = await checkActivity.during(() =>
         runBundleDiagnostics(bundleRoot, cliPath, diagnosticCollection),
       );
       if (!current) return undefined;
@@ -632,8 +518,6 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     forgetBundleDiagnostics(bundleRoot, diagnosticCollection);
     sqlPreviewIndex.forget(bundleRoot);
     refreshScheduler.forget(bundleRoot);
-    foundBundles.delete(bundleRoot);
-    if (lastStatusBarBundle === bundleRoot) lastStatusBarBundle = undefined;
     renderStatusBar();
     changesPanel.bundleChanged(bundleRoot);
   }
@@ -757,7 +641,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     vscode.workspace.onDidChangeWorkspaceFolders((event) => {
       // Which PATH folders count as part of the repo changed, so find the CLI again (#459).
       invalidateDatabricksCliCache();
-      void updateSidebarCli();
+      void cliInUse.lookUp();
       for (const folder of event.removed) {
         for (const root of [...foundBundles]) {
           if (root === folder.uri.fsPath || root.startsWith(folder.uri.fsPath + path.sep)) forgetBundle(root);
@@ -1381,7 +1265,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       await session.watches.beforeCheck(bundleDir, stillOpen);
       if (!isCurrent()) return;
       const cliPath = currentConfiguredCliPath();
-      const inspection = await whileChecking(() =>
+      const inspection = await checkActivity.during(() =>
         inspectBundleAtTarget(bundleDir, requestedTarget, true),
       );
       if (!isCurrent()) return;
@@ -1713,13 +1597,13 @@ export function activate(extensionContext: vscode.ExtensionContext) {
             notChecked: notCheckedRow(bundle),
             targets: targetsRow(bundle),
           })),
-          settings: { cli: cliRow(sidebarCli), profile: profileRow(getConfiguredProfile(getConfiguration())) },
+          settings: { cli: cliRow(cliInUse.current), profile: profileRow(getConfiguredProfile(getConfiguration())) },
         };
       }),
       vscode.commands.registerCommand("databricksBundleInspector.test.statusBar", () => ({
         view: shownStatusBar,
         folderCount: folderProblemCount(foundBundles, diagnosticCollection),
-        checksPending: checksRunning > 0 || refreshScheduler.hasPending || refreshQueue.hasPending,
+        checksPending: checkActivity.running || refreshScheduler.hasPending || refreshQueue.hasPending,
       })),
       vscode.commands.registerCommand(
         "databricksBundleInspector.test.chooseProfileFromGraph",
@@ -1788,7 +1672,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     dark: vscode.Uri.joinPath(extensionContext.extensionUri, "resources", "inspect-dark.svg"),
   }, (root) => branchStarts.known(root));
   const settingsTree = new SettingsTreeProvider(() => ({
-    cli: sidebarCli,
+    cli: cliInUse.current,
     profile: getConfiguredProfile(getConfiguration()),
   }));
   const bundlesView = vscode.window.createTreeView(BUNDLES_VIEW, { treeDataProvider: bundlesTree });
@@ -1964,14 +1848,14 @@ export function activate(extensionContext: vscode.ExtensionContext) {
    * the one in use ticked. Picking one saves it to the cliPath setting.
    */
   async function chooseCli(): Promise<void> {
-    const candidates = await cliCandidateList(true);
+    const candidates = await cliInUse.candidates(true);
     const checked = await Promise.all(
       candidates.map(async (candidate) => {
         const result = await verifyCliPath(candidate.path);
         return { ...candidate, isDatabricksCli: result.ok, slow: !result.ok && result.timedOut === true, version: result.ok ? result.versionOutput : undefined };
       }),
     );
-    const inUse = sidebarCli?.ok ? sidebarCli.path : undefined;
+    const inUse = cliInUse.current?.ok ? cliInUse.current.path : undefined;
     const choices = cliChoices(checked, inUse);
     type Item = vscode.QuickPickItem & { path?: string; action?: "browse" | "clear" | "install" | "typed" };
     const items: Item[] = [
@@ -2111,7 +1995,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     }),
   );
   refreshSidebar();
-  void updateSidebarCli();
+  void cliInUse.lookUp();
 
   const disposable = vscode.commands.registerCommand(
     "databricksBundleInspector.inspectBundle",

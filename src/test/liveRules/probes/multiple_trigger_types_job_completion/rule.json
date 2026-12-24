@@ -1,0 +1,27 @@
+{
+  "check": "multiple_trigger_types",
+  "issue": 1215,
+  "note": "docs/checks.md#multiple_trigger_types: Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant. Job completion triggers are in Beta: the workspace needs the Job Completion Triggers preview.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "jobSettingsPresent": [
+        "trigger.job_completion"
+      ],
+      "jobSettingsAbsent": [
+        "trigger.periodic"
+      ]
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "jobSettingsPresent": [
+        "triggers.0.periodic",
+        "triggers.1.job_completion"
+      ]
+    }
+  }
+}

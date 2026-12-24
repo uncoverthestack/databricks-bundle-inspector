@@ -1043,6 +1043,45 @@ resources:
   });
 });
 
+describe("a job that starts when other jobs finish (#1215)", () => {
+  const after = (...ids: unknown[]) => ({ job_completion: { jobs: ids.map((id) => ({ workspace_id: "1", job_id: id })) } });
+  const idOf = (key: string) => `\${resources.jobs.${key}.id}`;
+  const box = (key: string, data: object) => ({ id: `resources.jobs.${key}`, nodeType: "job", displayName: key, resourceGroup: "jobs", resourceKey: key, data: { ...data } });
+  type Graph = Parameters<typeof buildBundleOverview>[0];
+  /** Each line between two jobs as `from -kind-> to`. */
+  const lines = (jobs: Record<string, object>, more: Graph = { nodes: [], edges: [] }): string[] =>
+    buildBundleOverview({ nodes: [...Object.entries(jobs).map(([key, data]) => box(key, data)), ...more.nodes], edges: more.edges }, []).links
+      .map(({ from, to, kind }) => `${from.split(".").at(-1)} -${kind}-> ${to.split(".").at(-1)}`);
+
+  test("a line goes from the job that finishes to the one it starts", () => {
+    expect(lines({ load: {}, report: { trigger: after(idOf("load")) } })).toEqual(["load -starts-> report"]);
+  });
+
+  test("every job it waits for has a line, in trigger and in the triggers list, once each", () => {
+    expect(lines({ a: {}, b: {}, report: { trigger: after(idOf("a"), idOf("b")) } })).toEqual(["a -starts-> report", "b -starts-> report"]);
+    const triggers = [{ periodic: { interval: 1, unit: "DAYS" } }, after(idOf("a")), after(idOf("b"), idOf("a"))];
+    expect(lines({ a: {}, b: {}, report: { triggers } })).toEqual(["a -starts-> report", "b -starts-> report"]);
+  });
+
+  test("two jobs that start each other have a line each way, and a job that waits for itself has none", () => {
+    expect(lines({ a: { trigger: after(idOf("b")) }, b: { trigger: after(idOf("a")) } })).toEqual(["a -starts-> b", "b -starts-> a"]);
+    expect(lines({ a: { trigger: after(idOf("a")) } })).toEqual([]);
+  });
+
+  test("a job that also runs the other with a Run Job task keeps that one line", () => {
+    const task = { id: "resources.jobs.a.tasks.go", nodeType: "task", displayName: "go", parentId: "resources.jobs.a" };
+    const runs = { nodes: [task], edges: [{ source: task.id, target: "resources.jobs.b", kind: "references" }] };
+    expect(lines({ a: {}, b: { trigger: after(idOf("a")) } }, runs)).toEqual(["a -runs-> b"]);
+  });
+
+  test("a plain ID, a job the bundle doesn't have, or settings that can't be read draw no line", () => {
+    const odd = [after("123", 123, "a", idOf("gone"), "\${var.other_job}", null), { job_completion: { jobs: "\${var.jobs}" } }, { job_completion: null }, "\${var.trigger}"];
+    for (const trigger of odd) expect(lines({ a: {}, b: { trigger } })).toEqual([]);
+    expect(lines({ a: {}, b: { triggers: "\${var.triggers}" } })).toEqual([]);
+    expect(lines({ a: {}, b: { triggers: [null, 3, ...odd] } })).toEqual([]);
+  });
+});
+
 describe("BundleOverview.bundle (#901)", () => {
   test("exposes label, distinct bundle-wide problem counts copy, and fallback label when bundle.name is missing", async () => {
     const unnamedGraph = await extractBundleGraph({

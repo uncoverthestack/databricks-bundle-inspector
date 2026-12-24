@@ -361,6 +361,32 @@ describe("what a deployment may do", () => {
     expect([warning("v1.26.0"), warning("v1.27.0"), warning(undefined)]).toEqual(["mayBeRecreated", undefined, undefined]);
   });
 
+  // Each case was deployed on CLI v1.33.0, 2026-12-24: the refused ones twice, with the same error.
+  describe("a resource that prevent_destroy protects (#1213, live)", () => {
+    const GUARDED = ", lifecycle: { prevent_destroy: true }";
+    const guard = (value: string) => `, lifecycle: { prevent_destroy: ${value} }`;
+    const bundle = (resources: string) => `variables: { keep: { default: true }, unset: {} }\nresources: ${resources}\n${TARGETS}`;
+    const volume = (schema: string, more = "") => bundle(`{ volumes: { v: { name: v, catalog_name: c, schema_name: ${schema}${more} } } }`);
+    const schema = (catalog: string, more = "") => bundle(`{ schemas: { s: { name: s, catalog_name: ${catalog}${more} } } }`);
+    const warnings = (before: string, after: string) => compare(before, after).changes.flatMap(({ warning }) => warning ?? []);
+
+    test.each<[string, string, string, string[]]>([
+      ["a volume stays protected: the deploy stops", volume("a", GUARDED), volume("b", GUARDED), ["mayStopDeploy"]],
+      ["a schema stays protected: the deploy stops", schema("a", GUARDED), schema("b", GUARDED), ["mayStopDeploy"]],
+      ["the guard is added in the same change: the deploy stops", volume("a"), volume("b", GUARDED), ["mayStopDeploy"]],
+      ["the guard is removed in the same change: recreated", volume("a", GUARDED), volume("b"), ["mayBeRecreated"]],
+      ["the guard is switched off in the same change: recreated", volume("a", GUARDED), volume("b", guard("false")), ["mayBeRecreated"]],
+      ["the guard is off: recreated", volume("a", guard("false")), volume("b", guard("false")), ["mayBeRecreated"]],
+      ["no guard: recreated", volume("a"), volume("b"), ["mayBeRecreated"]],
+      ["a guard written as text", volume("a", guard('"true"')), volume("b", guard('"true"')), ["mayStopDeploy"]],
+      ["the resource is taken out with its guard: deleted", volume("a", GUARDED), bundle("{}"), ["mayBeDeleted"]],
+      ["near miss: a change that only updates the volume", volume("a", GUARDED), volume("a", `${GUARDED}, comment: x`), []],
+      ["near miss: only the guard changes", volume("a"), volume("a", GUARDED), []],
+      ["a guard from a variable", volume("a", guard('"${var.keep}"')), volume("b", guard('"${var.keep}"')), ["mayStopDeploy"]],
+      ["near miss: a guard from a variable with no value may be off", volume("a", guard('"${var.unset}"')), volume("b", guard('"${var.unset}"')), ["mayBeRecreated"]],
+    ])("%s", (_name, before, after, expected) => expect(warnings(before, after)).toEqual(expected));
+  });
+
   describe("a set of materialized features is created again", () => {
     const set = (...features: string[]) => `resources: { materialization_sets: { s: { materialized_features: [${features.join(", ")}] } } }\n${TARGETS}`;
     const one = (more = "") => `{ feature_name: c.s.one${more} }`;
