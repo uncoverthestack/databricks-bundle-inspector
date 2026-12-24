@@ -4,6 +4,7 @@
   "mistake": "A secret's value is written in the bundle",
   "happens": "\"Secret value must be a variable reference\"",
   "note": "docs/checks.md#secret_value_not_variable: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. The value of the working one is passed when deploying, never written in the bundle.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "fail",

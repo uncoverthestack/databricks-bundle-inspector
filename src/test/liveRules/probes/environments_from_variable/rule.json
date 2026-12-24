@@ -4,6 +4,7 @@
   "mistake": "A task's `environment_key` is misspelled, and the job's environments come from a variable",
   "happens": "\"Job environment 'defualt' used by task t is not defined\"",
   "note": "Live, Databricks CLI v1.28.0, 2026-11-26, 2 runs: with environments from a complex variable the job deploys and runs; a misspelled key fails deploy: \"Job environment 'defualt' used by task t is not defined in field 'environments'\" (#679).",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

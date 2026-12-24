@@ -4,6 +4,7 @@
   "mistake": "`bundle.engine` is `terraform`, which Databricks CLI v1.20.0 removed",
   "happens": "\"the Terraform deployment engine has been removed\"",
   "note": "docs/checks.md#terraform_engine_removed: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "fail",

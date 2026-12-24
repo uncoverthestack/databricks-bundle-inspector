@@ -4,6 +4,7 @@
   "mistake": "A job parameter is called `catalog` and the notebook's widget is `CATALOG`",
   "happens": "The widget keeps its default value",
   "note": "docs/checks.md#parameter_name_case: job parameters catalog: prod doesn't set widget CATALOG; the run keeps its default dev (2 runs, CLI v1.30.0, 2026-12-03). The notebook raises WIDGET_KEPT_DEFAULT to make the silent default visible. Control spells it CATALOG and runs.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

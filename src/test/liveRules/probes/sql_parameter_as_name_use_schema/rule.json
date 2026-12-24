@@ -4,6 +4,7 @@
   "mistake": "A SQL file has `USE SCHEMA {{name}}`",
   "happens": "`PARSE_SYNTAX_ERROR`, although `USE CATALOG {{name}}` runs",
   "note": "docs/checks.md#sql_parameter_as_name: USE SCHEMA {{name}} fails the run with PARSE_SYNTAX_ERROR, although USE CATALOG {{name}} runs; USE IDENTIFIER() runs (Databricks CLI v1.28.0, 2026-11-26, needs a warehouse named \"Serverless Starter Warehouse\").",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

@@ -6,7 +6,8 @@
  *
  * Each variant runs `--runs` times, under a new bundle name each time. Everything a run makes
  * is removed after it: `bundle destroy`, then its `.bundle/<name>` folder, then checked gone.
- * Exits 1 when a confirmed step differs or something couldn't be removed.
+ * A run that got no compute says nothing about the rule: it is tried again, up to 3 times.
+ * Exits 1 when a confirmed step differs, a result isn't known or something couldn't be removed.
  */
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -14,6 +15,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { forEachIterationProblems, jobSettingsProblems, taskResultProblems, judge, loadProbes, probeProblems, STEPS, writeVariant, type ForEachIteration, type StepResult, type VariantExpectation } from "./probes.js";
+import { runErrors } from "./runErrors.js";
 
 const { values } = parseArgs({
   options: {
@@ -82,13 +84,23 @@ const probes = loadProbes(values.probes!).filter((probe) => !values.probe || val
 const problems = probes.flatMap(probeProblems);
 if (problems.length > 0) throw new Error(`Probe files are wrong:\n${problems.join("\n")}`);
 
+/** How often a run is tried when the workspace has no compute for it, and how long to wait in between. */
+const ATTEMPTS = 3;
+const WAIT_MS = 60 * 1000;
+
+const readJson = (args: string[]): unknown => {
+  const result = cli([...args, "-o", "json"]);
+  try { return result.ok ? JSON.parse(result.stdout) : undefined; } catch { return undefined; }
+};
+
 let differs = 0;
+let notKnown = 0;
 const leftovers: string[] = [];
 console.log(`${cliVersion}, profile ${profile}, ${probes.length} probes, ${runs} runs each\n`);
 for (const probe of probes) {
   for (const [variant, expected] of Object.entries(probe.variants)) {
     if (values.variant && !values.variant.includes(variant)) continue;
-    for (let run = 1; run <= runs; run++) {
+    for (let run = 1, attempt = 1; run <= runs; attempt++) {
       const id = Math.random().toString(36).slice(2, 8);
       const name = `dbi-probe-${probe.id}-${variant}-${run}-${id}`.replace(/_/g, "-").toLowerCase();
       const dir = mkdtempSync(path.join(tmpdir(), "dbi-probe-"));
@@ -100,7 +112,8 @@ for (const probe of probes) {
         for (const step of STEPS) {
           if (expected[step] === undefined) break;
           const { ok, output } = cli(STEP_ARGS[step], dir);
-          results.push({ step, outcome: ok ? "pass" : "fail", output });
+          const runId = step === "run" && !ok ? /\/runs?\/(\d+)/.exec(output)?.[1] : undefined;
+          results.push({ step, outcome: ok ? "pass" : "fail", output, ...(runId ? { errors: runErrors(runId, readJson) } : {}) });
           if ((values.record || expected.jobSettingsPresent || expected.jobSettingsAbsent) && step === "deploy" && ok) {
             const summary = cli(["bundle", "summary", "-t", "probe", "-o", "json"], dir);
             try {
@@ -160,17 +173,28 @@ for (const probe of probes) {
         rmSync(dir, { recursive: true, force: true });
       }
       const verdict = judge(expected, results);
+      if (verdict.notKnown && attempt < ATTEMPTS) {
+        console.log(`again   ${probe.id} ${variant} run ${run}: ${verdict.notKnown}`);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, WAIT_MS);
+        continue;
+      }
       const matches = verdict.matches && readbackProblems.length === 0;
-      if (!matches) differs++;
-      console.log(`${matches ? "ok     " : "DIFFERS"} ${probe.id} ${variant} run ${run}: first failure ${verdict.firstFailure}`);
+      if (verdict.notKnown) notKnown++;
+      else if (!matches) differs++;
+      console.log(verdict.notKnown
+        ? `UNKNOWN ${probe.id} ${variant} run ${run}: ${verdict.notKnown}, ${ATTEMPTS} times. Run it again later.`
+        : `${matches ? "ok     " : "DIFFERS"} ${probe.id} ${variant} run ${run}: first failure ${verdict.firstFailure}`);
+      run++;
+      attempt = 0;
       for (const line of verdict.lines) console.log(`          ${line}`);
       for (const line of readbackProblems) console.log(`          ${line}`);
       if (!matches || values["show-output"]) {
         const failed = results.find((result) => result.outcome === "fail") ?? results.at(-1);
         if (failed) console.log(`          ${failed.step} said: ${failed.output.trim().split("\n").filter((line) => line.trim()).slice(-4).join(" / ").slice(0, 600)}`);
+        for (const error of new Set(failed?.errors)) console.log(`          error: ${error.replace(/\s+/g, " ").slice(0, 400)}`);
       }
     }
   }
 }
-console.log(`\n${differs} differing, ${leftovers.length} not removed${leftovers.length ? `: ${leftovers.join(", ")}` : ""}`);
-if (differs > 0 || leftovers.length > 0) process.exitCode = 1;
+console.log(`\n${differs} differing, ${notKnown} not known, ${leftovers.length} not removed${leftovers.length ? `: ${leftovers.join(", ")}` : ""}`);
+if (differs > 0 || notKnown > 0 || leftovers.length > 0) process.exitCode = 1;

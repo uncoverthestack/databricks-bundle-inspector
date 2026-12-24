@@ -4,6 +4,7 @@
   "mistake": "A SQL file puts a parameter in backticks as the catalog of a table",
   "happens": "`TABLE_OR_VIEW_NOT_FOUND`",
   "note": "docs/checks.md#sql_parameter_as_name: a {{name}} parameter in backticks fails the run with TABLE_OR_VIEW_NOT_FOUND; USE CATALOG {{name}} without backticks and USE IDENTIFIER run (Databricks CLI v1.28.0, 2026-11-26, needs a warehouse named \"Serverless Starter Warehouse\").",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

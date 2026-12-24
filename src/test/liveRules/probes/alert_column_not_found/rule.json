@@ -4,8 +4,10 @@
   "mistake": "An alert's condition names a column its query doesn't return",
   "happens": "The alert fails: \"Incompatible type in alert evaluation\"",
   "note": "docs/checks.md#alert_column_not_found: an alert whose evaluation.source.name isn't a column of its query fails when it runs, with \"Incompatible type in alert evaluation OR the empty result state is set to ERROR\" (Databricks CLI v1.28.0, serverless starter warehouse, 2026-11-29, 2 runs). The working bundle differs only in the column name.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
-    "broken": { "validate": "pass", "deploy": "pass", "run": "fail" },
+    "broken": { "validate": "pass", "deploy": "pass", "run": "fail",
+      "failsWith": "Incompatible type in alert evaluation" },
     "working": { "validate": "pass", "deploy": "pass", "run": "pass" }
   }
 }

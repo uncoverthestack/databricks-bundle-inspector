@@ -4,6 +4,7 @@
   "mistake": "The bundle sets a resource the Databricks CLI only writes for itself",
   "happens": "\"Internal resources cannot be set in bundle configuration\"",
   "note": "docs/checks.md#internal_resource_set: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "fail",

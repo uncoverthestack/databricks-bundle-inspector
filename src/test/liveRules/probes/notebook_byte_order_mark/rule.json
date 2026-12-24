@@ -4,11 +4,13 @@
   "mistake": "A notebook file starts with an invisible byte order mark",
   "happens": "The run fails",
   "note": "docs/checks.md#notebook_byte_order_mark: deploy passes, the run fails (CLI v1.28.0).",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",
       "deploy": "pass",
-      "run": "fail"
+      "run": "fail",
+      "failsWith": "invalid non-printable character U+FEFF"
     },
     "working": {
       "validate": "pass",

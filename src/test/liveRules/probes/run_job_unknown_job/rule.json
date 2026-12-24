@@ -2,13 +2,14 @@
   "check": "run_job_unknown_job",
   "issue": 938,
   "mistake": "A Run Job task's `job_id` refers to a misspelled job",
-  "happens": "\"no such node\"",
-  "note": "docs/checks.md#run_job_unknown_job: Databricks CLI v1.31.0, 2026-12-11.",
+  "happens": "The reference \"is not defined in the bundle configuration\"",
+  "note": "docs/checks.md#run_job_unknown_job: Databricks CLI v1.31.0, 2026-12-11. From v1.33.0 the message is worded differently; older versions said \"no such node\".",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",
       "deploy": "fail",
-      "failsWith": "no such node"
+      "failsWith": "which is not defined in the bundle configuration"
     },
     "working": {
       "validate": "pass",

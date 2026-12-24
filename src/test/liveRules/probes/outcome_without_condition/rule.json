@@ -4,6 +4,7 @@
   "mistake": "A task waits for an outcome of a task that isn't a condition",
   "happens": "\"Outcomes can only be specified for if/else condition dependencies\"",
   "note": "docs/checks.md#outcome_without_condition: confirmed by the probe, Databricks CLI v1.28.0, 2026-11-26, 2 runs.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

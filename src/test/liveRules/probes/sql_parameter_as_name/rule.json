@@ -4,6 +4,7 @@
   "mistake": "A SQL file builds a table name from parameters: `{{cat}}.{{schema}}.catalogs`",
   "happens": "`PARSE_SYNTAX_ERROR`: a parameter is a quoted value, not a name",
   "note": "docs/checks.md#sql_parameter_as_name: a {{name}} parameter written as part of a table name fails the run with PARSE_SYNTAX_ERROR; IDENTIFIER() runs (Databricks CLI v1.28.0, 2026-11-26, needs a warehouse named \"Serverless Starter Warehouse\").",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

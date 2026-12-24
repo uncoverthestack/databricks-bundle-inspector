@@ -4,6 +4,7 @@
   "mistake": "A target changes a task as `T`, and the job calls it `t`",
   "happens": "A second task is added, and the job's own task runs too",
   "note": "docs/checks.md#task_key_case_mismatch: a target task key that differs only in letter case adds a second task, and the job's own task runs too. Live on CLI v1.30.0, 2026-12-05, two runs.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

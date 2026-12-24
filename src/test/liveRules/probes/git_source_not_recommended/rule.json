@@ -4,6 +4,7 @@
   "mistake": "A task has `source: GIT` and its job has no `git_source`",
   "happens": "\"source is set to GIT but no git_source settings are provided\"",
   "note": "docs/checks.md#git_source_not_recommended: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. working_git is only deployed: a run would read the notebook from GitHub.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

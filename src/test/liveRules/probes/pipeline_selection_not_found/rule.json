@@ -4,11 +4,13 @@
   "mistake": "A pipeline task refreshes a table the pipeline doesn't create",
   "happens": "The run only says \"Workload failed\"",
   "note": "docs/checks.md#pipeline_selection_not_found: a table the pipeline doesn't create fails the run (Databricks CLI v1.28.0, catalog workspace, no retries, 2026-11-26, 2 runs). The run output only says \"Workload failed\"; the working bundle differs only in the table name.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",
       "deploy": "pass",
-      "run": "fail"
+      "run": "fail",
+      "failsWith": "INVALID_REFRESH_SELECTION.TABLE_NOT_FOUND"
     },
     "working": {
       "validate": "pass",

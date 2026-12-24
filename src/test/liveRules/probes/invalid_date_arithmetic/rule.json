@@ -1,7 +1,10 @@
 {
   "check": "invalid_date_arithmetic",
   "issue": 1216,
+  "mistake": "A shifted date without the dot in `1.day`: `{{(job.start_time - 1day).iso_date}}`",
+  "happens": "\"A unit is required after the amount\"",
   "note": "docs/checks.md#invalid_date_arithmetic: Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant. Date arithmetic is in Beta.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

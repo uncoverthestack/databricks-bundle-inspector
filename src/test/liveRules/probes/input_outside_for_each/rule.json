@@ -4,6 +4,7 @@
   "mistake": "A task that isn't in a loop reads `{{input}}`",
   "happens": "\"only allowed in nested task of a For each task\"",
   "note": "docs/checks.md#input_outside_for_each: Databricks CLI v1.31.0, 2026-12-11.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

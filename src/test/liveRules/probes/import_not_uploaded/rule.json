@@ -4,6 +4,7 @@
   "mistake": "A notebook imports a Python file that `sync.exclude` leaves out",
   "happens": "\"No module named 'helpers'\"",
   "note": "docs/checks.md#excluded_from_sync: Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant. Classic compute, same CLI and date, 2 runs each: broken, broken_submodule, broken_python_file and working did the same. The others were not run there.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

@@ -4,6 +4,7 @@
   "mistake": "A variable's default refers to itself",
   "happens": "\"cycle detected in field resolution\"",
   "note": "docs/checks.md#variable_reference_loop: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "fail",

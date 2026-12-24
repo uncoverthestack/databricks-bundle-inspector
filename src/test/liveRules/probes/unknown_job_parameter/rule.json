@@ -4,6 +4,7 @@
   "mistake": "A task refers to a misspelled job parameter",
   "happens": "\"undefined job parameter\"",
   "note": "docs/checks.md#unknown_job_parameter: confirmed by the probe, Databricks CLI v1.28.0, 2026-11-26, 2 runs.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

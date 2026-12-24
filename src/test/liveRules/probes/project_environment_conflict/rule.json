@@ -4,6 +4,7 @@
   "mistake": "A job environment has both `project_environment` and `environment_version`",
   "happens": "\"cannot be combined with environment version\"",
   "note": "docs/checks.md#project_environment_conflict: confirmed by the probe, Databricks CLI v1.28.0, 2026-11-26, 2 runs.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

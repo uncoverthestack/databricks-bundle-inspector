@@ -4,6 +4,7 @@
   "mistake": "A reference has a name with a hyphen and no backticks around it",
   "happens": "The task gets the text of the reference instead of its value",
   "note": "docs/checks.md#reference_needs_backticks: Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each. On its own the run succeeds with the wrong value: these tasks fail on purpose, with PASSED_ON_AS_TEXT, when they get the text. The dbt task's error shows the command it ran, with the text in it. broken_value_key_missing_task: Databricks CLI v1.33.0, 2026-12-23, two or more runs each, on Free Edition and a trial workspace.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",
@@ -80,7 +81,8 @@
     "broken_run_job": {
       "validate": "pass",
       "deploy": "pass",
-      "run": "fail"
+      "run": "fail",
+      "failsWith": "PASSED_ON_AS_TEXT"
     },
     "broken_loop": {
       "validate": "pass",

@@ -4,6 +4,7 @@
   "mistake": "A job environment lists `dependencies` and no version",
   "happens": "\"Either base environment, version, or project_environment must be provided\"",
   "note": "docs/checks.md#environment_version_missing: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. client is the older name of environment_version.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

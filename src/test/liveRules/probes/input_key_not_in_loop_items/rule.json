@@ -4,6 +4,7 @@
   "mistake": "A loop's task reads `{{input.b}}` and the loop's items only have `a`",
   "happens": "\"Key 'b' not found in the For each input\"",
   "note": "Live, Databricks CLI v1.31.0, 2026-12-17, 2 runs each: {{input.<key>}} in the inner task, where a literal item of the loop has no such key. Validate and deploy pass; the iteration fails with \"Invalid reference: 'input.b'. Key 'b' not found in the For each input. Available keys: [a].\" (the run summary says only \"Some iterations failed\"). The key is case sensitive (A for a fails), the key missing from the last item only fails, and spark_python_task parameters fail the same way.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

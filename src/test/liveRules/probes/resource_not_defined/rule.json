@@ -4,6 +4,7 @@
   "mistake": "A job's key has nothing under it",
   "happens": "\"job nightly is not defined\"",
   "note": "docs/checks.md#resource_not_defined: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "fail",

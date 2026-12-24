@@ -1,7 +1,10 @@
 {
   "check": "unknown_task_reference",
   "issue": 1214,
+  "mistake": "An AI Function task reads the output table of a misspelled task",
+  "happens": "\"Task 'clasify' does not exist\"",
   "note": "docs/checks.md#unknown_task_reference: Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant. AI Function tasks are in Beta: the workspace needs the Lakeflow AI Function Task preview. The working variant pays for a model on one row.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "tables": [
     "workspace.default.dbi_probe___ID__",
     "workspace.default.dbi_probe___ID___labels",

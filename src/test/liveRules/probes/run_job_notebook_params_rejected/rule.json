@@ -4,6 +4,7 @@
   "mistake": "A Run Job task uses the older `notebook_params` for a job that declares parameters",
   "happens": "\"Cannot use legacy parameters\"",
   "note": "docs/checks.md#run_job_notebook_params_rejected: Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each. broken: the child declares job parameters. broken_both: job_parameters and notebook_params on one task. broken_loop: a for-each inner task. working_empty: an empty notebook_params is accepted.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

@@ -4,6 +4,7 @@
   "mistake": "An app is called `My_App`",
   "happens": "\"App name must contain only lowercase letters, numbers, and dashes\"",
   "note": "docs/checks.md#invalid_app_name: confirmed by the probe, Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

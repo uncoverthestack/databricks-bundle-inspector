@@ -4,6 +4,7 @@
   "mistake": "A notebook starts another with `dbutils.notebook.run` and doesn't pass a widget it reads",
   "happens": "The notebook it started fails, also when the task or job has a value for that widget",
   "note": "docs/checks.md#widget_not_set: Databricks CLI v1.32.0, 2026-12-22, Free Edition, two runs per variant. A notebook started with dbutils.notebook.run gets no widget or parameter from its caller: not the task's, the job's, or a widget the caller created. The calling task's error only says the notebook it started failed; that notebook's own run (jobs list-runs --run-type WORKFLOW_RUN) has the reason, read for every broken variant: InputWidgetNotDefined, or UNBOUND_SQL_PARAMETER for the SQL one. Run few variants at once: each starts a second run, and a workspace at its limit of active runs fails it for that reason instead. The removed and created_again variants: Databricks CLI v1.33.0, 2026-12-23, two or more runs each, on Free Edition and a trial workspace. Classic compute, Databricks CLI v1.33.0, 2026-12-24, 2 runs each: broken, broken_task_parameter, broken_caller_widget, working and working_caught did the same. The others were not run there.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

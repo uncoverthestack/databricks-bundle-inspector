@@ -11,6 +11,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
+import { noCapacity } from "./runErrors.js";
 
 export const STEPS = ["validate", "deploy", "run"] as const;
 export type Step = (typeof STEPS)[number];
@@ -109,8 +110,10 @@ export interface Probe {
   /** The mistake in the `broken` bundle, and what comes of it, for docs/tested-rules.md. */
   mistake: string;
   happens: string;
-  /** Where the rule is written down and when it was last confirmed. */
+  /** Where the rule is written down, and what its test needs or leaves out. */
   note: string;
+  /** The last time every variant ran and did what `variants` says, and how often each ran. */
+  tested: { cli: string; date: string; runs: number };
   variants: Record<string, VariantExpectation>;
   /**
    * Tables a run makes, as catalog.schema.table with `__NAME__` or `__ID__` for the run's own part.
@@ -173,6 +176,7 @@ export function probeProblems(probe: Probe): string[] {
     const failAt = listed.findIndex((step) => expected[step] === "fail");
     if (failAt !== -1 && failAt < listed.length - 1) problems.push(`${probe.id}/${variant}: a step follows a failing one`);
     if (expected.forEachFailure && expected.run !== "fail") problems.push(`${probe.id}/${variant}: forEachFailure requires a failing run`);
+    if (Object.values(expected).includes("fail") && !expected.failsWith && !expected.forEachFailure) problems.push(`${probe.id}/${variant}: say which error it fails with, in failsWith`);
   }
   if (!probe.variants.broken || !probe.variants.working) problems.push(`${probe.id}: needs a broken and a working variant`);
   return problems;
@@ -182,11 +186,15 @@ export interface StepResult {
   step: Step;
   outcome: Outcome;
   output: string;
+  /** The errors behind a failed run, which `output` may leave out. */
+  errors?: string[];
 }
 
 export interface Verdict {
   /** Every listed step matched (unknown steps always do). */
   matches: boolean;
+  /** Why this run says nothing about the rule, neither for nor against it: it never got compute. */
+  notKnown?: string;
   /** The first step that failed, or "none". */
   firstFailure: Step | "none";
   lines: string[];
@@ -205,7 +213,11 @@ export function judge(expected: VariantExpectation, results: readonly StepResult
     lines.push(`${step}: expected ${want}, got ${got}${ok ? "" : "  <-- differs"}`);
   }
   const failed = results.find((result) => result.outcome === "fail");
-  if (failed && expected.failsWith && expected[failed.step] === "fail" && !failed.output.includes(expected.failsWith)) {
+  const said = failed ? [failed.output, ...(failed.errors ?? [])].join("\n") : "";
+  const asExpected = failed && expected[failed.step] === "fail" && expected.failsWith && said.includes(expected.failsWith);
+  // A pipeline can run out of compute, try again and then fail for the reason we wait for.
+  const notKnown = failed && !asExpected ? noCapacity(said) : undefined;
+  if (failed && expected.failsWith && expected[failed.step] === "fail" && !asExpected) {
     matches = false;
     lines.push(`${failed.step} failed, but without "${expected.failsWith}"  <-- differs`);
   }
@@ -214,5 +226,5 @@ export function judge(expected: VariantExpectation, results: readonly StepResult
     matches = false;
     lines.push(`validate didn't say "${expected.validateSays}"  <-- differs`);
   }
-  return { matches, firstFailure: failed?.step ?? "none", lines };
+  return { matches: matches && !notKnown, ...(notKnown ? { notKnown } : {}), firstFailure: failed?.step ?? "none", lines };
 }

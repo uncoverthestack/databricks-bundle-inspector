@@ -1,7 +1,10 @@
 {
   "check": "date_arithmetic_passed_as_text",
   "issue": 1216,
+  "mistake": "A shifted date without its parentheses: `{{job.start_time - 1.day.iso_date}}`",
+  "happens": "The task gets that text instead of a date",
   "note": "docs/checks.md#date_arithmetic_passed_as_text: Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant. On its own the run succeeds with the text: these tasks fail on purpose, with PASSED_ON_AS_TEXT, when they get it.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

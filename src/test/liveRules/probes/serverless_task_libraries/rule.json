@@ -4,6 +4,7 @@
   "mistake": "A task on serverless compute has its own `libraries`",
   "happens": "\"Libraries field is not supported for serverless task\"",
   "note": "Databricks CLI v1.30.0, DEFAULT Free Edition serverless, 2026-12-06: twice both variants validated; broken deploy failed with unsupported task libraries; working deployed and ran. All temporary jobs and workspace folders removed.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

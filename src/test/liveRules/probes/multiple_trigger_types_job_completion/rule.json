@@ -4,6 +4,7 @@
   "mistake": "A job's `trigger` has both `periodic` and `job_completion`",
   "happens": "`periodic` is dropped",
   "note": "docs/checks.md#multiple_trigger_types: Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant. Job completion triggers are in Beta: the workspace needs the Job Completion Triggers preview.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

@@ -4,6 +4,7 @@
   "mistake": "`bundle.engine` is misspelled: `drect`",
   "happens": "`invalid value \"drect\" for bundle.engine`",
   "note": "docs/checks.md#invalid_engine: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "fail",

@@ -4,6 +4,7 @@
   "mistake": "A loop's `inputs` is one object instead of a list",
   "happens": "\"should be an array\"",
   "note": "docs/checks.md#for_each_inputs_not_array: confirmed by the probe, Databricks CLI v1.28.0, 2026-11-26, 2 runs.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

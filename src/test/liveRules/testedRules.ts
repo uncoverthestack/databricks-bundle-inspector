@@ -17,14 +17,6 @@ export function stageOf(probe: Probe): Stage {
   return STEPS.find((step) => probe.variants.broken![step] === "fail") ?? "silent";
 }
 
-/** The Databricks CLI version the note gives first, and its date when the note has one. */
-export function testedOn(note: string): { cli: string; date?: string } | undefined {
-  const dated = /v(\d+\.\d+\.\d+)(?:(?!v\d+\.\d+\.\d+).){0,80}?(\d{4}-\d{2}-\d{2})/.exec(note);
-  if (dated) return { cli: dated[1]!, date: dated[2]! };
-  const cli = /v(\d+\.\d+\.\d+)/.exec(note)?.[1];
-  return cli ? { cli } : undefined;
-}
-
 const SECTIONS: { stage: Stage; summary: string; title: string; intro: string }[] = [
   {
     stage: "silent",
@@ -55,9 +47,7 @@ export function testedRulesPage(probes: readonly Probe[], newestCli: string): st
       .sort((a, b) => order.indexOf(a.check) - order.indexOf(b.check) || (a.id < b.id ? -1 : 1)),
   }));
   const pastValidate = probes.filter((probe) => stageOf(probe) !== "validate").length;
-  const tests = probes.map((probe) => testedOn(probe.note));
-  const onNewest = tests.filter((test) => test?.cli === newestCli).length;
-  const undated = tests.filter((test) => !test?.date).length;
+  const older = probes.filter((probe) => probe.tested.cli !== newestCli).length;
   const variants = probes.flatMap((probe) => Object.keys(probe.variants));
   const broken = variants.filter((variant) => variant.startsWith("broken")).length;
 
@@ -69,9 +59,8 @@ export function testedRulesPage(probes: readonly Probe[], newestCli: string): st
   const list = (rows: Probe[]) => rows.map((probe) => `[${probe.mistake}](checks.md#${probe.check})`).join("; ");
 
   const row = (probe: Probe) => {
-    const test = testedOn(probe.note);
     const folder = `../src/test/liveRules/probes/${probe.id}`;
-    return `| [${probe.mistake}](checks.md#${probe.check}) | ${probe.happens} | v${test?.cli}<br>${test?.date ?? "no date"} | [broken](${folder}/broken), [working](${folder}/working) |`;
+    return `| [${probe.mistake}](checks.md#${probe.check}) | ${probe.happens} | v${probe.tested.cli}<br>${probe.tested.date} | [broken](${folder}/broken), [working](${folder}/working) |`;
   };
 
   return [
@@ -94,7 +83,8 @@ export function testedRulesPage(probes: readonly Probe[], newestCli: string): st
     "1. **Two small bundles.** One has the mistake. The other is as close to it as possible, without the mistake.",
     "2. **Both go to a real workspace** with `databricks bundle validate`, `deploy` and `run`, as far as each one gets.",
     "3. **The working one has to deploy and run.** Otherwise the failure could have another cause.",
-    "4. **The message has to match**, where the test names one, so a failure for another reason doesn't count.",
+    "4. **The error has to be the expected one**, so a failure for another reason doesn't count.",
+    "5. **Each bundle runs at least twice**, under a new name each time. A run that got no compute doesn't count, for or against.",
     "",
     `Some mistakes have more than one form, so there are ${broken} bundles with a mistake and ${variants.length - broken} without. All of them are in this repository: the last column links to a pair.`,
     "",
@@ -108,8 +98,7 @@ export function testedRulesPage(probes: readonly Probe[], newestCli: string): st
     "",
     "- **Your bundle.** These are small bundles with one mistake each, not large projects.",
     "- **Every kind of compute.** Most ran on serverless compute, few on classic. The records don't compare clouds or regions.",
-    `- **Today's behaviour, for every row.** Databricks changes. ${onNewest} rows were tested on Databricks CLI v${newestCli}, the other ${probes.length - onNewest} on an older version. Each week \`validate\` is repeated for all of them with the newest version, but not the deploy or the run.`,
-    `- **A full record, for the oldest rows.** ${undated} have no date, and some don't say how often they ran. A new rule needs at least two runs.`,
+    `- **Today's behaviour.** Databricks changes. ${older === 0 ? `All rows were tested on Databricks CLI v${newestCli}` : `${probes.length - older} rows were tested on Databricks CLI v${newestCli}, the other ${older} on another version`}, on the dates shown. Each week \`validate\` is repeated for all of them with the newest version, but not the deploy or the run.`,
     `- **That the inspector finds them all.** It says it can't check ${never.length} of them: ${list(never)}. It misses ${otherForms} more of the ${broken} bundles, another form of a mistake it does find. It finds ${needTarget.length} only once you pick a target: ${list(needTarget)}.`,
     "- **That `validate` was silent.** Getting past it means it reported no error. It prints a warning for a few of these.",
     "",

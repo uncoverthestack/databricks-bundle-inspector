@@ -4,6 +4,7 @@
   "mistake": "A task depends on both the true and the false outcome of the same condition",
   "happens": "The task is skipped and the run succeeds",
   "note": "docs/checks.md#depends_on_both_outcomes: Free Edition, Databricks CLI v1.30.0, 2026-12-08. The run succeeds and task down is skipped; the working variant joins a task from each branch with run_if AT_LEAST_ONE_SUCCESS.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

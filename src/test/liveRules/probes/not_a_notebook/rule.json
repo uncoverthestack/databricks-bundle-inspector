@@ -4,6 +4,7 @@
   "mistake": "A notebook task points at a plain Python file",
   "happens": "The file \"is not a notebook\"",
   "note": "Live, Databricks CLI v1.28.0, 2026-11-26, profile with serverless, 3 runs: validate stops: \"expected a notebook ... but got a file\". Control deployed and ran.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "fail",

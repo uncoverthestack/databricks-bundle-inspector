@@ -4,6 +4,7 @@
   "mistake": "A script has no `content`",
   "happens": "\"Script probe has no content\"",
   "note": "docs/checks.md#script_no_content: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. bundle run runs the script on this computer.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "fail",

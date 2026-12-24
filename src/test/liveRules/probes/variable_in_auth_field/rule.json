@@ -4,6 +4,7 @@
   "mistake": "`workspace.host` uses a variable",
   "happens": "The CLI compares the text `${var.host}` with your sign-in's host, and they don't match",
   "note": "docs/checks.md#variable_in_auth_field: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. The CLI takes the text as written, so it doesn't match the host of the sign-in profile. Signing in with DATABRICKS_HOST and DATABRICKS_TOKEN fails too, on a host name with a brace in it.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "fail",

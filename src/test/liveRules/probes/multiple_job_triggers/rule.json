@@ -4,6 +4,7 @@
   "mistake": "A job has both a `schedule` and a `trigger`",
   "happens": "\"Invalid trigger settings\"",
   "note": "docs/checks.md#multiple_job_triggers: deploy fails (CLI v1.28.0).",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

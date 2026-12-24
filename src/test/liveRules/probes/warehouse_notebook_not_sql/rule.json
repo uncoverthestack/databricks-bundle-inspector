@@ -4,6 +4,7 @@
   "mistake": "A notebook that runs on a SQL warehouse has a Python cell",
   "happens": "SQL warehouses \"only support executing SQL cells\"",
   "note": "docs/checks.md#warehouse_notebook_not_sql: serverless SQL warehouse, Databricks CLI v1.31.0, 2026-12-11.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

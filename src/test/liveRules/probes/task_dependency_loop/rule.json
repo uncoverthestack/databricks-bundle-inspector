@@ -4,6 +4,7 @@
   "mistake": "Two tasks wait for each other",
   "happens": "\"circular dependencies are not allowed\"",
   "note": "docs/checks.md#task_dependency_loop: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

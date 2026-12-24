@@ -2,7 +2,7 @@ import { describe, expect, test } from "@jest/globals";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { loadProbes, type Probe } from "../../liveRules/probes.js";
-import { stageOf, testedOn, testedRulesPage } from "../../liveRules/testedRules.js";
+import { stageOf, testedRulesPage } from "../../liveRules/testedRules.js";
 
 const root = path.resolve(__dirname, "../../../..");
 const read = (file: string) => readFileSync(path.join(root, file), "utf8").replace(/\r\n/g, "\n");
@@ -18,12 +18,13 @@ describe("docs/tested-rules.md", () => {
     expect(probes.filter((probe) => unusable(probe.mistake) || unusable(probe.happens)).map((probe) => probe.id)).toEqual([]);
   });
 
-  test("every probe's note has the Databricks CLI version it was tested on", () => {
-    expect(probes.filter((probe) => !testedOn(probe.note)).map((probe) => probe.id)).toEqual([]);
+  test("every probe says on which Databricks CLI, when and how often it was tested", () => {
+    const usable = ({ tested }: Probe) => /^\d+\.\d+\.\d+$/.test(tested?.cli) && /^\d{4}-\d{2}-\d{2}$/.test(tested.date) && tested.runs >= 2;
+    expect(probes.filter((probe) => !usable(probe)).map((probe) => probe.id)).toEqual([]);
   });
 });
 
-describe("where and when a mistake showed", () => {
+describe("where a mistake showed", () => {
   const probe = (check: string, broken: Probe["variants"][string]) => ({ check, variants: { broken } }) as unknown as Probe;
 
   test("a silent mistake whose bundle fails its own run is still silent", () => {
@@ -32,10 +33,5 @@ describe("where and when a mistake showed", () => {
 
   test("a mistake with several forms goes by the bundle that was run, not the check's first step", () => {
     expect(stageOf(probe("missing_pipeline_source", { validate: "pass", deploy: "pass", run: "fail" }))).toBe("run");
-  });
-
-  test("a version mentioned before the tested one isn't taken with its date", () => {
-    expect(testedOn("as written since CLI v1.13.0, fails (Databricks CLI v1.28.0, 2026-11-26)")).toEqual({ cli: "1.28.0", date: "2026-11-26" });
-    expect(testedOn("deploy fails (CLI v1.32.0).")).toEqual({ cli: "1.32.0" });
   });
 });

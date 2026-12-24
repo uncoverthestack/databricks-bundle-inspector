@@ -3,7 +3,8 @@
   "issue": 871,
   "mistake": "A task has an `environment_key` and a cluster on Databricks Runtime 15.4",
   "happens": "Refused: an environment needs serverless compute, or classic compute with environments mode",
-  "note": "Databricks CLI v1.30.0, 2026-12-06, two runs per variant. Broken and classic_control are deployment-only on classic-ireland-test: no cluster started. Runtime 15.4 plus an environment is rejected; removing the environment deploys. Serverless working deployed and ran on DEFAULT. Temporary jobs and workspace folders removed.",
+  "note": "docs/checks.md#environment_on_legacy_compute: runtime 15.4 plus an environment is refused; without the environment it deploys. Broken and classic_control are only deployed, so no cluster starts; the workspace must allow classic compute. Working runs on serverless.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

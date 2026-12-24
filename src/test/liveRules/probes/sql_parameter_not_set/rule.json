@@ -4,6 +4,7 @@
   "mistake": "A SQL file uses a parameter that neither the task nor the job passes",
   "happens": "`UNBOUND_SQL_PARAMETER`",
   "note": "docs/checks.md#sql_parameter_not_set: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. Needs a warehouse named \"Serverless Starter Warehouse\". In quotes, {{name}} stays as text and the query runs on it, which raise_error shows. Databricks fills it in with quotes of its own, so the working ones have none.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",
