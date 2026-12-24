@@ -86,7 +86,7 @@ describe("jobs only a target writes, with no target picked", () => {
 describe("resources only targets write, for the status bar's count (#1192)", () => {
   test("the recorded bundle: each job once, also when two targets write it, and in the status bar's words", async () => {
     const graph = await extractBundleGraph(preview(), ROOT);
-    expect(graph.targetOnlyResources).toEqual({ count: 2, targets: ["dev", "prod"] });
+    expect(graph.targetOnlyResources).toEqual({ count: 2, jobs: 2, targets: ["dev", "prod"] });
     expect(describeContents(bundleContents(graph))).toBe("3 resources: 1 job, plus 2 only in targets. 1 local file");
   });
 
@@ -95,7 +95,7 @@ describe("resources only targets write, for the status bar's count (#1192)", () 
       resources: { schemas: { raw: {} } },
       targets: { prod: { resources: { schemas: { sales: {} }, volumes: { sales: {} }, dashboards: null } }, empty: null },
     };
-    expect(findTargetOnlyResources(output)).toEqual({ count: 2, targets: ["prod"] });
+    expect(findTargetOnlyResources(output)).toEqual({ count: 2, jobs: 0, targets: ["prod"] });
   });
 
   test("near miss: a target that only changes the bundle's own resource adds nothing", () => {

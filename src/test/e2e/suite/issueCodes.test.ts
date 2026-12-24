@@ -449,8 +449,8 @@ export function issueCodesSuite() {
       const sidebarBundle = async () => (await vscode.commands.executeCommand<{
         bundles: Array<{ root: string; notChecked?: { description: string } }>;
       }>("databricksBundleInspector.test.sidebar"))?.bundles[0];
-      const statusBarText = async () => (await vscode.commands.executeCommand<{ view?: { text: string } }>(
-        "databricksBundleInspector.test.statusBar"))?.view?.text ?? "";
+      const statusBarView = async () => (await vscode.commands.executeCommand<{ view?: { text: string; tooltip: string } }>(
+        "databricksBundleInspector.test.statusBar"))?.view;
       try {
         for (const variablePaths of [true, false, true, false]) {
           const tasks = Array.from({ length: 1000 }, (_, index) =>
@@ -465,14 +465,15 @@ export function issueCodesSuite() {
             const data = await graph();
             return data?.inspectorIssues.filter(issue => issue.kind === "path_not_checked").length === expected;
           }, `${expected} unchecked paths in the graph after saving 1,000 tasks`);
-          // What wasn't checked is not a problem: the sidebar and the status bar say it, the Problems panel doesn't (#979).
+          // What wasn't checked is not a problem: the sidebar and the status bar's hover text say it, the Problems panel doesn't (#979, #1221).
           const line = expected ? `Pick a target to check ${expected} more` : undefined;
           await waitFor(async () => (await sidebarBundle())?.notChecked?.description === line, `the sidebar saying "${line}"`);
           await idle();
           assert.equal(notes().length, 0, "no Problems row for a path that wasn't checked");
-          assert.equal((await statusBarText()).includes("Pick a target to check"), variablePaths);
+          const shown = await statusBarView();
+          assert.match(shown?.text ?? "", /Bundle: \d+ problems?(, \d+ notes?)?$/, "with problems, the text keeps to problems and notes");
+          assert.equal(shown?.tooltip.endsWith(` ${expected} not checked: pick a target.`), variablePaths, shown?.tooltip);
           if (line) {
-            assert.ok((await statusBarText()).endsWith(` · ${line}`));
             // The sidebar's line opens the Not checked list in the graph.
             const root = (await sidebarBundle())!.root;
             await vscode.commands.executeCommand("databricksBundleInspector.sidebar.openNotChecked", { kind: "notChecked", root });

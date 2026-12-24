@@ -325,6 +325,10 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         tooltip.isTrusted = { enabledCommands: [STATUS_BAR_COMMAND] };
         tooltip.appendMarkdown(`\n[Show ${view.tooltipMore} more](command:${STATUS_BAR_COMMAND})`);
       }
+      if (view.tooltipEnd) {
+        tooltip.appendMarkdown("\n\n");
+        tooltip.appendText(view.tooltipEnd);
+      }
       statusBarItem.tooltip = tooltip;
     } else {
       statusBarItem.tooltip = view.tooltip;

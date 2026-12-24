@@ -25,6 +25,8 @@ const record = (value: unknown): Record<string, unknown> =>
 export interface TargetOnlyResources {
   /** Each resource once, also when several targets write it. */
   count: number;
+  /** Of those, the jobs. */
+  jobs: number;
   /** Every target that writes one of them, in the order the bundle lists them. */
   targets: string[];
 }
@@ -37,6 +39,7 @@ export function findTargetOnlyResources(cliOutput: unknown): TargetOnlyResources
   const bundle = record(cliOutput);
   const own = record(bundle.resources);
   const found = new Set<string>();
+  const jobs = new Set<string>();
   const targets = new Set<string>();
   for (const [target, settings] of Object.entries(record(bundle.targets))) {
     for (const [group, resources] of Object.entries(record(record(settings).resources))) {
@@ -44,11 +47,12 @@ export function findTargetOnlyResources(cliOutput: unknown): TargetOnlyResources
       for (const key of Object.keys(record(resources))) {
         if (Object.hasOwn(ownKeys, key)) continue;
         found.add(`${group}.${key}`);
+        if (group === "jobs") jobs.add(key);
         targets.add(target);
       }
     }
   }
-  return found.size > 0 ? { count: found.size, targets: [...targets] } : undefined;
+  return found.size > 0 ? { count: found.size, jobs: jobs.size, targets: [...targets] } : undefined;
 }
 
 /** A picked target's output has no `targets`, so this finds nothing then. */
