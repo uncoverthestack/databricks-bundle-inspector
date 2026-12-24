@@ -11,12 +11,12 @@ import TaskDetails from "./components/TaskDetails";
 import UsesRow from "./components/UsesRow";
 import { buildJobUses } from "../bundle/jobUses";
 import { oldVersionWords } from "../shared/comparedWith";
-import { boxesOf, boxMark, boxOf, changedFiles, changesOn, countEdits, editedFirst, filesWithSetting, markOf, reachOf, tasksFirst } from "./lib/bundleChanges";
-import { settingsBehind } from "./lib/bundleSettings";
-import { changesAsText } from "./lib/changesAsText";
+import { boxesOf, boxMark, boxOf, changedFiles, changesOn, countEdits, editedFirst, filesWithSetting, markOf, reachOf, tasksFirst } from "../bundle/diff/words/bundleChanges";
+import { settingsBehind } from "../bundle/diff/words/bundleSettings";
+import { changesAsText } from "../bundle/diff/words/changesAsText";
 import { markWaits } from "./lib/changedDrawing";
 import { placeOnDrawing } from "./lib/changesView";
-import { noChangesWords, notComparedNotes } from "./lib/compareWords";
+import { noChangesWords, notComparedNotes } from "../bundle/diff/words/compareWords";
 import { buildDagFlow } from "./lib/dagFlow";
 import { buildDisplayEdges } from "./lib/displayEdges";
 import { buildDisplayNodes, buildDisplayVariants } from "./lib/displayNodes";
@@ -31,8 +31,8 @@ import { UI_COLOR } from "./lib/vscodeTheme";
 /** @typedef {import("../bundle/diff/bundleDiff").DiffLocation} DiffLocation */
 /** @typedef {import("./lib/changesView").ComparedMessage} ComparedMessage */
 /** @typedef {import("./lib/changesView").ChangesInTab} ChangesInTab */
-/** @typedef {import("./lib/bundleChanges").PlacedChange} PlacedChange */
-/** @typedef {import("./lib/changeWords").ChangeKind} ChangeKind */
+/** @typedef {import("../bundle/diff/words/bundleChanges").PlacedChange} PlacedChange */
+/** @typedef {import("../bundle/diff/words/changeWords").ChangeKind} ChangeKind */
 
 const CANVAS = {
   backgroundColor: UI_COLOR.surface,
@@ -67,7 +67,7 @@ export default function ChangesApp({ latest, view, post }) {
 }
 
 const nothing = () => undefined;
-/** @type {import("./lib/bundleSettings").PlacedSetting[]} */
+/** @type {import("../bundle/diff/words/bundleSettings").PlacedSetting[]} */
 const NO_SETTINGS = [];
 /** @type {import("../bundle/diff/bundleDiff").ChangedFile[]} */
 const NO_FILES = [];

@@ -65,7 +65,7 @@ The same checks run from the command line, so a pull request can fail before any
 npx @uncoverthestack/databricks-bundle-inspector check
 ```
 
-It checks every bundle under the folder and exits with `1` when it finds errors. `--format github` shows the findings as annotations in a pull request, and `--target` checks a real target. [Command-line tool](https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/cli/README.md)
+It checks every bundle under the folder and exits with `1` when it finds errors. `--format github` shows the findings as annotations in a pull request, and `--target` checks a real target. `changes` in place of `check` reports what a pull request changes in each bundle, for its reviewers. [Command-line tool](https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/cli/README.md)
 
 ## Safety
 

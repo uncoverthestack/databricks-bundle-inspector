@@ -5,8 +5,8 @@ import type { BundleGraph, ParsedBundleConfig } from "../../bundle/graph/bundleG
 import { resolveExpressionForPreview } from "../../bundle/targetResolution.js";
 import type { ChangesMessage } from "../../shared/changesMessages.js";
 import { needsBranch } from "../../shared/comparedWith.js";
-import { moreIn, placeChanges, scopeOf, type MoreInTarget, type PlacedChange } from "./bundleChanges.js";
-import { placeSettings, type PlacedSetting } from "./bundleSettings.js";
+import { moreIn, placeChanges, scopeOf, type MoreInTarget, type PlacedChange } from "../../bundle/diff/words/bundleChanges.js";
+import { placeSettings, type PlacedSetting } from "../../bundle/diff/words/bundleSettings.js";
 import { mergeGraphs, mergeOverviews, type ChangedGraph, type ChangedOverview } from "./changedDrawing.js";
 import { displayResolvedValue } from "./headerItems.js";
 

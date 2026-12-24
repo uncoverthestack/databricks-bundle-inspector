@@ -2,15 +2,15 @@
  * Puts what the comparison found on the inspector's own boxes, tasks and lines (#1145). The
  * comparison only has facts; which box a change is on, and what is said there, is decided here.
  */
-import { startOf, wireFollower } from "../../bundle/diff/followWires.js";
-import type { BundleChange, ChangedFile as FileOfDiff, DiffLocation, DiffResource, DiffVersion, Edit, PathPart, Wire, WireEnd } from "../../bundle/diff/bundleDiff.js";
-import { BUNDLE_NAME } from "../../bundle/diff/ownNames.js";
-import { UNORDERED } from "../../bundle/diff/unorderedLists.js";
-import type { ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
-import type { ComparedDiff } from "../../shared/changesMessages.js";
+import { startOf, wireFollower } from "../followWires.js";
+import type { BundleChange, ChangedFile as FileOfDiff, DiffLocation, DiffResource, DiffVersion, Edit, PathPart, Wire, WireEnd } from "../bundleDiff.js";
+import { BUNDLE_NAME } from "../ownNames.js";
+import { UNORDERED } from "../unorderedLists.js";
+import type { ParsedBundleConfig } from "../../graph/bundleGraph.js";
+import type { ComparedDiff } from "../../../shared/changesMessages.js";
 import type { PlacedSetting } from "./bundleSettings.js";
 import { listed, plural, sentenceOf, settingWords, shortened, valueText, type ChangeForm, type SettingWords } from "./changeWords.js";
-import { resourceGroupWords } from "./overviewView.js";
+import { resourceGroupWords } from "../../../shared/resourceGroupWords.js";
 
 const lastSetting = (path: readonly PathPart[]): string => path.filter((part) => typeof part === "string").at(-1) ?? "";
 
@@ -629,17 +629,21 @@ export const onOneLine = (text: string): string => text.replace(/\s*[\r\n\u2028\
 /** A space beside the `~~` would keep it from striking the text through. */
 const valueOnOneLine = (text: string | undefined): string => (text === undefined ? "" : onOneLine(text).trim() || JSON.stringify(text));
 
+/** What is done to every name and value of a bundle before it goes into Markdown. */
+export type CleanText = (text: string) => string;
+const asItIs: CleanText = (text) => text;
+
 /** A change on one line of plain Markdown. */
-export function changeAsText(change: ToldChange, allTargets: number): string {
+export function changeAsText(change: ToldChange, allTargets: number, clean: CleanText = asItIs): string {
   const { lead, name, holdsValue, tail } = sentenceOf(change);
   const { before, after } = change;
   const value = change.hidden
-    ? "****"
-    : [before === undefined ? "" : `~~${valueOnOneLine(before)}~~`, valueOnOneLine(after)].filter(Boolean).join(" → ");
+    ? clean("****")
+    : [before === undefined ? "" : `~~${clean(valueOnOneLine(before))}~~`, after === undefined ? "" : clean(valueOnOneLine(after))].filter(Boolean).join(" → ");
   // A new variable can have no value of its own: each target gives it one.
-  const sentence = holdsValue ? [lead, value, tail].filter(Boolean).join(" ") : `${[lead, name, tail].filter(Boolean).join(" ")}${value === "" ? "" : `: ${value}`}`;
+  const sentence = holdsValue ? [clean(lead), value, clean(tail)].filter(Boolean).join(" ") : `${[lead, name, tail].filter(Boolean).map(clean).join(" ")}${value === "" ? "" : `: ${value}`}`;
   const only = onlyWords(change, allTargets);
   const lines = linesOf(change.files ?? []);
-  const names = change.files && change.inside !== "" ? `: ${change.files.map(({ file }) => file).join(", ")}` : "";
-  return `${sentence}${lines ? `, ${lineWords(lines)}` : ""}${names}${only ? ` (${only})` : ""}`;
+  const names = change.files && change.inside !== "" ? `: ${clean(change.files.map(({ file }) => file).join(", "))}` : "";
+  return `${sentence}${lines ? `, ${lineWords(lines)}` : ""}${names}${only ? ` (${clean(only)})` : ""}`;
 }

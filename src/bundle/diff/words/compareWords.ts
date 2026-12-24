@@ -3,13 +3,13 @@
  * it couldn't, and what it left out. Each list has every code the comparison can give, so a new one
  * fails the build until it has words.
  */
-import type { CannotCompare, ChangedFile, DiffLocation, DiffResource, DiffVersion, FileReason, NotAnalyzed } from "../../bundle/diff/bundleDiff.js";
-import type { Layer } from "../../bundle/diff/layers.js";
+import type { CannotCompare, ChangedFile, DiffLocation, DiffResource, DiffVersion, FileReason, NotAnalyzed } from "../bundleDiff.js";
+import type { Layer } from "../layers.js";
 import type { ChangeKind } from "./changeWords.js";
-import type { ComparedWith, CompareChoice } from "../../shared/changesMessages.js";
-import { needsBranch, oldVersionWords } from "../../shared/comparedWith.js";
+import type { ComparedWith, CompareChoice } from "../../../shared/changesMessages.js";
+import { needsBranch, oldVersionWords } from "../../../shared/comparedWith.js";
 import { plural } from "./changeWords.js";
-import { resourceGroupWords } from "./overviewView.js";
+import { resourceGroupWords } from "../../../shared/resourceGroupWords.js";
 
 const inOldVersion = (comparedWith: ComparedWith) => {
   const words = oldVersionWords(comparedWith);

@@ -136,6 +136,8 @@ What couldn't be compared is listed at the end of the panel, such as resources d
 
 Git has no record of where a colleague's branch started when you only checked it out. If it was made from `develop` and there is also a `main`, pick `develop` in the first menu, or other people's work on `develop` shows as well.
 
+The same comparison is also a report for reviewers of a pull request: [`databricks-bundle-inspector changes`](https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/cli/README.md#what-a-pull-request-changes).
+
 ## Sidebar
 
 The **Databricks Bundle Inspector** icon in the Activity Bar (a cube with a magnifier) opens a sidebar with two sections.

@@ -1,0 +1,3 @@
+Added
+
+- **Show reviewers what a pull request changes in your bundles** ([#104](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/104)). `databricks-bundle-inspector changes`, or `dabi changes`, writes the **Bundle Changes** tab as a Markdown report: what a deploy may delete or create again, what changed in each job and resource, in which targets, and a graph of the changed tasks. With `--format github` it is on the summary page of the pull request's run. It needs Git and Databricks CLI v1.26.0 or newer, no sign-in and no secret, and it never fails a run because of what changed.

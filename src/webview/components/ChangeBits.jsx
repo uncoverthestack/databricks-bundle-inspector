@@ -1,10 +1,10 @@
 // @ts-check
 import { Diff } from "lucide-react";
-import { lineWords } from "../lib/bundleChanges";
-import { plural } from "../lib/changeWords";
+import { lineWords } from "../../bundle/diff/words/bundleChanges";
+import { plural } from "../../bundle/diff/words/changeWords";
 import MoreToggle from "./MoreToggle";
 
-/** @typedef {import("../lib/bundleChanges").ChangeMark} ChangeMark */
+/** @typedef {import("../../bundle/diff/words/bundleChanges").ChangeMark} ChangeMark */
 
 /** Old text: red and struck through. A real <del>, so a screen reader can say so too. */
 /** @param {{ children: import("react").ReactNode }} props */

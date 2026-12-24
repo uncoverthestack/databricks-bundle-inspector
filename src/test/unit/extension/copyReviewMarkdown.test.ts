@@ -29,9 +29,10 @@ describe("escaping (#1040)", () => {
     expect(escapeMarkdown("~~gone~~ ~one~")).toBe("\\~\\~gone\\~\\~ \\~one\\~");
   });
 
-  test("#12 never links to an issue; run#12 and a # before a letter stay as written", () => {
+  test("#12 never links to an issue, and a # before a letter stays as written", () => {
     expect(withoutIssueReferences("#12 (#3) a #45")).toBe("#​12 (#​3) a #​45");
-    expect(withoutIssueReferences("run#12 #main")).toBe("run#12 #main");
+    // GitHub links these two when the user or the repository exists.
+    expect(withoutIssueReferences("run#12 a/b#3 #main")).toBe("run#\u200b12 a/b#\u200b3 #main");
     expect(escapeMarkdown("Batch #7")).toBe("Batch #​7");
   });
 

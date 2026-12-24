@@ -73,6 +73,7 @@ export class WrittenBundle {
   private parsed: ParsedFile[] | undefined;
   private readonly owners = new Map<string, Place[]>();
   private readonly lists = new Map<string, Listed>();
+  private readonly names = new WeakMap<Node, Map<string, Map<string, Place>>>();
 
   constructor(
     readonly version: DiffVersion,
@@ -179,13 +180,31 @@ export class WrittenBundle {
   private step(place: Place, part: PathPart, target: string | undefined): Place | undefined {
     // The CLI gives `compute_id` the name that replaced it.
     if (typeof part === "string") return this.child(place, part) ?? (part === "cluster_id" ? this.child(place, "compute_id") : undefined);
-    return this.items(place).find((item) => {
-      const written = entries(item.source.anchors, item.value).get(part.key)?.value;
-      const name = written ? this.plain({ source: item.source, value: written }) : undefined;
-      // A pipeline cluster without a label is the default one, and labels ignore case.
-      if (part.key === "label") return this.fill(String(name ?? "default"), target).toLowerCase() === part.value.toLowerCase();
-      return name !== undefined && name !== null && this.fill(String(name), target) === part.value;
-    });
+    // Labels ignore case.
+    return this.named(place, part.key, target).get(part.key === "label" ? part.value.toLowerCase() : part.value);
+  }
+
+  /** The items of a list by one of their fields, the first one of each name. Read once: every change in a long list looks for one. */
+  private named(list: Place, field: string, target: string | undefined): ReadonlyMap<string, Place> {
+    const node = this.node(list);
+    const lists = (node && this.names.get(node)) ?? new Map<string, Map<string, Place>>();
+    if (node) this.names.set(node, lists);
+    const id = JSON.stringify([field, target]);
+    let byName = lists.get(id);
+    if (!byName) {
+      byName = new Map();
+      for (const item of this.items(list)) {
+        const written = entries(item.source.anchors, item.value).get(field)?.value;
+        const name = written ? this.plain({ source: item.source, value: written }) : undefined;
+        // A pipeline cluster without a label is the default one.
+        if (field !== "label" && (name === undefined || name === null)) continue;
+        const text = this.fill(String(name ?? "default"), target);
+        const known = field === "label" ? text.toLowerCase() : text;
+        if (!byName.has(known)) byName.set(known, item);
+      }
+      lists.set(id, byName);
+    }
+    return byName;
   }
 
   /**

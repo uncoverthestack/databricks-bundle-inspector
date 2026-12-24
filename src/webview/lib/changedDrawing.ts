@@ -5,7 +5,7 @@
  */
 import type { BundleOverview, OverviewItem } from "../../bundle/bundleOverview.js";
 import type { BundleGraph } from "../../bundle/graph/bundleGraph.js";
-import type { PlacedChange } from "./bundleChanges.js";
+import type { PlacedChange } from "../../bundle/diff/words/bundleChanges.js";
 import { itemNote } from "./overviewView.js";
 import { UI_COLOR } from "./vscodeTheme.js";
 

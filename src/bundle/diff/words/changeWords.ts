@@ -2,10 +2,10 @@
  * What the Bundle Changes tab calls a change (#1145): the kind of setting, its name, and what
  * happened to it. A bare name such as `country` says nothing, so its kind always goes in front.
  */
-import type { BundleChange, PathPart } from "../../bundle/diff/bundleDiff.js";
-import type { Layer } from "../../bundle/diff/layers.js";
-import { OWN_NAMES } from "../../bundle/diff/ownNames.js";
-import { resourceGroupWords } from "./overviewView.js";
+import type { BundleChange, PathPart } from "../bundleDiff.js";
+import type { Layer } from "../layers.js";
+import { OWN_NAMES } from "../ownNames.js";
+import { resourceGroupWords } from "../../../shared/resourceGroupWords.js";
 
 /** The kinds of change in the tab: those of resources, and the bundle's own settings. */
 export type ChangeKind = Layer | "settings";

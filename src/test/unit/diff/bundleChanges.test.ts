@@ -1,11 +1,11 @@
 import { describe, expect, test } from "@jest/globals";
-import { boxMark, changeAsText, changedFiles, changesOn, checksOf, countEdits, editedFirst, filesNamed, foldAlike, joinedWords, markOf, onlyWords, reachOf, resourceLines, scopeOf, tasksFirst, type PlacedChange } from "../../../webview/lib/bundleChanges.js";
-import { changesAsText } from "../../../webview/lib/changesAsText.js";
-import { settingAsText } from "../../../webview/lib/bundleSettings.js";
-import { listed, plural, shortened, valueText } from "../../../webview/lib/changeWords.js";
+import { boxMark, changeAsText, changedFiles, changesOn, checksOf, countEdits, editedFirst, filesNamed, foldAlike, joinedWords, markOf, onlyWords, reachOf, resourceLines, scopeOf, tasksFirst, type PlacedChange } from "../../../bundle/diff/words/bundleChanges.js";
+import { changesAsText } from "../../../bundle/diff/words/changesAsText.js";
+import { settingAsText } from "../../../bundle/diff/words/bundleSettings.js";
+import { listed, plural, shortened, valueText } from "../../../bundle/diff/words/changeWords.js";
 import { goneSentence, resourceGroupWords } from "../../../webview/lib/overviewView.js";
 import { RECREATE_SETTINGS } from "../../../bundle/diff/recreateSettings.js";
-import { notComparedNotes } from "../../../webview/lib/compareWords.js";
+import { notComparedNotes } from "../../../bundle/diff/words/compareWords.js";
 import { changedBundle } from "../../changedBundle.js";
 
 /** Each change as `where: sentence`, as the tab says it. */

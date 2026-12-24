@@ -1,16 +1,16 @@
 // @ts-check
 import { useState } from "react";
-import { changedFiles, checksOf, countEdits, filesNamed, foldAlike, joinedWords, linesOf, onlyWords, resourceLines, variableWords } from "../lib/bundleChanges";
-import { KIND_WORDS, plural, sentenceOf } from "../lib/changeWords";
+import { changedFiles, checksOf, countEdits, filesNamed, foldAlike, joinedWords, linesOf, onlyWords, resourceLines, variableWords } from "../../bundle/diff/words/bundleChanges";
+import { KIND_WORDS, plural, sentenceOf } from "../../bundle/diff/words/changeWords";
 import { taskWords } from "../lib/overviewView";
 import { Before, LineCount, MoreButton, OldNew, OpenDiff } from "./ChangeBits";
 
-/** @typedef {import("../lib/bundleChanges").PlacedChange} PlacedChange */
-/** @typedef {import("../lib/bundleChanges").ToldChange} ToldChange */
-/** @typedef {import("../lib/bundleSettings").PlacedSetting} PlacedSetting */
-/** @typedef {import("../lib/changeWords").ChangeKind} ChangeKind */
-/** @typedef {import("../lib/bundleChanges").MoreInTarget} MoreInTarget */
-/** @typedef {import("../lib/bundleChanges").Reached} Reached */
+/** @typedef {import("../../bundle/diff/words/bundleChanges").PlacedChange} PlacedChange */
+/** @typedef {import("../../bundle/diff/words/bundleChanges").ToldChange} ToldChange */
+/** @typedef {import("../../bundle/diff/words/bundleSettings").PlacedSetting} PlacedSetting */
+/** @typedef {import("../../bundle/diff/words/changeWords").ChangeKind} ChangeKind */
+/** @typedef {import("../../bundle/diff/words/bundleChanges").MoreInTarget} MoreInTarget */
+/** @typedef {import("../../bundle/diff/words/bundleChanges").Reached} Reached */
 /** @typedef {import("../../bundle/diff/bundleDiff").DiffLocation} DiffLocation */
 /** @typedef {(location: DiffLocation) => void} OpenLocation */
 /** @typedef {{ has: (id: string) => boolean, set: (id: string, open: boolean) => void }} OpenLists The long lists shown in full, by name, kept while a box is looked at. */
@@ -291,7 +291,7 @@ export function MoreIn({ more, where = "", onTarget, row = false }) {
 }
 
 /** One edit that shows in many resources: said once, with the resources behind it. */
-/** @param {{ fold: import("../lib/bundleChanges").Fold, boxLabel: (box: string) => string, onPick: (change: PlacedChange) => void, allTargets: number }} props */
+/** @param {{ fold: import("../../bundle/diff/words/bundleChanges").Fold, boxLabel: (box: string) => string, onPick: (change: PlacedChange) => void, allTargets: number }} props */
 function FoldedChange({ fold: { list, boxes }, boxLabel, onPick, allTargets }) {
   const [open, setOpen] = useState(false);
   const first = /** @type {PlacedChange} */ (list[0]);
@@ -364,7 +364,7 @@ function BundleSettings({ settings, openLists, ...row }) {
 }
 
 /** One warning for all that one edited variable does to several resources, with each of them by name. */
-/** @param {{ check: import("../lib/bundleChanges").JoinedCheck, boxLabel: (box: string) => string, openLists: OpenLists, onPick: (change: PlacedChange) => void, onOpenLocation: OpenLocation, allTargets: number }} props */
+/** @param {{ check: import("../../bundle/diff/words/bundleChanges").JoinedCheck, boxLabel: (box: string) => string, openLists: OpenLists, onPick: (change: PlacedChange) => void, onOpenLocation: OpenLocation, allTargets: number }} props */
 function JoinedCard({ check, boxLabel, openLists, onPick, onOpenLocation, allTargets }) {
   const { id, list, boxes, variables, isAlike, kinds } = check;
   const first = /** @type {PlacedChange} */ (list[0]);
@@ -461,7 +461,7 @@ function ShortList({ changes, boxLabel, openLists, onPick }) {
 }
 
 /** Files by name, each leading to its diff. */
-/** @param {{ files: import("../lib/compareWords").NotComparedNote["files"], onOpenDiff: (file: string) => void }} props */
+/** @param {{ files: import("../../bundle/diff/words/compareWords").NotComparedNote["files"], onOpenDiff: (file: string) => void }} props */
 function FileLinks({ files, onOpenDiff }) {
   const [open, setOpen] = useState(false);
   return (
@@ -479,7 +479,7 @@ function FileLinks({ files, onOpenDiff }) {
   );
 }
 
-/** @param {{ notes: readonly import("../lib/compareWords").NotComparedNote[], onOpenLocation: OpenLocation, onOpenDiff: (file: string) => void }} props */
+/** @param {{ notes: readonly import("../../bundle/diff/words/compareWords").NotComparedNote[], onOpenLocation: OpenLocation, onOpenDiff: (file: string) => void }} props */
 function NotCompared({ notes, onOpenLocation, onOpenDiff }) {
   if (notes.length === 0) return null;
   return (
@@ -509,7 +509,7 @@ function NotCompared({ notes, onOpenLocation, onOpenDiff }) {
  *   target: string | null,
  *   targets: readonly string[],
  *   more: readonly MoreInTarget[],
- *   notes: readonly import("../lib/compareWords").NotComparedNote[],
+ *   notes: readonly import("../../bundle/diff/words/compareWords").NotComparedNote[],
  *   otherFiles: readonly import("../../bundle/diff/bundleDiff").ChangedFile[],
  *   boxLabel: (box: string) => string,
  *   onPick: (change: PlacedChange) => void,
