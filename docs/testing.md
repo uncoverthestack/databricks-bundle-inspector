@@ -72,7 +72,7 @@ You don't need to run these locally unless one fails on your pull request.
 | **CI**: Build, Test, Lint, Audit | Unit tests with coverage floors, semantic test, lint, webview type check, changelog check, build | Every pull request |
 | **CI**: Test (Windows) | Unit tests on Windows | Every pull request |
 | **CI**: CLI package | Builds and packs the command-line tool on each OS | Every pull request (Windows and Linux only for now) and every push to `main` |
-| **Databricks CLI compatibility** | The suites under "Through a real Databricks CLI" below, on Databricks CLI 0.299.2 and the latest | Every pull request, the merge queue, Mondays |
+| **Databricks CLI compatibility** | The suites under "Through a real Databricks CLI" below, on Databricks CLI 0.299.2 and the latest | Every pull request, the merge queue, Saturdays |
 | **Findings on real bundles** | The inspector before and after your change on about 870 real bundles | Pull requests that change the checks or the command-line tool |
 | **E2E** | Every VS Code end-to-end suite on Windows, Linux and macOS | The merge queue (Windows and Linux only for now) and releases (on a pull request only its summary job runs) |
 | **Databricks Runtime dates** | Runtime end-of-support dates against the Databricks docs | Pull requests that touch them, weekly |
@@ -109,7 +109,9 @@ v1.30.0 (December 5, 2026), the working variant passed and the other failed at r
 
 [databricks-cli-facts.txt](databricks-cli-facts.txt) records what the Databricks CLI does when a resource leaves the bundle, and when each setting of each resource type is changed, added or removed: update the resource, or delete it and create it again. The Bundle Changes tab warns from these answers.
 
-`npm run test:cli-facts` asks the installed CLI again, for every type and setting in `databricks bundle schema`, and fails with the lines that differ. It takes about a minute and needs no sign-in: the CLI talks to a pretend workspace on your computer. The weekly CLI workflow runs it on the latest release.
+`npm run test:cli-facts` asks the installed CLI again, for every type and setting in `databricks bundle schema`, and fails with the lines that differ. It takes about a minute and needs no sign-in: the CLI talks to a pretend workspace on your computer. The CLI workflow runs it on the latest release every Saturday, the day before our release, and keeps one issue open with the lines that changed. On a pull request it runs on the release the record names, so a new CLI release never fails somebody's pull request.
+
+Before a release, run it once more, in case a CLI came out since: `gh workflow run cli-compat.yml`, or `npm run test:cli-facts` with the latest CLI on your PATH.
 
 When a new release differs:
 

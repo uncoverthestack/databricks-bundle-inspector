@@ -7,7 +7,8 @@ name: Databricks CLI compatibility
 
 on:
   schedule:
-    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+    # Saturdays 06:00 UTC, the day before the weekly release. GitHub can start it hours late.
+    - cron: "0 6 * * 6"
   workflow_dispatch:
   pull_request:
     branches: [main]
@@ -54,6 +55,7 @@ jobs:
         run: npm run deps:repair-native
 
       - name: Install Databricks CLI
+        id: cli
         env:
           CLI_VERSION: ${{ matrix.cli }}
         run: |
@@ -102,11 +104,47 @@ jobs:
 
       # What a deploy does with every setting, against a fake workspace on 127.0.0.1. The Bundle
       # Changes tab warns from these answers. When a new release differs, the weekly run fails
-      # with the lines that changed: `npm run cli-facts:update` writes them. A pull request only
-      # compares with the release the record was made from.
+      # with the lines that changed: `npm run cli-facts:update` writes them. A new release differs
+      # for everyone at once, so a pull request asks the release the record was made from.
+      # Runs when an earlier step failed too: a release with new types can fail those first (#1207).
+      - name: Install the Databricks CLI the record was made from
+        id: recorded
+        if: ${{ !cancelled() && steps.cli.outcome == 'success' && matrix.cli == 'latest' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        run: |
+          set -euo pipefail
+          version="$(sed -nE '1s/.*Databricks CLI v([0-9]+\.[0-9]+\.[0-9]+)\..*/\1/p' docs/databricks-cli-facts.txt)"
+          if [ -z "$version" ]; then
+            echo "The first line of docs/databricks-cli-facts.txt names no Databricks CLI version."
+            exit 1
+          fi
+          archive="databricks_cli_${version}_linux_amd64.tar.gz"
+          base="https://github.com/databricks/cli/releases/download/v${version}"
+          workdir="$RUNNER_TEMP/databricks-cli-recorded"
+          mkdir -p "$workdir"
+          cd "$workdir"
+          curl -fsSLO "$base/$archive"
+          curl -fsSLO "$base/databricks_cli_${version}_SHA256SUMS"
+          grep " ${archive}\$" "databricks_cli_${version}_SHA256SUMS" | sha256sum --check -
+          tar -xzf "$archive" databricks
+          echo "command=$workdir/databricks" >> "$GITHUB_OUTPUT"
+
       - name: What a deploy does with every setting
-        if: matrix.cli == 'latest'
+        id: facts
+        if: ${{ !cancelled() && steps.cli.outcome == 'success' && steps.recorded.outcome != 'failure' && matrix.cli == 'latest' }}
+        env:
+          # Empty in the weekly run and by hand: the latest release, installed above.
+          SEMANTIC_CLI_COMMAND: ${{ steps.recorded.outputs.command }}
+          CLI_FACTS_CHANGES: ${{ runner.temp }}/cli-facts-changes.txt
         run: npm run test:cli-facts
+
+      - name: Keep the lines that changed
+        if: ${{ !cancelled() && steps.facts.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cli-facts-changes
+          path: ${{ runner.temp }}/cli-facts-changes.txt
+          if-no-files-found: ignore
+          retention-days: 30
 
       # The random task-graph test with 20,000 jobs instead of the 400 every push runs
       # (about 2 minutes). It doesn't use the CLI, so once per run, not per CLI version.
@@ -116,3 +154,52 @@ jobs:
         env:
           RANDOM_RUNS: "20000"
         run: npx jest src/test/unit/extension/jobStructure.random.test.ts
+
+  # Checks out and runs no repository code, so the write permission never reaches it. Weekly run
+  # only: whoever starts a run by hand, or opens a pull request, sees it fail (#1207).
+  report:
+    name: Open or update the issue
+    needs: compat
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - name: Keep one issue open with what failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="The weekly run on the latest Databricks CLI failed"
+          body="$RUNNER_TEMP/body.md"
+          {
+            echo "What failed, by Databricks CLI version:"
+            echo
+            gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --jq '.jobs[] | select(.conclusion == "failure") | "- \(.name): \([.steps[] | select(.conclusion == "failure") | .name] | join(", "))"'
+          } > "$body"
+          # Only there when the record of what a deploy does differs.
+          if gh run download "$RUN_ID" --repo "$REPO" --name cli-facts-changes --dir "$RUNNER_TEMP/changes"; then
+            changes="$RUNNER_TEMP/changes/cli-facts-changes.txt"
+            {
+              echo
+              echo "Lines of \`docs/databricks-cli-facts.txt\` that changed ($(wc -l < "$changes" | tr -d ' ') in all, at most 200 shown):"
+              echo
+              echo '```diff'
+              head -n 200 "$changes" | cut -c 1-250
+              echo '```'
+              echo
+              echo "To fix, follow \"When a new release differs\" in \`docs/testing.md\`."
+            } >> "$body"
+          fi
+          printf '\nRun: %s\n\ncc @cornzyblack\n' "$RUN_URL" >> "$body"
+          number=$(gh issue list --repo "$REPO" --state open --search "in:title \"$title\"" --json number,title --jq "[.[] | select(.title == \"$title\") | .number][0] // empty")
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --repo "$REPO" --body-file "$body"
+          else
+            gh issue create --repo "$REPO" --title "$title" --body-file "$body"
+          fi
