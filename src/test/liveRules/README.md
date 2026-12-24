@@ -20,3 +20,13 @@ npm run live-rules -- --profile <profile> --variant broken --show-output   # why
 - Steps marked `unknown` are rules not confirmed yet: the run says what happened without failing. Once two runs agree, write the step in `rule.json`, `docs/checks.md` and `src/bundle/checkList.ts` (#648).
 - Run it on release day with the newest Databricks CLI, and after a CLI release that mentions bundles.
 - Every new check needs a probe before it ships: [Adding a check](../../../docs/adding-a-check.md).
+
+## When a new CLI starts catching something
+
+Each week, `.github/workflows/cli-now-catches.yml` runs `bundle validate` on every probe with two Databricks CLI versions: the one in `.github/databricks-cli-version`, which is the last one reviewed, and the newest release. If any bundle gets a different answer, it keeps one issue open that lists them. It needs no sign-in, because a pretend workspace on the runner answers the CLI, and it deploys nothing. So it can't see what changes at deploy or in a run: the live probes above are for that.
+
+```sh
+npm run live-rules:cli-changes -- --before <older databricks> --after <newer databricks>
+```
+
+After going through the list, set `.github/databricks-cli-version` to the newer version. If validate now does something else, update the probe's `rule.json` too: the comparison stops with an error when neither version does what `rule.json` says.

@@ -1,0 +1,116 @@
+name: Databricks CLI now catches
+
+# Many checks exist because the Databricks CLI doesn't catch the mistake. Each week this
+# validates the live rule probes, one small broken bundle or more per check, with the version
+# in .github/databricks-cli-version (the last one reviewed) and with the newest release (#744).
+# If `bundle validate` answers differently, it keeps one issue open that names the checks, so
+# we can drop one or point to the CLI's message. No sign-in: a pretend workspace answers.
+
+on:
+  schedule:
+    - cron: "45 6 * * 1" # Mondays 06:45 UTC
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/databricks-cli-version"
+      - ".github/workflows/cli-now-catches.yml"
+      - "scripts/build-live-rules.mjs"
+      - "src/test/integration/fakeWorkspace.ts"
+      - "src/test/liveRules/*.ts"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Validate the probes with both versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      report: ${{ steps.compare.outputs.report }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      # Only esbuild and yaml are needed, so no package install scripts run.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install both Databricks CLI versions
+        run: |
+          set -euo pipefail
+          reviewed=$(tr -d '[:space:]' < .github/databricks-cli-version)
+          # Follow the web redirect: the GitHub API is blocked for the databricks org
+          # by an IP allow list, but release pages and downloads are public.
+          latest_url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/databricks/cli/releases/latest)"
+          latest="${latest_url##*/v}"
+          for pair in "before $reviewed" "after $latest"; do
+            read -r name version <<< "$pair"
+            archive="databricks_cli_${version}_linux_amd64.tar.gz"
+            base="https://github.com/databricks/cli/releases/download/v${version}"
+            mkdir -p "$RUNNER_TEMP/$name"
+            cd "$RUNNER_TEMP/$name"
+            curl -fsSLO "$base/$archive"
+            curl -fsSLO "$base/databricks_cli_${version}_SHA256SUMS"
+            grep " ${archive}\$" "databricks_cli_${version}_SHA256SUMS" | sha256sum --check -
+            tar -xzf "$archive" databricks
+          done
+          echo "Last reviewed $reviewed, newest $latest" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compare what validate says
+        id: compare
+        run: |
+          set -euo pipefail
+          npm run live-rules:cli-changes -- --before "$RUNNER_TEMP/before/databricks" --after "$RUNNER_TEMP/after/databricks" --report "$RUNNER_TEMP/report.md"
+          if [ -f "$RUNNER_TEMP/report.md" ]; then
+            cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+            end="end-$(openssl rand -hex 16)"
+            # An issue body holds 65,536 characters.
+            { echo "report<<$end"; head -c 60000 "$RUNNER_TEMP/report.md"; echo; echo "$end"; } >> "$GITHUB_OUTPUT"
+          else
+            echo "No difference." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # Checks out and runs no repository code, so the write permission never reaches it. Weekly runs
+  # and runs by hand only: a pull request shows the report in its run's summary.
+  report:
+    name: Open or update the issue
+    needs: compare
+    if: needs.compare.outputs.report != '' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Keep one issue open with the newest report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPORT: ${{ needs.compare.outputs.report }}
+        run: |
+          title="A newer Databricks CLI validates some checks' bundles differently"
+          body="$REPORT
+
+          Run: $RUN_URL
+
+          cc @cornzyblack"
+          number=$(gh issue list --repo "$REPO" --state open --search "in:title \"$title\"" --json number,title --jq "[.[] | select(.title == \"$title\") | .number][0] // empty")
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --repo "$REPO" --body "$body"
+          else
+            gh issue create --repo "$REPO" --title "$title" --body "$body"
+          fi
