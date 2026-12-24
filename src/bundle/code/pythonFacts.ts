@@ -91,6 +91,11 @@ export interface PythonFacts {
    * `if False:` is left out, as it never runs.
    */
   imports?: string[];
+  /**
+   * The imports at the top level of the file, which always run and whose failure nothing
+   * catches (#480): `from a.b import c` is module `a.b` with the name `c`.
+   */
+  topImports?: Array<{ module: string; names: string[]; start: number }>;
   /** Spark settings read and set by name (#1125). */
   sparkConf?: SparkConfFacts;
 }
@@ -873,8 +878,26 @@ function readFacts(root: SyntaxNode): PythonFacts {
     ...(taskValuePassOffset !== undefined ? { passesTaskValues: true as const } : {}),
     ...(widgetPassOffset !== undefined ? { passesWidgetsOffset: widgetPassOffset } : {}),
     ...importsOf(root),
+    ...topImportsOf(root),
     ...(sparkConf ? { sparkConf } : {}),
   };
+}
+
+/** See {@link PythonFacts.topImports}. */
+function topImportsOf(root: SyntaxNode): Pick<PythonFacts, "topImports"> {
+  const found: NonNullable<PythonFacts["topImports"]> = [];
+  const written = (name: SyntaxNode | null) => (name?.type === "aliased_import" ? child(name, "name") : name)?.text.replace(/\s+/g, "");
+  for (const node of namedChildren(root)) {
+    if (node.hasError) continue;
+    const names = node.childrenForFieldName("name").map(written).filter((name): name is string => !!name);
+    if (node.type === "import_statement") {
+      found.push(...names.map((module) => ({ module, names: [], start: node.startIndex })));
+    } else if (node.type === "import_from_statement") {
+      const module = child(node, "module_name")?.text.replace(/\s+/g, "");
+      if (module) found.push({ module, names, start: node.startIndex });
+    }
+  }
+  return found.length > 0 ? { topImports: found } : {};
 }
 
 /** See {@link PythonFacts.imports}. */

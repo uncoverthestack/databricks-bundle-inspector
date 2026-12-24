@@ -18,6 +18,7 @@ import { rejectedVariable, suggestReference } from "./settingVariables.js";
 import { notebookHeaderFor, NOTEBOOK_MARKER_RULE_CLI_VERSION, type NotebookHeaderRule, type NotebookPathProblem } from "./notebookFiles.js";
 import { createSyncExclusion, ignoreFileLabel, syncsFromBundleRoot, type SyncExclusion, type UploadSyncLimitation } from "./syncRules.js";
 import { globSync, hasGlobCharacters } from "./goGlob.js";
+import { importUploadIssues, mayInstall, pipelineMayInstall } from "./localImports.js";
 import { mayBeBuilt, requirementsFile, wheelBuildHint } from "./localLibraries.js";
 import { findUnloadedResourceFiles, readIncludeEntries } from "./includeFiles.js";
 import { writtenValueAt } from "./quickFix.js";
@@ -936,7 +937,16 @@ function buildInspectorIssuesIndexed(
         issues.push(...(sqlAnalysis[taskIndex]?.parts[partIndex]?.findings ?? []));
         issues.push(...runTargetIssues(graph, task, data, syncExclusionOf, bundleRoot));
         const raw = task.data as { for_each_task?: { task?: unknown } } | undefined;
-        issues.push(...warehouseCellIssues(graph, task, data, partIndex === 0 ? raw : raw?.for_each_task?.task));
+        const rawPart = partIndex === 0 ? raw : raw?.for_each_task?.task;
+        issues.push(...warehouseCellIssues(graph, task, data, rawPart));
+        for (const ref of data.fileReferences) {
+          // A file that isn't uploaded itself has its own finding, below.
+          if (ref.source === "GIT" || !ref.resolvedPath || excludedFromSync(ref.resolvedPath)) continue;
+          const imports = nodeWithId(graph, `file:${ref.resolvedPath}`)?.codeFacts?.localImports;
+          if (!imports) continue;
+          const rawJob = nodeWithId(graph, task.parentId ?? data.parentJobId)?.data;
+          issues.push(...importUploadIssues({ taskId: task.id, taskName: task.displayName, yamlPath: ref.yamlPath }, imports, mayInstall(rawPart, rawJob), syncExclusionOf, bundleRoot));
+        }
       }
     }
 
@@ -1292,6 +1302,14 @@ function buildInspectorIssuesIndexed(
   issues.push(...pipelineSelectionIssues(graph));
   issues.push(...continuousPipelineTaskIssues(graph, parsedBundle, targetName));
   issues.push(...pipelineSettingIssues(graph, parsedBundle, bundleRoot));
+  for (const pipeline of graph.nodes) {
+    if (!pipeline.pipelineLocalImports) continue;
+    const owner = { resourceId: pipeline.id, yamlPath: `${pipeline.id}.libraries` };
+    const installed = pipelineMayInstall(pipeline.data);
+    const found = pipeline.pipelineLocalImports.flatMap((imports) => importUploadIssues(owner, imports, installed, syncExclusionOf, bundleRoot));
+    // One finding per module, at the first source that imports it.
+    issues.push(...found.filter((issue, index) => found.findIndex((other) => other.id === issue.id) === index));
+  }
   issues.push(...alertColumnIssues(graph));
   issues.push(...resourcePathIssues(graph));
   issues.push(...taskValueIssues(graph));

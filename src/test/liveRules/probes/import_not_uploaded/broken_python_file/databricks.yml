@@ -1,0 +1,21 @@
+bundle:
+  name: __NAME__
+sync:
+  exclude: ["src/helpers.py"]
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      performance_target: PERFORMANCE_OPTIMIZED
+      timeout_seconds: 600
+      environments:
+        - environment_key: e
+          spec: { environment_version: "4" }
+      tasks:
+        - task_key: t
+          environment_key: e
+          spark_python_task: { python_file: ./src/main.py }

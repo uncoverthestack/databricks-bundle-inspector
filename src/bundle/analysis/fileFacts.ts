@@ -9,6 +9,8 @@ export interface FileCodeFacts {
   taskValueUsage?: import("../taskFileDetections.js").TaskValueUsage;
   /** This notebook's `%run` and `dbutils.notebook.run`, then the `%run` lines of the notebooks it loads. */
   runTargets?: import("../taskFileDetections.js").RunTarget[];
+  /** The local modules this notebook or Python file imports (#480). */
+  localImports?: import("../localImports.js").LocalImports;
   /** The first cell a SQL warehouse can't run, here or in a notebook run with `%run` (#934). */
   nonSqlCell?: import("../taskFileDetections.js").NonSqlCellFound;
   sqlParameterMarkers?: Array<{ name: string; line: number }>;

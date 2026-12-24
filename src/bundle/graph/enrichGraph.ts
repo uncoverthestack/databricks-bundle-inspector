@@ -6,6 +6,7 @@ import { detectSecretInNotebook } from "../taskFileDetections.js";
 import { matchSecretScope } from "../resources/secretScope.js";
 import { bundleSecretScopes, type BundleGraph, type BundleGraphNode } from "./bundleGraph.js";
 import { buildPipelineDataFlow, type DataFlowFile } from "../pipelineDataFlow.js";
+import { findLocalImports } from "../localImports.js";
 import { pipelineSettingUse } from "../pipelineSettings.js";
 import { readPipelineSql } from "../pipelineSql.js";
 import type { BundleEdge } from "./edges.js";
@@ -209,8 +210,14 @@ export async function enrichGraphWithFileContent(
       .map(async (pipeline) => {
         const flow = await pipelineDataFlowOf(pipeline, pipelineSources.get(pipeline.id)!, (file) => failed(pipeline.id, file, "SQL data flow"));
         const settings = await settingUseOf(pipeline, pipelineSources.get(pipeline.id)!, graph.sourceUpload?.root, (file) => failed(pipeline.id, file, "pipeline settings"));
-        if (flow || settings) {
-          nodeMap.set(pipeline.id, { ...pipeline, ...(flow ? { pipelineDataFlow: flow } : {}), ...(settings ? { pipelineSettingUse: settings } : {}) });
+        const imports = await localImportsOf(pipeline, pipelineSources.get(pipeline.id)!, (file) => failed(pipeline.id, file, "imports"));
+        if (flow || settings || imports.length > 0) {
+          nodeMap.set(pipeline.id, {
+            ...pipeline,
+            ...(flow ? { pipelineDataFlow: flow } : {}),
+            ...(settings ? { pipelineSettingUse: settings } : {}),
+            ...(imports.length > 0 ? { pipelineLocalImports: imports } : {}),
+          });
         }
       }),
   );
@@ -242,6 +249,17 @@ async function settingUseOf(pipeline: BundleGraphNode, sources: PipelineSources,
     ...(bundleRoot ? [bundleRoot, join(bundleRoot, "src")] : []),
   ];
   return pipelineSettingUse(files, roots, failed);
+}
+
+/** The local modules a pipeline's Python sources import (#480). */
+async function localImportsOf(pipeline: BundleGraphNode, sources: PipelineSources, failed: (file: string) => void) {
+  const rootPath = pipeline.data.root_path;
+  if (typeof rootPath === "string" && (rootPath.includes("${") || !pipeline.sourceFile)) return [];
+  const root = typeof rootPath === "string" ? resolve(dirname(pipeline.sourceFile!), rootPath) : undefined;
+  const found = await Promise.all(sources.files
+    .filter((file) => [".py", ".ipynb"].includes(extname(file).toLowerCase()))
+    .map((file) => findLocalImports(file, [], root).catch(() => { failed(file); return undefined; })));
+  return found.filter((imports) => imports !== undefined);
 }
 
 /** Text values of a pipeline's `configuration`, which its SQL reads as `${key}`. */

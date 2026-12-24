@@ -1,0 +1,151 @@
+{
+  "bundle": {
+    "name": "imports_not_uploaded"
+  },
+  "resources": {
+    "jobs": {
+      "fine": {
+        "environments": [
+          {
+            "environment_key": "with_wheel",
+            "spec": {
+              "dependencies": [
+                "./dist/helpers-1.0-py3-none-any.whl"
+              ],
+              "environment_version": "4"
+            }
+          }
+        ],
+        "name": "fine",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/fine.py"
+            },
+            "task_key": "imports"
+          },
+          {
+            "environment_key": "with_wheel",
+            "spark_python_task": {
+              "python_file": "./src/main.py"
+            },
+            "task_key": "wheel"
+          }
+        ]
+      },
+      "not_uploaded": {
+        "environments": [
+          {
+            "environment_key": "default",
+            "spec": {
+              "dependencies": [
+                "pandas==2.2.3"
+              ],
+              "environment_version": "4"
+            }
+          }
+        ],
+        "name": "not_uploaded",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/notebook.py"
+            },
+            "task_key": "notebook"
+          },
+          {
+            "environment_key": "default",
+            "spark_python_task": {
+              "python_file": "./src/main.py"
+            },
+            "task_key": "python_file"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./src/through_a_module.py"
+            },
+            "task_key": "through_a_module"
+          },
+          {
+            "for_each_task": {
+              "inputs": "[1, 2]",
+              "task": {
+                "notebook_task": {
+                  "notebook_path": "./src/in_a_loop.py"
+                },
+                "task_key": "each_inner"
+              }
+            },
+            "task_key": "each"
+          }
+        ]
+      }
+    },
+    "pipelines": {
+      "beside_the_source": {
+        "catalog": "main",
+        "libraries": [
+          {
+            "file": {
+              "path": "./pipeline/orders.py"
+            }
+          },
+          {
+            "file": {
+              "path": "./pipeline/returns.py"
+            }
+          }
+        ],
+        "name": "beside_the_source",
+        "schema": "default",
+        "serverless": true
+      },
+      "own_cluster": {
+        "catalog": "main",
+        "clusters": [
+          {
+            "label": "default",
+            "num_workers": 1
+          }
+        ],
+        "libraries": [
+          {
+            "file": {
+              "path": "./pipeline/orders.py"
+            }
+          }
+        ],
+        "name": "own_cluster",
+        "schema": "default"
+      },
+      "root_path": {
+        "catalog": "main",
+        "libraries": [
+          {
+            "glob": {
+              "include": "./etl/transformations/**"
+            }
+          }
+        ],
+        "name": "root_path",
+        "root_path": "./etl",
+        "schema": "default",
+        "serverless": true
+      }
+    }
+  },
+  "sync": {
+    "exclude": [
+      "src/helpers.py",
+      "src/lib/dates.py",
+      "pipeline/common.py",
+      "etl/utilities/**"
+    ],
+    "include": [
+      "src/kept/**"
+    ]
+  },
+  "targets": {
+    "default": {}
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "check": "excluded_from_sync",
+  "issue": 480,
+  "note": "docs/checks.md#excluded_from_sync: Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "No module named 'helpers'"
+    },
+    "broken_gitignored_package": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "No module named 'lib'"
+    },
+    "broken_submodule": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "cannot import name 'helpers' from 'lib'"
+    },
+    "broken_python_file": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "No module named 'helpers'"
+    },
+    "broken_from_module": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "No module named 'config'"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_sync_include": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_without_init": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_handled": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}
