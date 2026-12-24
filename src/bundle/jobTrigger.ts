@@ -254,6 +254,19 @@ function triggerKindWords(trigger: Record<string, unknown>): JobTriggerWords | u
 }
 
 /**
+ * The bundle's own jobs a job waits for with `job_completion`, in `trigger` or in the `triggers`
+ * list, by key and once each (issue 1215). Only a `${resources.jobs.<key>.id}` reference says which.
+ */
+export function jobsWaitedFor(job: Record<string, unknown> | undefined): string[] {
+  const triggers = [job?.trigger, ...(Array.isArray(job?.triggers) ? job.triggers : [])].filter(isObject);
+  const keys = triggers.flatMap(({ job_completion: completion }) => {
+    const jobs = isObject(completion) && Array.isArray(completion.jobs) ? completion.jobs.filter(isObject) : [];
+    return jobs.flatMap(({ job_id: id }) => (typeof id === "string" ? (/^\$\{resources\.jobs\.([^.}]+)\.id\}$/.exec(id.trim())?.[1] ?? []) : []));
+  });
+  return [...new Set(keys)];
+}
+
+/**
  * Names for a secret scope's `backend_type`; the CLI schema allows DATABRICKS and AZURE_KEYVAULT.
  * A Map, so a value such as `__proto__` or `constructor` finds nothing.
  */

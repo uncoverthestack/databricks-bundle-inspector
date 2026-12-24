@@ -1,0 +1,27 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    upstream:
+      name: __NAME__-upstream
+      tasks:
+        - task_key: check
+          condition_task: { op: EQUAL_TO, left: "1", right: "1" }
+    probe:
+      name: __NAME__
+      max_concurrent_runs: 1
+      triggers:
+        - pause_status: PAUSED
+          periodic: { interval: 1, unit: DAYS }
+        - pause_status: PAUSED
+          job_completion:
+            jobs:
+              - workspace_id: "__WORKSPACE_ID__"
+                job_id: ${resources.jobs.upstream.id}
+      tasks:
+        - task_key: check
+          notebook_task: { notebook_path: ./main.py }

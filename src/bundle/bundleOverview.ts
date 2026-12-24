@@ -3,7 +3,7 @@
  * links between them. Built from the graph the extension sends, so it shows only what the
  * bundle says. Left column: what runs or shows something. Right column: what those use.
  */
-import { featureScheduleWords, scheduleWords, schemaSecretWords, scopeBackendWords, syncModeWords, type JobTriggerWords } from "./jobTrigger.js";
+import { featureScheduleWords, jobsWaitedFor, scheduleWords, schemaSecretWords, scopeBackendWords, syncModeWords, type JobTriggerWords } from "./jobTrigger.js";
 import { buildJobUses, computeName, jobUsesIndex, type UsesSource } from "./jobUses.js";
 import { clusterSettings, jobOwnSettings, pipelineOwnSettings, objectValue, serverlessSettings, warehouseSettings, type AlsoSetField, type ComputeSettings } from "./computeSettings.js";
 import { bundleSettings, type BundleSettings, type BundleSettingsSource } from "./bundleSettings.js";
@@ -199,8 +199,11 @@ export interface OverviewItem {
 export interface OverviewLink {
   from: string;
   to: string;
-  /** `runs`: a job task that runs a pipeline or another job. `uses`: everything else, such as a pipeline's schema. */
-  kind: "uses" | "runs";
+  /**
+   * `runs`: a job task that runs a pipeline or another job. `starts`: a job another job waits for,
+   * with a `job_completion` trigger. `uses`: everything else, such as a pipeline's schema.
+   */
+  kind: "uses" | "runs" | "starts";
   /** The tasks of `from` that make the link, in graph order, when `from` is a job. */
   taskIds: string[];
   taskNames: string[];
@@ -529,6 +532,12 @@ export function buildBundleOverview(
     // A resource that is not a job, such as a pipeline or a cluster, reading a secret scope.
     if (!bundleItemIds.has(edge.source) || target?.nodeType !== "secret_scope") continue;
     addLink(edge.source, bundleItemIds.has(target.id) ? target.id : workspaceScope(target), "uses", [], []);
+  }
+
+  // A job that starts when other jobs finish (issue 1215): the line goes the way the runs go. A
+  // plain ID gets none, since nobody can tell which job of the bundle it is, if any.
+  for (const job of jobs) {
+    for (const upstream of jobsWaitedFor(job.data)) addLink(`resources.jobs.${upstream}`, job.id, "starts", [], []);
   }
 
   // A pipeline's code has no parameters to name a scope, so one it doesn't name is set at run time.

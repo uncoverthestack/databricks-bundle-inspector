@@ -135,10 +135,13 @@ function textFiles(dir: string): string[] {
   });
 }
 
-/** Puts a variant's bundle in `dir`, under this name. `id` is the short part, for names with a length limit. */
-export function writeVariant(probe: Probe, variant: string, dir: string, { name, id }: { name: string; id: string }): void {
+/**
+ * Puts a variant's bundle in `dir`, under this name. `id` is the short part, for names with a length
+ * limit. Without `workspaceId`, a made-up one: enough for every reader that doesn't deploy.
+ */
+export function writeVariant(probe: Probe, variant: string, dir: string, { name, id, workspaceId = "1234567890" }: { name: string; id: string; workspaceId?: string }): void {
   cpSync(path.join(probe.folder, variant), dir, { recursive: true });
-  for (const file of textFiles(dir)) writeFileSync(file, readFileSync(file, "utf8").replaceAll("__NAME__", name).replaceAll("__ID__", id));
+  for (const file of textFiles(dir)) writeFileSync(file, readFileSync(file, "utf8").replaceAll("__NAME__", name).replaceAll("__ID__", id).replaceAll("__WORKSPACE_ID__", workspaceId));
   const { variables } = probe.variants[variant]!;
   if (variables) {
     const values = path.join(dir, ".databricks/bundle/probe");

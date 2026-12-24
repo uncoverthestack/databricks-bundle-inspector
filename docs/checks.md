@@ -334,13 +334,14 @@ A job sets more than one of `schedule`, `trigger` and `continuous`.
 
 ### `multiple_trigger_types`
 
-A job writes multiple types inside `trigger`, such as `periodic` and `file_arrival`.
+A job writes multiple types inside `trigger`, such as `periodic` and `file_arrival`, or `periodic` and `job_completion` (#1215).
 
 - **Severity:** warning.
 - **Example:** validate, deploy and a manual run succeed, but reading the deployed job back shows only `periodic`: the file arrival trigger was dropped.
-- **Fix:** keep one trigger type. This differs from setting both `schedule` and `trigger`, which deploy rejects.
+- **With `job_completion`:** only that one is kept: beside `periodic`, `table_update` or `file_arrival`, the other was gone from the deployed job (Databricks CLI v1.33.0, 2026-12-24).
+- **Fix:** to keep them all, give each its own entry in the `triggers` list (Beta): a job with one entry each for `periodic`, `file_arrival`, `table_update` and `job_completion` kept all four (deployed twice, Databricks CLI v1.33.0, 2026-12-24). Or keep one type inside `trigger`. This differs from setting both `schedule` and `trigger`, which deploy rejects.
 - **Checked:** CLI v1.30.0, 2026-12-06, two paired deployments and runs; `jobs get` confirmed the silent drop. The live probe asserts the readback, rather than inferring scheduling behavior from a manual run.
-- **Limits:** counts explicit `periodic`, `file_arrival` and `table_update` maps. An unresolved variable is not counted.
+- **Limits:** counts explicit `periodic`, `file_arrival`, `table_update` and `job_completion` maps. `model` (Private Preview) isn't counted, since it couldn't be tested. An unresolved variable is not counted.
 
 ### `triggers_with_legacy_trigger`
 
