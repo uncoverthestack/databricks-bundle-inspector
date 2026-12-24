@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import * as vscode from "vscode";
 import { codeValue } from "../../../bundle/issueDocs.js";
+import { quickFixesWith } from "./quickFixes.js";
 
 const ROUNDS = 5;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -102,10 +103,9 @@ export function issueCodesSuite() {
           await idle();
           await waitFor(() => Boolean(finding(uri, kind)), `${kind} round ${round + 1}`);
           const diagnostic = finding(uri, kind)!;
-          const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
-            "vscode.executeCodeActionProvider", uri, diagnostic.range, vscode.CodeActionKind.QuickFix.value,
-          );
-          const fix = actions.find(action => action.title === `Change to "${newValue}"`);
+          const title = `Change to "${newValue}"`;
+          const actions = await quickFixesWith(title, uri, diagnostic.range);
+          const fix = actions.find(action => action.title === title);
           assert.ok(fix?.edit, `round ${round + 1}: linked diagnostic should still offer ${kind}`);
           assert.equal(fix.isPreferred, true);
           assert.ok(await vscode.workspace.applyEdit(fix.edit));
@@ -141,6 +141,20 @@ export function issueCodesSuite() {
         );
       }
     }
+
+    it("the fix is still found when another extension adds a fix provider at that moment (#1024)", async function () {
+      const none: vscode.CodeActionProvider = { provideCodeActions: () => [] };
+      const range = finding(bundle, "include_matches_nothing")!.range;
+      for (let round = 0; round < ROUNDS; round++) {
+        const asked = quickFixesWith('Change to "resources/*.yml"', bundle, range);
+        const added = vscode.languages.registerCodeActionsProvider({ language: "python" }, none);
+        try {
+          await asked;
+        } finally {
+          added.dispose();
+        }
+      }
+    });
 
     it("applies and clears the include quick fix over five rounds with CRLF", async function () {
       await exerciseFix(bundle, "include_matches_nothing", "resource/*.yml", "resources/*.yml");
@@ -184,9 +198,7 @@ export function issueCodesSuite() {
         await waitFor(() => missing().length === 100, "all 100 findings");
         assertLinkedAndUnique();
         const last = missing().sort((left, right) => left.range.start.line - right.range.start.line).at(-1)!;
-        const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
-          "vscode.executeCodeActionProvider", resource, last.range, vscode.CodeActionKind.QuickFix.value,
-        );
+        const actions = await quickFixesWith('Change to "../src/etl.py"', resource, last.range);
         const fix = actions.find(action => action.title === 'Change to "../src/etl.py"');
         assert.ok(fix?.edit);
         await vscode.workspace.applyEdit(fix.edit);
@@ -262,9 +274,7 @@ export function issueCodesSuite() {
         const diagnostic = finding(resource, "missing_file")!;
         assert.equal(diagnostic.message, 'File not found: ../notebooks/etl.py. Did you mean "../src/etl.py"?');
 
-        const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
-          "vscode.executeCodeActionProvider", resource, diagnostic.range, vscode.CodeActionKind.QuickFix.value,
-        );
+        const actions = await quickFixesWith('Change to "../src/etl.py"', resource, diagnostic.range);
         const titles = actions.map(action => action.title);
         assert.ok(titles.includes('Change to "../src/etl.py"'), JSON.stringify(titles));
         const open = actions.find(action => action.title === 'Open "../src/etl.py" to the side');
@@ -309,9 +319,7 @@ export function issueCodesSuite() {
         await replaceDocument(original.replace("notebook_path: ../src/etl", "notebook_path: ../notebooks/moved.py"));
         await waitFor(() => Boolean(finding(resource, "missing_file")), "missing_file finding");
         const diagnostic = finding(resource, "missing_file")!;
-        const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
-          "vscode.executeCodeActionProvider", resource, diagnostic.range, vscode.CodeActionKind.QuickFix.value,
-        );
+        const actions = await quickFixesWith('Change to "../team #2/moved.py"', resource, diagnostic.range);
         const change = actions.find(action => action.title === 'Change to "../team #2/moved.py"');
         assert.ok(change?.edit, JSON.stringify(actions.map(action => action.title)));
         assert.ok(await vscode.workspace.applyEdit(change.edit));
@@ -361,7 +369,7 @@ export function issueCodesSuite() {
             assert.equal((await fixes()).length, 0, `do not change a different YAML value: ${text}`);
           }
           await changeLine(`${example.oldValue} # keep ${example.oldValue}`);
-          const fix = (await fixes())[0];
+          const fix = (await quickFixesWith(title, example.uri, diagnostic.range)).find(action => action.title === title);
           assert.ok(fix?.edit, "a comment does not change the YAML value");
           await vscode.workspace.applyEdit(fix.edit);
           assert.equal(document.lineAt(line).text, `${example.prefix}${example.newValue} # keep ${example.oldValue}`);

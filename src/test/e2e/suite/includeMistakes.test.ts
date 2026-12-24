@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import * as vscode from "vscode";
 import { codeValue } from "../../../bundle/issueDocs.js";
+import { quickFixesWith } from "./quickFixes.js";
 import { showFileAt } from "./editorState.js";
 
 /** How long to leave the result on screen before the window closes. 0 in normal runs. */
@@ -114,12 +115,7 @@ export function includeMistakesSuite() {
           .find((d) => codeValue(d.code) === "include_matches_nothing");
         assert.ok(problem, "the misspelled include should be reported before it is fixed");
 
-        const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
-          "vscode.executeCodeActionProvider",
-          bundleUri,
-          problem.range,
-          vscode.CodeActionKind.QuickFix.value,
-        );
+        const actions = await quickFixesWith('Change to "resources/*.yml"', bundleUri, problem.range);
         const fix = actions.find((action) => action.title === 'Change to "resources/*.yml"');
         assert.ok(fix?.edit, `expected the include fix, got: ${actions.map((a) => a.title).join(", ")}`);
         assert.equal(fix.isPreferred, true);
@@ -330,13 +326,7 @@ export function includeMistakesSuite() {
         }
         assert.equal(warnings.length, 1, "the .yaml entry matches nothing on Windows");
         assert.match(warnings[0]!.message, /Did you mean "resources\\\*\.yml"\?/);
-        const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
-          "vscode.executeCodeActionProvider",
-          vscode.Uri.file(bundleFile),
-          warnings[0]!.range,
-          vscode.CodeActionKind.QuickFix.value,
-        );
-        assert.ok(actions.some((action) => action.title === 'Change to "resources\\*.yml"'), "the light bulb offers the fix");
+        await quickFixesWith('Change to "resources\\*.yml"', vscode.Uri.file(bundleFile), warnings[0]!.range);
       } finally {
         await vscode.commands.executeCommand("workbench.action.closeAllEditors");
         rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
