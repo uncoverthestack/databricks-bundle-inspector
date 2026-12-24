@@ -80,10 +80,18 @@ function onList(type: string, setting: string): readonly string[] | undefined {
 /** Whether another order of a list can recreate the resource: `bundle plan` compares lists by position. */
 export const orderCanRecreate = (type: string, list: string): boolean => onList(type, `${list}.[]`) !== undefined;
 
-/** Whether the next deploy may delete the resource and create it again because of this change. */
-export function mayBeRecreated(type: string, change: ValueChange, resourceNow: Body, cliVersion: string | undefined, same: SameValue): boolean {
-  // The deploy stops with an error instead, so nothing is lost.
-  if (isRecord(resourceNow.lifecycle) && String(resourceNow.lifecycle.prevent_destroy) === "true") return false;
+/**
+ * What the next deploy may do because of this change: delete the resource and create it again, or
+ * stop, when `prevent_destroy` protects it. Only the guard in the new version counts: one added in the
+ * same change stops the deploy, one taken out no longer does (#1213, live, CLI v1.33.0, 2026-12-24).
+ */
+export function recreateWarning(type: string, change: ValueChange, resourceNow: Body, cliVersion: string | undefined, same: SameValue): "mayBeRecreated" | "mayStopDeploy" | undefined {
+  if (!mayBeRecreated(type, change, cliVersion, same)) return undefined;
+  const isGuarded = isRecord(resourceNow.lifecycle) && String(resourceNow.lifecycle.prevent_destroy) === "true";
+  return isGuarded ? "mayStopDeploy" : "mayBeRecreated";
+}
+
+function mayBeRecreated(type: string, change: ValueChange, cliVersion: string | undefined, same: SameValue): boolean {
   const isListed = (setting: string) => onList(type, setting) !== undefined;
   const { lists } = change;
   // An item that came or went may have an answer of its own: a feature taken out of its set only updates the set.

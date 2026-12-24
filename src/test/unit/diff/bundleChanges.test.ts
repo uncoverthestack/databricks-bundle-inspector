@@ -468,6 +468,20 @@ ${targets}
     for (const id of ["resources.schemas.raw", "resources.schemas.clean", "resources.volumes.files"]) expect(boxMark(changes, changes, id).tag).toBe("may be recreated");
   });
 
+  test("protected resources stop the deploy, and get a card of their own (#1213)", async () => {
+    const guarded = (name: string) => `${name}: { name: ${name}, catalog_name: "\${var.c}", lifecycle: { prevent_destroy: true } }`;
+    const { changes } = await changedBundle(bundle("shop", { schemas: guarded("kept") }), bundle("store", { schemas: guarded("kept") }));
+    expect(cards(changes).sort()).toEqual([
+      "The next deploy may delete and recreate 2 schemas (raw, clean) and 1 volume (files).",
+      "kept: The next deploy may stop: prevent_destroy protects this schema from being deleted and recreated.",
+    ]);
+    expect(boxMark(changes, changes, "resources.schemas.kept").tag).toBe("deploy may stop");
+    const both = { schemas: `${guarded("kept")}\n    ${guarded("too")}` };
+    expect(cards((await changedBundle(bundle("shop", both), bundle("store", both))).changes)).toContain(
+      "The next deploy may stop: prevent_destroy protects 2 schemas (kept, too) from being deleted and recreated.",
+    );
+  });
+
   test("an edit made by hand keeps a warning of its own, beside a variable or not", async () => {
     const extra = (catalog: string) => ({ schemas: `mine: { name: mine, catalog_name: ${catalog} }\n    mixed: { name: mixed, catalog_name: "${catalog}\${var.c}" }` });
     const { changes } = await changedBundle(bundle("shop", extra("a")), bundle("store", extra("b")));

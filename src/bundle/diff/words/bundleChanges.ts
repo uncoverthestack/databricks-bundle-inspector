@@ -145,13 +145,21 @@ export function scopeOf(diff: ComparedDiff, target: string | null): Scope {
   return { changes: inScope(diff.changes, diff.preview.changes, target), files: diff.files, wires: target === null ? diff.preview.wires : diff.wires };
 }
 
-/** Something to look at before the next deploy: what may be deleted, or what still has an old name. */
+/** What the next deploy may do, with the words on the box and the sentence about some resources. */
+const DEPLOY_DOES = {
+  mayBeDeleted: { tag: "may be deleted", says: (what: string) => `The next deploy may delete ${what}.` },
+  mayBeRecreated: { tag: "may be recreated", says: (what: string) => `The next deploy may delete and recreate ${what}.` },
+  mayStopDeploy: { tag: "deploy may stop", says: (what: string) => `The next deploy may stop: prevent_destroy protects ${what} from being deleted and recreated.` },
+} as const;
+type DeployDoes = keyof typeof DEPLOY_DOES;
+
+/** Something to look at before the next deploy: what may be deleted, what may stop it, or what still has an old name. */
 export interface DeployCheck {
-  /** The words on the box, when a deploy may delete something. */
+  /** The words on the box, when a deploy may delete something, or stop. */
   tag?: string;
   text: string;
-  /** What the next deploy may do to the resource, such as `delete and recreate`, when that is all there is to say. */
-  does?: string;
+  /** What the next deploy may do because of it, when that is all there is to say. */
+  does?: DeployDoes;
   /** Where the old name still is, and the line to write there when the comparison knows it. */
   places: { box: string; label: string; location?: DiffLocation; code?: string }[];
 }
@@ -212,8 +220,7 @@ function valueAt(config: ParsedBundleConfig, { type, key }: DiffResource, path: 
 function checkOf(change: BundleChange, kind: string, now: ParsedBundleConfig): DeployCheck | undefined {
   const { resource, warning, sameSettingsAs, oldNameIn = [], path, before } = change;
   const sentences: string[] = [];
-  const does = warning === "mayBeDeleted" ? "delete" : "delete and recreate";
-  if (warning) sentences.push(`The next deploy may ${does} this ${kind}.`);
+  if (warning) sentences.push(DEPLOY_DOES[warning].says(`this ${kind}`));
   if (warning && sameSettingsAs !== undefined) {
     sentences.push(`${sameSettingsAs} has the same settings, so this may be a rename. To keep the same ${kind}, keep the key ${resource.key}.`);
   }
@@ -235,8 +242,7 @@ function checkOf(change: BundleChange, kind: string, now: ParsedBundleConfig): D
     sentences.push(`${who} the old name.${followed ? " To follow the rename, write:" : ""}`);
   }
   if (sentences.length === 0) return undefined;
-  const tag = warning === "mayBeDeleted" ? "may be deleted" : warning ? "may be recreated" : undefined;
-  return { ...(tag !== undefined ? { tag } : {}), text: sentences.join(" "), ...(warning && sentences.length === 1 ? { does } : {}), places };
+  return { ...(warning ? { tag: DEPLOY_DOES[warning].tag } : {}), text: sentences.join(" "), ...(warning && sentences.length === 1 ? { does: warning } : {}), places };
 }
 
 /** Where a change is written, and in which targets. */
@@ -507,8 +513,8 @@ export interface JoinedCheck extends Fold {
   variables: NonNullable<PlacedChange["variables"]>;
   /** Whether its words, and its old and new value, can be said once for all of them. */
   isAlike: { words: boolean; values: boolean };
-  /** What the next deploy may do to them, such as `delete and recreate`. */
-  does: string;
+  /** What the next deploy may do because of it. */
+  does: DeployDoes;
   /** A change of each resource, by type. */
   kinds: { kind: string; resources: PlacedChange[] }[];
 }
@@ -540,7 +546,7 @@ export function checksOf(changes: readonly PlacedChange[]): (PlacedChange | Join
 
 /** Such as `The next deploy may delete and recreate 8 schemas and 2 volumes.` */
 export const joinedWords = ({ does, kinds }: JoinedCheck, withNames = false): string =>
-  `The next deploy may ${does} ${listed(kinds.map(({ kind, resources }) => `${plural(resources.length, kind)}${withNames ? ` (${resources.map(({ ownerKey }) => ownerKey).join(", ")})` : ""}`))}.`;
+  DEPLOY_DOES[does].says(listed(kinds.map(({ kind, resources }) => `${plural(resources.length, kind)}${withNames ? ` (${resources.map(({ ownerKey }) => ownerKey).join(", ")})` : ""}`)));
 
 /**
  * The edits to list resource by resource, below what to check first: the same one in three or more
