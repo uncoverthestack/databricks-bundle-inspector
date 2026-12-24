@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { ChangedFile } from "../bundle/diff/bundleDiff.js";
-import { compareVersions } from "../bundle/diff/compareVersions.js";
+import { compareVersions, type VersionsToCompare } from "../bundle/diff/compareVersions.js";
 import { drawChanges } from "../bundle/diff/drawChanges.js";
 import { withHiddenValues } from "../bundle/diff/hiddenValues.js";
 import { VariableFiller } from "../bundle/diff/resolvedResources.js";
@@ -22,9 +22,9 @@ function version(name: "old" | "new", files: Record<string, string>) {
 }
 
 /** Two versions of a bundle as the Bundle Changes tab gets them, for one target or the structural preview. */
-export async function changedBundle(old: BundleText, now: BundleText, { target = null, code = {}, changedFiles = [] }: { target?: string | null; code?: Record<string, string>; changedFiles?: ChangedFile[] } = {}) {
+export async function changedBundle(old: BundleText, now: BundleText, { target = null, code = {}, changedFiles = [], notUploaded }: { target?: string | null; code?: Record<string, string>; changedFiles?: ChangedFile[]; notUploaded?: VersionsToCompare["notUploaded"] } = {}) {
   const versions = { old: version("old", filesOf(old)), new: version("new", filesOf(now)) };
-  const diff: ComparedDiff = { schemaVersion: 1, status: "compared", base: { branch: "origin/main", commit: "c" }, ...compareVersions({ ...versions, cliVersion: "v1.33.0", changedFiles }) };
+  const diff: ComparedDiff = { schemaVersion: 1, status: "compared", base: { branch: "origin/main", commit: "c" }, ...compareVersions({ ...versions, cliVersion: "v1.33.0", changedFiles, ...(notUploaded ? { notUploaded } : {}) }) };
   const root = await mkdtemp(path.join(os.tmpdir(), "bundle-inspector-changed-"));
   try {
     for (const [file, text] of Object.entries({ ...filesOf(now), ...code })) {

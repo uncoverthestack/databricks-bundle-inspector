@@ -60,8 +60,8 @@ export function settingWords(path: readonly PathPart[]): SettingWords {
   return { kind: oneOf(String(steps[at - 1] ?? "item")), name: step.value, inside: inside === "value" ? "" : inside };
 }
 
-/** How a change is told: a whole thing, one item of a list, a task waiting for another, or a setting. */
-export type ChangeForm = "whole" | "item" | "edge" | "setting";
+/** How a change is told: a whole thing, one item of a list, a task waiting for another, a setting, or the files it names. */
+export type ChangeForm = "whole" | "item" | "edge" | "setting" | "files";
 
 export interface Sentence {
   lead: string;
@@ -78,6 +78,8 @@ export function sentenceOf({ form, change, kind, name, inside }: SettingWords & 
     const lead = { added: "now waits for task", removed: "no longer waits for task", changed: "waits for another outcome of a task:" }[change];
     return { lead, name: "", holdsValue: true, tail: "" };
   }
+  // `inside` says how many, for a folder or a pattern.
+  if (form === "files") return { lead: "", name, holdsValue: false, tail: inside || (change === "added" ? "is new" : change) };
   if (form === "item") return { lead: change === "added" ? "added to" : "removed from", name, holdsValue: false, tail: "" };
   return { lead: kind, name, holdsValue: false, tail: [inside, change].filter(Boolean).join(" ") };
 }

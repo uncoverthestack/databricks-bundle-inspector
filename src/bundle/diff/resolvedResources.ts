@@ -1,5 +1,6 @@
 import { posix } from "node:path";
 import type { ParsedBundleConfig } from "../graph/bundleGraph.js";
+import { isLocalDependency } from "../localLibraries.js";
 import { emptyRecord, hasOwnKey, own } from "../ownKeys.js";
 import { splitVariableReference, valueAtPath, writtenVariable } from "../targetResolution.js";
 import type { DiffResource } from "./bundleDiff.js";
@@ -268,10 +269,17 @@ function fromFileIn(own: string): Place {
 
 const PIP_FILE_OPTION = /^(-r|--requirement|-e|--editable|-c|--constraint)(\s+|=)(.+)$/;
 
+/** The options whose value the CLI takes as a local path without a `./` too. */
+const PIP_PATH_OPTION = /^(?:-r|-e|--editable) /;
+/** What pip installs from a file. */
+const PACKAGE_FILE = /\.(?:whl|zip|tar\.gz)(?:\[[^\]]*\])?$/i;
+
 function dependencyFrom(place: Place, text: string, folder: string): string {
   const option = PIP_FILE_OPTION.exec(text);
   const file = option ? option[3]! : text;
-  if (!/^\.\.?\//.test(file)) return text;
+  // The CLI also takes `dist/a.whl` and `-r requirements.txt` as local paths (live, v1.26.0 and v1.33.0).
+  const isPlainName = isLocalPath(file) && (option ? PIP_PATH_OPTION.test(text) : PACKAGE_FILE.test(text) && isLocalDependency(text));
+  if (!/^\.\.?\//.test(file) && !isPlainName) return text;
   const path = place(file, folder);
   const from = /^\.\.?\//.test(path) ? path : `./${path}`;
   return option ? `${option[1]} ${from}` : from;

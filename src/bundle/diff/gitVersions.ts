@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { lstat, mkdir, readFile, readlink, realpath, writeFile } from "node:fs/promises";
+import { constants, existsSync } from "node:fs";
+import { lstat, mkdir, open, readFile, readlink, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { BUNDLE_FILE_NAMES, includeEntriesOf } from "../includeFiles.js";
 import type { ChangedFile, FileReason } from "./bundleDiff.js";
+import type { Links } from "./fileChanges.js";
 import { OldTree, type TreeEntry } from "./oldTree.js";
 
 /** The kinds of file a bundle's configuration can be written in. */
@@ -597,26 +598,32 @@ async function sameAsIn(folder: string, commit: string, names: readonly string[]
   return same;
 }
 
+/** Options that keep Git from starting the programs the settings name for files stored through a filter. */
+async function noFilters(root: string): Promise<string[]> {
+  const names = (await ask(root, "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|smudge|process|required)$"))?.split("\n") ?? [];
+  return names.flatMap((name) => ["-c", `${name}=${name.endsWith(".required") ? "false" : ""}`]);
+}
+
+const DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "-z"];
+
 /**
- * Every file in the bundle folder that changed since a commit, new ones too, apart from what Git
- * ignores. To read a file stored through a filter (Git LFS), `git diff` starts the program the
- * settings name for it: that is switched off, and such a file counts when its committed or staged
- * version changed.
+ * Every file in the repository that changed since a commit, new ones too, apart from what Git
+ * ignores: a bundle can use files beside its own folder. To read a file stored through a filter
+ * (Git LFS), `git diff` starts the program the settings name for it: that is switched off, and such
+ * a file counts when its committed or staged version changed.
  */
-export async function changedFiles(bundleRoot: string, commit: string): Promise<ChangedFile[]> {
-  const names = (await ask(bundleRoot, "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|smudge|process|required)$"))?.split("\n") ?? [];
-  const withoutFilters = names.flatMap((name) => ["-c", `${name}=${name.endsWith(".required") ? "false" : ""}`]);
-  const diff = async (...options: string[]) =>
-    list(await must(bundleRoot, [...withoutFilters, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--relative", "--name-status", "-z", ...options, commit, "--", "."]));
+export async function changedFiles(root: string, commit: string): Promise<ChangedFile[]> {
+  const withoutFilters = await noFilters(root);
+  const diff = async (...options: string[]) => list(await must(root, [...withoutFilters, ...DIFF, "--name-status", ...options, commit, "--"]));
   const [onDisk, staged, untracked] = await Promise.all([
     diff(),
     diff("--cached"),
-    must(bundleRoot, ["ls-files", "-z", "--others", "--exclude-standard", "--", "."]).then(list),
+    must(root, ["ls-files", "-z", "--others", "--exclude-standard"]).then(list),
   ]);
   const KINDS: Record<string, ChangedFile["change"]> = { A: "added", D: "removed" };
   const read = (fields: string[]) => new Map(fields.flatMap((name, index) => (index % 2 === 1 ? [[name, KINDS[fields[index - 1]![0]!] ?? "changed"] as const] : [])));
   const [found, inIndex] = [read(onDisk), read(staged)];
-  for (const name of await filtered(bundleRoot, [...found.keys()])) {
+  for (const name of await filtered(root, [...found.keys()])) {
     const change = inIndex.get(name);
     if (change) found.set(name, change);
     else found.delete(name);
@@ -625,6 +632,102 @@ export async function changedFiles(bundleRoot: string, commit: string): Promise<
   const both = untracked.filter((name) => found.has(name));
   for (const name of untracked) found.set(name, "added");
   for (const name of both) found.set(name, "changed");
-  for (const name of await sameAsIn(bundleRoot, commit, both, withoutFilters)) found.delete(name);
+  for (const name of await sameAsIn(root, commit, both, withoutFilters)) found.delete(name);
   return [...found].map(([file, change]) => ({ file, change })).sort((a, b) => (a.file < b.file ? -1 : 1));
+}
+
+/** Above this, a file is not read to count its lines. */
+const MAX_COUNTED_BYTES = 1024 * 1024;
+/** No more than this many files are counted: past it the numbers aren't worth the wait. */
+const MAX_COUNTED_FILES = 2000;
+/** Far below what Windows allows for one command. */
+const MAX_NAMES_LENGTH = 16_000;
+
+/** The lines of a file on disk that Git doesn't have yet. Nothing for one that isn't a plain text file of a normal size. */
+async function linesOnDisk(file: string): Promise<number | undefined> {
+  // Opened without following a link or waiting for a pipe, and only then looked at: it can't be swapped in between.
+  const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)).catch(() => undefined);
+  if (!handle) return undefined;
+  try {
+    const onDisk = await handle.stat();
+    if (!onDisk.isFile() || onDisk.size > MAX_COUNTED_BYTES) return undefined;
+    const content = await handle.readFile();
+    if (content.length === 0) return 0;
+    // As Git tells text from other files.
+    if (content.subarray(0, 8000).includes(0)) return undefined;
+    let lines = content.at(-1) === 0x0a ? 0 : 1;
+    for (const byte of content) if (byte === 0x0a) lines++;
+    return lines;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** How many lines came and went in some of the files `changedFiles` found. Only the numbers leave this function. */
+export async function lineCounts(root: string, commit: string, files: readonly ChangedFile[]): Promise<Map<string, NonNullable<ChangedFile["lines"]>>> {
+  const counts = new Map<string, NonNullable<ChangedFile["lines"]>>();
+  // What Git has for these isn't what is on disk.
+  const throughFilter = new Set(await filtered(root, files.map(({ file }) => file)));
+  // A name with a line break can't be asked for by name.
+  const asked = files.filter(({ file }) => !throughFilter.has(file) && !file.includes("\n")).slice(0, MAX_COUNTED_FILES);
+  const oldSizes = await sizesOf(root, asked.map(({ file }) => `${commit}:${file}`));
+  const wanted = new Map<string, ChangedFile["change"]>();
+  for (const { file, change } of asked) {
+    const onDisk = await lstat(path.join(root, ...file.split("/"))).catch(() => undefined);
+    if (Math.max(onDisk?.size ?? 0, oldSizes.get(`${commit}:${file}`) ?? 0) <= MAX_COUNTED_BYTES) wanted.set(file, change);
+  }
+  const batches: string[][] = [];
+  let length = Infinity;
+  for (const file of wanted.keys()) {
+    if (length + file.length > MAX_NAMES_LENGTH) {
+      batches.push([]);
+      length = 0;
+    }
+    batches.at(-1)!.push(file);
+    length += file.length + 1;
+  }
+  const options = [...(await noFilters(root)), "--literal-pathspecs"];
+  for (const names of batches) {
+    const [counted, untracked] = await Promise.all([
+      must(root, [...options, ...DIFF, "--numstat", commit, "--", ...names]).then(list),
+      must(root, ["--literal-pathspecs", "ls-files", "-z", "--others", "--", ...names]).then(list),
+    ]);
+    // Git sees a file that isn't in its index as gone.
+    const notInIndex = new Set(untracked);
+    for (const entry of counted) {
+      const [added, removed, ...name] = entry.split("\t");
+      const file = name.join("\t");
+      // A dash is a file that isn't text.
+      if (added !== "-" && !notInIndex.has(file)) counts.set(file, { added: Number(added), removed: Number(removed) });
+    }
+    for (const file of untracked) {
+      if (wanted.get(file) !== "added") continue;
+      const added = await linesOnDisk(path.join(root, ...file.split("/")));
+      if (added !== undefined) counts.set(file, { added, removed: 0 });
+    }
+  }
+  return counts;
+}
+
+/**
+ * The links in the repository as they are on disk, each with where it leads from the bundle folder.
+ * One that leads out of the repository, or nowhere, is never followed.
+ *
+ * @param added Files Git doesn't have yet, which can be links too.
+ */
+export async function linksOnDisk(root: string, folder: string, added: readonly string[]): Promise<Links> {
+  const tracked = list(await must(root, ["ls-files", "-z", "-s"])).flatMap((entry) => (entry.startsWith("120000 ") ? [entry.slice(entry.indexOf("\t") + 1)] : []));
+  const realRoot = await realpath(root);
+  const fromBundle = (name: string) => path.posix.relative(folder, name);
+  const links = new Map<string, { to: string } | { reason: FileReason }>();
+  for (const name of new Set([...tracked, ...added])) {
+    const onDisk = path.join(root, ...name.split("/"));
+    // Windows can keep a link as a plain text file.
+    if (!(await lstat(onDisk).catch(() => undefined))?.isSymbolicLink()) continue;
+    const real = await realpath(onDisk).catch(() => undefined);
+    const place = real === undefined ? undefined : path.relative(realRoot, real).split(path.sep).join("/");
+    const reason = place === undefined ? "brokenLink" : place === ".." || place.startsWith("../") || path.isAbsolute(place) ? "outsideRepository" : undefined;
+    links.set(fromBundle(name), reason === undefined ? { to: fromBundle(place!) } : { reason });
+  }
+  return links;
 }

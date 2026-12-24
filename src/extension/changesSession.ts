@@ -257,7 +257,7 @@ function filesOf(diff: ComparedDiff): Set<string> {
       Object.values(fields).forEach(add);
     }
   };
-  add([diff.changes, diff.settings, diff.wires, diff.preview, diff.notAnalyzed]);
+  add([diff.changes, diff.settings, diff.wires, diff.preview, diff.files, diff.notAnalyzed]);
   for (const entry of diff.notAnalyzed) if (entry.code === "pythonCode") entry.changedFiles.forEach((file) => files.add(file));
   return files;
 }

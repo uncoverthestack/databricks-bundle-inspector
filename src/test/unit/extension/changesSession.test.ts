@@ -20,6 +20,7 @@ const works = (name: string, targets = ["dev", "prod"]): Compared => ({
     changes: [],
     settings: [{ change: "changed", path: ["sync", "include"], targets, location: at("new", "databricks.yml") }],
     wires: [],
+    files: [],
     preview: { changes: [], settings: [], wires: [] },
     notAnalyzed: [
       { code: "codeFiles", files: [{ file: `src/${name}.py`, change: "changed" }] },

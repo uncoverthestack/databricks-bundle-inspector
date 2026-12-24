@@ -1,9 +1,9 @@
 // @ts-check
 import { useState } from "react";
-import { changedFiles, checksOf, countEdits, foldAlike, joinedWords, onlyWords, resourceLines, variableWords } from "../lib/bundleChanges";
+import { changedFiles, checksOf, countEdits, filesNamed, foldAlike, joinedWords, linesOf, onlyWords, resourceLines, variableWords } from "../lib/bundleChanges";
 import { KIND_WORDS, plural, sentenceOf } from "../lib/changeWords";
 import { taskWords } from "../lib/overviewView";
-import { Before, MoreButton, OldNew, OpenDiff } from "./ChangeBits";
+import { Before, LineCount, MoreButton, OldNew, OpenDiff } from "./ChangeBits";
 
 /** @typedef {import("../lib/bundleChanges").PlacedChange} PlacedChange */
 /** @typedef {import("../lib/bundleChanges").ToldChange} ToldChange */
@@ -51,6 +51,7 @@ function Text({ change }) {
 /** The old and new text, when the sentence itself doesn't hold them. */
 /** @param {{ change: ToldChange }} props */
 function Values({ change }) {
+  if (change.files) return <LineCount lines={linesOf(change.files)} />;
   return sentenceOf(change).holdsValue ? null : <Text change={change} />;
 }
 
@@ -73,7 +74,7 @@ const asTitle = (words) => words.charAt(0).toUpperCase() + words.slice(1);
 
 /** The lines that were edited: the setting's own, unless only its variables were, and theirs. */
 /** @param {ToldChange} change */
-const linesOf = ({ location, variables = [], onlyVariables }) => [...(onlyVariables ? [] : [location]), ...variables.map((variable) => variable.location)];
+const editedLines = ({ location, variables = [], onlyVariables }) => [...(onlyVariables ? [] : [location]), ...variables.map((variable) => variable.location)];
 
 /** @param {{ change: ToldChange, allTargets: number }} props */
 function Only({ change, allTargets }) {
@@ -91,9 +92,10 @@ function Only({ change, allTargets }) {
  *   place?: { kind: string, name: string } | undefined,
  *   onPick?: (() => void) | undefined,
  *   onOpenPlace?: (() => void) | undefined,
+ *   onOpenDiff?: ((file: string) => void) | undefined,
  * }} props `place` is said in front: the task or cluster it is in, or the resource.
  */
-export function ChangeCard({ change, allTargets, onOpenLocation, place, onPick, onOpenPlace }) {
+export function ChangeCard({ change, allTargets, onOpenLocation, place, onPick, onOpenPlace, onOpenDiff }) {
   const { check } = change;
   const head = (
     <>
@@ -137,7 +139,8 @@ export function ChangeCard({ change, allTargets, onOpenLocation, place, onPick, 
           <code key={line} className="font-mono text-[11px]">{line}</code>
         ))}
         {check?.places.map((item, index) => <LineLink key={index} location={item.location} onOpen={onOpenLocation} />)}
-        {!check?.places.length && linesOf(change).map((location, index) => <LineLink key={index} location={location} onOpen={onOpenLocation} />)}
+        {onOpenDiff && change.files && (change.files.length === 1 ? <OpenDiff file={/** @type {{ file: string }} */ (change.files[0]).file} onOpen={onOpenDiff} /> : <FileLinks files={change.files.map(({ file, ...changed }) => ({ name: file, ...changed }))} onOpenDiff={onOpenDiff} />)}
+        {!check?.places.length && editedLines(change).map((location, index) => <LineLink key={index} location={location} onOpen={onOpenLocation} />)}
       </div>
     </div>
   );
@@ -175,11 +178,12 @@ export function FurtherAlong({ reach, onSelect }) {
  *   selected: string,
  *   allTargets: number,
  *   onOpenLocation: OpenLocation,
+ *   onOpenDiff: (file: string) => void,
  *   onOpenTask?: ((taskId: string) => void) | undefined,
  *   children?: import("react").ReactNode,
  * }} props `selected` is the box or task itself: it isn't named again on each card.
  */
-export function ChangeSection({ changes, selected, allTargets, onOpenLocation, onOpenTask, children }) {
+export function ChangeSection({ changes, selected, allTargets, onOpenLocation, onOpenDiff, onOpenTask, children }) {
   if (changes.length === 0) return null;
   /** @param {PlacedChange} change */
   const placeOf = (change) => {
@@ -200,6 +204,7 @@ export function ChangeSection({ changes, selected, allTargets, onOpenLocation, o
             place={placeOf(change)}
             allTargets={allTargets}
             onOpenLocation={onOpenLocation}
+            onOpenDiff={onOpenDiff}
             onOpenPlace={onOpenTask && taskId && taskId !== selected && change.owner === selected && !change.whole ? () => onOpenTask(taskId) : undefined}
           />
         );
@@ -327,7 +332,7 @@ function SettingRow({ setting, allTargets, onPickBox, onOpenLocation }) {
       </span>
       {onlyVariables && <span className="text-[11px] text-muted">From the {variableWords(variables)}</span>}
       {note && <span className="text-[11px] text-fg-soft">{note}</span>}
-      {linesOf(setting).map((location, index) => <LineLink key={index} location={location} onOpen={onOpenLocation} />)}
+      {editedLines(setting).map((location, index) => <LineLink key={index} location={location} onOpen={onOpenLocation} />)}
       {usedBy.length > 0 && (
         <span className="flex flex-wrap items-baseline gap-x-3 text-[11px] text-fg-soft" data-used-by={usedBy.length}>
           Used by {plural(usedBy.length, "resource")}
@@ -401,19 +406,20 @@ function JoinedCard({ check, boxLabel, openLists, onPick, onOpenLocation, allTar
 const MAX_FILES = 5;
 
 /** Every file with a change in view, once: how to see the changes as they are written. */
-/** @param {{ changes: readonly PlacedChange[], settings: readonly PlacedSetting[], onOpenDiff: (file: string) => void }} props */
-function ChangedFiles({ changes, settings, onOpenDiff }) {
+/** @param {{ changes: readonly PlacedChange[], settings: readonly PlacedSetting[], others: readonly import("../../bundle/diff/bundleDiff").ChangedFile[], onOpenDiff: (file: string) => void }} props */
+function ChangedFiles({ changes, settings, others, onOpenDiff }) {
   const [open, setOpen] = useState(false);
-  const files = changedFiles(changes, settings);
+  /** @type {{ file: string, count?: number, lines?: import("../../bundle/diff/bundleDiff").ChangedFile["lines"], change?: string }[]} */
+  const files = [...changedFiles(changes, settings), ...filesNamed(changes), ...others];
   if (files.length === 0) return null;
   return (
     <div className="flex flex-col gap-1.5" data-changed-files={files.length}>
       <div className={HEADING}>Changed files</div>
-      {(open ? files : files.slice(0, MAX_FILES)).map(({ file, count }) => (
+      {(open ? files : files.slice(0, MAX_FILES)).map(({ file, count, change, lines }) => (
         <div key={file} className="flex items-center gap-2">
           <div className="min-w-0 flex-1 text-xs text-fg wrap-anywhere">
             {file}
-            <div className="text-[11px] text-muted">{plural(count, "change")}</div>
+            <div className="text-[11px] text-muted">{count !== undefined ? plural(count, "change") : <>{change === "added" ? "New " : change === "removed" ? "Removed " : ""}<LineCount lines={lines} /></>}</div>
           </div>
           <OpenDiff file={file} onOpen={onOpenDiff} />
         </div>
@@ -454,15 +460,18 @@ function ShortList({ changes, boxLabel, openLists, onPick }) {
   );
 }
 
+/** Files by name, each leading to its diff. */
 /** @param {{ files: import("../lib/compareWords").NotComparedNote["files"], onOpenDiff: (file: string) => void }} props */
-function NotComparedFiles({ files, onOpenDiff }) {
+function FileLinks({ files, onOpenDiff }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      {(open ? files : files.slice(0, MAX_FILES)).map(({ name, change }) => (
+      {(open ? files : files.slice(0, MAX_FILES)).map(({ name, change, lines }) => (
         <button key={name} type="button" className={LINK} title={`Open what changed in ${name}`} data-changed-file={change} onClick={() => onOpenDiff(name)}>
           {change === "removed" ? <Before>{name}</Before> : name}
           {change === "added" && <span className="text-added"> + new</span>}
+          {lines && " "}
+          <LineCount lines={lines} />
         </button>
       ))}
       {files.length > MAX_FILES && <MoreButton open={open} count={files.length - MAX_FILES} noun="files" onOpen={setOpen} />}
@@ -479,7 +488,7 @@ function NotCompared({ notes, onOpenLocation, onOpenDiff }) {
       {notes.map(({ text, files, location }, index) => (
         <div key={index} className="flex flex-col gap-0.5 wrap-anywhere">
           <div className="text-xs text-fg-soft">{text}</div>
-          <NotComparedFiles files={files} onOpenDiff={onOpenDiff} />
+          <FileLinks files={files} onOpenDiff={onOpenDiff} />
           <LineLink location={location} onOpen={onOpenLocation} />
         </div>
       ))}
@@ -501,6 +510,7 @@ function NotCompared({ notes, onOpenLocation, onOpenDiff }) {
  *   targets: readonly string[],
  *   more: readonly MoreInTarget[],
  *   notes: readonly import("../lib/compareWords").NotComparedNote[],
+ *   otherFiles: readonly import("../../bundle/diff/bundleDiff").ChangedFile[],
  *   boxLabel: (box: string) => string,
  *   onPick: (change: PlacedChange) => void,
  *   onPickBox: (box: string) => void,
@@ -508,9 +518,9 @@ function NotCompared({ notes, onOpenLocation, onOpenDiff }) {
  *   onOpenLocation: OpenLocation,
  *   onOpenDiff: (file: string) => void,
  *   openLists: OpenLists,
- * }} props `changes` and `settings` are those of the kind in view, of `total`. `comparing`: a newer comparison is on its way.
+ * }} props `changes` and `settings` are those of the kind in view, of `total`. `otherFiles` came or went with the setting that names them. `comparing`: a newer comparison is on its way.
  */
-export function ChangesPanel({ bundle, comparedWith, comparing, changes, settings, total, noChanges, target, targets, more, notes, boxLabel, onPick, onPickBox, onTarget, onOpenLocation, onOpenDiff, openLists }) {
+export function ChangesPanel({ bundle, comparedWith, comparing, changes, settings, total, noChanges, target, targets, more, notes, otherFiles, boxLabel, onPick, onPickBox, onTarget, onOpenLocation, onOpenDiff, openLists }) {
   const count = countEdits(changes, settings);
   const allTargets = targets.length;
   const others = targets.filter((name) => name !== target);
@@ -541,7 +551,7 @@ export function ChangesPanel({ bundle, comparedWith, comparing, changes, setting
           {others.length > 3 ? "No other target has more changes." : `${others.join(" and ")} ${others.length === 1 ? "has" : "have"} no other changes.`}
         </div>
       )}
-      <ChangedFiles changes={changes} settings={settings} onOpenDiff={onOpenDiff} />
+      <ChangedFiles changes={changes} settings={settings} others={otherFiles} onOpenDiff={onOpenDiff} />
       {checks.length > 0 && (
         <div className="flex flex-col gap-1.5" data-check-before-deploy>
           <div className={HEADING}>Check before you deploy</div>

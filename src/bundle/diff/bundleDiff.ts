@@ -98,6 +98,22 @@ const EditSchema = z.strictObject({
     .optional(),
 });
 
+/** Why a deploy leaves a file out: the rule that does it. */
+const NotUploadedSchema = z.enum(["gitignore", "syncExclude", "syncPaths", "link", "never"]);
+
+/**
+ * The files a setting names that have other content now (#103), while the setting may be the same.
+ * Only names: what is in a file is never here.
+ */
+const ContentSchema = z.strictObject({
+  /** As the setting has it, from the bundle folder: a file, a folder with a `/` at the end, or a pattern. */
+  named: z.string(),
+  /** Those that changed. What happened to each is in the comparison's `files`. */
+  files: z.array(z.string()).min(1),
+  /** Those a deploy may not upload, by the rules of the version on disk. */
+  notUploaded: z.array(z.strictObject({ file: z.string(), by: NotUploadedSchema })).optional(),
+});
+
 const ChangeSchema = EditSchema.extend({
   /** The path is empty when the whole resource was added or removed. */
   resource: ResourceSchema,
@@ -109,6 +125,8 @@ const ChangeSchema = EditSchema.extend({
    */
   sameSettingsAs: z.string().optional(),
   jobPart: JobPartSchema.optional(),
+  /** Set when it is the files that changed: `path` is the setting that names them, and there is no `before` or `after`. */
+  content: ContentSchema.optional(),
   /** Both say "may": the diff doesn't know what is deployed. */
   warning: z.enum(["mayBeDeleted", "mayBeRecreated"]).optional(),
   /** After a rename or removal: the settings that named this resource in plain text, and still have the old name. */
@@ -138,6 +156,8 @@ const ChangedFileSchema = z.strictObject({
   /** From the bundle folder, with `/`. */
   file: z.string(),
   change: z.enum(["added", "removed", "changed"]),
+  /** Left out for a file that isn't text, is too large, or that Git stores in another form. */
+  lines: z.strictObject({ added: z.int().nonnegative(), removed: z.int().nonnegative() }).optional(),
 });
 
 const FileReasonSchema = z.enum([
@@ -163,11 +183,13 @@ const NotAnalyzedSchema = z.discriminatedUnion("code", [
   /** The bundle's Python code isn't run, so what it defines or changes isn't seen. */
   z.strictObject({ code: z.literal("pythonCode"), changedFiles: z.array(z.string()), versions: z.array(VersionSchema) }),
   /**
-   * Code files in the bundle folder that changed. What is in them isn't compared, and which tasks
-   * and resources use them is #103. Files the `python` section names are in `pythonCode`.
+   * Code files in the bundle folder that changed and that no resource names. Code that runs may
+   * still load them: imports aren't followed. Files the `python` section names are in `pythonCode`.
    */
   z.strictObject({ code: z.literal("codeFiles"), files: z.array(ChangedFileSchema) }),
-  /** A bundle file git can't give both versions of. Left out of both. */
+  /** Jobs that run files from a Git repository, not the ones here. Only when a code file changed that no resource names. */
+  z.strictObject({ code: z.literal("gitSource"), resources: z.array(ResourceSchema) }),
+  /** A bundle file git can't give both versions of, left out of both, or a link a resource names that leads out of reach. */
   z.strictObject({ code: z.literal("file"), file: z.string(), reason: FileReasonSchema }),
   /** A secret whose value is only known when the bundle is deployed. */
   z.strictObject({ code: z.literal("secretValue"), resource: ResourceSchema }),
@@ -207,6 +229,11 @@ export const BundleDiffSchema = z.discriminatedUnion("status", [
     settings: z.array(BundleSettingChangeSchema),
     /** Everything that is joined to something, changed or not. The views decide how much of it to show. */
     wires: z.array(WireSchema),
+    /**
+     * Every changed file a resource names, or named, once however many use it: those in a `content`,
+     * and those that are new or gone together with the setting that names them.
+     */
+    files: z.array(ChangedFileSchema),
     /**
      * The same with no target applied, as the inspector shows a bundle before a target is picked: a
      * comparison of its own, never mixed with the targets. A setting every target overrides can

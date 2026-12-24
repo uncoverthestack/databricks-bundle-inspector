@@ -95,7 +95,7 @@ describe("what was not compared", () => {
 
   test("each has a line, and values that need a sign-in share one", () => {
     expect(texts(ALL)).toEqual([
-      "2 code files changed:",
+      "2 code files changed that no resource names. Code that runs may still use them:",
       "Notebooks and other files may still use the old name of schema raw. Search for it there.",
       "Resources this bundle defines in Python are not shown. Its Python changed:",
       "big.yml: it is too large.",
@@ -105,8 +105,14 @@ describe("what was not compared", () => {
     ]);
   });
 
+  test("a job that runs from a Git repository is named beside the code files", () => {
+    const from = (...keys: string[]) => texts([{ code: "gitSource", resources: keys.map((key) => ({ type: "jobs", key })) }], "code");
+    expect(from("a")).toEqual(["Job a runs files from a Git repository, not the ones here."]);
+    expect(from("a", "b")).toEqual(["Job a and job b run files from a Git repository, not the ones here."]);
+  });
+
   test("one kind of change lists only its own", () => {
-    expect(texts(ALL, "code")).toEqual(["2 code files changed:"]);
+    expect(texts(ALL, "code")).toEqual(["2 code files changed that no resource names. Code that runs may still use them:"]);
     expect(texts(ALL, "names")).toHaveLength(1);
     expect(texts(ALL, "compute")).toEqual([]);
     expect(texts(ALL, "settings")).toEqual([]);

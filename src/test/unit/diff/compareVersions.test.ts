@@ -439,13 +439,10 @@ describe("what is not compared is listed", () => {
     ]);
   });
 
-  test("changed code files, and everything in an app's folder, but no other file", () => {
-    const app = `${TARGETS}resources: { apps: { a: { name: a, source_code_path: ./web } } }\n`;
-    const code = ["a.ipynb", "etl/b.SQL", "init.sh", "sales.lvdash.json", "web/app.yaml", "web/static/x.js"];
-    expect(compare(app, app, { changedFiles: changed("README.md", ...code, "other/x.js", "package.json") }).notAnalyzed).toEqual([{ code: "codeFiles", files: changed(...code) }]);
-    const removed = [{ file: "web/app.yaml", change: "removed" as const }];
-    expect(compare(app, TARGETS, { changedFiles: removed }).notAnalyzed).toContainEqual({ code: "codeFiles", files: removed });
-    expect(compare(app, app, { changedFiles: changed("README.md") }).notAnalyzed).toEqual([]);
+  test("changed code files that no resource names, but no other file", () => {
+    const code = ["a.ipynb", "etl/b.SQL", "init.sh", "sales.lvdash.json"];
+    expect(compare(TARGETS, TARGETS, { changedFiles: changed("README.md", ...code, "other/x.js", "package.json") }).notAnalyzed).toEqual([{ code: "codeFiles", files: changed(...code) }]);
+    expect(compare(TARGETS, TARGETS, { changedFiles: changed("README.md", "../beside/x.py") }).notAnalyzed).toEqual([]);
   });
 
   test("files left out come first", () => {
@@ -550,38 +547,163 @@ ${job(`max_concurrent_runs: ${value}`, "")}targets:
 });
 
 describe("changed files the resources name", () => {
-  const listed = (resources: string, files: string[], now = resources) =>
-    compare(`resources: { ${resources} }\n${TARGETS}`, `resources: { ${now} }\n${TARGETS}`, { changedFiles: changed(...files) }).notAnalyzed.flatMap((entry) =>
-      entry.code === "codeFiles" ? entry.files.map(({ file }) => file) : [],
-    );
+  type File = NonNullable<VersionsToCompare["changedFiles"]>[number];
+  const files = (...names: (string | File)[]): File[] => names.map((file) => (typeof file === "string" ? { file, change: "changed" } : file));
+  const added = (file: string): File => ({ file, change: "added" });
+  const removed = (file: string): File => ({ file, change: "removed" });
+  const text = (resources: string) => `resources: { ${resources} }\n${TARGETS}`;
+  const compared = (resources: string, changedFiles: File[], now = resources, more: Partial<VersionsToCompare> = {}) => compare(text(resources), text(now), { changedFiles, ...more });
+  /** `jobs.a tasks.[t].notebook_task.notebook_path: src/n.py = src/n.py` for each setting with changed files behind it. */
+  const uses = ({ changes }: ReturnType<typeof compare>) =>
+    changes.flatMap((each) => (each.content ? [`${each.resource.type}.${each.resource.key} ${settingOf(each)}: ${each.content.named} = ${each.content.files.join(", ")}`] : []));
+  const unnamed = ({ notAnalyzed }: ReturnType<typeof compare>) => notAnalyzed.flatMap((entry) => (entry.code === "codeFiles" ? entry.files.map(({ file }) => file) : []));
   const task = (settings: string, more = "") => `jobs: { a: { ${more} tasks: [{ task_key: t, ${settings} }] } }`;
+  const environment = (dependency: string) => `jobs: { a: { environments: [{ environment_key: e, spec: { dependencies: ['${dependency}'] } }] } }`;
 
   test.each([
-    ["an alert's definition", "alerts: { a: { file_path: ./src/a.dbalert.json } }", "src/a.dbalert.json"],
-    ["a requirements file of a task", task("libraries: [{ requirements: ./requirements.txt }]"), "requirements.txt"],
-    ["a wheel of a task", task("libraries: [{ whl: dist/a.whl }]"), "dist/a.whl"],
-    ["a wheel by its pattern", task("libraries: [{ whl: ./dist/*.whl }]"), "dist/a-1.0.whl"],
-    ["a task that runs for each", task("for_each_task: { inputs: '[1]', task: { task_key: i, libraries: [{ jar: ./a.jar }] } }"), "a.jar"],
-    ["a wheel of an environment", "jobs: { a: { environments: [{ environment_key: e, spec: { dependencies: ['./dist/a.whl[x]'] } }] } }", "dist/a.whl"],
-    ["a requirements file of an environment", "jobs: { a: { environments: [{ environment_key: e, spec: { dependencies: [-r ./requirements.txt] } }] } }", "requirements.txt"],
-    ["a requirements file of a pipeline", "pipelines: { a: { environment: { dependencies: ['--requirement=./requirements.txt'] } } }", "requirements.txt"],
-    ["a package installed from its folder", "pipelines: { a: { environment: { dependencies: [-e ./lib] } } }", "lib/pyproject.toml"],
-    ["a dbt project", task("dbt_task: { project_directory: ./dbt, commands: [dbt run] }"), "dbt/dbt_project.yml"],
-  ])("%s, and no other file", (_what, resources, file) => {
-    expect(listed(resources, [file, "README.md", "other/requirements.txt", "dbt-old/x.yml"])).toEqual([file]);
-    // The version that no longer names it counts too.
-    expect(listed(resources, [file], "")).toEqual([file]);
+    ["a notebook", task("notebook_task: { notebook_path: ./src/n.ipynb }"), "src/n.ipynb", "jobs.a tasks.[t].notebook_task.notebook_path: src/n.ipynb"],
+    ["a Python file", task("spark_python_task: { python_file: src/a.py }"), "src/a.py", "jobs.a tasks.[t].spark_python_task.python_file: src/a.py"],
+    ["a SQL file", task("sql_task: { file: { path: ./q.sql } }"), "q.sql", "jobs.a tasks.[t].sql_task.file.path: q.sql"],
+    ["a dbt project", task("dbt_task: { project_directory: ./dbt, commands: [dbt run] }"), "dbt/dbt_project.yml", "jobs.a tasks.[t].dbt_task.project_directory: dbt/"],
+    ["a requirements file of a task", task("libraries: [{ requirements: ./requirements.txt }]"), "requirements.txt", "jobs.a tasks.[t].libraries.requirements: requirements.txt"],
+    ["a wheel of a task", task("libraries: [{ whl: dist/a.whl }]"), "dist/a.whl", "jobs.a tasks.[t].libraries.whl: dist/a.whl"],
+    ["a wheel by its pattern", task("libraries: [{ whl: ./dist/*.whl }]"), "dist/a-1.0.whl", "jobs.a tasks.[t].libraries.whl: dist/*.whl"],
+    ["a task that runs for each", task("for_each_task: { inputs: '[1]', task: { task_key: i, libraries: [{ jar: ./a.jar }] } }"), "a.jar", "jobs.a tasks.[t].for_each_task.task.libraries.jar: a.jar"],
+    ["a wheel of an environment", environment("./dist/a.whl[x]"), "dist/a.whl", "jobs.a environments.[e].spec.dependencies: dist/a.whl"],
+    ["a requirements file of an environment", environment("-r ./requirements.txt"), "requirements.txt", "jobs.a environments.[e].spec.dependencies: requirements.txt"],
+    ["a source file of a pipeline", "pipelines: { a: { libraries: [{ file: { path: ./p.sql } }] } }", "p.sql", "pipelines.a libraries.file.path: p.sql"],
+    ["a notebook of a pipeline", "pipelines: { a: { libraries: [{ notebook: { path: ./p.py } }] } }", "p.py", "pipelines.a libraries.notebook.path: p.py"],
+    ["a pipeline's folder, however deep", "pipelines: { a: { libraries: [{ glob: { include: ./etl/** } }] } }", "etl/silver/orders/x.sql", "pipelines.a libraries.glob.include: etl/**"],
+    ["a requirements file of a pipeline", "pipelines: { a: { environment: { dependencies: ['--requirement=./requirements.txt'] } } }", "requirements.txt", "pipelines.a environment.dependencies: requirements.txt"],
+    ["a package installed from its folder", "pipelines: { a: { environment: { dependencies: [-e ./lib] } } }", "lib/pyproject.toml", "pipelines.a environment.dependencies: lib/"],
+    ["a dashboard", "dashboards: { a: { display_name: a, file_path: ./a.lvdash.json } }", "a.lvdash.json", "dashboards.a file_path: a.lvdash.json"],
+    ["an alert's definition", "alerts: { a: { file_path: ./src/a.dbalert.json } }", "src/a.dbalert.json", "alerts.a file_path: src/a.dbalert.json"],
+    ["a Genie space", "genie_spaces: { a: { title: a, file_path: ./a.geniespace.json } }", "a.geniespace.json", "genie_spaces.a file_path: a.geniespace.json"],
+    ["an app", "apps: { a: { name: a, source_code_path: ./web } }", "web/static/x.js", "apps.a source_code_path: web/"],
+    ["a wheel of an environment, without a ./", environment("dist/a.whl"), "dist/a.whl", "jobs.a environments.[e].spec.dependencies: dist/a.whl"],
+    ["a requirements file, without a ./", environment("-r requirements.txt"), "requirements.txt", "jobs.a environments.[e].spec.dependencies: requirements.txt"],
+    ["a wheel of a cluster", "clusters: { a: { libraries: [{ whl: ./dist/*.whl }] } }", "dist/a.whl", "clusters.a libraries.whl: dist/*.whl"],
+    ["the archive of an AI Runtime task", task("ai_runtime_task: { code_source_path: ./code.tgz }"), "code.tgz", "jobs.a tasks.[t].ai_runtime_task.code_source_path: code.tgz"],
+  ])("%s, and no other file", (_what, resources, file, use) => {
+    const result = compared(resources, files(file, "README.md", "other/requirements.txt", "dbt-old/x.yml", "webs/y.js", "etl2/z.txt"));
+    expect(uses(result)).toEqual([`${use} = ${file}`]);
+    expect([result.files, unnamed(result), result.changes]).toEqual([files(file), [], [expect.objectContaining({ change: "changed", targets: ["dev", "prod"], location: expect.objectContaining({ line: 1 }) })]]);
+    expect(uses(compared(resources, files("README.md")))).toEqual([]);
+    // Named by the old version only: it still changed, and nothing says so.
+    expect(unnamed(compared(resources, files(file), ""))).toEqual([file]);
   });
 
-  test("not from a workspace path, a package's name, or a job that runs from a Git repository", () => {
-    const files = ["requirements.txt", "pandas", "dbt/dbt_project.yml"];
-    expect(listed(task("libraries: [{ requirements: /Workspace/requirements.txt }]"), files)).toEqual([]);
-    expect(listed("jobs: { a: { environments: [{ environment_key: e, spec: { dependencies: [pandas] } }] } }", files)).toEqual([]);
-    expect(listed(task("libraries: [{ requirements: requirements.txt }], dbt_task: { project_directory: dbt }", "git_source: { git_url: u, git_provider: gitHub },"), files)).toEqual([]);
+  test("one file of a job, a task of it and a pipeline is one file, with each that uses it", () => {
+    const resources = "jobs: { a: { tasks: [{ task_key: x, notebook_task: { notebook_path: s.py } }, { task_key: y, notebook_task: { notebook_path: ./s.py } }] } }, pipelines: { p: { libraries: [{ notebook: { path: s.py } }] } }";
+    const result = compared(resources, files("s.py"));
+    expect(result.files).toEqual(files("s.py"));
+    expect(result.changes.map(({ resource, jobPart }) => [resource.key, jobPart])).toEqual([["a", { kind: "task", task: "x" }], ["a", { kind: "task", task: "y" }], ["p", undefined]]);
+  });
+
+  test("a folder is one entry with every changed file in it, new and gone ones too", () => {
+    const result = compared("apps: { a: { name: a, source_code_path: ./web } }", [...files("web/a.js"), added("web/b.js"), removed("web/c.js")]);
+    expect(uses(result)).toEqual(["apps.a source_code_path: web/ = web/a.js, web/b.js, web/c.js"]);
+    expect(result.files.map(({ change }) => change)).toEqual(["changed", "added", "removed"]);
+  });
+
+  test("a new file behind a new setting, or gone with it, is the setting's change alone, and still listed", () => {
+    const [from, to] = ["one.py", "two.py"].map((file) => task(`notebook_task: { notebook_path: ${file} }`)) as [string, string];
+    const moved = compared(from, [removed("one.py"), added("two.py")], to);
+    expect([uses(moved), unnamed(moved), lines(moved.changes)]).toEqual([[], [], ["~ tasks.[t].notebook_task.notebook_path: one.py > two.py"]]);
+    expect(moved.files).toEqual([removed("one.py"), added("two.py")]);
+    // The one it names now was there before, and was edited too: that is a second change.
+    const edited = compared(from, files("two.py"), to);
+    expect([uses(edited), edited.changes.length]).toEqual([["jobs.a tasks.[t].notebook_task.notebook_path: two.py = two.py"], 2]);
+    const whole = compared("", [added("one.py")], from);
+    expect([uses(whole), unnamed(whole), whole.files, whole.changes.length]).toEqual([[], [], [added("one.py")], 1]);
+    const gone = compared(from, [removed("one.py")], "");
+    expect([unnamed(gone), gone.files]).toEqual([[], [removed("one.py")]]);
+    // The setting stayed, and its file is gone or is there at last.
+    for (const file of [removed("one.py"), added("one.py")]) expect(uses(compared(from, [file]))).toHaveLength(1);
+  });
+
+  test("only in the targets that use it, and in the preview with the variable's own value", () => {
+    const path = (more: string) => `variables: { n: { default: one } }\nresources: { ${task('notebook_task: { notebook_path: "./${var.n}.py" }')} }\ntargets: { dev: {}, prod: { variables: { n: two } }${more} }\n`;
+    const result = compare(path(""), path(""), { changedFiles: files("one.py", "two.py") });
+    expect(result.changes.map(({ content, targets }) => [content?.named, targets])).toEqual([["one.py", ["dev"]], ["two.py", ["prod"]]]);
+    expect([result.preview.changes.map(({ content }) => content?.named), unnamed(result)]).toEqual([["one.py"], []]);
+  });
+
+  test("not from a workspace path, a package's name, or the folder a pipeline imports from", () => {
+    for (const resources of [
+      task("libraries: [{ requirements: /Workspace/requirements.txt }], notebook_task: { notebook_path: /Workspace/n.py }"),
+      task("libraries: [{ whl: 's3://b/requirements.txt' }, { jar: 'dbfs:/requirements.txt' }]"),
+      environment("pandas"),
+      "pipelines: { a: { root_path: ./etl } }",
+      // The CLI sends these two as they are written.
+      "cluster_policies: { a: { name: a, libraries: [{ whl: ./n.py }] } }",
+      "clusters: { a: { libraries: [{ requirements: ./requirements.txt }] } }",
+    ]) {
+      const result = compared(resources, files("requirements.txt", "pandas", "n.py", "etl/x.py"));
+      expect([uses(result), unnamed(result)]).toEqual([[], ["n.py", "etl/x.py"]]);
+    }
+  });
+
+  test("a job that runs from a Git repository uses the files there, which is said only when code changed here", () => {
+    const resources = task("notebook_task: { notebook_path: src/n.py }, dbt_task: { project_directory: dbt }", "git_source: { git_url: u, git_provider: gitHub, git_branch: main },");
+    expect(compared(resources, files("src/n.py")).notAnalyzed).toEqual([{ code: "codeFiles", files: files("src/n.py") }, { code: "gitSource", resources: [{ type: "jobs", key: "a" }] }]);
+    expect(compared(resources, files("dbt/dbt_project.yml")).notAnalyzed).toEqual([]);
+    expect(compared("apps: { a: { name: a, git_source: { branch: main } } }", files("app.py")).notAnalyzed).toEqual([{ code: "codeFiles", files: files("app.py") }]);
+  });
+
+  const GIT = "git_source: { git_url: u, git_provider: gitHub, git_branch: main },";
+
+  test("such a job still installs the libraries that are here, but not from a requirements file", () => {
+    const resources = `jobs: { a: { ${GIT} environments: [{ environment_key: e, spec: { dependencies: [dist/a.whl, -r ./req.txt, -e ./lib, pandas] } }], tasks: [{ task_key: t, libraries: [{ whl: ./dist/b*.whl }, { requirements: ./req.txt }] }, { task_key: f, for_each_task: { task: { task_key: i, libraries: [{ jar: c.jar }] } } }] } }`;
+    expect(uses(compared(resources, files("dist/a.whl", "dist/b1.whl", "c.jar", "req.txt", "lib/setup.py")))).toEqual([
+      "jobs.a environments.[e].spec.dependencies: dist/a.whl = dist/a.whl",
+      "jobs.a tasks.[t].libraries.whl: dist/b*.whl = dist/b1.whl",
+      "jobs.a tasks.[f].for_each_task.task.libraries.jar: c.jar = c.jar",
+    ]);
+  });
+
+  test("a cluster's wheel is counted from the bundle folder, and an environment's from its YAML file", () => {
+    const both = "resources: { clusters: { c: { libraries: [{ whl: ./dist/a.whl }] } }, jobs: { a: { environments: [{ environment_key: e, spec: { dependencies: [dist/a.whl] } }] } } }\n";
+    const usesWith = (top: string, more = "") => {
+      const from = { "databricks.yml": `${top}targets: { dev: {}, prod: { ${more} } }\n`, "resources/a.yml": both };
+      return compare(from, from, { changedFiles: files("dist/a.whl", "resources/dist/a.whl", "../dist/a.whl") }).changes.map(({ resource, targets, content }) => `${resource.key} ${content?.files.join()} ${targets.join()}`);
+    };
+    const environments = "a resources/dist/a.whl dev,prod";
+    expect(usesWith("").sort()).toEqual([environments, "c dist/a.whl dev,prod"]);
+    expect(usesWith("sync: { paths: [src, ./dist] }\n").sort()).toEqual([environments, "c dist/a.whl dev,prod"]);
+    // Above the bundle folder, the CLI counts from a folder this doesn't work out.
+    expect(usesWith("sync: { paths: [., ../shared] }\n")).toEqual([environments]);
+    expect(usesWith("", "sync: { paths: [., ../shared] }").sort()).toEqual([environments, "c dist/a.whl dev"]);
   });
 
   test("the bundle's own files are not code, with a dbt project beside them", () => {
-    expect(listed(task("dbt_task: { project_directory: ., commands: [dbt run] }"), ["databricks.yml", "dbt_project.yml"])).toEqual(["dbt_project.yml"]);
+    expect(uses(compared(task("dbt_task: { project_directory: ., commands: [dbt run] }"), files("databricks.yml", "dbt_project.yml", "../x.sql")))).toEqual(["jobs.a tasks.[t].dbt_task.project_directory: ./ = dbt_project.yml"]);
+  });
+
+  test("an app at the bundle's top, in a folder, and never in one with a name that starts alike", () => {
+    const filesOf = (folder: string, ...names: string[]) => compared(`apps: { a: { name: a, source_code_path: "${folder}" } }`, files(...names)).files.map(({ file }) => file);
+    for (const top of [".", "./"]) expect(filesOf(top, "app.js", "static/style.css")).toEqual(["app.js", "static/style.css"]);
+    for (const inside of ["web/app", "./web/app", "./web/app/", "web/./app"]) {
+      expect(filesOf(inside, "web/app/main.js", "web/app/css/a.css", "web/application/b.js", "web/c.css")).toEqual(["web/app/main.js", "web/app/css/a.css"]);
+    }
+    expect(filesOf("../shared", "../shared/a.js", "shared/b.js")).toEqual(["../shared/a.js"]);
+  });
+
+  test("through a link inside the repository, and never through one that leaves it", () => {
+    const links = new Map([["link.py", { to: "real/n.py" }], ["web", { to: "../site" }], ["out", { reason: "outsideRepository" as const }]]);
+    const resources = `${task("notebook_task: { notebook_path: link.py }, spark_python_task: { python_file: out/x.py }")}, apps: { a: { name: a, source_code_path: ./web/app } }`;
+    const result = compared(resources, files("real/n.py", "../site/app/a.js", "out/x.py"), resources, { links });
+    expect(uses(result)).toEqual(["jobs.a tasks.[t].notebook_task.notebook_path: link.py = real/n.py", "apps.a source_code_path: web/app/ = ../site/app/a.js"]);
+    expect(result.notAnalyzed).toContainEqual({ code: "file", file: "out", reason: "outsideRepository" });
+  });
+
+  test("files a deploy leaves out are named with the rule, only where the upload is what brings them", () => {
+    const notUploaded = (target: string | undefined) => (file: string) => (target === "prod" && file !== "web/a.js" ? ("syncExclude" as const) : undefined);
+    const left = (resources: string, ...names: string[]) => compared(resources, files(...names), resources, { notUploaded }).changes.map(({ targets, content }) => [targets, content?.notUploaded]);
+    expect(left("apps: { a: { name: a, source_code_path: ./web } }", "web/a.js", "web/t.js")).toEqual([[["dev"], undefined], [["prod"], [{ file: "web/t.js", by: "syncExclude" }]]]);
+    // The CLI reads a dashboard's file itself, and uploads a wheel on its own.
+    expect(left("dashboards: { a: { display_name: a, file_path: ./a.lvdash.json } }", "a.lvdash.json")).toEqual([[["dev", "prod"], undefined]]);
+    expect(left(task("libraries: [{ whl: ./a.whl }]"), "a.whl")).toEqual([[["dev", "prod"], undefined]]);
   });
 });
 
@@ -605,19 +727,6 @@ describe("the same values in another order", () => {
     const columns = (list: string) => `name: a, exclude_columns: [${list}]`;
     const { changes } = compare(`resources: { feature_specs: { a: { ${columns("x, y")} } } }\n${TARGETS}`, `resources: { feature_specs: { a: { ${columns("y, x")} } } }\n${TARGETS}`);
     expect(changes).toMatchObject([{ path: ["exclude_columns"], warning: "mayBeRecreated" }]);
-  });
-});
-
-describe("the changed files of an app", () => {
-  const app = (folder: string) => `resources: { apps: { a: { name: a, source_code_path: "${folder}" } } }\n${TARGETS}`;
-  const filesOf = (folder: string, ...files: string[]) =>
-    compare(app(folder), app(folder), { changedFiles: changed(...files) }).notAnalyzed.flatMap((entry) => (entry.code === "codeFiles" ? entry.files.map(({ file }) => file) : []));
-
-  test("at the bundle's top, in a folder, and never in one with a name that starts alike", () => {
-    for (const top of [".", "./"]) expect(filesOf(top, "app.js", "static/style.css")).toEqual(["app.js", "static/style.css"]);
-    for (const inside of ["web/app", "./web/app", "./web/app/", "web/./app"]) {
-      expect(filesOf(inside, "web/app/main.js", "web/app/css/a.css", "web/application/b.js", "web/c.css")).toEqual(["web/app/main.js", "web/app/css/a.css"]);
-    }
   });
 });
 
