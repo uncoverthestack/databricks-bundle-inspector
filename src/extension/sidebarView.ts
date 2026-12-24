@@ -184,7 +184,7 @@ export class BundlesTreeProvider implements vscode.TreeDataProvider<BundlesEleme
       case "changes": {
         const row = changesRow(this.branchStart(element.root) ?? {});
         const created = item("Changes");
-        // The branch button shows only when there is a branch to pick.
+        // The branch button shows once Git has named a branch to compare with.
         if (row.canPick) created.contextValue = "changes.pick";
         created.description = row.description;
         created.tooltip = row.tooltip;

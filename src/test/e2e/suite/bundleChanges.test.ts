@@ -159,7 +159,7 @@ export function bundleChangesSuite() {
 
     it("opens nothing by itself, and has a row in the sidebar that names the branch", async () => {
       const row = await sidebarRow("vs trunk");
-      assert.deepEqual(row, { description: "vs trunk", tooltip: "Compares this bundle with where your branch left trunk. Click to see what changed.", canPick: false });
+      assert.deepEqual(row, { description: "vs trunk", tooltip: "Compares this bundle with where your branch left trunk. Click to see what changed.", canPick: true });
       assert.equal(vscode.window.tabGroups.all.flatMap(({ tabs }) => tabs).some(({ input }) => input instanceof vscode.TabInputWebview && input.viewType.includes("bundleChanges")), false);
       await vscode.commands.executeCommand("workbench.view.extension.databricksBundleInspector");
       await sleep(800);
