@@ -9,11 +9,11 @@
  * Exits 1 when a confirmed step differs or something couldn't be removed.
  */
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { forEachIterationProblems, jobSettingsProblems, taskResultProblems, judge, loadProbes, probeProblems, STEPS, type ForEachIteration, type StepResult, type VariantExpectation } from "./probes.js";
+import { forEachIterationProblems, jobSettingsProblems, taskResultProblems, judge, loadProbes, probeProblems, STEPS, writeVariant, type ForEachIteration, type StepResult, type VariantExpectation } from "./probes.js";
 
 const { values } = parseArgs({
   options: {
@@ -46,13 +46,6 @@ const STEP_ARGS: Record<(typeof STEPS)[number], string[]> = {
   deploy: ["bundle", "deploy", "-t", "probe", "--auto-approve"],
   run: ["bundle", "run", "probe", "-t", "probe"],
 };
-
-function textFiles(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const file = path.join(dir, name);
-    return statSync(file).isDirectory() ? textFiles(file) : /\.(ya?ml|py|sql|toml|json)$/.test(name) ? [file] : [];
-  });
-}
 
 function checkForEachFailure(expected: NonNullable<VariantExpectation["forEachFailure"]>, output: string): string[] {
   const runId = /\/runs?\/(\d+)/.exec(output)?.[1];
@@ -95,8 +88,7 @@ for (const probe of probes) {
       const id = Math.random().toString(36).slice(2, 8);
       const name = `dbi-probe-${probe.id}-${variant}-${run}-${id}`.replace(/_/g, "-").toLowerCase();
       const dir = mkdtempSync(path.join(tmpdir(), "dbi-probe-"));
-      cpSync(path.join(probe.folder, variant), dir, { recursive: true });
-      for (const file of textFiles(dir)) writeFileSync(file, readFileSync(file, "utf8").replaceAll("__NAME__", name).replaceAll("__ID__", id));
+      writeVariant(probe, variant, dir, { name, id });
       const results: StepResult[] = [];
       const readbackProblems: string[] = [];
       const evidence: Record<string, unknown> = { name, profile, cliVersion, probe: probe.id, variant, run, results };

@@ -8,7 +8,7 @@
  * bundle whose `databricks.yml` writes its name as `__NAME__` and has a target `probe` and a
  * job `probe`. The runner gives each run a unique name, so runs never share a workspace folder.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
 
@@ -122,6 +122,19 @@ export function loadProbes(root: string): Probe[] {
       const rule = JSON.parse(readFileSync(path.join(folder, "rule.json"), "utf8")) as Omit<Probe, "id" | "folder">;
       return { ...rule, id, folder };
     });
+}
+
+function textFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const file = path.join(dir, name);
+    return statSync(file).isDirectory() ? textFiles(file) : /\.(ya?ml|py|sql|toml|json)$/.test(name) ? [file] : [];
+  });
+}
+
+/** Puts a variant's bundle in `dir`, under this name. `id` is the short part, for names with a length limit. */
+export function writeVariant(probe: Probe, variant: string, dir: string, { name, id }: { name: string; id: string }): void {
+  cpSync(path.join(probe.folder, variant), dir, { recursive: true });
+  for (const file of textFiles(dir)) writeFileSync(file, readFileSync(file, "utf8").replaceAll("__NAME__", name).replaceAll("__ID__", id));
 }
 
 /** Problems with a probe's files, before anything is deployed. */

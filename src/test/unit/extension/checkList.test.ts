@@ -4,6 +4,7 @@ import path from "node:path";
 import { CHECKS, type CheckFamily } from "../../../bundle/checkList.js";
 import { INSPECTOR_ISSUE_KINDS } from "../../../bundle/issues.js";
 import { loadProbes, STEPS, type Step } from "../../liveRules/probes.js";
+import { PAIRS } from "../../nearMisses.js";
 
 const root = path.resolve(__dirname, "../../../..");
 const read = (file: string) => readFileSync(path.join(root, file), "utf8");
@@ -93,7 +94,7 @@ describe("every check is tested", () => {
  * 1. its failing step is confirmed live: a probe in src/test/liveRules/probes (#650);
  * 2. no new false alarms on real bundles: the "Findings on real bundles" pull request check
  *    (#660), reviewed by hand, so not tested here;
- * 3. a near-miss test that must stay quiet, with "near miss (<code>)" in its title;
+ * 3. a near miss that must stay quiet. This one holds for every check, shipped or not;
  * 4. an entry in the check list, with the step it stops (#648).
  */
 describe("the bar every check meets before it ships", () => {
@@ -133,7 +134,7 @@ describe("the bar every check meets before it ships", () => {
     expect(missing).toEqual([]);
   });
 
-  test("3. every check not shipped yet has a near-miss test", () => {
+  test("3. every check, shipped or not, has a near miss: a bundle that works on a workspace, a pair in nearMisses.ts, or a test", () => {
     function testFiles(dir: string): string[] {
       return readdirSync(dir).flatMap((name) => {
         const file = path.join(dir, name);
@@ -145,8 +146,10 @@ describe("the bar every check meets before it ships", () => {
     for (const file of testFiles(path.join(root, "src/test"))) {
       for (const match of readFileSync(file, "utf8").matchAll(/near miss \(([a-z_]+)\)/g)) named.add(match[1]!);
     }
-    // A test titled "near miss (<code>): ..." with a case close to the mistake that must give no finding.
-    expect(unshipped.filter((code) => !named.has(code))).toEqual([]);
+    // Both kinds of bundle are run through the inspector, with the mistake beside each (liveTestedBundles and nearMisses).
+    const live = new Set(probes.filter(({ variants }) => Object.keys(variants).some((variant) => failsAt(variants[variant]!) === "none" && !variant.startsWith("broken"))).map(({ check }) => check));
+    // Or a test titled "near miss (<code>): ..." with a case close to the mistake that must give no finding.
+    expect(INSPECTOR_ISSUE_KINDS.filter((code) => !live.has(code) && !PAIRS[code] && !named.has(code))).toEqual([]);
   });
 
   test("every probe backs a check, and fails at the step the check list names", () => {
