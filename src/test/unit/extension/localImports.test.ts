@@ -5,16 +5,22 @@ import path from "node:path";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
 import { buildInspectorIssues } from "../../../bundle/issues.js";
-import { importUploadIssues, mayInstall, pipelineMayInstall } from "../../../bundle/importUploadChecks.js";
-import { findLocalImports, packageNames } from "../../../bundle/localImports.js";
+import { mayInstall, pipelineMayInstall } from "../../../bundle/importUploadChecks.js";
+import { findLocalImports } from "../../../bundle/localImports.js";
+import { isNotChecked } from "../../../bundle/notCheckedFindings.js";
 import { oncePerNotebookLine } from "../../../bundle/repeatedFindings.js";
 
 // Imports of local modules that deploy leaves out (#480): live, serverless, CLI v1.33.0,
 // 2026-12-24, two runs per case (src/test/liveRules/probes/import_not_uploaded).
 const bundleRoot = path.resolve(__dirname, "../../fixtures/imports-not-uploaded");
 
+type Task = Record<string, unknown>;
+const jobOf = (bundle: ParsedBundleConfig) => bundle.resources!.jobs!.not_uploaded as unknown as { tasks: Task[]; environments: Array<{ spec: Task }> };
+
+/** The findings on the test bundle, whose own tasks install nothing unless `edit` says so. */
 async function fixtureIssues(edit: (bundle: ParsedBundleConfig) => void = () => undefined) {
   const bundle = JSON.parse(readFileSync(path.join(bundleRoot, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
+  jobOf(bundle).environments[0]!.spec.dependencies = [];
   edit(bundle);
   const graph = await enrichGraphWithFileContent(await extractBundleGraph(bundle, bundleRoot));
   return buildInspectorIssues(graph, bundle, [], bundleRoot).filter((issue) => issue.id.startsWith("import-not-uploaded:"));
@@ -24,7 +30,7 @@ const place = (issue: { file?: string; line?: number }) => `${path.relative(bund
 
 describe("a task imports a local module that deploy leaves out", () => {
   test("is a warning at the import, for each task that would fail", async () => {
-    const issues = (await fixtureIssues()).filter((issue) => issue.taskId);
+    const issues = (await fixtureIssues()).filter((issue) => issue.taskId && issue.severity === "warning");
     expect(issues.map((issue) => `${issue.taskName} ${place(issue)} ${issue.title}`)).toEqual([
       'notebook src/notebook.py:4 Change the sync.exclude pattern "src/helpers.py" in databricks.yml: it stops "src/helpers.py" from being deployed, so it may be missing at run time.',
       'notebook src/notebook.py:5 Add "src/ignored/**" to sync.include: .gitignore stops it from being deployed, so it may be missing at run time.',
@@ -39,7 +45,7 @@ describe("a task imports a local module that deploy leaves out", () => {
   });
 
   test("is listed once per module, with every task it stops", async () => {
-    const listed = oncePerNotebookLine(await fixtureIssues());
+    const listed = oncePerNotebookLine(await fixtureIssues()).filter((issue) => issue.severity === "warning");
     expect(listed.map((issue) => [place(issue), issue.tasks ?? issue.taskName])).toEqual([
       ["src/notebook.py:4", ["notebook", "python_file", "each"]],
       ["src/notebook.py:5", ["notebook", "through_a_module"]],
@@ -50,31 +56,35 @@ describe("a task imports a local module that deploy leaves out", () => {
   });
 
   test("a pipeline gets one per module, found beside its source or in its root_path", async () => {
-    const issues = (await fixtureIssues()).filter((issue) => issue.resourceId);
+    const issues = (await fixtureIssues()).filter((issue) => issue.resourceId && issue.severity === "warning");
     expect(issues.map((issue) => `${issue.resourceId} ${place(issue)} ${issue.title}`)).toEqual([
       'resources.pipelines.beside_the_source pipeline/orders.py:2 Change the sync.exclude pattern "pipeline/common.py" in databricks.yml: it stops "pipeline/common.py" from being deployed, so it may be missing at run time.',
       'resources.pipelines.root_path etl/transformations/daily.py:2 Change the sync.exclude pattern "etl/utilities/**" in databricks.yml: it stops "etl/utilities" from being deployed, so it may be missing at run time.',
     ]);
   });
 
-  test("near miss (excluded_from_sync): nothing when the task's compute may have the module", async () => {
-    type Task = Record<string, unknown>;
-    const withTask = async (change: (task: Task, job: Record<string, unknown>) => void) => {
-      const issues = await fixtureIssues((bundle) => {
-        const job = bundle.resources!.jobs!.not_uploaded as unknown as { tasks: Task[] } & Record<string, unknown>;
-        change(job.tasks.find((task) => task.task_key === "python_file")!, job);
-      });
-      return issues.filter((issue) => issue.taskName === "python_file").length;
+  test("near miss (excluded_from_sync): a note, and no warning, when the run may get the module another way", async () => {
+    const withTask = async (change: (task: Task, job: ReturnType<typeof jobOf>) => void) => {
+      const issues = await fixtureIssues((bundle) => change(jobOf(bundle).tasks.find((task) => task.task_key === "python_file")!, jobOf(bundle)));
+      return issues.filter((issue) => issue.taskName === "python_file").map(({ severity, kind }) => `${severity} ${kind}`);
     };
-    expect(await withTask(() => undefined)).toBe(1);
-    expect(await withTask((task) => { delete task.environment_key; task.existing_cluster_id = "0101-000000-abc"; })).toBe(0);
-    const withDependency = (dependency: string) => withTask((_, job) => { (job.environments as Array<{ spec: Task }>)[0]!.spec.dependencies = [dependency]; });
-    expect(await withDependency("${var.wheel}")).toBe(0);
-    // Under its own name, or as words of a longer one.
-    for (const dependency of ["helpers==1.0", "acme-helpers", "acme.helpers-core[x]>=1", "helpers_py", "PyHelpers==6.0"]) {
-      expect([dependency, await withDependency(dependency)]).toEqual([dependency, 0]);
+    const [warning, note] = [["warning excluded_from_sync"], ["info check_incomplete"]];
+    expect(await withTask(() => undefined)).toEqual(warning);
+    expect(await withTask((task) => { delete task.environment_key; task.existing_cluster_id = "0101-000000-abc"; })).toEqual(note);
+    // Whatever the package is called: its name doesn't say what is in it.
+    for (const dependency of ["helpers==1.0", "acme-helpers", "pandas", "${var.wheel}"]) {
+      expect(await withTask((_, job) => { job.environments[0]!.spec.dependencies = [dependency]; })).toEqual(note);
     }
-    for (const dependency of ["pandas", "acmehelpers", "helpers2", "help"]) expect([dependency, await withDependency(dependency)]).toEqual([dependency, 1]);
+  });
+
+  test("the note says what is known and what isn't, once for the tasks that share it, and isn't a problem", async () => {
+    const notes = (await fixtureIssues()).filter((issue) => issue.severity === "info");
+    expect(notes.every(isNotChecked)).toBe(true);
+    expect(oncePerNotebookLine(notes).map((issue) => [issue.taskName ?? issue.resourceId, place(issue), issue.title])).toEqual([
+      ["wheel", "src/main.py:1", 'Not checked: "src/helpers.py" isn\'t deployed, and the run may get it another way, such as from a package.'],
+      ["resources.pipelines.own_cluster", "pipeline/orders.py:2", 'Not checked: "pipeline/common.py" isn\'t deployed, and the run may get it another way, such as from a package.'],
+    ]);
+    expect(notes[0]!.fixHint).toBe("If nothing else brings it, the run may fail. Remove the pattern from sync.exclude in databricks.yml (line 7), or change it so it no longer matches this file.");
   });
 });
 
@@ -82,8 +92,13 @@ describe("the local modules a task's file imports", () => {
   let folder: string | undefined;
   afterEach(() => { if (folder) rmSync(folder, { recursive: true, force: true }); folder = undefined; });
 
+  const elsewhere = async (...from: Parameters<typeof importsOf>) => (await importsOf(...from))?.mayComeFromElsewhere;
+
   /** What each import needs, for a `main.py` next to these files. */
-  async function needs(main: string, files: Record<string, string>, alsoRuns: string[] = []): Promise<string[] | undefined> {
+  const needs = async (...from: Parameters<typeof importsOf>) => (await importsOf(...from))?.imports.flatMap((each) => each.needs.map((need) =>
+    path.relative(folder!, "file" in need ? need.file : need.folder).split(path.sep).join("/")));
+
+  async function importsOf(main: string, files: Record<string, string>, alsoRuns: string[] = []) {
     folder = mkdtempSync(path.join(os.tmpdir(), "dbi-imports-"));
     for (const [name, text] of Object.entries({ "main.py": main, ...files })) {
       mkdirSync(path.dirname(path.join(folder, name)), { recursive: true });
@@ -91,8 +106,7 @@ describe("the local modules a task's file imports", () => {
     }
     const found = await findLocalImports(path.join(folder, "main.py"), alsoRuns.map((file) => path.join(folder!, file)));
     rmSync(folder, { recursive: true, force: true });
-    return found?.imports.flatMap((each) => each.needs.map((need) =>
-      path.relative(folder!, "file" in need ? need.file : need.folder).split(path.sep).join("/")));
+    return found;
   }
 
   test.each<[string, string, Record<string, string>, string[]]>([
@@ -105,8 +119,6 @@ describe("the local modules a task's file imports", () => {
     ["a relative import one folder up", "import a.c.d", { "a/__init__.py": "", "a/b.py": "", "a/c/__init__.py": "", "a/c/d.py": "from ..b import x" }, ["a", "a/c", "a/c/d.py", "a/b.py"]],
     ["several on one line", "import a, b", { "a.py": "", "b.py": "" }, ["a.py", "b.py"]],
     ["modules that import each other", "import a", { "a.py": "import b", "b.py": "import a" }, ["a.py", "b.py", "a.py"]],
-    ["next to a pip install of something else", "# MAGIC %pip install -q other==1.0\nimport a", { "a.py": "" }, ["a.py"]],
-    ["next to the word install", "import a\nprint('pip', a)\n# then\nsteps = ['install']", { "a.py": "" }, ["a.py"]],
   ])("finds %s", async (_, main, files, expected) => {
     expect(await needs(main, files)).toEqual(expected);
   });
@@ -123,6 +135,12 @@ describe("the local modules a task's file imports", () => {
     ["a module of a module", "import a.b", { "a.py": "", "b.py": "" }],
     ["a relative import in the task's own file", "from . import a", { "a.py": "" }],
     ["nothing local", "import pandas as pd", {}],
+    ["code that doesn't parse", "import a b c", { "a.py": "" }],
+  ])("leaves out %s", async (_, main, files) => {
+    expect(await needs(main, files)).toBeUndefined();
+  });
+
+  test.each<[string, string, Record<string, string>]>([
     ["code that changes where Python looks", "import sys\nsys.path.append('../lib')\nimport a", { "a.py": "" }],
     ["a module that changes where Python looks", "import a", { "a.py": "import sys\nsys.path.insert(0, 'x')" }],
     ["a notebook that moves to another folder", "# MAGIC %cd ../lib\nimport a", { "a.py": "" }],
@@ -130,19 +148,13 @@ describe("the local modules a task's file imports", () => {
     ["a pip install of a local wheel", "# MAGIC %pip install ../dist/a-1.0-py3-none-any.whl\nimport a", { "a.py": "" }],
     ["pip started as a program", 'import subprocess, sys\nsubprocess.check_call([\n    sys.executable, "-m", "pip",\n    "install", name])\nimport a', { "a.py": "" }],
     ["pip called from code", "import pip\npip.main(['install', name])\nimport a", { "a.py": "" }],
-    ["code that doesn't parse", "import a b c", { "a.py": "" }],
-  ])("leaves out %s", async (_, main, files) => {
-    expect(await needs(main, files)).toBeUndefined();
+    ["a pip install in a notebook", "# MAGIC %pip install -q other==1.0\nimport a", { "a.py": "" }],
+  ])("may come from elsewhere: %s", async (_, main, files) => {
+    expect(await elsewhere(main, files)).toBe(true);
   });
 
-  test("an installed package never brings what a local one imports from itself", async () => {
-    folder = mkdtempSync(path.join(os.tmpdir(), "dbi-imports-"));
-    const file = (name: string) => path.join(folder!, name);
-    mkdirSync(file("lib"));
-    for (const [name, text] of [["main.py", "import lib\nimport dates"], ["dates.py", ""], ["lib/__init__.py", "from .dates import x"], ["lib/dates.py", "x = 1"]] as const) writeFileSync(file(name), text);
-    const excluded = new Set([file("dates.py"), file("lib/dates.py")]);
-    const issues = importUploadIssues({}, await findLocalImports(file("main.py")), ["acme_dates"], (each) => (excluded.has(each) ? { rule: "gitignore", gitignoreFile: file(".gitignore") } : undefined), folder);
-    expect(issues.map((issue) => path.relative(folder!, issue.file!))).toEqual([path.join("lib", "__init__.py")]);
+  test("not because of the word install, or a pip that installs nothing", async () => {
+    expect(await elsewhere("import a\nprint('pip', a)\n# then\nsteps = ['install']\n# MAGIC %pip list", { "a.py": "" })).toBe(false);
   });
 
   test("keeps the package but not a name its __init__.py has", async () => {
@@ -163,35 +175,21 @@ describe("the local modules a task's file imports", () => {
   });
 
   test("a notebook it loads with %run may change where Python looks", async () => {
-    expect(await needs("import a", { "a.py": "", "setup.py": "x = 1" }, ["setup.py"])).toEqual(["a.py"]);
-    expect(await needs("import a", { "a.py": "", "setup.py": "import sys\nsys.path.append('x')" }, ["setup.py"])).toBeUndefined();
+    expect(await elsewhere("import a", { "a.py": "", "setup.py": "x = 1" }, ["setup.py"])).toBe(false);
+    expect(await elsewhere("import a", { "a.py": "", "setup.py": "import sys\nsys.path.append('x')" }, ["setup.py"])).toBe(true);
   });
 });
 
 describe("what a task's compute may install", () => {
-  test.each<[string, string[] | undefined]>([
-    ["pandas==2.2.3", ["pandas"]],
-    ["-q My-Package[extra]>=1.0 other", ["my_package", "other"]],
-    ["pandas  # for the report", ["pandas"]],
-    ["-r requirements.txt", undefined],
-    ["-e .", undefined],
-    ["./dist/a-1.0-py3-none-any.whl", undefined],
-    ["/Volumes/main/default/libs/a.whl", undefined],
-    ["a @ https://example.com/a.zip", undefined],
-    ["${var.wheel}", undefined],
-  ])("from %s", (requirement, expected) => {
-    expect(packageNames(requirement)).toEqual(expected);
-  });
-
-  test.each<[string, Record<string, unknown>, string[] | undefined]>([
-    ["nothing of its own", {}, []],
-    ["an empty cluster list", { clusters: [] }, []],
-    ["its own clusters", { clusters: [{ label: "default" }] }, undefined],
-    ["a package", { environment: { dependencies: ["pandas"] } }, ["pandas"]],
-    ["a wheel", { environment: { dependencies: ["./dist/a.whl"] } }, undefined],
-    ["a wheel library", { libraries: [{ whl: "./dist/a.whl" }] }, undefined],
+  test.each<[string, Record<string, unknown>, boolean]>([
+    ["nothing of its own", {}, false],
+    ["an empty cluster list", { clusters: [] }, false],
+    ["its own clusters", { clusters: [{ label: "default" }] }, true],
+    ["a package", { environment: { dependencies: ["pandas"] } }, true],
+    ["a wheel", { environment: { dependencies: ["./dist/a.whl"] } }, true],
+    ["a wheel library", { libraries: [{ whl: "./dist/a.whl" }] }, true],
   ])("a pipeline with %s", (_, pipeline, expected) => {
-    expect(pipelineMayInstall(pipeline)).toEqual(expected);
+    expect(pipelineMayInstall(pipeline)).toBe(expected);
   });
 
   const job = {
@@ -201,23 +199,28 @@ describe("what a task's compute may install", () => {
     ],
     environments: [
       { environment_key: "plain", spec: { environment_version: "4", dependencies: ["pandas"] } },
+      { environment_key: "bare", spec: { environment_version: "4", dependencies: [] } },
+      { environment_key: "unknown", spec: { environment_version: "4", dependencies: "${var.packages}" } },
       { environment_key: "project", spec: { project_environment: "." } },
     ],
   };
-  test.each<[string, Record<string, unknown>, string[] | undefined]>([
-    ["serverless notebook", {}, []],
-    ["an environment", { environment_key: "plain" }, ["pandas"]],
-    ["the project's own environment", { environment_key: "project" }, undefined],
-    ["an environment that isn't there", { environment_key: "other" }, undefined],
-    ["a job cluster", { job_cluster_key: "plain" }, []],
-    ["a job cluster with an init script", { job_cluster_key: "scripted" }, undefined],
-    ["a job cluster that isn't there", { job_cluster_key: "other" }, undefined],
-    ["its own cluster with a policy", { new_cluster: { policy_id: "x" } }, undefined],
-    ["an existing cluster", { existing_cluster_id: "x" }, undefined],
-    ["a package from PyPI", { libraries: [{ pypi: { package: "my-lib==1" } }, { jar: "/Volumes/a.jar" }] }, ["my_lib"]],
-    ["a wheel", { libraries: [{ whl: "./dist/*.whl" }] }, undefined],
-    ["a requirements file", { libraries: [{ requirements: "/Workspace/r.txt" }] }, undefined],
+  test.each<[string, Record<string, unknown>, boolean]>([
+    ["serverless notebook", {}, false],
+    ["an environment", { environment_key: "plain" }, true],
+    ["an environment that installs nothing", { environment_key: "bare" }, false],
+    ["dependencies from a variable", { environment_key: "unknown" }, true],
+    ["a JAR", { libraries: [{ jar: "/Volumes/a.jar" }] }, false],
+    ["the project's own environment", { environment_key: "project" }, true],
+    ["an environment that isn't there", { environment_key: "other" }, true],
+    ["a job cluster", { job_cluster_key: "plain" }, false],
+    ["a job cluster with an init script", { job_cluster_key: "scripted" }, true],
+    ["a job cluster that isn't there", { job_cluster_key: "other" }, true],
+    ["its own cluster with a policy", { new_cluster: { policy_id: "x" } }, true],
+    ["an existing cluster", { existing_cluster_id: "x" }, true],
+    ["a package from PyPI", { libraries: [{ pypi: { package: "my-lib==1" } }, { jar: "/Volumes/a.jar" }] }, true],
+    ["a wheel", { libraries: [{ whl: "./dist/*.whl" }] }, true],
+    ["a requirements file", { libraries: [{ requirements: "/Workspace/r.txt" }] }, true],
   ])("with %s", (_, task, expected) => {
-    expect(mayInstall(task, job)).toEqual(expected);
+    expect(mayInstall(task, job)).toBe(expected);
   });
 });
