@@ -34,6 +34,9 @@ function gitEnvironment(root: string): NodeJS.ProcessEnv {
 
 /** A repository made for a test. */
 export class GitRepository {
+  /** Whoever commits next, when it isn't the one who runs the tests. */
+  committer: string | undefined;
+
   constructor(readonly root: string) {}
 
   async git(...args: string[]): Promise<string> {
@@ -45,7 +48,7 @@ export class GitRepository {
   /** For a merge or rebase that stops on a conflict. */
   gitMayStop(...args: string[]): Promise<{ failed: boolean; stdout: string; stderr: string }> {
     const settings = ["-c", "init.defaultBranch=main", "-c", "protocol.file.allow=always", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"];
-    const env = gitEnvironment(this.root);
+    const env = { ...gitEnvironment(this.root), ...(this.committer !== undefined ? { GIT_COMMITTER_EMAIL: this.committer } : {}) };
     return new Promise((resolve) => {
       execFile("git", [...settings, ...args], { cwd: this.root, env }, (error, stdout, stderr) => resolve({ failed: Boolean(error), stdout, stderr }));
     });

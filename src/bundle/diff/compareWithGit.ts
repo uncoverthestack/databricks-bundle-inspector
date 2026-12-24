@@ -4,18 +4,20 @@ import os from "node:os";
 import path from "node:path";
 import { isAtLeastVersion } from "../../databricksCli/parsing.js";
 import { resolveCurrentDatabricksCli, type VerifiedDatabricksCli } from "../../databricksCli/validateDatabricksCli.js";
+import { includeSelects } from "../goGlob.js";
 import { BUNDLE_FILE_NAMES } from "../includeFiles.js";
 import { cliNotFoundMessage } from "../validateBundle.js";
 import {
   BUNDLE_DIFF_SCHEMA_VERSION,
   type BundleDiff,
   type CannotCompare,
+  type DiffVersion,
   type FileReason,
 } from "./bundleDiff.js";
-import { compareVersions, pythonModules } from "./compareVersions.js";
+import { compareVersions } from "./compareVersions.js";
 import {
   bundleFilesOnDisk,
-  changedPythonFiles,
+  changedFiles,
   commitOf,
   copyFilesOnDisk,
   folderInRepository,
@@ -29,6 +31,7 @@ import {
   writeOldFiles,
 } from "./gitVersions.js";
 import { loadVersion, rootFileIn } from "./loadVersion.js";
+import type { BundleVersion } from "./resolvedResources.js";
 
 /**
  * From v1.20.0 there is no Terraform engine, so one way of deploying to describe. From v1.26.0 the
@@ -39,12 +42,22 @@ const OLDEST_CLI_FOR_DIFF = "v1.26.0";
 export interface CompareOptions {
   /** The folder with `databricks.yml`. */
   bundleRoot: string;
-  /** Compare with where the work split from this branch, such as `origin/develop`, instead of the branch it was made from. */
+  /** Compare with where the work split from this branch, such as `origin/develop`, instead of what `startingPoint` finds. */
   branch?: string;
   /** Compare with this commit instead: `HEAD` for what isn't committed yet. */
   commit?: string;
   /** The `cliPath` setting. */
   cliPath?: string;
+}
+
+export interface Compared {
+  diff: BundleDiff;
+  /** Only when they were compared. */
+  versions?: Record<DiffVersion, BundleVersion>;
+  /** As the CLI prints it: what a notebook is depends on it. */
+  cliVersion?: string;
+  /** The commit the old version is from, once it is found: also when the two couldn't be compared. */
+  oldCommit?: string;
 }
 
 /** Stops the comparison with the reason, from any depth. */
@@ -94,30 +107,37 @@ async function copyFolder(temp: string, name: string): Promise<string> {
   return folder;
 }
 
-async function compare(options: CompareOptions, temp: string): Promise<BundleDiff> {
+async function compare(options: CompareOptions, temp: string, onOldCommit: (commit: string) => void): Promise<Compared> {
   const { bundleRoot } = options;
+  // Before Git is asked: in a folder that is gone, starting any program fails as if it weren't installed.
+  const rootFile = rootFileIn((name) => existsSync(path.join(bundleRoot, name)));
+  if (!rootFile) throw new Stop({ code: "noBundle", version: "new" });
   const cli = await findCli(options.cliPath);
   const [root, folder] = await Promise.all([repositoryRoot(bundleRoot), folderInRepository(bundleRoot)]);
   const base = await findOldCommit(bundleRoot, options);
-
-  const rootFile = rootFileIn((name) => existsSync(path.join(bundleRoot, name)));
-  if (!rootFile) throw new Stop({ code: "noBundle", version: "new" });
+  onOldCommit(base.commit);
 
   const [oldFiles, tracked, onDisk] = await Promise.all([
-    readOldFiles(root, base.commit),
+    readOldFiles(root, base.commit, folder, temp),
     trackedOffLimits(root),
     loadVersion("new", bundleRoot, cli, temp),
   ]);
   const usedNow = onDisk.ok ? onDisk.files.map((file) => fromTop(folder, file)) : [fromTop(folder, rootFile)];
   // A file the comparison can't have both versions of is left out of both: on one side only, its
   // resources would look added or removed.
-  const offLimits = new Map<string, FileReason>([...oldFiles.offLimits, ...tracked, ...(await untrackedOffLimits(root, usedNow))]);
+  const offLimits = new Map<string, FileReason>([...oldFiles.offLimits, ...tracked, ...(await untrackedOffLimits(root, usedNow, tracked))]);
+  // A folder that was a link: which files it had isn't known, so none of today's can be called new.
+  const isBehind = (file: string, name: string) => file.startsWith(`${name}/`) || includeSelects(name, file);
+  for (const file of usedNow) {
+    const stop = oldFiles.stoppedAt.find((name) => isBehind(file, name));
+    if (stop !== undefined && !offLimits.has(file)) offLimits.set(file, oldFiles.offLimits.get(stop)!);
+  }
   for (const name of BUNDLE_FILE_NAMES) {
     const file = fromTop(folder, name);
     const reason = offLimits.get(file);
     if (reason) throw new Stop({ code: "file", file, reason });
   }
-  if (!rootFileIn((name) => oldFiles.contents.has(fromTop(folder, name)))) throw new Stop({ code: "noBundle", version: "old" });
+  if (!rootFileIn((name) => oldFiles.files.has(fromTop(folder, name)))) throw new Stop({ code: "noBundle", version: "old" });
 
   const oldCopy = await copyFolder(temp, "old");
   await writeOldFiles(oldFiles, offLimits.keys(), oldCopy);
@@ -136,15 +156,21 @@ async function compare(options: CompareOptions, temp: string): Promise<BundleDif
   }
   if (!now.ok) throw new Stop(now.reason);
 
-  const modules = [...new Set([...pythonModules(old.version.config), ...pythonModules(now.version.config)])];
+  // Such a folder is named itself when none of the files behind it is.
+  const isHidden = (name: string) => oldFiles.stoppedAt.includes(name) && ![...offLimits.keys()].some((file) => used.has(file) && isBehind(file, name));
   const compared = compareVersions({
     old: old.version,
     new: now.version,
     cliVersion: cli.versionOutput !== undefined && !DEVELOPMENT_BUILD.test(cli.versionOutput) ? cli.versionOutput : undefined,
-    leftOut: [...offLimits].filter(([file]) => used.has(file)).map(([file, reason]) => ({ file, reason })),
-    changedPythonFiles: await changedPythonFiles(bundleRoot, base.commit, modules),
+    leftOut: [...offLimits].filter(([file]) => used.has(file) || isHidden(file)).map(([file, reason]) => ({ file, reason })),
+    changedFiles: (await changedFiles(bundleRoot, base.commit)).filter(({ file }) => !used.has(fromTop(folder, file))),
   });
-  return { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "compared", base, ...compared };
+  return {
+    diff: { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "compared", base, ...compared },
+    versions: { old: old.version, new: now.version },
+    ...(cli.versionOutput !== undefined ? { cliVersion: cli.versionOutput } : {}),
+    oldCommit: base.commit,
+  };
 }
 
 /**
@@ -154,14 +180,22 @@ async function compare(options: CompareOptions, temp: string): Promise<BundleDif
  * downloaded, no code in the bundle runs, and no sign-in is needed.
  */
 export async function compareWithGit(options: CompareOptions): Promise<BundleDiff> {
+  return (await compareToDraw(options)).diff;
+}
+
+/** The same, with the two versions a view needs to draw what changed (`versionToDraw`). They hold secrets: never send them on. */
+export async function compareToDraw(options: CompareOptions): Promise<Compared> {
+  let oldCommit: string | undefined;
+  const cannotCompare = (reason: CannotCompare): Compared => ({
+    diff: { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "cannotCompare", reason },
+    ...(oldCommit !== undefined ? { oldCommit } : {}),
+  });
   const temp = await mkdtemp(path.join(os.tmpdir(), "databricks-bundle-inspector-diff-"));
   try {
-    return await compare(options, temp);
+    return await compare(options, temp, (commit) => (oldCommit = commit));
   } catch (error) {
-    if (error instanceof Stop) return { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "cannotCompare", reason: error.reason };
-    if (error instanceof GitError) {
-      return { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "cannotCompare", reason: { code: "noGit", message: error.message } };
-    }
+    if (error instanceof Stop) return cannotCompare(error.reason);
+    if (error instanceof GitError) return cannotCompare({ code: "noGit", message: error.message });
     throw error;
   } finally {
     await rm(temp, { recursive: true, force: true });

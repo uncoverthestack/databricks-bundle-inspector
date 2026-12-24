@@ -1,0 +1,83 @@
+/** What the Bundle Changes tab works out from its messages, before anything is picked in it (#1145). */
+import { buildBundleOverview, type BundleOverview } from "../../bundle/bundleOverview.js";
+import type { Wire } from "../../bundle/diff/bundleDiff.js";
+import type { BundleGraph, ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
+import { resolveExpressionForPreview } from "../../bundle/targetResolution.js";
+import type { ChangesMessage } from "../../shared/changesMessages.js";
+import { needsBranch } from "../../shared/comparedWith.js";
+import { moreIn, placeChanges, scopeOf, type MoreInTarget, type PlacedChange } from "./bundleChanges.js";
+import { mergeGraphs, mergeOverviews, type ChangedGraph, type ChangedOverview } from "./changedDrawing.js";
+import { displayResolvedValue } from "./headerItems.js";
+
+export type ComparedMessage = Extract<ChangesMessage, { state: "compared" }>;
+
+export interface ChangesInTab {
+  /** The last message: it can say that a newer comparison is on its way, or that it failed. */
+  latest: ChangesMessage;
+  /** The last comparison that worked, while it still answers the same question. */
+  view?: ComparedMessage;
+}
+
+const STATES: readonly string[] = ["comparing", "failed", "cannotCompare", "compared"] satisfies ChangesMessage["state"][];
+
+/** A message is data from another process, so it is checked before anything is drawn from it. */
+export function isChangesMessage(data: unknown): data is ChangesMessage {
+  if (typeof data !== "object" || data === null) return false;
+  const { type, bundleRoot, bundleName, comparedWith, state } = data as Record<string, unknown>;
+  return type === "bundleChanges" && typeof bundleRoot === "string" && typeof bundleName === "string" && typeof comparedWith === "object" && comparedWith !== null && STATES.includes(state as string);
+}
+
+/**
+ * A save compares again, and can leave a bundle that doesn't load for a while. The last view then
+ * stays, and says so. Another bundle, or something else to compare with, starts afresh: the old
+ * view would answer a question nobody asked.
+ */
+export function nextChanges(previous: ChangesInTab | undefined, message: ChangesMessage): ChangesInTab {
+  if (message.state === "compared") return { latest: message, view: message };
+  const isUnknown = needsBranch(message.comparedWith);
+  // The branches to pick from stay where they are while a save is looked at: there is still nothing to compare with.
+  if (isUnknown && message.state === "comparing" && previous?.latest.state === "cannotCompare" && previous.latest.bundleRoot === message.bundleRoot && needsBranch(previous.latest.comparedWith)) {
+    return previous;
+  }
+  const view = previous?.view;
+  const { choice, branch } = message.comparedWith;
+  const isSame =
+    view !== undefined &&
+    !isUnknown &&
+    view.bundleRoot === message.bundleRoot &&
+    view.comparedWith.choice === choice &&
+    (branch === undefined || view.comparedWith.branch === branch);
+  return { latest: message, ...(isSame ? { view } : {}) };
+}
+
+export interface PlacedOnDrawing {
+  all: PlacedChange[];
+  /** What the other targets have on top of that. */
+  more: MoreInTarget[];
+  wires: readonly Wire[];
+  changed: ChangedOverview;
+  merged: ChangedGraph;
+  /** A name as the inspector shows it, with the target's values filled in. */
+  resolveName: (value: string) => string;
+}
+
+/** The changes of one target on the drawing of both versions. */
+export function placeOnDrawing({ diff, target, drawn: { now, settingsOnly, old } }: Pick<ComparedMessage, "diff" | "target" | "drawn">): PlacedOnDrawing {
+  const resolveIn = (config: ParsedBundleConfig) => (value: string) => displayResolvedValue(value, config, target);
+  const overviewOf = (graph: BundleGraph, config: ParsedBundleConfig): BundleOverview =>
+    buildBundleOverview(graph, [], resolveIn(config), (value) => resolveExpressionForPreview(value, config, target));
+  const settings = { now: overviewOf(settingsOnly.now, now.config), old: overviewOf(settingsOnly.old, old) };
+  const today = overviewOf(now.graph, now.config);
+  const boxes = new Set([today, settings.old].flatMap(({ groups }) => groups.flatMap(({ items }) => items.map(({ id }) => id))));
+  const place = (name: string | null) => placeChanges(scopeOf(diff, name), (id) => boxes.has(id), now.config);
+  const all = place(target);
+  const others = diff.targets.filter((name) => name !== target);
+  return {
+    all,
+    more: moreIn(all, others.map((name) => ({ target: name, changes: place(name) }))),
+    wires: scopeOf(diff, target).wires,
+    changed: mergeOverviews(today, settings, all),
+    merged: mergeGraphs(now.graph, settingsOnly),
+    resolveName: resolveIn(now.config),
+  };
+}

@@ -10,6 +10,9 @@
  *
  * A line whose look did not change keeps its object, so the graph redraws only lines that did
  * (#500): selecting a task in a 1,000-task job redraws that task's few lines.
+ *
+ * A line that is new or gone (the Bundle Changes tab, #1145) keeps its own colour throughout, and
+ * stays lit with the task it leads to: the wait is that task's change.
  */
 import { UI_COLOR } from "./vscodeTheme.js";
 
@@ -19,6 +22,9 @@ export interface FlowEdgeLike {
   style?: Record<string, unknown> | undefined;
   markerEnd?: Record<string, unknown> | string | undefined;
   animated?: boolean | undefined;
+  data?: unknown;
+  labelStyle?: object | undefined;
+  labelBgStyle?: object | undefined;
 }
 
 export interface EdgeFocus {
@@ -29,18 +35,23 @@ export interface EdgeFocus {
   usesTaskIds: ReadonlySet<string> | null;
 }
 
+const isChanged = ({ data }: FlowEdgeLike): boolean => (data as { changed?: unknown } | undefined)?.changed !== undefined;
+
 function withLook<E extends FlowEdgeLike>(edge: E, look: { color?: string; opacity?: number; width?: number; animated?: boolean }): E {
   const marker = typeof edge.markerEnd === "object" ? edge.markerEnd : undefined;
+  const color = isChanged(edge) ? undefined : look.color;
+  const faded = isChanged(edge) && look.opacity !== undefined ? { opacity: look.opacity } : undefined;
   return {
     ...edge,
     animated: look.animated ?? false,
     style: {
       ...edge.style,
-      ...(look.color ? { stroke: look.color } : {}),
+      ...(color ? { stroke: color } : {}),
       ...(look.width ? { strokeWidth: look.width } : {}),
       ...(look.opacity !== undefined ? { opacity: look.opacity } : {}),
     },
-    ...(marker && look.color ? { markerEnd: { ...marker, color: look.color } } : {}),
+    ...(marker && color ? { markerEnd: { ...marker, color } } : {}),
+    ...(faded ? { labelStyle: { ...edge.labelStyle, ...faded }, labelBgStyle: { ...edge.labelBgStyle, ...faded } } : {}),
   };
 }
 
@@ -50,7 +61,7 @@ export function displayEdge<E extends FlowEdgeLike>(edge: E, focus: EdgeFocus): 
   if (selectedNodeId && (edge.source === selectedNodeId || edge.target === selectedNodeId)) {
     return withLook(edge, { color: UI_COLOR.accent, width: 2.8 });
   }
-  if (!focusedTaskIds) return edge;
+  if (!focusedTaskIds || (!usesTaskIds && isChanged(edge) && focusedTaskIds.has(edge.target))) return edge;
   const lit = !usesTaskIds && focusedTaskIds.has(edge.source) && focusedTaskIds.has(edge.target);
   return lit ? withLook(edge, { color: UI_COLOR.accent, width: 2.8, animated: true }) : withLook(edge, { opacity: 0.18 });
 }

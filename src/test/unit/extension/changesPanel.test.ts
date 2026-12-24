@@ -1,0 +1,302 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, jest, test } from "@jest/globals";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+const mockShown: { command: string; args: unknown[] }[] = [];
+const mockPanels: MockPanel[] = [];
+const mockWatchers: { folder: string; pattern: string; isOpen: boolean; tell: (file: string) => void; kinds: () => number }[] = [];
+let mockPick: string | undefined;
+interface MockPanel {
+  visible: boolean;
+  revealed: number;
+  sent: { state: string; comparedWith: unknown }[];
+  ask(message: unknown): void;
+  show(visible: boolean): void;
+  close(): void;
+}
+
+jest.mock(
+  "vscode",
+  () => {
+    class Uri {
+      constructor(readonly scheme: string, readonly path: string, readonly query = "") {}
+      static file = (name: string) => new Uri("file", name);
+      get fsPath() {
+        return this.path;
+      }
+      with({ scheme = this.scheme, query = this.query }) {
+        return new Uri(scheme, this.path, query);
+      }
+    }
+    class EventEmitter {
+      event = () => undefined;
+    }
+    class Position {
+      constructor(readonly line: number, readonly character: number) {}
+    }
+    class Range {
+      constructor(readonly start: Position, readonly end: Position) {}
+    }
+    class Disposable {
+      constructor(readonly dispose: () => void) {}
+    }
+    const run = (command: string, ...args: unknown[]) => (mockShown.push({ command, args }), Promise.resolve());
+    const createWebviewPanel = () => {
+      let onDispose = () => {};
+      let onView = () => {};
+      let onMessage = (_message: unknown) => {};
+      const panel = {
+        visible: true,
+        revealed: 0,
+        sent: [] as unknown[],
+        reveal: () => panel.revealed++,
+        dispose: () => onDispose(),
+        onDidDispose: (listener: () => void) => (onDispose = listener),
+        onDidChangeViewState: (listener: () => void) => (onView = listener),
+        webview: {
+          html: "",
+          postMessage: (message: unknown) => (panel.sent.push(message), Promise.resolve(true)),
+          onDidReceiveMessage: (listener: (message: unknown) => void) => (onMessage = listener),
+        },
+        ask: (message: unknown) => onMessage(message),
+        show: (visible: boolean) => ((panel.visible = visible), onView()),
+        close: () => onDispose(),
+      };
+      mockPanels.push(panel as unknown as MockPanel);
+      return panel;
+    };
+    return {
+      Uri, EventEmitter, Position, Range, Disposable,
+      ThemeIcon: class {},
+      RelativePattern: class {
+        constructor(readonly base: { fsPath: string }, readonly pattern: string) {}
+      },
+      ViewColumn: { One: 1 },
+      FileType: { File: 1 },
+      FileSystemError: { FileNotFound: () => new Error("not found"), NoPermissions: () => new Error("read-only") },
+      commands: { executeCommand: run },
+      env: { clipboard: { writeText: (text: string) => run("copy", text) } },
+      window: {
+        createWebviewPanel,
+        showTextDocument: (...args: unknown[]) => run("showTextDocument", ...args),
+        showInformationMessage: () => Promise.resolve(),
+        showWarningMessage: (text: string) => run("warning", text),
+        showQuickPick: async (items: Promise<{ label: string }[]>) => (await items).find(({ label }) => label === mockPick),
+      },
+      workspace: {
+        workspaceFolders: undefined,
+        registerFileSystemProvider: () => ({ dispose: () => {} }),
+        createFileSystemWatcher: ({ base, pattern }: { base: { fsPath: string }; pattern: string }) => {
+          const listeners: ((uri: unknown) => void)[] = [];
+          const listen = (listener: (uri: unknown) => void) => listeners.push(listener);
+          const watcher = { folder: base.fsPath, pattern, isOpen: true, tell: (file: string) => listeners[0]!(Uri.file(file)), kinds: () => listeners.length };
+          mockWatchers.push(watcher);
+          return { onDidCreate: listen, onDidChange: listen, onDidDelete: listen, dispose: () => (watcher.isOpen = false) };
+        },
+      },
+    };
+  },
+  { virtual: true },
+);
+jest.mock("../../../extension/webviewPanel.js", () => ({ getWebviewPaths: () => ({ webviewRoot: "" }), getWebviewContent: () => Promise.resolve("<html>") }));
+const mockCompared: { branch?: string; commit?: string }[] = [];
+jest.mock("../../../bundle/diff/compareWithGit.js", () => ({
+  compareToDraw: ({ branch, commit }: { branch?: string; commit?: string }) => {
+    mockCompared.push({ ...(branch ? { branch } : {}), ...(commit ? { commit } : {}) });
+    const changes = [{ location: { version: "old", file: "a.yml", line: 2, column: 1 } }, { location: { version: "new", file: "nb.ipynb", line: 3, column: 1 } }];
+    return Promise.resolve({ diff: { status: "compared", targets: [], changes, notAnalyzed: [] }, versions: {}, oldCommit: "HEAD" });
+  },
+}));
+jest.mock("../../../bundle/diff/drawChanges.js", () => ({ drawChanges: () => Promise.resolve({}) }));
+
+import { branchStart } from "../../../bundle/diff/gitVersions.js";
+import { ChangesPanel } from "../../../extension/changesPanel.js";
+import type { PickedBranch } from "../../../extension/changesSession.js";
+import { OLD_VERSION_SCHEME, OldVersionFiles, oldVersionUri } from "../../../extension/oldVersionFiles.js";
+import { openFileFromPanel } from "../../../extension/openFile.js";
+import { GitRepository, useEmptyGitSettings } from "../../gitRepository.js";
+
+/** The VS Code side of the Bundle Changes tab, on a real repository. In the real VS Code it is the `bundleChanges` e2e suite. */
+
+jest.setTimeout(60_000);
+
+const environmentBefore = { ...process.env };
+let folder: string;
+let repository: GitRepository;
+beforeAll(async () => {
+  folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "dbi-panel-")));
+  await writeFile(path.join(folder, "empty"), "");
+  useEmptyGitSettings(path.join(folder, "empty"));
+  repository = await GitRepository.create(path.join(folder, "shop"), { "a.yml": "old: 1\n", "nb.ipynb": "{}" });
+  await repository.git("branch", "-m", "main", "trunk");
+  await repository.git("branch", "other");
+  await repository.git("checkout", "-qb", "mine");
+});
+afterAll(async () => {
+  process.env = environmentBefore;
+  await rm(folder, { recursive: true, force: true, maxRetries: 5 });
+});
+beforeEach(() => {
+  for (const list of [mockShown, mockPanels, mockCompared, mockWatchers]) list.length = 0;
+  mockPick = undefined;
+});
+
+function changesPanel() {
+  const picked: Record<string, PickedBranch | undefined> = {};
+  const panel = new ChangesPanel({
+    extensionUri: {} as never,
+    cliPath: () => undefined,
+    branchStart,
+    pickedBranch: (root) => picked[root],
+    pickBranch: (root, branch) => (picked[root] = branch),
+    onSelection: () => {},
+  });
+  return { panel, picked, root: repository.root };
+}
+const until = async (isSo: () => boolean) => {
+  for (const end = Date.now() + 20_000; !isSo() && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(isSo()).toBe(true);
+};
+const lastState = () => mockPanels.at(-1)?.sent.at(-1)?.state;
+
+describe("the tab", () => {
+  test("is one tab: opened again it comes to the front, and while it is hidden nothing is compared", async () => {
+    const { panel, root } = changesPanel();
+    await panel.open(root);
+    await until(() => lastState() === "compared");
+    expect([mockPanels.length, mockCompared]).toEqual([1, [{}]]);
+    mockPanels[0]!.show(false);
+    panel.bundleChanged(root);
+    await panel.open(root);
+    expect([mockPanels[0]!.revealed, mockCompared.length]).toEqual([1, 1]);
+    mockPanels[0]!.show(true);
+    await until(() => mockCompared.length === 2 && lastState() === "compared");
+    panel.bundleChanged("/another");
+    expect(mockCompared).toHaveLength(2);
+    mockPanels[0]!.close();
+    panel.bundleChanged(root);
+    expect([mockCompared.length, panel.lastSent]).toEqual([2, undefined]);
+    panel.dispose();
+  });
+
+  test("a branch picked from the sidebar opens it with that one, and the one it starts with is nothing to remember", async () => {
+    const { panel, picked, root } = changesPanel();
+    await panel.pickBranch(root);
+    expect([mockPanels.length, picked]).toEqual([0, {}]);
+    mockPick = "other";
+    await panel.pickBranch(root);
+    await until(() => lastState() === "compared");
+    expect([mockCompared, picked[root]?.ref]).toEqual([[{ branch: "refs/heads/other" }], "refs/heads/other"]);
+    expect(mockPanels[0]!.sent.at(-1)?.comparedWith).toMatchObject({ choice: "branch", branch: "other", startBranch: "trunk" });
+    mockPick = "trunk";
+    await panel.pickBranch(root);
+    await until(() => mockCompared.length === 2 && lastState() === "compared");
+    expect([mockCompared[1], picked[root], mockPanels[0]!.revealed]).toEqual([{}, undefined, 1]);
+    panel.dispose();
+  });
+
+  test("its own menu picks an offered branch by name, the list for any other, and nothing it wasn't offered", async () => {
+    const { panel, picked, root } = changesPanel();
+    await panel.open(root);
+    await until(() => lastState() === "compared");
+    const { ask } = mockPanels[0]!;
+    ask({ type: "compareWith", choice: "branch", branch: "../secret" });
+    ask({ type: "compareWith", choice: "branch", branch: "other" });
+    await until(() => mockCompared.length === 2 && lastState() === "compared");
+    expect([mockCompared[1], picked[root]?.name]).toEqual([{ branch: "refs/heads/other" }, "other"]);
+    ask({ type: "compareWith", choice: "lastCommit" });
+    await until(() => mockCompared.length === 3 && lastState() === "compared");
+    expect([mockCompared[2], picked[root]?.name]).toEqual([{ commit: "HEAD" }, "other"]);
+    mockPick = "trunk";
+    ask({ type: "compareWith", choice: "branch" });
+    await until(() => mockCompared.length === 4 && lastState() === "compared");
+    expect(picked[root]).toBeUndefined();
+    panel.dispose();
+  });
+
+  test("an old line opens in the old version, both versions side by side, and a notebook without a line", async () => {
+    const { panel, root } = changesPanel();
+    await panel.open(root);
+    await until(() => lastState() === "compared");
+    const { ask } = mockPanels[0]!;
+    ask({ type: "openLocation", location: { version: "old", file: "a.yml", line: 2, column: 1 } });
+    ask({ type: "openLocation", location: { version: "new", file: "nb.ipynb", line: 3, column: 1 } });
+    ask({ type: "openLocation", location: { version: "old", file: "other.yml", line: 1, column: 1 } });
+    ask({ type: "openDiff", file: "a.yml" });
+    await until(() => mockShown.length === 3);
+    const [old, notebook, diff] = mockShown;
+    expect(old).toMatchObject({ command: "vscode.open", args: [{ scheme: OLD_VERSION_SCHEME }, { selection: { start: { line: 1 } } }, "a.yml (old version)"] });
+    expect(notebook).toMatchObject({ command: "vscode.open", args: [{ scheme: "file" }, undefined, undefined] });
+    expect(diff).toMatchObject({ command: "vscode.diff", args: [{ scheme: OLD_VERSION_SCHEME }, { scheme: "file" }, "a.yml (old version ↔ now)"] });
+    panel.dispose();
+  });
+});
+
+describe("what makes it compare again", () => {
+  const opened = async () => {
+    const { panel, root } = changesPanel();
+    await panel.open(root);
+    await until(() => lastState() === "compared" && mockWatchers.length === 3);
+    const at = (pattern: RegExp) => mockWatchers.find((watcher) => pattern.test(watcher.pattern))!;
+    return { panel, root, files: at(/^\*\*/), own: at(/logs/), shared: at(/refs/) };
+  };
+  const again = (count: number) => until(() => mockCompared.length === count && lastState() === "compared");
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 700));
+
+  test("any file of the bundle, new, saved or gone, but not one Git ignores or Git's own", async () => {
+    await writeFile(path.join(repository.root, ".gitignore"), "out/\n");
+    const { panel, root, files } = await opened();
+    expect([files.folder, files.kinds()]).toEqual([root, 3]);
+    files.tell(path.join(root, "src", "helper.py"));
+    files.tell(path.join(root, "out", "a.txt"));
+    await again(2);
+    files.tell(path.join(root, "web", "app.css"));
+    await again(3);
+    files.tell(path.join(root, "out", "a.txt"));
+    files.tell(path.join(root, ".git", "index"));
+    await pause();
+    expect(mockCompared).toHaveLength(3);
+    panel.dispose();
+    expect(mockWatchers.map(({ isOpen }) => isOpen)).toEqual([false, false, false]);
+  });
+
+  test("a branch that moved without a switch here, with or without Git's logs", async () => {
+    const { panel, root, own, shared } = await opened();
+    expect([own.folder, shared.folder]).toEqual([path.join(root, ".git"), path.join(root, ".git")]);
+    shared.tell(path.join(root, ".git", "refs", "remotes", "origin", "main.lock"));
+    await pause();
+    expect(mockCompared).toHaveLength(1);
+    shared.tell(path.join(root, ".git", "refs", "remotes", "origin", "main"));
+    await again(2);
+    shared.tell(path.join(root, ".git", "packed-refs"));
+    await again(3);
+    own.tell(path.join(root, ".git", "HEAD"));
+    await again(4);
+    mockPanels[0]!.show(false);
+    shared.tell(path.join(root, ".git", "packed-refs"));
+    await pause();
+    expect(mockCompared).toHaveLength(4);
+    panel.dispose();
+  });
+});
+
+test("the old version is read from Git, whatever is on disk, and can't be written", async () => {
+  const files = new OldVersionFiles();
+  await writeFile(path.join(repository.root, "a.yml"), "new: 2\n");
+  const uri = oldVersionUri(repository.root, "HEAD", "a.yml");
+  expect(Buffer.from(await files.readFile(uri)).toString()).toBe("old: 1\n");
+  expect(await files.stat(uri)).toMatchObject({ size: 7 });
+  await expect(files.readFile(oldVersionUri(repository.root, "HEAD", "gone.yml"))).rejects.toThrow("not found");
+  for (const write of ["writeFile", "delete", "rename", "createDirectory"] as const) expect(() => files[write](uri)).toThrow("read-only");
+});
+
+test("a panel opens a file of its bundle, and none outside it", () => {
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+  const inside = path.join(repository.root, "a.yml");
+  expect(openFileFromPanel({ path: inside, line: 4, column: undefined }, repository.root)).toBe(inside);
+  expect(mockShown).toMatchObject([{ command: "showTextDocument", args: [{ path: inside }, { selection: { start: { line: 3, character: 0 } } }] }]);
+  expect(openFileFromPanel({ path: path.join(folder, "empty"), line: 1, column: 1 }, repository.root)).toBeUndefined();
+  expect(mockShown).toHaveLength(1);
+  warn.mockRestore();
+});

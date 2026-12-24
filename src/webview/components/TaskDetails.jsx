@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Info } from "lucide-react";
 import SeverityIcon from "./SeverityIcon";
+import MoreToggle from "./MoreToggle";
 import { resolveVariableForTarget } from "../../bundle/targetResolution";
 import { kindMeta } from "../lib/kindMeta";
 import TypeDot from "./TypeDot";
@@ -738,18 +739,9 @@ function ParameterFlowSection({ flows, onOpenFile }) {
           </div>
         ))}
         {hiddenCount > 0 && (
-          <button
-            type="button"
-            onClick={() =>
-              setExpandedState({
-                flowKey,
-                expanded: true,
-              })
-            }
-            className="w-full px-3 py-2 text-left text-[11px] text-muted outline-none hover:bg-hover hover:text-fg-soft focus:ring-1 focus:ring-accent"
-          >
+          <MoreToggle open={false} onToggle={() => setExpandedState({ flowKey, expanded: true })} className="w-full px-3 py-2 hover:bg-hover">
             Show {hiddenCount} more link{hiddenCount === 1 ? "" : "s"}
-          </button>
+          </MoreToggle>
         )}
       </div>
     </section>
@@ -991,7 +983,7 @@ const ISSUE_CHIP_CLASS = {
 };
 const PLAIN_CHIP_CLASS = "border-line bg-widget text-fg-soft";
 
-function TaskStatusChips({ node, issueItems, computeItems, fileItems }) {
+function TaskStatusChips({ node, issueItems, computeItems, fileItems, showsIssues }) {
   // Counts the same lists as the Issue Summary and Notes, so they never disagree. A note is
   // not an issue (issue 1008): it has its own chip, in the note colour.
   const { issues, notes } = splitNotes(issueItems);
@@ -1003,7 +995,7 @@ function TaskStatusChips({ node, issueItems, computeItems, fileItems }) {
       className: ISSUE_CHIP_CLASS[worst] ?? ISSUE_CHIP_CLASS.warning,
     },
     notes.length > 0 && { label: issueAndNoteWords(0, notes.length), className: ISSUE_CHIP_CLASS.info },
-    issueItems.length === 0 && { label: "No issues", className: PLAIN_CHIP_CLASS },
+    showsIssues && issueItems.length === 0 && { label: "No issues", className: PLAIN_CHIP_CLASS },
     computeItems[0]?.name && { label: computeItems[0].name, className: PLAIN_CHIP_CLASS },
     fileItems.length > 0 && {
       label: `${fileItems.length} file${fileItems.length === 1 ? "" : "s"}`,
@@ -1044,7 +1036,25 @@ function taskArtifactLabels(taskType) {
   };
 }
 
-/** The panel beside the job graph: everything the bundle says about the selected task. */
+/**
+ * The panel beside the job graph: everything the bundle says about the selected task.
+ * This file isn't type-checked yet (issue 697); the type here is what callers are checked against.
+ *
+ * @param {{
+ *   nodeId: string,
+ *   graph: import("../../bundle/graph/bundleGraph").BundleGraph,
+ *   parsedBundle: import("../../bundle/graph/bundleGraph").ParsedBundleConfig,
+ *   targetName: string | null,
+ *   inspectorIssues: import("../../bundle/issues").InspectorIssue[],
+ *   notChecked?: ReturnType<typeof import("../lib/notCheckedItems").taskNotChecked>,
+ *   onSelectTask: (taskId: string) => void,
+ *   pipelineKeys?: string[],
+ *   onSelectPipeline?: ((key: string) => void) | undefined,
+ *   onClose: () => void,
+ *   onOpenFile: (file: string, line?: number | null, column?: number | null) => void,
+ *   changes?: import("react").ReactNode,
+ * }} props
+ */
 export default function TaskDetails({
   nodeId,
   graph,
@@ -1057,6 +1067,8 @@ export default function TaskDetails({
   onSelectPipeline,
   onClose,
   onOpenFile,
+  // What changed in the task, on the Bundle Changes tab (issue 1145), which shows no issues.
+  changes,
 }) {
   const nodeById = useMemo(
     () => new Map(graph.nodes.map((n) => [n.id, n])),
@@ -1351,6 +1363,7 @@ export default function TaskDetails({
             issueItems={issueSummaryItems}
             computeItems={computeItems}
             fileItems={fileItems}
+            showsIssues={changes === undefined}
           />
         </div>
         <button
@@ -1363,6 +1376,7 @@ export default function TaskDetails({
 
       {/* Body */}
       <div className="flex-1 space-y-5 overflow-auto p-5">
+        {changes}
         {/* Errors and warnings, then notes under their own heading: a note is not an issue (issue 1008). */}
         <IssueSummarySection items={splitNotes(issueSummaryItems).issues} onOpenFile={onOpenFile} />
         <IssueSummarySection

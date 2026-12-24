@@ -25,6 +25,26 @@ interface Place {
   value: Node | null;
 }
 
+/** Where a setting is written, the text there, and whether that is in the target's own section. */
+export interface WrittenSetting {
+  location: DiffLocation | undefined;
+  written: unknown;
+  inTarget: boolean;
+}
+
+/** An item of a list, as it is written and with its variables filled in. */
+interface ListedItem {
+  list: Place;
+  place: Place;
+  written: unknown;
+  filled: unknown;
+}
+interface Listed {
+  items: ListedItem[];
+  /** How often each item is written, by its text. */
+  times: Map<string, number>;
+}
+
 /** Whether a list item as written can be this value, which has its variables and paths filled in. */
 function canBe(written: unknown, value: unknown): boolean {
   if (typeof written === "string" && written.includes("${")) return true;
@@ -49,6 +69,7 @@ function canBe(written: unknown, value: unknown): boolean {
 export class WrittenBundle {
   private parsed: ParsedFile[] | undefined;
   private readonly resources = new Map<string, Place[]>();
+  private readonly lists = new Map<string, Listed>();
 
   constructor(
     readonly version: DiffVersion,
@@ -168,9 +189,9 @@ export class WrittenBundle {
    * level. When neither writes the whole path (a block that comes from a variable), the nearest
    * part of it that is written.
    */
-  private find(type: string, key: string, path: readonly PathPart[], target: string | undefined): { place: Place; depth: number } | undefined {
+  private find(type: string, key: string, path: readonly PathPart[], target: string | undefined): { place: Place; depth: number; inTarget: boolean } | undefined {
     const scopes = path.length === 0 ? [undefined, target] : [target, undefined];
-    let best: { place: Place; depth: number } | undefined;
+    let best: { place: Place; depth: number; inTarget: boolean } | undefined;
     for (const scope of new Set(scopes)) {
       for (const start of this.resource(type, key, scope)) {
         let place = start;
@@ -180,7 +201,7 @@ export class WrittenBundle {
           if (!next) break;
           place = next;
         }
-        if (!best || depth > best.depth) best = { place, depth };
+        if (!best || depth > best.depth) best = { place, depth, inTarget: scope !== undefined };
       }
     }
     return best;
@@ -189,29 +210,64 @@ export class WrittenBundle {
   /**
    * Where a setting is written, and the text there.
    *
-   * @param item With a list whose items have no name: the item to find in it.
+   * @param item With a list whose items have no name: the item to find in it. Of several with one value, first one that `isEdited`, then one that isn't `isStill` there.
    */
-  setting(
-    type: string,
-    key: string,
-    path: readonly PathPart[],
-    target: string | undefined,
-    item?: { value: unknown },
-  ): { location: DiffLocation | undefined; written: unknown } | undefined {
+  setting(type: string, key: string, path: readonly PathPart[], target: string | undefined, item?: { value: unknown; isEdited: (written: unknown) => boolean; isStill: (written: unknown) => boolean }): WrittenSetting | undefined {
     const found = this.find(type, key, path, target);
     if (!found) return undefined;
+    const { inTarget } = found;
     if (item && found.depth === path.length) {
-      const lists = [found.place, ...[undefined, target].flatMap((scope) => this.listAt(type, key, path, scope, target))];
-      for (const list of lists) {
-        const match = this.items(list).find((candidate) => canBe(this.plain(candidate), item.value));
-        if (match) return { location: this.location(match), written: this.plain(match) };
-      }
+      const { items } = this.listed(type, key, path, target);
+      const isFound = ({ list }: ListedItem) => list.value === found.place.value;
+      const ordered = [...items.filter(isFound), ...items.filter((one) => !isFound(one))];
+      // One written with a variable can be any value: first the one that is this value once it is filled in.
+      const exact = ordered.filter(({ filled }) => canBe(filled, item.value));
+      const match = exact.find(({ written }) => item.isEdited(written)) ?? exact.find(({ written }) => !item.isStill(written)) ?? exact[0] ?? ordered.find(({ written }) => canBe(written, item.value));
+      if (match) return { location: this.location(match.place), written: match.written, inTarget };
     }
-    return { location: this.location(found.place), written: this.plain(found.place) };
+    return { location: this.location(found.place), written: this.plain(found.place), inTarget };
   }
 
-  private listAt(type: string, key: string, path: readonly PathPart[], scope: string | undefined, target: string | undefined): Place[] {
-    return this.resource(type, key, scope).flatMap((start) => {
+  /** How often a list has an item written like this, at the top level and in the target together. */
+  timesListed(type: string, key: string, path: readonly PathPart[], target: string | undefined, written: unknown): number {
+    return this.listed(type, key, path, target).times.get(JSON.stringify(written)) ?? 0;
+  }
+
+  /** Whether a list has an item written like this, and it is this value once it is filled in. */
+  hasItem(type: string, key: string, path: readonly PathPart[], target: string | undefined, written: unknown, value: unknown): boolean {
+    return this.timesListed(type, key, path, target, written) > 0 && canBe(this.filled(written, target), value);
+  }
+
+  /** The items of a list. Read once: each changed item of a long list looks through all of them. */
+  private listed(type: string, key: string, path: readonly PathPart[], target: string | undefined): Listed {
+    const id = JSON.stringify([type, key, path, target]);
+    let listed = this.lists.get(id);
+    if (!listed) {
+      const items = this.listsAt(type, key, path, target).flatMap((list) =>
+        this.items(list).map((place): ListedItem => {
+          const written = this.plain(place);
+          return { list, place, written, filled: this.filled(written, target) };
+        }),
+      );
+      const times = new Map<string, number>();
+      for (const { written } of items) times.set(JSON.stringify(written), (times.get(JSON.stringify(written)) ?? 0) + 1);
+      listed = { items, times };
+      this.lists.set(id, listed);
+    }
+    return listed;
+  }
+
+  private filled(written: unknown, target: string | undefined): unknown {
+    if (typeof written === "string") return this.fill(written, target);
+    if (Array.isArray(written)) return written.map((item) => this.filled(item, target));
+    if (typeof written !== "object" || written === null) return written;
+    const out = emptyRecord<unknown>();
+    for (const [key, item] of Object.entries(written)) out[key] = this.filled(item, target);
+    return out;
+  }
+
+  private listsAt(type: string, key: string, path: readonly PathPart[], target: string | undefined): Place[] {
+    return [...new Set([undefined, target])].flatMap((scope) => this.resource(type, key, scope)).flatMap((start) => {
       let place: Place | undefined = start;
       for (const part of path) place = place && this.step(place, part, target);
       return place ? [place] : [];
@@ -229,6 +285,10 @@ export class WrittenBundle {
   }
   variableDefault(name: string): unknown {
     return this.topLevelValue(["variables", name, "default"]);
+  }
+  /** Whether the target sets the variable itself, instead of using its default. */
+  setsVariable(name: string, target: string | undefined): boolean {
+    return target !== undefined && this.inTarget(target, ["variables", name]).length > 0;
   }
   variableLocation(name: string, target: string | undefined): DiffLocation | undefined {
     const place = this.variable(name, target)[0];

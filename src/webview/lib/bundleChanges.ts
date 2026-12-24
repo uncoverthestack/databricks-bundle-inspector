@@ -1,0 +1,550 @@
+/**
+ * Puts what the comparison found on the inspector's own boxes, tasks and lines (#1145). The
+ * comparison only has facts; which box a change is on, and what is said there, is decided here.
+ */
+import { startOf, wireFollower } from "../../bundle/diff/followWires.js";
+import type { BundleChange, DiffLocation, DiffResource, DiffVersion, PathPart, Wire, WireEnd } from "../../bundle/diff/bundleDiff.js";
+import { UNORDERED } from "../../bundle/diff/unorderedLists.js";
+import type { ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
+import type { ComparedDiff } from "../../shared/changesMessages.js";
+import { listed, plural, sentenceOf, settingWords, shortened, valueText, type ChangeForm, type SettingWords } from "./changeWords.js";
+import { resourceGroupWords } from "./overviewView.js";
+
+const lastSetting = (path: readonly PathPart[]): string => path.filter((part) => typeof part === "string").at(-1) ?? "";
+
+/** Whom a permission is for: an entry has one of these. */
+const PRINCIPALS = ["user_name", "group_name", "service_principal_name"];
+
+/** What an item of an unnamed list is about, for the lists where that is certain, and the part of it that can change. */
+function subjectOf(list: string, item: unknown): { kind: string; name: string; value: unknown; field?: string } | undefined {
+  if (typeof item !== "object" || item === null) return undefined;
+  const block = item as Record<string, unknown>;
+  if (list === "libraries") {
+    const written = (block.pypi as { package?: unknown } | null | undefined)?.package;
+    // As pip reads a name: capitals and the kind of dash don't matter.
+    const name = typeof written === "string" ? /^[A-Za-z0-9][A-Za-z0-9._-]*/.exec(written)?.[0].toLowerCase().replace(/[-_.]+/g, "-") : undefined;
+    return name === undefined ? undefined : { kind: "package", name, value: item };
+  }
+  if (list !== "permissions" || Object.keys(block).length !== 2) return undefined;
+  const field = PRINCIPALS.find((name) => typeof block[name] === "string");
+  return field !== undefined && block.level !== undefined ? { kind: "permission", name: block[field] as string, value: block.level, field } : undefined;
+}
+
+/**
+ * A new version of a package, or another permission level for the same person, is one edit, though
+ * the comparison gives the old and the new item of the list.
+ */
+function joinItems(changes: readonly ScopedChange[]): ScopedChange[] {
+  const bySubject = new Map<string, ScopedChange[]>();
+  for (const change of changes) {
+    const subject = change.listItem ? subjectOf(lastSetting(change.path), change.before ?? change.after) : undefined;
+    if (!subject) continue;
+    // A group and a service principal can have one name: two different principals.
+    const key = JSON.stringify([change.resource, change.path, change.targets, subject.field, subject.name]);
+    bySubject.set(key, [...(bySubject.get(key) ?? []), change]);
+  }
+  const joined = new Map<ScopedChange, ScopedChange | undefined>();
+  for (const pair of bySubject.values()) {
+    const [removed, added] = [pair.find(({ change }) => change === "removed"), pair.find(({ change }) => change === "added")];
+    if (pair.length !== 2 || !removed || !added) continue;
+    joined.set(removed, undefined);
+    joined.set(added, { ...added, change: "changed", before: removed.before! });
+  }
+  return changes.flatMap((change) => (joined.has(change) ? (joined.get(change) ?? []) : change));
+}
+
+/** Of two lists of plain values, only the values that differ. Nothing when that would hide a change of order. */
+function listDifference(before: unknown, after: unknown, setting: string): { before: unknown[]; after: unknown[] } | undefined {
+  const isPlain = (value: unknown): value is unknown[] => Array.isArray(value) && value.every((item) => typeof item !== "object" || item === null);
+  if (!isPlain(before) || !isPlain(after)) return undefined;
+  if (!UNORDERED.has(setting)) {
+    // Values replaced where they stood, or more or fewer at the end. Anything else moves the others.
+    const shared = Math.min(before.length, after.length);
+    const changed = Array.from({ length: shared }, (_, index) => index).filter((index) => before[index] !== after[index]);
+    if (changed.length > 0 && before.length !== after.length) return undefined;
+    if (changed.some((index) => after.includes(before[index]) || before.includes(after[index]))) return undefined;
+    const difference = (list: unknown[]) => (changed.length > 0 ? changed.map((index) => list[index]) : list.slice(shared));
+    const [removed, added] = [difference(before), difference(after)];
+    return removed.length + added.length > 0 ? { before: removed, after: added } : undefined;
+  }
+  const added = [...after];
+  const removed = before.filter((item) => {
+    const match = added.indexOf(item);
+    if (match !== -1) added.splice(match, 1);
+    return match === -1;
+  });
+  return removed.length + added.length > 0 ? { before: removed, after: added } : undefined;
+}
+
+type ScopedChange = BundleChange & {
+  /** Targets where the same setting changed too, to other values. */
+  differsIn: string[];
+};
+
+export interface Scope {
+  changes: ScopedChange[];
+  wires: readonly Wire[];
+}
+
+/** The same setting of the same resource, whatever its values. Two items added to one list are two places. */
+const placeOf = ({ resource, path, change, listItem, before, after }: BundleChange): string =>
+  JSON.stringify([resource.type, resource.key, path, change, ...(listItem ? [before ?? after] : [])]);
+
+/** The change with the line and the variables this target has it from. */
+function asWrittenIn(change: BundleChange, target: string): BundleChange {
+  const here = change.writtenAt?.find(({ targets }) => targets.includes(target));
+  if (!here) return change;
+  const { location: _location, variables: _variables, onlyVariables: _onlyVariables, ...rest } = change;
+  return { ...rest, ...(here.location ? { location: here.location } : {}), ...(here.variables ? { variables: here.variables } : {}), ...(here.onlyVariables ? { onlyVariables: here.onlyVariables } : {}) };
+}
+
+/**
+ * What one choice in the target menu shows: that target's own changes, or, without one, the
+ * structural preview compared with itself. The list and the drawing are always of the same bundle.
+ */
+export function scopeOf(diff: ComparedDiff, target: string | null): Scope {
+  const inTargets = new Map<string, BundleChange[]>();
+  for (const change of diff.changes) {
+    const place = placeOf(change);
+    inTargets.set(place, [...(inTargets.get(place) ?? []), change]);
+  }
+  const targetsOf = (changes: readonly BundleChange[]) => [...new Set(changes.flatMap(({ targets }) => targets))];
+  if (target !== null) {
+    const changes = diff.changes
+      .filter(({ targets }) => targets.includes(target))
+      .map((change) => ({ ...asWrittenIn(change, target), differsIn: targetsOf(inTargets.get(placeOf(change))!.filter((other) => other !== change)) }));
+    return { changes, wires: diff.wires };
+  }
+  const valuesOf = ({ before, after }: BundleChange) => JSON.stringify([before, after]);
+  const changes = diff.preview.changes.map((change) => {
+    const others = inTargets.get(placeOf(change)) ?? [];
+    const values = valuesOf(change);
+    // A value still written as ${...} here is filled in for each target: the same edit, not another one.
+    const same = others.filter((other) => valuesOf(other) === values || values.includes("${"));
+    return { ...change, targets: targetsOf(same), differsIn: targetsOf(others.filter((other) => !same.includes(other))) };
+  });
+  return { changes, wires: diff.preview.wires };
+}
+
+/** Something to look at before the next deploy: what may be deleted, or what still has an old name. */
+export interface DeployCheck {
+  /** The words on the box, when a deploy may delete something. */
+  tag?: string;
+  text: string;
+  /** What the next deploy may do to the resource, such as `delete and recreate`, when that is all there is to say. */
+  does?: string;
+  /** Where the old name still is, and the line to write there when the comparison knows it. */
+  places: { box: string; label: string; location?: DiffLocation; code?: string }[];
+}
+
+export interface PlacedChange extends SettingWords {
+  id: number;
+  place: string;
+  change: BundleChange["change"];
+  layer: BundleChange["layer"];
+  form: ChangeForm;
+  targets: readonly string[];
+  differsIn: readonly string[];
+  location?: DiffLocation;
+  /** The box of the resource it belongs to, and the one it is marked on: a job's cluster can have its own. */
+  owner: string;
+  box: string;
+  ownerKind: string;
+  ownerKey: string;
+  taskId?: string;
+  /** The task or cluster it is in, and which of the two. */
+  where: string;
+  whereKind: string;
+  /** A whole resource or task was added or removed. */
+  whole: boolean;
+  before?: string;
+  after?: string;
+  hidden: boolean;
+  /** The edited variables it uses. */
+  variables?: readonly { name: string; location?: DiffLocation }[];
+  /** The setting itself is written as it was: only `variables` were edited. */
+  onlyVariables?: true;
+  /** The resource got another name. */
+  renames: boolean;
+  check?: DeployCheck;
+  note?: string;
+  /** Where to start following the wires, and in which version: what used an old name is joined to it only there. */
+  start: WireEnd;
+  version: DiffVersion;
+}
+
+export const boxOf = ({ type, key }: DiffResource): string => `resources.${type}.${key}`;
+
+function valueAt(config: ParsedBundleConfig, { type, key }: DiffResource, path: readonly PathPart[]): unknown {
+  const start = (config.resources as Record<string, Record<string, unknown>> | undefined)?.[type]?.[key];
+  return path.reduce<unknown>((value, part) => {
+    if (typeof value !== "object" || value === null) return undefined;
+    if (typeof part === "string") return Object.hasOwn(value, part) ? (value as Record<string, unknown>)[part] : undefined;
+    return Array.isArray(value) ? value.find((item: unknown) => (item as Record<string, unknown> | null)?.[part.key] === part.value) : undefined;
+  }, start);
+}
+
+function checkOf(change: BundleChange, kind: string, now: ParsedBundleConfig): DeployCheck | undefined {
+  const { resource, warning, sameSettingsAs, oldNameIn = [], path, before } = change;
+  const sentences: string[] = [];
+  const does = warning === "mayBeDeleted" ? "delete" : "delete and recreate";
+  if (warning) sentences.push(`The next deploy may ${does} this ${kind}.`);
+  if (warning && sameSettingsAs !== undefined) {
+    sentences.push(`${sameSettingsAs} has the same settings, so this may be a rename. To keep the same ${kind}, keep the key ${resource.key}.`);
+  }
+  const renamed = path.length === 1 && path[0] === "name" && change.change !== "removed";
+  const places = oldNameIn.map((place) => {
+    // Only when the setting is that name and nothing else: a longer text needs more than the reference.
+    const canFollow = renamed && valueAt(now, place.resource, place.path) === before;
+    return {
+      box: boxOf(place.resource),
+      label: place.resource.key,
+      ...(place.location ? { location: place.location } : {}),
+      ...(canFollow ? { code: `${lastSetting(place.path)}: \${resources.${resource.type}.${resource.key}.name}` } : {}),
+    };
+  });
+  if (places.length > 0) {
+    const [first, ...others] = [...new Set(places.map(({ label }) => label))];
+    const who = others.length > 0 ? `${first} and ${plural(others.length, "other")} still use` : `${first} still uses`;
+    const followed = places.some(({ code }) => code !== undefined);
+    sentences.push(`${who} the old name.${followed ? " To follow the rename, write:" : ""}`);
+  }
+  if (sentences.length === 0) return undefined;
+  const tag = warning === "mayBeDeleted" ? "may be deleted" : warning ? "may be recreated" : undefined;
+  return { ...(tag !== undefined ? { tag } : {}), text: sentences.join(" "), ...(warning && sentences.length === 1 ? { does } : {}), places };
+}
+
+function placeChange(change: ScopedChange, id: number, hasBox: (id: string) => boolean, now: ParsedBundleConfig): PlacedChange {
+  const { resource, path, jobPart: part, listItem } = change;
+  const owner = boxOf(resource);
+  const ownerKind = resourceGroupWords(resource.type);
+  const cluster = part?.kind === "shared" && part.list === "job_clusters" && part.name !== undefined ? `${owner}.job_clusters.${part.name}` : undefined;
+  const task = part?.kind === "task" ? part.task : part?.kind === "edge" ? part.to : undefined;
+  const sharedKind = part?.kind === "shared" ? (part.list === "environments" ? "environment" : "cluster") : "";
+  const subject = listItem && change.change === "changed" ? subjectOf(lastSetting(path), change.after) : undefined;
+  const items = listDifference(change.before, change.after, lastSetting(path));
+  const text = (value: unknown[] | undefined, whole: unknown) => (items ? (value?.length ? valueText(value) : undefined) : valueText(whole));
+  const [before, after] = subject
+    ? [valueText(subjectOf(lastSetting(path), change.before)?.value), valueText(subject.value)]
+    : shortened(text(items?.before, change.before), text(items?.after, change.after));
+  // Only some items came, or only some went: said like one item of a list.
+  const onlyOneWay = items && (before === undefined || after === undefined);
+  const check = checkOf(change, ownerKind, now);
+  // The resource, or one task or shared compute of a job. What used one that is gone is joined to it only in the old version.
+  const isWhole = path.length === 0 || (path.length === 2 && (part?.kind === "task" || part?.kind === "shared"));
+  const placed: PlacedChange = {
+    ...settingWords(path),
+    id,
+    place: placeOf(change),
+    change: onlyOneWay ? (before === undefined ? "added" : "removed") : change.change,
+    layer: change.layer,
+    form: (listItem && !subject) || onlyOneWay ? "item" : "setting",
+    targets: change.targets,
+    differsIn: change.differsIn,
+    ...(change.location ? { location: change.location } : {}),
+    owner,
+    box: cluster !== undefined && hasBox(cluster) ? cluster : owner,
+    ownerKind,
+    ownerKey: resource.key,
+    ...(task !== undefined ? { taskId: `${owner}.tasks.${task}` } : {}),
+    where: task ?? (part?.kind === "shared" ? (part.name ?? "") : ""),
+    whereKind: task !== undefined ? "task" : sharedKind,
+    whole: false,
+    ...(before !== undefined ? { before } : {}),
+    ...(after !== undefined ? { after } : {}),
+    hidden: change.valueHidden === true,
+    ...(change.variables ? { variables: change.variables as NonNullable<PlacedChange["variables"]> } : {}),
+    ...(change.onlyVariables ? { onlyVariables: true as const } : {}),
+    renames: path.length === 1 && path[0] === "name" && change.change === "changed",
+    ...(check ? { check } : {}),
+    ...(!check?.tag && change.sameSettingsAs !== undefined ? { note: `Same settings as ${change.sameSettingsAs}.` } : {}),
+    start: startOf(change),
+    version: change.layer === "names" || (isWhole && change.change === "removed") ? "old" : "new",
+  };
+  /** The whole thing stands in the sentence by its name, never by its settings. */
+  const wholeThing = (kind: string, name: string, more: Partial<PlacedChange>): PlacedChange => {
+    const { before: _before, after: _after, variables, ...rest } = placed;
+    // A variable somewhere inside a new task says nothing about where the task comes from.
+    return { ...rest, ...(placed.onlyVariables && variables ? { variables } : {}), form: "whole", kind, name: "", inside: "", hidden: false, where: "", whereKind: "", [change.change === "removed" ? "before" : "after"]: name, ...more };
+  };
+  if (path.length === 0) return wholeThing(ownerKind, resource.key, { whole: true });
+  if (part?.kind === "task" && path.length === 2 && change.change !== "changed") return wholeThing("task", part.task, { whole: true });
+  if (part?.kind === "shared" && part.name !== undefined && path.length === 2 && change.change !== "changed") return wholeThing(sharedKind, part.name, {});
+  if (part?.kind === "edge") {
+    // Another outcome of the same task: both values are the outcome, and the task is said first.
+    if (change.change === "changed") return { ...placed, kind: "outcome of task", name: part.from, inside: "" };
+    const { before: _before, after: _after, ...rest } = placed;
+    return { ...rest, form: "edge", hidden: false, [change.change === "removed" ? "before" : "after"]: part.from };
+  }
+  return subject ? { ...placed, kind: subject.kind, name: subject.name, inside: "" } : placed;
+}
+
+/** Every change of one scope, on the box and the task it belongs to, with its words. */
+export function placeChanges(scope: Scope, hasBox: (id: string) => boolean, now: ParsedBundleConfig): PlacedChange[] {
+  return joinItems(scope.changes).map((change, id) => placeChange(change, id, hasBox, now));
+}
+
+export interface MoreInTarget {
+  target: string;
+  changes: PlacedChange[];
+}
+
+/** Changes other targets have and this view does not. Another value for the same setting is said on the change itself. */
+export function moreIn(here: readonly PlacedChange[], others: readonly MoreInTarget[]): MoreInTarget[] {
+  const places = new Set(here.map(({ place }) => place));
+  return others.map(({ target, changes }) => ({ target, changes: changes.filter(({ place }) => !places.has(place)) })).filter(({ changes }) => changes.length > 0);
+}
+
+/** The variables behind the changes nobody wrote themselves. */
+const variablesOf = (changes: readonly PlacedChange[]): string[] => [...new Set(changes.flatMap(({ onlyVariables, variables }) => (onlyVariables ? (variables ?? []).map(({ name }) => name) : [])))];
+
+/** The changes someone made: an edited variable is one, however many settings use it. */
+export function countEdits(changes: readonly PlacedChange[]): number {
+  return changes.filter(({ onlyVariables }) => !onlyVariables).length + variablesOf(changes).length;
+}
+
+/**
+ * The changes to look at first: without those that only came with a variable, unless there are no
+ * others, or a deploy needs a look at them.
+ */
+export function editedFirst(changes: readonly PlacedChange[]): readonly PlacedChange[] {
+  if (changes.every(({ onlyVariables }) => onlyVariables)) return changes;
+  return changes.filter(({ onlyVariables, check }) => !onlyVariables || check);
+}
+
+/** The tasks to look at first. A change on the job itself never leaves out the tasks a variable changed. */
+export const tasksFirst = (changes: readonly PlacedChange[]): Set<string> => new Set(editedFirst(changes.filter(({ taskId }) => taskId !== undefined)).map(({ taskId }) => taskId!));
+
+/** The boxes these changes are on. */
+export const boxesOf = (changes: readonly PlacedChange[]): Set<string> => new Set(changes.flatMap(({ owner, box }) => [owner, box]));
+
+/** What a box, a task or a chip shows. */
+export interface ChangeMark {
+  /** Its own changes in view. None when they are counted on another box, which `title` names. */
+  count: number;
+  /** The variables that changed something here too, which are counted once for the bundle. */
+  via?: string;
+  title?: string;
+  tag?: string;
+  /** The box's line says the tag's words too, so the tag is only for when no line is drawn. */
+  tagIsOnLine?: true;
+  rename?: { before?: string; after?: string };
+  isNew: boolean;
+  gone: boolean;
+}
+
+/** Whether a resource, a task or a job's own cluster is new or gone. Picking one kind of change never hides that. */
+export function wholeOf(all: readonly PlacedChange[], id: string): Pick<ChangeMark, "isNew" | "gone"> {
+  const change = all.find(({ whole, form, taskId, owner, box }) => (whole ? (taskId ?? owner) === id : form === "whole" && box === id && owner !== id));
+  return { isNew: change?.change === "added", gone: change?.change === "removed" };
+}
+
+export function markOf(all: readonly PlacedChange[], shown: readonly PlacedChange[], id: string): ChangeMark {
+  const tag = shown.find(({ check }) => check?.tag !== undefined)?.check?.tag;
+  const rename = shown.find(({ renames }) => renames);
+  const via = variablesOf(shown);
+  return {
+    count: shown.filter(({ onlyVariables }) => !onlyVariables).length,
+    ...(via.length > 0 ? { via: via.length === 1 ? `via ${via[0]}` : `via ${via.length} variables` } : {}),
+    ...(tag !== undefined ? { tag } : {}),
+    ...(rename ? { rename: { ...(rename.before !== undefined ? { before: rename.before } : {}), ...(rename.after !== undefined ? { after: rename.after } : {}) } } : {}),
+    ...wholeOf(all, id),
+  };
+}
+
+/** The changes a box's details list: its own, those of a cluster it shows, and a rename it doesn't follow yet. */
+export function changesOn(shown: readonly PlacedChange[], id: string): { own: PlacedChange[]; oldNames: PlacedChange[] } {
+  const own = shown.filter(({ owner, box }) => owner === id || box === id);
+  return { own, oldNames: shown.filter((change) => !own.includes(change) && change.check?.places.some((place) => place.box === id)) };
+}
+
+/** What a box on the overview shows. */
+export function boxMark(all: readonly PlacedChange[], shown: readonly PlacedChange[], id: string): ChangeMark {
+  const { own, oldNames } = changesOn(shown, id);
+  // A cluster inside a job is marked, and not counted again: the job counts every change in it.
+  if (own.some(({ onlyVariables }) => !onlyVariables) && own.every(({ owner }) => owner !== id)) return { count: 0, title: `Changed. Counted on ${own[0]!.ownerKey}.`, ...wholeOf(all, id) };
+  const mark = markOf(all, own, id);
+  return mark.tag === undefined && oldNames.length > 0 ? { ...mark, tag: "uses old name", tagIsOnLine: true } : mark;
+}
+
+/** Which targets a change reaches, when it is not all of them. */
+export function onlyWords({ differsIn, targets }: Pick<PlacedChange, "differsIn" | "targets">, allTargets: number): string {
+  if (differsIn.length > 0) return `differs in ${differsIn.join(", ")}`;
+  if (targets.length >= allTargets) return "";
+  return targets.length > 0 ? `${targets.join(", ")} only` : "in no target";
+}
+
+export interface Reached {
+  box: string;
+  label: string;
+  kind: string;
+  tasks: string[];
+}
+
+/**
+ * What the changes are connected to along the wires, resource by resource. With `insideJob`, the
+ * tasks after a changed task count too; otherwise only other resources do.
+ */
+export function reachOf(changes: readonly PlacedChange[], wires: readonly Wire[], target: string | null, insideJob = false): Reached[] {
+  const owners = new Set(changes.map(({ owner }) => owner));
+  const groups = new Map<string, Reached>();
+  for (const version of ["old", "new"] as const) {
+    const mine = changes.filter((change) => change.version === version);
+    if (mine.length === 0) continue;
+    const follow = wireFollower(wires, version, target ?? undefined);
+    const starts = new Set(mine.map(({ start }) => JSON.stringify(start)));
+    for (const start of starts) {
+      for (const { end } of follow(JSON.parse(start) as WireEnd)) {
+        const box = boxOf(end);
+        if (owners.has(box) && !insideJob) continue;
+        const group = groups.get(box) ?? { box, label: end.key, kind: resourceGroupWords(end.type), tasks: [] };
+        if (end.part?.kind === "task" && !group.tasks.includes(end.part.task)) group.tasks.push(end.part.task);
+        groups.set(box, group);
+      }
+    }
+  }
+  return [...groups.values()];
+}
+
+export interface Fold {
+  list: PlacedChange[];
+  boxes: string[];
+  /** The edited variables that did all of it. */
+  variables?: NonNullable<PlacedChange["variables"]>;
+  /** What to say of every change in it: its words, its old and new value, and its targets, where they are all alike. */
+  isAlike: { words: boolean; values: boolean; targets: boolean };
+}
+
+const areAlike = (changes: readonly PlacedChange[], of: (change: PlacedChange) => unknown): boolean => new Set(changes.map((change) => JSON.stringify(of(change)))).size === 1;
+
+function foldOf(list: PlacedChange[]): Fold {
+  const first = list[0]!;
+  return {
+    list,
+    boxes: [...new Set(list.map(({ owner }) => owner))],
+    ...(first.onlyVariables ? { variables: first.variables! } : {}),
+    isAlike: {
+      words: areAlike(list, ({ change, form, kind, name, inside }) => [change, form, kind, name, inside]),
+      values: areAlike(list, ({ before, after, hidden }) => [before, after, hidden]),
+      targets: areAlike(list, ({ targets, differsIn }) => [targets, differsIn]),
+    },
+  };
+}
+
+/** One warning about several resources, which one edited variable gives all of them. */
+export interface JoinedCheck extends Fold {
+  /** Its own name, the same after the next save. */
+  id: string;
+  /** What the next deploy may do to them, such as `delete and recreate`. */
+  does: string;
+  /** A change of each resource, by type. */
+  kinds: { kind: string; resources: PlacedChange[] }[];
+}
+
+/**
+ * What to check before a deploy: what it may delete first, then old names. A variable that does the
+ * same to several resources in the same targets is one warning. An edit made by hand always has its own.
+ */
+export function checksOf(changes: readonly PlacedChange[]): (PlacedChange | JoinedCheck)[] {
+  const checks = changes.filter(({ check }) => check).sort((a, b) => Number(a.check?.tag === undefined) - Number(b.check?.tag === undefined));
+  const groups = new Map<string, PlacedChange[]>();
+  for (const change of checks) {
+    const { onlyVariables, variables = [], check, targets, differsIn, id } = change;
+    const key = JSON.stringify(onlyVariables && check?.does !== undefined ? [variables.map(({ name }) => name), check.does, targets, differsIn] : id);
+    groups.set(key, [...(groups.get(key) ?? []), change]);
+  }
+  return [...groups].flatMap(([id, list]): (PlacedChange | JoinedCheck)[] => {
+    const fold = foldOf(list);
+    if (fold.boxes.length < 2) return list;
+    const byKind = new Map<string, Map<string, PlacedChange>>();
+    for (const change of list) byKind.set(change.ownerKind, (byKind.get(change.ownerKind) ?? new Map<string, PlacedChange>()).set(change.owner, change));
+    return [{ ...fold, id, does: list[0]!.check!.does!, kinds: [...byKind].map(([kind, resources]) => ({ kind, resources: [...resources.values()] })) }];
+  });
+}
+
+/** Such as `The next deploy may delete and recreate 8 schemas and 2 volumes.` */
+export const joinedWords = ({ does, kinds }: JoinedCheck, withNames = false): string =>
+  `The next deploy may ${does} ${listed(kinds.map(({ kind, resources }) => `${plural(resources.length, kind)}${withNames ? ` (${resources.map(({ ownerKey }) => ownerKey).join(", ")})` : ""}`))}.`;
+
+/** The same edit in three or more resources, or all that one edited variable did, as one row. The rest one by one. */
+export function foldAlike(changes: readonly PlacedChange[]): { folds: Fold[]; rest: PlacedChange[] } {
+  const groups = new Map<string, PlacedChange[]>();
+  for (const change of changes) {
+    // A whole resource is always a row of its own.
+    const alike = change.whole ? [change.id] : [change.variables?.map(({ name }) => name), change.change, change.form, change.kind, change.name, change.inside, change.before, change.after, change.targets, change.ownerKind];
+    // One variable can end up in a different text for each resource: still one edit.
+    const key = JSON.stringify(change.onlyVariables ? { variables: change.variables!.map(({ name }) => name) } : alike);
+    groups.set(key, [...(groups.get(key) ?? []), change]);
+  }
+  const folds = [...groups.values()]
+    .map(foldOf)
+    .filter(({ list, boxes, variables }) => (variables ? list.length >= 2 : boxes.length >= 3));
+  const folded = new Set(folds.flatMap(({ list }) => list.map(({ id }) => id)));
+  return { folds, rest: changes.filter(({ id }) => !folded.has(id)) };
+}
+
+export interface ChangedFile {
+  file: string;
+  count: number;
+}
+
+/** Each file that was edited, once, with the most changed one first: those of the settings, and those of the variables they use. */
+export function changedFiles(changes: readonly PlacedChange[]): ChangedFile[] {
+  const edits = new Map<string, Set<string>>();
+  const add = (location: DiffLocation | undefined, edit: string) => {
+    if (location) edits.set(location.file, (edits.get(location.file) ?? new Set()).add(edit));
+  };
+  for (const { id, location, variables, onlyVariables } of changes) {
+    if (!onlyVariables) add(location, `setting ${id}`);
+    for (const variable of variables ?? []) add(variable.location, `variable ${variable.name}`);
+  }
+  return [...edits].map(([file, { size }]) => ({ file, count: size })).sort((a, b) => b.count - a.count || a.file.localeCompare(b.file));
+}
+
+export interface ResourceLine {
+  owner: string;
+  kind: string;
+  words: string;
+  /** Its first change, with the resource's own box to open. */
+  first: PlacedChange;
+}
+
+/** Each resource on one line, the most changed one first: how many changes, or what the only one is. */
+export function resourceLines(changes: readonly PlacedChange[]): ResourceLine[] {
+  const byOwner = new Map<string, PlacedChange[]>();
+  for (const change of changes) byOwner.set(change.owner, [...(byOwner.get(change.owner) ?? []), change]);
+  return [...byOwner]
+    .sort(([, a], [, b]) => countEdits(b) - countEdits(a))
+    .map(([owner, list]) => {
+      const first = list[0]!;
+      return { owner, kind: first.ownerKind, words: list.length > 1 ? plural(countEdits(list), "change") : shortWords(first), first: { ...first, box: owner } };
+    });
+}
+
+/** The only change of a resource, next to its name. */
+function shortWords(change: PlacedChange): string {
+  if (change.whole && change.taskId === undefined) return change.change;
+  const { lead, name, holdsValue, tail } = sentenceOf(change);
+  if (holdsValue) return [lead, change.before ?? change.after, tail].filter(Boolean).join(" ");
+  return change.form === "setting" ? name : `${lead} ${name}`;
+}
+
+/** Such as `variables catalog and region`. */
+export const variableWords = (variables: readonly { name: string }[]): string => `variable${variables.length === 1 ? "" : "s"} ${variables.map(({ name }) => name).join(" and ")}`;
+
+/** Text on one line: a second one would leave its bullet in Markdown, and could even start a heading. */
+export const onOneLine = (text: string): string => text.replace(/\s*[\r\n\u2028\u2029]\s*/g, " ");
+/** A space beside the `~~` would keep it from striking the text through. */
+const valueOnOneLine = (text: string | undefined): string => (text === undefined ? "" : onOneLine(text).trim() || JSON.stringify(text));
+
+/** A change on one line of plain Markdown. */
+export function changeAsText(change: PlacedChange, allTargets: number): string {
+  const { lead, name, holdsValue, tail } = sentenceOf(change);
+  const { before, after } = change;
+  const value = change.hidden
+    ? "****"
+    : [before === undefined ? "" : `~~${valueOnOneLine(before)}~~`, valueOnOneLine(after)].filter(Boolean).join(" → ");
+  const sentence = holdsValue ? [lead, value, tail].filter(Boolean).join(" ") : `${[lead, name, tail].filter(Boolean).join(" ")}: ${value}`;
+  const only = onlyWords(change, allTargets);
+  return `${sentence}${only ? ` (${only})` : ""}`;
+}

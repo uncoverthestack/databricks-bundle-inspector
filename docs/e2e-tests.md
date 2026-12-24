@@ -27,6 +27,7 @@ When the E2E workflow is red, check [Known flaky E2E tests](e2e-flaky.md) first.
 | Bundle overview | `npm run test:e2e:overview` |
 | Pipeline data flow | `npm run test:e2e:pipeline-flow` |
 | Lakebase branches | `npm run test:e2e:lakebase-branches` |
+| Bundle changes | `npm run test:e2e:bundle-changes` |
 | Secrets with a run-time scope | `npm run test:e2e:runtime-secrets` |
 
 Which test to run when, and what CI runs for you: [Which tests to run](testing.md).

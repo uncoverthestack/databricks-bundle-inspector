@@ -3,7 +3,7 @@ import type { PathPart } from "./bundleDiff.js";
 import type { SettingChange } from "./recreateSettings.js";
 import { ITEM_NAMES, isRecord } from "./resolvedResources.js";
 
-/** Whether two single values mean the same, such as a reference and the name it stands for. */
+/** Whether two single values mean the same, such as a reference and the name it stands for, or two lists in another order. */
 export type SameValue = (before: unknown, after: unknown, setting: string) => boolean;
 
 /** One line of the comparison. */
@@ -21,6 +21,8 @@ export interface ValueChange {
 }
 
 const isBlocks = (value: unknown): value is Record<string, unknown>[] => Array.isArray(value) && value.length > 0 && value.every(isRecord);
+/** The same, or no list at all: one that is left out, or written as `[]`. */
+const isBlocksOrNone = (value: unknown): value is Record<string, unknown>[] | undefined => value === undefined || (Array.isArray(value) && value.every(isRecord));
 
 function join(setting: string, name: string): string {
   return setting === "" ? name : `${setting}.${name}`;
@@ -28,8 +30,11 @@ function join(setting: string, name: string): string {
 
 /** Same settings with the same values, in any order of keys. Single values are compared as text, so `1200` is `"1200"`. */
 export function sameValue(before: unknown, after: unknown, setting: string, same: SameValue): boolean {
+  if (before === after) return true;
+  // Before anything is read as text: a missing value is not the word "undefined".
+  if (before === undefined || before === null || after === undefined || after === null) return false;
   if (Array.isArray(before) && Array.isArray(after)) {
-    return before.length === after.length && before.every((item, index) => sameValue(item, after[index], `${setting}.[]`, same));
+    return (before.length === after.length && before.every((item, index) => sameValue(item, after[index], `${setting}.[]`, same))) || same(before, after, setting);
   }
   if (isRecord(before) && isRecord(after)) {
     const keys = Object.keys(before);
@@ -61,8 +66,8 @@ export function compareValues(before: unknown, after: unknown, same: SameValue, 
     );
   }
   // A list that came or went is its items, so a new dependency reads the same as one more.
-  if ((isBlocks(before) && (after === undefined || isBlocks(after))) || (before === undefined && isBlocks(after))) {
-    return compareBlocks(before ?? [], (after as Record<string, unknown>[] | undefined) ?? [], same, path, `${setting}.[]`);
+  if ((isBlocks(before) || isBlocks(after)) && isBlocksOrNone(before) && isBlocksOrNone(after)) {
+    return compareBlocks(before ?? [], after ?? [], same, path, `${setting}.[]`);
   }
   if (before === undefined) return [{ change: "added", path, setting, after }];
   if (after === undefined) return [{ change: "removed", path, setting, before }];

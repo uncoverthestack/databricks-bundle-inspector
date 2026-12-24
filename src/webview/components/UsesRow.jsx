@@ -1,4 +1,5 @@
 // @ts-check
+import { ChangeBadge } from "./ChangeBits";
 import TypeDot from "./TypeDot";
 
 /** @typedef {import("../../bundle/jobUses").UsesItem} UsesItem */
@@ -80,9 +81,10 @@ function onlyByDefault(item) {
  *   pinnedId: string | null | undefined,
  *   onHover: (id: string | null) => void,
  *   onTogglePin: (id: string) => void,
- * }} props
+ *   markOf?: ((item: UsesItem) => import("../lib/bundleChanges").ChangeMark | undefined) | undefined,
+ * }} props `markOf`: what changed in each, on the Bundle Changes tab (issue 1145).
  */
-export default function UsesRow({ items, activeId, pinnedId, onHover, onTogglePin }) {
+export default function UsesRow({ items, activeId, pinnedId, onHover, onTogglePin, markOf }) {
   if (!items?.length) return null;
   return (
     <div
@@ -120,6 +122,7 @@ export default function UsesRow({ items, activeId, pinnedId, onHover, onTogglePi
               {/* An unknown scope of one task names the task: two such chips would read the same. */}
               {item.source === "runtime" && count === 1 ? item.taskNames[0] : `${count} ${count === 1 ? "task" : "tasks"}`}
             </span>
+            {markOf && <ChangeBadge mark={markOf(item)} />}
           </button>
         );
       })}

@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readlink, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { FileReason } from "./bundleDiff.js";
+import { BUNDLE_FILE_NAMES, includeEntriesOf } from "../includeFiles.js";
+import type { ChangedFile, FileReason } from "./bundleDiff.js";
+import { OldTree, type TreeEntry } from "./oldTree.js";
 
 /** The kinds of file a bundle's configuration can be written in. */
 const BUNDLE_YAML = ["*.yml", "*.yaml", "*.json"];
@@ -22,7 +24,8 @@ interface GitResult {
 }
 
 /**
- * Git reads only: no command here writes to the repository, its settings or its index. Nothing is
+ * Git reads only: no command here writes to the repository, its settings or its index (`filteredIn`
+ * has one of its own, in our folder). Nothing is
  * downloaded either, so a partial clone reports a missing file instead of fetching it, and no
  * program the repository's settings name is started.
  */
@@ -41,9 +44,9 @@ function gitEnv(): NodeJS.ProcessEnv {
   };
 }
 
-function runGit(cwd: string, args: readonly string[], input?: string): Promise<GitResult> {
+function runGit(cwd: string, args: readonly string[], input?: string, more?: NodeJS.ProcessEnv): Promise<GitResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn("git", ["-c", "core.fsmonitor=false", ...args], { cwd, env: gitEnv(), timeout: GIT_TIMEOUT_MS, windowsHide: true });
+    const child = spawn("git", ["-c", "core.fsmonitor=false", ...args], { cwd, env: { ...gitEnv(), ...more }, timeout: GIT_TIMEOUT_MS, windowsHide: true });
     const out: Buffer[] = [];
     let size = 0;
     let stderr = "";
@@ -59,7 +62,8 @@ function runGit(cwd: string, args: readonly string[], input?: string): Promise<G
       reject(new GitError(error.code === "ENOENT" ? "Git was not found on this computer." : error.message)),
     );
     child.on("close", (code) => {
-      if (code === null) reject(new GitError(`Git was stopped before it finished: git ${args[0]}`));
+      if (size > MAX_GIT_OUTPUT_BYTES) reject(new GitError(`Git gave more than ${MAX_GIT_OUTPUT_BYTES / 1024 / 1024} MB, too much to compare: git ${args[0]}`));
+      else if (code === null) reject(new GitError(`Git was stopped before it finished: git ${args[0]}`));
       else resolve({ code, stdout: Buffer.concat(out), stderr: stderr.trim() });
     });
     // Git may stop reading early; the exit code says why.
@@ -75,8 +79,8 @@ async function ask(cwd: string, ...args: string[]): Promise<string | undefined> 
   return code === 0 && text !== "" ? text : undefined;
 }
 
-async function must(cwd: string, args: readonly string[], input?: string): Promise<Buffer> {
-  const { code, stdout, stderr } = await runGit(cwd, args, input);
+async function must(cwd: string, args: readonly string[], input?: string, more?: NodeJS.ProcessEnv): Promise<Buffer> {
+  const { code, stdout, stderr } = await runGit(cwd, args, input, more);
   if (code !== 0) throw new GitError(stderr || `git ${args[0]} failed`);
   return stdout;
 }
@@ -102,164 +106,417 @@ export async function commitOf(folder: string, ref: string): Promise<string | un
   return ref.startsWith("-") ? undefined : ask(folder, "rev-parse", "-q", "--verify", `${ref}^{commit}`);
 }
 
+const checkedOutBranch = (folder: string) => ask(folder, "symbolic-ref", "-q", "--short", "HEAD");
+
+/** The servers this repository knows, `origin` first: people call theirs `upstream` or `azure` too. */
+async function serverNames(folder: string): Promise<string[]> {
+  const names = (await ask(folder, "remote"))?.split("\n") ?? [];
+  return [...names.filter((name) => name === "origin"), ...names.filter((name) => name !== "origin")];
+}
+
+interface LogEntry {
+  /** The commit the branch, or HEAD, was on after it. */
+  commit: string;
+  /** In seconds. One command writes one time in every log. */
+  time: string;
+  what: string;
+}
+
+/** Git's own log of a branch, or of HEAD, the newest first: every entry, or the ones that match. */
+async function gitLog(folder: string, ref: string, pattern?: string): Promise<LogEntry[]> {
+  const lines = (await ask(folder, "reflog", "show", "--date=unix", "--format=%H%x00%gd%x00%gs", ...(pattern === undefined ? [] : [`--grep-reflog=${pattern}`]), ref, "--"))?.split("\n") ?? [];
+  return lines.map((line) => {
+    const [commit = "", at = "", what = ""] = line.split("\0");
+    return { commit, time: /@\{(\d+)/.exec(at)?.[1] ?? "", what };
+  });
+}
+
+export interface Branch {
+  /** `develop`, or `origin/develop` for the one on the server. */
+  name: string;
+  /** Its full name in Git, which no tag can share. */
+  ref: string;
+  isOnServer: boolean;
+}
+
+const branchOf = (ref: string): Branch => ({ name: ref.replace(/^refs\/(?:heads|remotes)\//, ""), ref, isOnServer: ref.startsWith("refs/remotes/") });
+
 /**
  * The branch the current one was made from: VS Code's record in the Git settings, then Git's own log
  * of how the branch was made. The steps of `getBranchBase` in VS Code's Git extension, but nothing is
  * written, and the branch's own copy on the server is never the answer: after a second clone, Git's
- * log names exactly that, and the comparison would say nothing changed.
+ * log names exactly that, and the comparison would say nothing changed. A branch the server never had
+ * is an answer too, as in a repository without a server.
+ *
+ * `madeAt` is for a branch made from what was checked out, when the log doesn't say which branch that
+ * was: only the commit it started on is known.
  */
-async function recordedBase(folder: string): Promise<string | undefined> {
-  const branch = await ask(folder, "symbolic-ref", "-q", "--short", "HEAD");
-  if (!branch) return undefined;
-  const remotes = (await ask(folder, "remote"))?.split("\n") ?? [];
-  const onServer = async (name: string | undefined): Promise<string | undefined> => {
-    if (!name || remotes.some((remote) => name === `${remote}/${branch}`)) return undefined;
-    return (await ask(folder, "rev-parse", "-q", "--verify", `refs/remotes/${name}`)) ? name : undefined;
+async function recordedBase(folder: string, branch: string, servers: readonly string[]): Promise<Branch | { madeAt: string } | undefined> {
+  const existing = async (ref: string) => ((await ask(folder, "rev-parse", "-q", "--verify", ref)) ? branchOf(ref) : undefined);
+  const onServer = async (name: string | undefined) => (!name || servers.some((server) => name === `${server}/${branch}`) ? undefined : existing(`refs/remotes/${name}`));
+  /** A branch as Git's log names it: its copy on the server, or the branch itself when it never had one. */
+  const named = async (name: string) => {
+    const upstream = await onServer(await ask(folder, "rev-parse", "--abbrev-ref", `${name}@{upstream}`));
+    if (upstream || name === branch) return upstream;
+    // Merged and deleted on the server: what is left here is out of date.
+    return (await ask(folder, "config", "--get", `branch.${name}.merge`)) ? undefined : existing(`refs/heads/${name}`);
   };
-  const upstream = async (name: string) => onServer(await ask(folder, "rev-parse", "--abbrev-ref", `${name}@{upstream}`));
 
   const recorded = await onServer(await ask(folder, "config", "--get", `branch.${branch}.vscode-merge-base`));
   if (recorded) return recorded;
 
-  const log = async (ref: string, pattern: string) =>
-    (await ask(folder, "reflog", "show", "--format=%gs", `--grep-reflog=${pattern}`, ref, "--"))?.split("\n") ?? [];
-  const created = await log(`refs/heads/${branch}`, "branch: Created from *.");
-  const from = created.length === 1 ? /Created from (.*)$/.exec(created[0]!)?.[1] : undefined;
-  if (!from) return undefined;
-  if (from !== "HEAD") {
-    return (await onServer(from.replace(/^refs\/remotes\//, ""))) ?? (await upstream(from.replace(/^refs\/heads\//, "")));
-  }
-  // Made from whatever was checked out: the last switch to this branch says what that was.
-  const switches = (await log("HEAD", "checkout: moving from .* to .*")).filter((line) => line.endsWith(` to ${branch}`));
-  const previous = /moving from (\S+) to /.exec(switches.at(-1) ?? "")?.[1];
-  return previous ? upstream(previous) : undefined;
+  const created = await gitLog(folder, `refs/heads/${branch}`, "branch: Created from *.");
+  const [made] = created;
+  const from = created.length === 1 ? /Created from (.*)$/.exec(made!.what)?.[1] : undefined;
+  if (!made || !from) return undefined;
+  if (from !== "HEAD") return (await onServer(from.replace(/^refs\/remotes\//, ""))) ?? named(from.replace(/^refs\/heads\//, ""));
+  // Made from whatever was checked out. The first switch to this branch says what that was, but only
+  // when it was the same command: a branch can be made on one branch and first opened from another.
+  const log = await gitLog(folder, "HEAD");
+  const first = log.findLastIndex(({ what }) => what.startsWith("checkout: moving from ") && what.endsWith(` to ${branch}`));
+  const [opened, before] = [log[first], log[first + 1]];
+  const isOneCommand = opened?.time === made.time && opened.commit === made.commit && (before === undefined || before.commit === made.commit);
+  const previous = isOneCommand ? /moving from (\S+) to /.exec(opened.what)?.[1] : undefined;
+  return previous ? named(previous) : { madeAt: made.commit };
 }
 
-type StartingPoint = { branch: string; commit: string } | { branch?: string; commit?: undefined };
+/** The branch each server says is its first, such as `refs/remotes/origin/trunk`. */
+const serverDefaults = async (folder: string, servers: readonly string[]) =>
+  (await Promise.all(servers.map((server) => ask(folder, "symbolic-ref", "-q", `refs/remotes/${server}/HEAD`)))).filter((ref) => ref !== undefined);
+
+/**
+ * What a branch is compared with when nobody picked: the branch Git recorded that it was made from,
+ * else `main` or `master`, unless Git knows it started on work they don't have. With neither there is
+ * no answer, and one is asked for: no other name is a safe guess. A branch made from no other is
+ * compared with its copy on the server, or with its last commit when there is none.
+ */
+async function defaultBase(folder: string, current: string | undefined, servers: readonly string[]): Promise<Branch | "lastCommit" | undefined> {
+  const recorded = current === undefined ? undefined : await recordedBase(folder, current, servers);
+  if (recorded && "ref" in recorded) return recorded;
+  // Work the branch started with and `main` doesn't have would look like the branch's own.
+  const hasStart = async (ref: string) => !recorded || (await runGit(folder, ["merge-base", "--is-ancestor", recorded.madeAt, ref])).code === 0;
+  const own = `refs/heads/${current}`;
+  const usual = ["main", "master"].flatMap((name) => servers.map((server) => `refs/remotes/${server}/${name}`));
+  for (const ref of [...usual, "refs/heads/main", "refs/heads/master"]) {
+    if ((await commitOf(folder, ref)) && (ref === own || (await hasStart(ref)))) return ref === own ? "lastCommit" : branchOf(ref);
+  }
+  if (current === undefined || recorded) return undefined;
+
+  const copies = servers.map((server) => `refs/remotes/${server}/${current}`);
+  const [branches, defaults, first] = await Promise.all([otherBranches(folder), serverDefaults(folder, servers), gitLog(folder, own, "commit (initial).*")]);
+  const isMadeFromNone = first.length > 0 || defaults.some((ref) => copies.includes(ref)) || branches.every(({ ref }) => copies.includes(ref));
+  return isMadeFromNone ? (branches.find(({ ref }) => copies.includes(ref)) ?? "lastCommit") : undefined;
+}
+
+/** With a commit and no branch, the start is the last commit: this branch was made from no other. */
+type StartingPoint = { branch?: string; commit: string } | { branch?: string; commit?: undefined };
+
+const sharedCommit = async (folder: string, ref: string) => (await ask(folder, "merge-base", ref, "HEAD"))?.split("\n")[0];
+
+/** The newest of these commits that was made somewhere else: by someone else, or on the server, as a merged pull request is. */
+async function madeElsewhere(folder: string, after: string, upTo: string): Promise<string | undefined> {
+  const me = /<([^>]*)>/.exec((await ask(folder, "var", "GIT_COMMITTER_IDENT")) ?? "")?.[1]?.toLowerCase();
+  if (!me) return undefined;
+  const commits = (await ask(folder, "log", "--no-show-signature", "--topo-order", "--format=%H%x00%ce", `${after}..${upTo}`))?.split("\n") ?? [];
+  return commits.map((line) => line.split("\0")).find(([, committer]) => committer?.toLowerCase() !== me)?.[0];
+}
+
+/**
+ * The last commit shared with a branch on the server. The copy known here can be behind, as in a fork
+ * that isn't synced: then others' work would look like this branch's own. So another server's copy
+ * counts too, and the local one, up to the last commit there that was made somewhere else. What
+ * someone committed to their own `main` and never pushed is still theirs.
+ */
+async function sharedWithServer(folder: string, base: Branch, current: string | undefined, servers: readonly string[]): Promise<string | undefined> {
+  const shared = await sharedCommit(folder, base.ref);
+  const server = servers.find((name) => base.name.startsWith(`${name}/`));
+  if (shared === undefined || server === undefined) return shared;
+  const name = base.name.slice(server.length + 1);
+  const local = name === current ? undefined : await sharedCommit(folder, `refs/heads/${name}`);
+  const others = await Promise.all([
+    ...servers.filter((other) => other !== server).map((other) => sharedCommit(folder, `refs/remotes/${other}/${name}`)),
+    local === undefined || local === shared ? undefined : madeElsewhere(folder, shared, local),
+  ]);
+  const candidates = [...new Set([shared, ...others.filter((commit) => commit !== undefined)])];
+  if (candidates.length === 1) return shared;
+  const own = await Promise.all(candidates.map(async (commit) => ({ commit, count: Number((await ask(folder, "rev-list", "--count", `${commit}..HEAD`)) ?? Infinity) })));
+  return own.reduce((nearest, candidate) => (candidate.count < nearest.count ? candidate : nearest)).commit;
+}
 
 /** The commit where the branch started, as a pull request compares: the last one it shares with the branch it came from. */
 export async function startingPoint(folder: string, chosen?: string): Promise<StartingPoint> {
-  const candidates = chosen !== undefined
-    ? [async () => chosen]
-    : [
-        () => recordedBase(folder),
-        () => ask(folder, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"),
-        ...["origin/main", "origin/master", "main", "master"].map((name) => async () => name),
-      ];
-  for (const candidate of candidates) {
-    const branch = await candidate();
-    if (!branch || !(await commitOf(folder, branch))) continue;
-    const commit = (await ask(folder, "merge-base", branch, "HEAD"))?.split("\n")[0];
-    return commit ? { branch, commit } : { branch };
+  let base = chosen !== undefined ? { name: chosen, ref: chosen } : undefined;
+  let shared = (ref: string) => sharedCommit(folder, ref);
+  if (!base) {
+    const [head, current, servers] = await Promise.all([lastCommit(folder), checkedOutBranch(folder), serverNames(folder)]);
+    const found = head === undefined ? undefined : await defaultBase(folder, current, servers);
+    if (head !== undefined && found === "lastCommit") return { commit: head };
+    if (found !== undefined && found !== "lastCommit") {
+      base = found;
+      // A branch someone picked is taken as it is.
+      if (found.isOnServer) shared = () => sharedWithServer(folder, found, current, servers);
+    }
   }
-  return {};
+  if (!base || !(await commitOf(folder, base.ref))) return {};
+  const commit = await shared(base.ref);
+  return { branch: base.name, ...(commit ? { commit } : {}) };
 }
 
-interface OldFile {
-  /** From the repository's top, with `/`. */
-  name: string;
-  link: boolean;
-  id: string;
+/** Enough to have the right one among them. Every branch is in the list "another branch" opens. */
+const BRANCHES_TO_OFFER = 4;
+
+export interface BranchStart {
+  /** The branch the work is compared with, as people say it: `trunk` for `origin/trunk`. Not known when Git has no record of it and there is no `main` or `master`. */
+  branch?: string;
+  /** Its full name in Git. */
+  ref?: string;
+  /** The checked-out branch was made from it. Not so on that branch itself, or with no branch checked out. */
+  leftIt: boolean;
+  /** The checked-out branch was made from no other, and the server has no copy of it: the last commit is the start. */
+  isLastCommit?: true;
+  /** The checked-out branch. */
+  current?: string;
+  /** Other branches to offer, by the names people say: the server's first one, then the last one worked on. */
+  others: Branch[];
 }
 
-/** The YAML and JSON files, and the links, one commit has. */
-interface OldFiles {
-  files: OldFile[];
-  /** Files Git can't give the text of, and why. */
+/** What `startingPoint` compares with, and what else could be, in the words a menu needs. */
+export async function branchStart(folder: string): Promise<BranchStart> {
+  const [head, current, servers] = await Promise.all([lastCommit(folder), checkedOutBranch(folder), serverNames(folder)]);
+  if (head === undefined) return { leftIt: false, others: [] };
+  const [base, branches, defaults] = await Promise.all([defaultBase(folder, current, servers), otherBranches(folder), serverDefaults(folder, servers)]);
+  const short = ({ name, isOnServer }: Branch) => {
+    const server = isOnServer ? servers.find((candidate) => name.startsWith(`${candidate}/`)) : undefined;
+    return server === undefined ? name : name.slice(server.length + 1);
+  };
+  const baseName = base === undefined || base === "lastCommit" ? undefined : short(base);
+  // One entry for a branch and its copy on the server, which is where a pull request goes.
+  const byName = new Map<string, Branch>();
+  const first = branches.filter(({ ref }) => defaults.includes(ref));
+  for (const branch of [...first, ...branches]) {
+    const name = short(branch);
+    if (name === current || name === baseName) continue;
+    if (!byName.get(name)?.isOnServer) byName.set(name, { ...branch, name });
+  }
+  return {
+    ...(current !== undefined ? { current } : {}),
+    leftIt: baseName !== undefined && current !== undefined && current !== baseName,
+    // On `main`, `origin/main` is another thing: what isn't pushed yet is the difference.
+    ...(base === "lastCommit" ? { isLastCommit: true as const } : base ? { branch: baseName === current ? base.name : baseName!, ref: base.ref } : {}),
+    others: [...byName.values()].slice(0, BRANCHES_TO_OFFER),
+  };
+}
+
+/** Every branch but the one checked out, the last one worked on first. */
+export async function otherBranches(folder: string): Promise<Branch[]> {
+  const current = await ask(folder, "symbolic-ref", "-q", "HEAD");
+  const found = (await ask(folder, "for-each-ref", "--sort=-committerdate", "--format=%(refname)%00%(symref)", "refs/heads", "refs/remotes")) ?? "";
+  return found.split("\n").flatMap((line) => {
+    const [ref = "", pointsTo] = line.split("\0");
+    // `origin/HEAD` is another name for one of the others.
+    return ref === "" || pointsTo || ref === current ? [] : [branchOf(ref)];
+  });
+}
+
+/**
+ * The folders where Git writes down a commit, a switch or a fetch: this checkout's own, with `HEAD`,
+ * and the one all worktrees share, with every branch.
+ */
+export async function gitChangePlaces(folder: string): Promise<{ own: string; shared: string } | undefined> {
+  const [own, shared] = await Promise.all([ask(folder, "rev-parse", "--git-dir"), ask(folder, "rev-parse", "--git-common-dir")]);
+  return own === undefined || shared === undefined ? undefined : { own: path.resolve(folder, own), shared: path.resolve(folder, shared) };
+}
+
+/** Whether Git knows any of these files or would add it: not when it ignores them all, as build output. */
+export async function hasUnignored(folder: string, files: readonly string[]): Promise<boolean> {
+  if (files.length === 0) return false;
+  const { code, stdout } = await runGit(folder, ["check-ignore", "-z", "--stdin"], files.join("\0"));
+  // 1 is none of them. Anything above is Git saying no, and then it is better to look.
+  return code !== 0 || new Set(list(stdout)).size < new Set(files).size;
+}
+
+/** A file as one commit has it, from the bundle folder. Nothing when it wasn't there. */
+export async function oldFile(folder: string, commit: string, file: string): Promise<Buffer | undefined> {
+  const name = path.posix.join(await folderInRepository(folder), file);
+  if (name === ".." || name.startsWith("../")) return undefined;
+  const output = await must(folder, ["cat-file", "--batch", "--follow-symlinks"], `${commit}:${name}\n`);
+  const end = output.indexOf(0x0a);
+  const size = / blob (\d+)$/.exec(output.subarray(0, end).toString("utf8"))?.[1];
+  return size === undefined ? undefined : output.subarray(end + 1, end + 1 + Number(size));
+}
+
+export interface OldFiles {
+  /** Every name a bundle file can be read by, links followed, and what Git has for it. */
+  files: Map<string, { id: string; size: number }>;
+  /** Files Git can't give the text of, and links it can't follow, and why. */
   offLimits: Map<string, FileReason>;
-  contents: Map<string, Buffer>;
+  /** Links that can't be followed on the way to what the bundle includes: they hide which files it had. */
+  stoppedAt: string[];
+  /** Large files the bundle doesn't include: data in the same repository. They are there, but empty. */
+  notRead: string[];
+  /** The texts of some files, in the order asked for. */
+  read(files: readonly { id: string }[]): Promise<Buffer[]>;
 }
 
-/** Files stored through a filter (Git LFS, git-crypt): what Git has isn't what is on disk. */
-async function filtered(root: string, files: readonly string[]): Promise<string[]> {
+/** Of these files, the ones stored through a filter (Git LFS, git-crypt): what Git has isn't what is on disk. */
+async function filtered(root: string, files: readonly string[], ...from: Parameters<typeof runGit>[3][]): Promise<string[]> {
   if (files.length === 0) return [];
-  const fields = list(await must(root, ["check-attr", "-z", "--stdin", "filter"], files.join("\0")));
+  const inIndex = from[0] ? ["--cached"] : [];
+  const fields = list(await must(root, ["check-attr", ...inIndex, "-z", "--stdin", "filter"], files.join("\0"), from[0]));
   return fields.flatMap((name, index) => (index % 3 === 0 && !["unspecified", "unset", ""].includes(fields[index + 2] ?? "") ? [name] : []));
 }
 
-/** Whether a link, from the file's folder, stays inside the repository. */
-function staysInside(name: string, target: string): boolean {
-  if (path.posix.isAbsolute(target) || /^[A-Za-z]:/.test(target) || target.includes("\\")) return false;
-  const reached = path.posix.normalize(path.posix.join(path.posix.dirname(name), target));
-  return reached !== ".." && !reached.startsWith("../");
+/**
+ * The same by the attributes a commit has, not the ones on disk now. Git before 2.40 can only read
+ * those from an index, so the commit gets one of its own, in our folder. Writing it would start the
+ * repository's `post-index-change` hook, and a split index would leave a file in the repository.
+ */
+async function filteredIn(root: string, commit: string, files: readonly string[], temp: string): Promise<string[]> {
+  if (files.length === 0) return [];
+  const env = { GIT_INDEX_FILE: path.join(temp, "old-index") };
+  await must(root, ["-c", `core.hooksPath=${path.join(temp, "no-hooks")}`, "-c", "core.splitIndex=false", "read-tree", commit], undefined, env);
+  return filtered(root, files, env);
 }
 
 /** Far larger than a bundle file. Data kept as JSON in the same repository is not read. */
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
+/** Up to this size a file is read whether the bundle includes it or not. */
+const SMALL_FILE_BYTES = 1024 * 1024;
+/** How much is asked from Git at once. */
+const BATCH_BYTES = 64 * 1024 * 1024;
+/** No path is longer, so a link with more text leads nowhere. */
+const MAX_LINK_BYTES = 4096;
 
-/** Reads every file at once: one call for each took 9 seconds for 1,000 files. */
-export async function readOldFiles(root: string, commit: string): Promise<OldFiles> {
-  const all = list(await must(root, ["ls-tree", "-r", "-z", commit])).flatMap((entry): OldFile[] => {
-    const tab = entry.indexOf("\t");
-    const [mode, kind, id] = entry.slice(0, tab).split(" ");
-    const name = entry.slice(tab + 1);
-    const link = mode === "120000";
-    return kind === "blob" && (link || isBundleYaml(name)) ? [{ name, link, id: id! }] : [];
-  });
-  const offLimits = new Map<string, FileReason>();
-  const contents = new Map<string, Buffer>();
-  const catFile = (option: string, files: readonly OldFile[]) =>
-    files.length > 0 ? must(root, ["cat-file", option], `${files.map(({ id }) => id).join("\n")}\n`) : Promise.resolve(Buffer.alloc(0));
-
-  const sizes = (await catFile("--batch-check", all)).toString("utf8").split("\n");
-  const files = all.filter(({ name }, index) => {
-    const [, kind, size] = (sizes[index] ?? "").split(" ");
-    if (kind !== "blob") offLimits.set(name, "notDownloaded");
-    else if (Number(size) > MAX_FILE_BYTES) offLimits.set(name, "tooLarge");
-    else return true;
-    return false;
-  });
-  const output = await catFile("--batch", files);
+/** Reads what Git has for each ID in one call: one call for each took 9 seconds for 1,000 files. */
+async function readBlobs(root: string, ids: readonly string[]): Promise<Buffer[]> {
+  if (ids.length === 0) return [];
+  const output = await must(root, ["cat-file", "--batch"], `${ids.join("\n")}\n`);
   let at = 0;
-  for (const { name, link } of files) {
+  return ids.map(() => {
     const end = output.indexOf(0x0a, at);
-    const size = output.subarray(at, end).toString("utf8").split(" ")[2];
-    at = end + 1;
-    const content = output.subarray(at, at + Number(size));
-    at += Number(size) + 1;
-    if (link && !staysInside(name, content.toString("utf8"))) offLimits.set(name, "outsideRepository");
-    else contents.set(name, content);
-  }
-  for (const name of await filtered(root, files.map(({ name }) => name))) offLimits.set(name, "gitFilter");
-  return { files, offLimits, contents };
+    const size = Number(output.subarray(at, end).toString("utf8").split(" ")[2]);
+    at = end + 1 + size + 1;
+    return output.subarray(end + 1, end + 1 + size);
+  });
 }
 
-/** Writes the old files into an empty folder. A file that is left out is there but empty, so an `include` still finds it. */
-export async function writeOldFiles({ files, contents }: OldFiles, leftOut: Iterable<string>, folder: string): Promise<void> {
-  const empty = new Set(leftOut);
-  const place = (name: string) => path.join(folder, ...name.split("/"));
-  for (const each of new Set(files.map(({ name }) => path.dirname(place(name))))) await mkdir(each, { recursive: true });
-  await Promise.all(
-    files.map(async ({ name, link }) => {
-      const content = contents.get(name);
-      if (!content || empty.has(name)) return;
-      if (!link) return writeFile(place(name), content);
-      const target = content.toString("utf8");
-      // Without the right to make links, as on most Windows computers, Git writes the target as text too.
-      await symlink(target, place(name)).catch(() => writeFile(place(name), target));
-    }),
-  );
+/** The size of each file, without the ones that aren't in this clone. */
+async function sizesOf(root: string, ids: readonly string[]): Promise<Map<string, number>> {
+  if (ids.length === 0) return new Map();
+  const lines = (await must(root, ["cat-file", "--batch-check"], `${ids.join("\n")}\n`)).toString("utf8").split("\n");
+  return new Map(ids.flatMap((id, index) => {
+    const [, kind, size] = (lines[index] ?? "").split(" ");
+    return kind === "blob" ? [[id, Number(size)] as const] : [];
+  }));
+}
+
+/** The `include` entries of the bundle in a folder of the old version. */
+async function oldIncludes(root: string, tree: OldTree, folder: string, sizes: (ids: string[]) => Promise<Map<string, number>>): Promise<string[]> {
+  const file = BUNDLE_FILE_NAMES.map((name) => tree.file(path.posix.join(folder, name))).find((found) => found !== undefined);
+  const size = file && (await sizes([file.id])).get(file.id);
+  if (!file || size === undefined || size > MAX_FILE_BYTES) return [];
+  const [text] = await readBlobs(root, [file.id]);
+  return includeEntriesOf(text!.toString("utf8"));
+}
+
+/**
+ * The YAML and JSON files one commit has.
+ *
+ * @param folder The bundle's, from the repository's top.
+ * @param temp A folder of our own for what Git has to write.
+ */
+export async function readOldFiles(root: string, commit: string, folder: string, temp: string): Promise<OldFiles> {
+  const entries = list(await must(root, ["ls-tree", "-r", "-z", commit])).map((entry): TreeEntry => {
+    const tab = entry.indexOf("\t");
+    const [mode, , id] = entry.slice(0, tab).split(" ");
+    return { name: entry.slice(tab + 1), mode: mode!, id: id! };
+  });
+  const sizes = (ids: string[]) => sizesOf(root, ids);
+  const linkIds = [...new Set(entries.flatMap(({ mode, id }) => (mode === "120000" ? [id] : [])))];
+  const linkSizes = await sizes(linkIds);
+  const readable = linkIds.filter((id) => (linkSizes.get(id) ?? Infinity) <= MAX_LINK_BYTES);
+  const targets = await readBlobs(root, readable);
+  const tree = new OldTree(entries, new Map(readable.map((id, index) => [id, targets[index]!.toString("utf8")])));
+
+  const offLimits = new Map<string, FileReason>();
+  const included = new Map<string, { id: string; real: string }>();
+  const stoppedAt = new Set<string>();
+  const selected = (await oldIncludes(root, tree, folder, sizes)).map((entry) => tree.select(folder, entry));
+  for (const { files, stopped } of selected) {
+    for (const [name, blob] of files) included.set(name, blob);
+    for (const [name, reason] of stopped) {
+      offLimits.set(name, reason);
+      stoppedAt.add(name);
+    }
+  }
+  for (const name of BUNDLE_FILE_NAMES.map((file) => path.posix.join(folder, file))) {
+    const blob = tree.file(name);
+    if (blob) included.set(name, blob);
+  }
+
+  const wanted = new Map([...tree.plainFiles(), ...included].filter(([name]) => isBundleYaml(name)));
+  const known = await sizes([...new Set([...wanted.values()].map(({ id }) => id))]);
+  const throughFilter = new Set(await filteredIn(root, commit, [...new Set([...wanted.values()].map(({ real }) => real))], temp));
+  const files: OldFiles["files"] = new Map();
+  const notRead: string[] = [];
+  for (const [name, { id, real }] of wanted) {
+    const size = known.get(id);
+    files.set(name, { id, size: size ?? 0 });
+    if (size === undefined) offLimits.set(name, "notDownloaded");
+    else if (throughFilter.has(real)) offLimits.set(name, "gitFilter");
+    else if (size > SMALL_FILE_BYTES && !included.has(name)) notRead.push(name);
+    else if (size > MAX_FILE_BYTES) offLimits.set(name, "tooLarge");
+  }
+  return { files, offLimits, stoppedAt: [...stoppedAt], notRead, read: (some) => readBlobs(root, some.map(({ id }) => id)) };
+}
+
+/** Where a file goes in a copy, or nothing when its name leads out of it: Git's own commands never store such a name, but a repository can. */
+function placeIn(folder: string, name: string): string | undefined {
+  const file = path.resolve(folder, ...name.split("/"));
+  return file.startsWith(path.resolve(folder) + path.sep) ? file : undefined;
+}
+
+/** There are never links in a copy, so a name that stays inside it is a file inside it. */
+async function writeInto(folder: string, name: string, content: Buffer | string): Promise<void> {
+  const file = placeIn(folder, name);
+  if (file === undefined) return;
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, content);
+}
+
+/**
+ * Writes the old files into an empty folder, as plain files: a link becomes the file it leads to. A
+ * file that is left out is there but empty, so an `include` still finds it.
+ */
+export async function writeOldFiles({ files, notRead, read }: OldFiles, leftOut: Iterable<string>, folder: string, batchBytes = BATCH_BYTES): Promise<void> {
+  const empty = new Set([...notRead, ...leftOut]);
+  let batch: { name: string; id: string }[] = [];
+  let bytes = 0;
+  const write = async () => {
+    const texts = await read(batch);
+    await Promise.all(batch.map(({ name }, index) => writeInto(folder, name, texts[index]!)));
+    [batch, bytes] = [[], 0];
+  };
+  for (const [name, { id, size }] of files) {
+    if (empty.has(name)) continue;
+    if (batch.length > 0 && bytes + size > batchBytes) await write();
+    batch.push({ name, id });
+    bytes += size;
+  }
+  await write();
   await writeEmptyFiles(empty, folder);
 }
 
-/** After the other files, so one inside a linked folder lands where the link leads. */
 async function writeEmptyFiles(names: Iterable<string>, folder: string): Promise<void> {
-  for (const name of names) {
-    if (!isBundleYaml(name) || name.startsWith("../")) continue;
-    const file = path.join(folder, ...name.split("/"));
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, "");
-  }
+  for (const name of names) if (isBundleYaml(name)) await writeInto(folder, name, "");
 }
 
 /** The same for the version on disk: a copy of these files, with the ones left out empty. */
 export async function copyFilesOnDisk(root: string, names: Iterable<string>, leftOut: Iterable<string>, folder: string): Promise<void> {
   const empty = new Set(leftOut);
   for (const name of names) {
-    if (empty.has(name) || name.startsWith("../")) continue;
-    const file = path.join(folder, ...name.split("/"));
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, await readFile(path.join(root, name)));
+    if (empty.has(name) || placeIn(folder, name) === undefined) continue;
+    await writeInto(folder, name, await readFile(path.join(root, name)));
   }
   await writeEmptyFiles(empty, folder);
 }
@@ -276,8 +533,11 @@ export async function trackedOffLimits(root: string): Promise<Map<string, FileRe
   return found;
 }
 
-/** Of the files a bundle loads, the ones Git has no old version of: ignored, in a submodule, or outside the repository. */
-export async function untrackedOffLimits(root: string, files: readonly string[]): Promise<Map<string, FileReason>> {
+/**
+ * Of the files a bundle loads, the ones Git has no old version of: ignored, in a submodule, or
+ * outside the repository. A link to one of `tracked` is off limits as that file is.
+ */
+export async function untrackedOffLimits(root: string, files: readonly string[], tracked: ReadonlyMap<string, FileReason>): Promise<Map<string, FileReason>> {
   const found = new Map<string, FileReason>();
   const submodules = list(await must(root, ["ls-files", "-z", "-s"])).flatMap((entry) =>
     entry.startsWith("160000 ") ? [`${entry.slice(entry.indexOf("\t") + 1)}/`] : [],
@@ -292,6 +552,7 @@ export async function untrackedOffLimits(root: string, files: readonly string[])
     );
     if (places.some((place) => place === ".." || place.startsWith("../") || path.isAbsolute(place))) found.set(file, "outsideRepository");
     else if (places.some((place) => submodules.some((folder) => place.startsWith(folder)))) found.set(file, "inSubmodule");
+    else if (places.some((place) => tracked.has(place))) found.set(file, tracked.get(places.find((place) => tracked.has(place))!)!);
     else for (const place of places) asked.set(place, [...(asked.get(place) ?? []), file]);
   }
   if (asked.size === 0) return found;
@@ -309,17 +570,61 @@ export async function bundleFilesOnDisk(root: string): Promise<string[]> {
   );
 }
 
-/** The changed and new Python files among some files and folders, from the bundle folder. */
-export async function changedPythonFiles(bundleRoot: string, commit: string, modules: readonly string[]): Promise<string[]> {
-  if (modules.length === 0) return [];
-  // The module as a file or a folder, at the bundle's top or in `src`.
-  const places = modules.flatMap((module) => {
-    const name = module.replaceAll(".", "/");
-    return [`${name}.py`, name, `src/${name}.py`, `src/${name}`];
-  });
-  const [changed, added] = await Promise.all([
-    must(bundleRoot, ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--relative", "--name-only", "-z", commit, "--", ...places]),
-    must(bundleRoot, ["--literal-pathspecs", "ls-files", "-z", "--others", "--exclude-standard", "--", ...places]),
+/** Of some files on disk that aren't in Git's index, the ones a commit has just the same: text, kind, and whether it can be run. */
+async function sameAsIn(folder: string, commit: string, names: readonly string[], withoutFilters: readonly string[]): Promise<string[]> {
+  if (names.length === 0) return [];
+  const committed = new Map(
+    list(await must(folder, ["--literal-pathspecs", "ls-tree", "-z", commit, "--", ...names])).map((entry) => {
+      const [mode, , id] = entry.slice(0, entry.indexOf("\t")).split(" ");
+      return [entry.slice(entry.indexOf("\t") + 1), { mode, id }] as const;
+    }),
+  );
+  // Not kept on a disk that has no such right, as on Windows.
+  const hasModes = (await ask(folder, "config", "--type=bool", "--get", "core.fileMode")) !== "false";
+  const same: string[] = [];
+  for (const name of names) {
+    const old = committed.get(name);
+    const file = path.join(folder, ...name.split("/"));
+    const onDisk = await lstat(file);
+    const isLink = onDisk.isSymbolicLink();
+    const mode = isLink ? "120000" : hasModes ? ((onDisk.mode & 0o100) !== 0 ? "100755" : "100644") : old?.mode;
+    if (!old || mode !== old.mode) continue;
+    const id = isLink
+      ? await must(folder, ["hash-object", "--stdin"], await readlink(file))
+      : await must(folder, [...withoutFilters, "hash-object", "--", name]);
+    if (id.toString("utf8").trim() === old.id) same.push(name);
+  }
+  return same;
+}
+
+/**
+ * Every file in the bundle folder that changed since a commit, new ones too, apart from what Git
+ * ignores. To read a file stored through a filter (Git LFS), `git diff` starts the program the
+ * settings name for it: that is switched off, and such a file counts when its committed or staged
+ * version changed.
+ */
+export async function changedFiles(bundleRoot: string, commit: string): Promise<ChangedFile[]> {
+  const names = (await ask(bundleRoot, "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|smudge|process|required)$"))?.split("\n") ?? [];
+  const withoutFilters = names.flatMap((name) => ["-c", `${name}=${name.endsWith(".required") ? "false" : ""}`]);
+  const diff = async (...options: string[]) =>
+    list(await must(bundleRoot, [...withoutFilters, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--relative", "--name-status", "-z", ...options, commit, "--", "."]));
+  const [onDisk, staged, untracked] = await Promise.all([
+    diff(),
+    diff("--cached"),
+    must(bundleRoot, ["ls-files", "-z", "--others", "--exclude-standard", "--", "."]).then(list),
   ]);
-  return [...new Set([...list(changed), ...list(added)])].filter((name) => name.endsWith(".py")).sort();
+  const KINDS: Record<string, ChangedFile["change"]> = { A: "added", D: "removed" };
+  const read = (fields: string[]) => new Map(fields.flatMap((name, index) => (index % 2 === 1 ? [[name, KINDS[fields[index - 1]![0]!] ?? "changed"] as const] : [])));
+  const [found, inIndex] = [read(onDisk), read(staged)];
+  for (const name of await filtered(bundleRoot, [...found.keys()])) {
+    const change = inIndex.get(name);
+    if (change) found.set(name, change);
+    else found.delete(name);
+  }
+  // Taken out of Git but still on disk: it has both versions, which can be the same.
+  const both = untracked.filter((name) => found.has(name));
+  for (const name of untracked) found.set(name, "added");
+  for (const name of both) found.set(name, "changed");
+  for (const name of await sameAsIn(bundleRoot, commit, both, withoutFilters)) found.delete(name);
+  return [...found].map(([file, change]) => ({ file, change })).sort((a, b) => (a.file < b.file ? -1 : 1));
 }

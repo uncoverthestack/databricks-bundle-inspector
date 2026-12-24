@@ -1,0 +1,17 @@
+/** What a comparison is with, in the same words in the sidebar and the Bundle Changes tab (#1145). */
+import type { ComparedWith } from "./changesMessages.js";
+
+/** Where the old version is from, to stand after "compared with". */
+export function oldVersionWords({ choice, branch, leftIt }: ComparedWith): string {
+  if (choice === "lastCommit") return "your last commit";
+  if (branch === undefined) return "where your branch started";
+  return leftIt ? `where your branch left ${branch}` : `the last commit shared with ${branch}`;
+}
+
+/** The same in two words, such as `vs trunk`. Nothing while no branch is known: `main` is never assumed. */
+export function versusWords({ choice, branch }: ComparedWith): string | undefined {
+  return choice === "lastCommit" ? "vs last commit" : branch === undefined ? undefined : `vs ${branch}`;
+}
+
+/** Git has no record of the branch this one was made from, and there is no `main` or `master`: only the user can say. */
+export const needsBranch = ({ choice, branch, others }: ComparedWith): boolean => choice === "start" && branch === undefined && others !== undefined;

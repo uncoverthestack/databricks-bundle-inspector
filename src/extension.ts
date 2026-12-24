@@ -78,6 +78,10 @@ import {
   taskKinds,
   bundleResourceTypes,
 } from "./telemetry/events.js";
+import { BranchStarts } from "./extension/branchStarts.js";
+import { ChangesPanel } from "./extension/changesPanel.js";
+import type { PickedBranch } from "./extension/changesSession.js";
+import { openFileFromPanel } from "./extension/openFile.js";
 import { isBundlePath, isOpenFilePathAllowed } from "./extension/paths.js";
 import {
   cliFileName,
@@ -116,6 +120,7 @@ import {
 import {
   bundleRow,
   bundlesMessage,
+  changesRow,
   cliCandidates,
   cliChoices,
   cliRow,
@@ -134,6 +139,8 @@ import {
 import {
   BUNDLES_VIEW,
   BundlesTreeProvider,
+  CHANGES_COMMAND,
+  COMPARE_WITH_COMMAND,
   CHOOSE_CLI_COMMAND,
   OPEN_PROBLEMS_COMMAND,
   OPEN_NOT_CHECKED_COMMAND,
@@ -538,6 +545,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       if (event.affectsConfiguration("databricksBundleInspector.cliPath")) {
         invalidateDatabricksCliCache();
         void updateSidebarCli();
+        changesPanel.bundleChanged();
       }
       if (event.affectsConfiguration("databricksBundleInspector.profile")) refreshSidebar?.();
     }),
@@ -608,6 +616,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       if (result.ok && graph) {
         await watchBundle(bundleRoot, result.data, graph);
       }
+      changesPanel.bundleChanged(bundleRoot);
       if (livePanel() && panelNavigation.current.bundleRoot === bundleRoot) {
         if (flags.saved) {
           telemetry?.logUsage("bundle_refreshed_on_save", {
@@ -710,6 +719,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     foundBundles.delete(bundleRoot);
     if (lastStatusBarBundle === bundleRoot) lastStatusBarBundle = undefined;
     renderStatusBar();
+    changesPanel.bundleChanged(bundleRoot);
   }
 
   extensionContext.subscriptions.push({
@@ -867,6 +877,25 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   let activePanel: vscode.WebviewPanel | undefined;
   // The text selected in the graph when it was last right-clicked, for the menu's Copy.
   let contextMenuSelection = "";
+
+  // The branch each bundle's changes are counted from, and the tab that shows them (#1145).
+  const PICKED_BRANCHES_KEY = "bundleChanges.pickedBranches";
+  const pickedBranches = () => extensionContext.workspaceState.get<Record<string, PickedBranch>>(PICKED_BRANCHES_KEY, {});
+  const branchStarts = new BranchStarts({ onChange: () => refreshSidebar?.(), pickedBranch: (bundleRoot) => pickedBranches()[bundleRoot] });
+  const changesPanel = new ChangesPanel({
+    extensionUri: extensionContext.extensionUri,
+    cliPath: currentConfiguredCliPath,
+    branchStart: (bundleRoot) => branchStarts.look(bundleRoot),
+    pickedBranch: (bundleRoot) => pickedBranches()[bundleRoot],
+    pickBranch: (bundleRoot, branch) => {
+      const { [bundleRoot]: before, ...others } = pickedBranches();
+      if (before?.ref === branch?.ref) return;
+      void extensionContext.workspaceState.update(PICKED_BRANCHES_KEY, branch ? { ...others, [bundleRoot]: { name: branch.name, ref: branch.ref } } : others);
+      void branchStarts.look(bundleRoot);
+    },
+    onSelection: (text) => (contextMenuSelection = text),
+  });
+  extensionContext.subscriptions.push(changesPanel);
 
   /**
    * The graph panel if it is still open. A closed panel throws on `.webview`; when its
@@ -1609,40 +1638,12 @@ export function activate(extensionContext: vscode.ExtensionContext) {
               void vscode.env.openExternal(vscode.Uri.parse(`${usageDocsUrl(extensionVersion)}#signing-in-for-a-target`));
             },
             openFile: (m) => {
-              if (
-                !isOpenFilePathAllowed(
-                  m.path,
-                  panelNavigation.current.bundleRoot,
-                  vscode.workspace.workspaceFolders,
-                )
-              ) {
-                console.warn(
-                  `[BundleInspector] blocked webview file open outside workspace: ${m.path}`,
-                );
-                return;
-              }
-
-              const targetPath = path.resolve(m.path);
+              const file = openFileFromPanel(m, panelNavigation.current.bundleRoot);
+              if (file === undefined) return;
               telemetry?.logUsage("file_opened", {
-                file_kind: fileKind(targetPath),
+                file_kind: fileKind(file),
                 ...(m.resourceType !== undefined ? { resource_type: telemetryResourceType(m.resourceType) } : {}),
               });
-              const uri = vscode.Uri.file(targetPath);
-              if (targetPath.endsWith(".ipynb")) {
-                // Jupyter editor has no line-jump API — open at top
-                void vscode.commands.executeCommand("vscode.open", uri);
-              } else {
-                const lineNum = typeof m.line === "number" ? Math.max(0, m.line - 1) : 0;
-                const columnNum =
-                  typeof m.column === "number"
-                    ? Math.max(0, m.column - 1)
-                    : 0;
-                const pos = new vscode.Position(lineNum, columnNum);
-                void vscode.window.showTextDocument(uri, {
-                  selection: new vscode.Range(pos, pos),
-                });
-              }
-
             },
             copyReviewReport: (m) => {
               telemetry?.logUsage("review_summary_copied", { format: "report" });
@@ -1783,6 +1784,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         const shown = displayedInspection.current;
         return shown ? { bundleRoot: shown.data.bundleRoot, checkedAt: shown.checkedAt.toISOString() } : undefined;
       }),
+      // What the Bundle Changes tab was last sent (#1145).
+      vscode.commands.registerCommand("databricksBundleInspector.test.changesMessage", () => changesPanel.lastSent),
       // What the sidebar shows: its rows' text, as the views are built from it.
       vscode.commands.registerCommand("databricksBundleInspector.test.telemetryEvents", () => [...loggedEvents]),
       vscode.commands.registerCommand("databricksBundleInspector.test.sidebar", () => {
@@ -1793,6 +1796,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
             root: bundle.root,
             ...bundleRow(bundle),
             graph: graphRow(bundle),
+            changes: changesRow(branchStarts.known(bundle.root) ?? {}),
             problems: problemsRow(bundle),
             notChecked: notCheckedRow(bundle),
             targets: targetsRow(bundle),
@@ -1870,7 +1874,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   const bundlesTree = new BundlesTreeProvider(sidebarBundles, {
     light: vscode.Uri.joinPath(extensionContext.extensionUri, "resources", "inspect-light.svg"),
     dark: vscode.Uri.joinPath(extensionContext.extensionUri, "resources", "inspect-dark.svg"),
-  });
+  }, (root) => branchStarts.known(root));
   const settingsTree = new SettingsTreeProvider(() => ({
     cli: sidebarCli,
     profile: getConfiguredProfile(getConfiguration()),
@@ -2133,6 +2137,9 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       logSidebarAction("open_graph");
       return openGraph(element.root);
     }),
+    vscode.commands.registerCommand(CHANGES_COMMAND, (element?: BundlesElement) => element && changesPanel.open(element.root)),
+    vscode.commands.registerCommand(COMPARE_WITH_COMMAND, (element?: BundlesElement) => element && changesPanel.pickBranch(element.root)),
+    vscode.commands.registerCommand("databricksBundleInspector.openChanges", () => openChanges()),
     vscode.commands.registerCommand("databricksBundleInspector.sidebar.checkAgain", (element?: BundlesElement) => {
       if (!element) return undefined;
       logSidebarAction("check_again");
@@ -2229,8 +2236,19 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     }),
   );
 
-  /** Asks which of the found bundles to open in the graph; undefined when the pick is closed. */
-  async function pickFoundBundle(preferred: string | undefined): Promise<string | undefined> {
+  /** From the Command Palette: the open file's bundle, or the one picked when that isn't clear. */
+  async function openChanges(): Promise<void> {
+    const editor = vscode.window.activeTextEditor;
+    const root =
+      bundleOfEditor(editor) ??
+      bundleForFile([...foundBundles], editor?.document.uri.fsPath, path.sep) ??
+      (foundBundles.size > 1 ? await pickFoundBundle(statusBarBundle(), "Which bundle's changes do you want to see?") : [...foundBundles][0]);
+    if (root) await changesPanel.open(root);
+    else if (foundBundles.size === 0) vscode.window.showInformationMessage("Open the folder that holds your databricks.yml, then use Open Bundle Changes.");
+  }
+
+  /** Asks which of the found bundles to open; undefined when the pick is closed. */
+  async function pickFoundBundle(preferred: string | undefined, question = "Which bundle do you want to open in the graph?"): Promise<string | undefined> {
     const picked = await vscode.window.showQuickPick(
       orderForPicking([...foundBundles], preferred).map((root) => {
         const check = bundleChecks.get(root);
@@ -2243,7 +2261,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       }),
       {
         title: "Databricks Bundle Inspector",
-        placeHolder: "Which bundle do you want to open in the graph?",
+        placeHolder: question,
         matchOnDescription: true,
       },
     );

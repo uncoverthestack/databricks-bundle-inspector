@@ -76,6 +76,9 @@ function onList(type: string, setting: string): readonly string[] | undefined {
   return Object.hasOwn(settings, freeName) ? settings[freeName] : undefined;
 }
 
+/** Whether another order of a list can recreate the resource: `bundle plan` compares lists by position. */
+export const orderCanRecreate = (type: string, list: string): boolean => onList(type, `${list}.[]`) !== undefined;
+
 /** Whether the next deploy may delete the resource and create it again because of this change. */
 export function mayBeRecreated(type: string, change: ValueChange, resourceNow: Body, cliVersion: string | undefined, same: SameValue): boolean {
   // The deploy stops with an error instead, so nothing is lost.

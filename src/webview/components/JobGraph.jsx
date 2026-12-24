@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ReactFlow,
   Background,
@@ -11,13 +11,17 @@ import {
 } from "@xyflow/react";
 import { LocateFixed } from "lucide-react";
 import { openingViewport } from "../lib/graphFit";
+import { GoneBackEdge } from "./ChangedLines";
 import TaskNode from "./TaskNode";
+import { CHANGED_WORD } from "../lib/changedDrawing";
 import { kindMeta } from "../lib/kindMeta";
 import { NODE_H, NODE_W } from "../lib/dagFlow";
 import { UI_COLOR, colorModeForThemeKind, currentThemeKind } from "../lib/vscodeTheme";
 import "@xyflow/react/dist/style.css";
 
 const nodeTypes = { task: TaskNode };
+// Only on the Bundle Changes tab (issue 1145): a wait that was removed.
+const edgeTypes = { goneBack: GoneBackEdge };
 
 function RecenterJobControl() {
   const { fitView } = useReactFlow();
@@ -101,6 +105,13 @@ function useVscodeColorMode() {
   return colorModeForThemeKind(useSyncExternalStore(subscribeToThemeKind, currentThemeKind));
 }
 
+const withWord = (edge) => ({
+  ...edge,
+  label: CHANGED_WORD[edge.data.changed],
+  labelStyle: { ...edge.labelStyle, fontSize: 11, fontWeight: 600 },
+  labelBgPadding: [8, 3],
+});
+
 /**
  * One job's tasks and the lines between them. `nodes` and `edges` are as shown now (selected,
  * dimmed, lit); `flowNodes` are the same boxes at rest, for their positions.
@@ -109,11 +120,21 @@ export default function JobGraph({ jobId, nodes, edges, flowNodes, hasSelection,
   const colorMode = useVscodeColorMode();
   // Set when the user drags or zooms the job graph, so it is never refitted under them (issue 552).
   const graphMovedByUser = useRef(false);
+  // A new or removed line's sign opens into a word while the pointer is on the line.
+  const hasChanged = edges.some((edge) => edge.data?.changed);
+  const [pointedLine, setPointedLine] = useState(null);
+  const shownEdges = useMemo(
+    () => (pointedLine === null ? edges : edges.map((edge) => (edge.id === pointedLine && edge.data?.changed ? withWord(edge) : edge))),
+    [edges, pointedLine],
+  );
   return (
     <ReactFlow
       nodes={nodes}
-      edges={edges}
+      edges={shownEdges}
       nodeTypes={nodeTypes}
+      edgeTypes={edgeTypes}
+      onEdgeMouseEnter={hasChanged ? (_event, edge) => setPointedLine(edge.id) : undefined}
+      onEdgeMouseLeave={hasChanged ? () => setPointedLine(null) : undefined}
       // VS Code's theme, not the operating system's: React Flow 13 follows the system unless forced.
       forceColorMode={colorMode}
       // React Flow 13 draws a selected line above the boxes by default; keep lines under them.

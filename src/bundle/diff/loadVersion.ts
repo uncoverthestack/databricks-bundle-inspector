@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { VerifiedDatabricksCli } from "../../databricksCli/validateDatabricksCli.js";
@@ -44,11 +44,17 @@ function stoppedByPreinit({ experimental, include, targets }: { experimental?: u
   return isRecord(scripts) && Boolean(scripts.preinit) && ((Array.isArray(include) && include.length > 0) || targets === undefined);
 }
 
+/** A path as the comparison names files. For a file that can't be read, the CLI prints the whole path, through a linked folder or not. */
+function fromFolder(folder: string, file: string): string {
+  const paths = [folder, realpathSync(folder)].map((base) => path.relative(base, path.resolve(base, file)));
+  return (paths.find((name) => name !== ".." && !name.startsWith(`..${path.sep}`) && !path.isAbsolute(name)) ?? paths[0]!).split(path.sep).join("/");
+}
+
 function notLoaded(version: DiffVersion, folder: string, { error }: Extract<BundleResult, { ok: false }>): CannotCompare {
   const first = error.diagnostics?.find(({ severity }) => severity === "error");
   const message = withoutValues(first?.message ?? error.details ?? error.error).replaceAll(`${folder}${path.sep}`, "");
   const location = first?.path && first.line
-    ? { version, file: first.path.split(path.sep).join("/"), line: first.line, column: first.column || 1 }
+    ? { version, file: fromFolder(folder, first.path), line: first.line, column: first.column || 1 }
     : undefined;
   return { code: "notLoaded", version, message, ...(location ? { location } : {}) };
 }

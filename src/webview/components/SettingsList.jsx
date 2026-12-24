@@ -22,29 +22,40 @@ export default function SettingsList({ settings, onOpenFile }) {
         <div className="flex flex-col gap-1.5">
           {heading("Also set")}
           <div className="flex flex-wrap gap-x-2.5 gap-y-1">
-            {settings.alsoSet.map((field) => {
-              const text = `${field.field}${field.count !== undefined ? ` (${field.count})` : ""}`;
-              return field.line && (field.file ?? settings.file) ? (
-                <button
-                  key={field.field}
-                  type="button"
-                  data-overview-also-set={field.field}
-                  title={`Open line ${field.line}`}
-                  onClick={() => onOpenFile?.(field.file ?? settings.file, field.line)}
-                  className="font-mono text-[11px] text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                >
-                  {text}
-                </button>
-              ) : (
-                <span key={field.field} data-overview-also-set={field.field} className="font-mono text-[11px] text-fg-soft">
-                  {text}
-                </span>
-              );
-            })}
+            {settings.alsoSet.map((field) => (
+              <FieldLink key={field.field} field={field} file={settings.file} onOpenFile={onOpenFile} />
+            ))}
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * A YAML field's name, opening the line it is on when that is known.
+ * @param {{
+ *   field: import("../../bundle/computeSettings").AlsoSetField,
+ *   file?: string | undefined,
+ *   onOpenFile?: ((file: string | undefined, line?: number) => void) | undefined,
+ * }} props
+ */
+export function FieldLink({ field, file, onOpenFile }) {
+  const text = `${field.field}${field.count !== undefined ? ` (${field.count})` : ""}`;
+  return field.line && (field.file ?? file) ? (
+    <button
+      type="button"
+      data-overview-also-set={field.field}
+      title={`Open line ${field.line}`}
+      onClick={() => onOpenFile?.(field.file ?? file, field.line)}
+      className="font-mono text-[11px] text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+    >
+      {text}
+    </button>
+  ) : (
+    <span data-overview-also-set={field.field} className="font-mono text-[11px] text-fg-soft">
+      {text}
+    </span>
   );
 }
 

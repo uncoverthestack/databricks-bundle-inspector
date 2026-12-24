@@ -67,6 +67,46 @@ describe("widget reads before the widget is created (#807)", () => {
     expect((await usage(`${CREATE}\ndbutils.widgets.removeAll()${CELL}# MAGIC %run ./setup`, READ)).unsetRunReads).toMatchObject([{ name: "region" }]);
   });
 
+  describe("a widget removed and read in one cell", () => {
+    const REMOVE = "dbutils.widgets.removeAll()";
+    const HELPER = `def setup():\n    ${CREATE}\n`;
+    const SQL = "CREATE WIDGET TEXT region DEFAULT 'eu'";
+    const facts = async (before: string, between: string) => {
+      const { reads, defaults } = await usage(`${before}\n${REMOVE}\n${between}\n${READ}`);
+      return { removed: reads.some((read) => read.removedInCell), hasDefault: defaults.includes("region") };
+    };
+
+    test.each([
+      ["a helper", HELPER, "setup()"],
+      ["a helper that calls another", `${HELPER}def all():\n    setup()\n`, "all()"],
+      ["a method", `class Setup:\n    def make(self):\n        ${CREATE}\nwidgets = Setup()\n`, "widgets.make()"],
+      ["an imported helper", `from helpers import setup\n${CREATE}`, "setup()"],
+      ["a helper of an imported module", `import helpers\n${CREATE}`, "helpers.setup()"],
+      ["a helper from a %run", CREATE, "setup()"],
+      ["a query", CREATE, `spark.sql("${SQL}")`],
+      ["a query over several lines", CREATE, `spark.sql(f'''\n  create  widget text region default "{x}"''')`],
+      ["a query in a variable", `${CREATE}\nq = "${SQL}"`, "spark.sql(q)"],
+      ["a query set at run time", CREATE, "spark.sql(query)"],
+    ])("near miss (widget_not_set): %s may create it again", async (_what, before, between) => {
+      expect(await facts(before, between)).toEqual({ removed: false, hasDefault: true });
+    });
+
+    test.each([
+      ["nothing", CREATE, ""],
+      ["a helper that creates none", `${CREATE}\ndef log(x):\n    print(x)\n`, 'log("a")'],
+      ["a helper nobody calls", HELPER, "print(1)"],
+      ["another query", CREATE, 'df = spark.sql(f"SELECT * FROM {table}")'],
+      ["functions of Spark and Python", `import os\nfrom pyspark.sql.functions import col\n${CREATE}`, 'df.filter(col("a") > int(os.getenv("n"))).show()'],
+    ])("reported with %s in between", async (_what, before, between) => {
+      expect(await facts(before, between)).toEqual({ removed: true, hasDefault: false });
+    });
+
+    test("reported when the call comes before the removal, or after the read", async () => {
+      const { reads } = await usage(`${HELPER}setup()\n${REMOVE}\n${READ}\nsetup()`);
+      expect(reads).toMatchObject([{ removedInCell: true }]);
+    });
+  });
+
   test("near miss (widget_not_set): inherited widgets reach a nested %run", async () => {
     await fs.writeFile(path.join(dir, "nested.py"), HEADER + READ);
     expect((await usage(`${CREATE}${CELL}# MAGIC %run ./setup`, "# MAGIC %run ./nested")).unsetRunReads).toEqual([]);

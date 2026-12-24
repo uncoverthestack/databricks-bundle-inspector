@@ -15,7 +15,7 @@ type Target = string | null | undefined;
 
 export interface FileReference {
   path?: string;
-  resolvedPath?: string;
+  resolvedPath?: string | undefined;
   exists?: boolean;
   yamlPath?: string;
   referenceType?: string;
@@ -27,7 +27,7 @@ export interface FileReference {
 
 export interface LibraryReference {
   isLocal?: boolean;
-  exists?: boolean;
+  exists?: boolean | undefined;
   yamlPath?: string;
   identifier?: string;
   /** The file it is written in, when not the job's own (#777). */
@@ -50,7 +50,7 @@ export interface TaskData {
   fileReferences?: FileReference[];
   variableReferences?: VariableReference[];
   libraryReferences?: LibraryReference[];
-  nestedTask?: TaskData;
+  nestedTask?: TaskData | undefined;
   sourceFile?: string;
   taskType?: string;
 }
@@ -67,7 +67,7 @@ export interface TaskNode {
 }
 
 export interface GraphLike {
-  nodes: Array<TaskNode & { [key: string]: unknown }>;
+  nodes: Array<TaskNode & { resourceGroup?: string; resourceKey?: string; data?: Record<string, unknown> }>;
   edges: Array<{ id?: string; source: string; target: string; kind: string; data?: Record<string, unknown> }>;
 }
 

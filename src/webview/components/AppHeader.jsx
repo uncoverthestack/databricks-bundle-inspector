@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronDown, ClipboardCopy } from "lucide-react";
 import GraphModeToggle from "./GraphModeToggle";
 import SearchBox from "./SearchBox";
+import { needsBranch, versusWords } from "../../shared/comparedWith";
 import { UI_COLOR } from "../lib/vscodeTheme";
 import { WAITING_VALUE } from "../lib/waitingTarget";
 
@@ -39,6 +40,7 @@ import { WAITING_VALUE } from "../lib/waitingTarget";
  *   onCopyReviewSummary?: () => void,
  *   onCopyReviewReport?: () => void,
  *   copyReviewTitle?: string,
+ *   changes?: { comparedWith: import("../../shared/changesMessages").ComparedWith, onCompareWith: (choice: import("../../shared/changesMessages").CompareChoice, branch?: string) => void },
  * }} props
  */
 export default function AppHeader({
@@ -78,7 +80,10 @@ export default function AppHeader({
   onCopyReviewSummary,
   onCopyReviewReport,
   copyReviewTitle,
+  // Set on the Bundle Changes tab (issue 1145): what the bundle is compared with, and the menu to change it.
+  changes,
 }) {
+  const copyWords = changes ? "Copy changes" : "Copy review";
   const options = pickerGroups.flatMap((group) => group.options);
   return (
     <header
@@ -106,6 +111,7 @@ export default function AppHeader({
             {bundleName ?? "Databricks Bundle Inspector"}
           </span>
         )}
+        {changes && <CompareMenu {...changes} />}
         {targetOptions.length > 0 ? (
           <select
             aria-label="Target"
@@ -132,14 +138,14 @@ export default function AppHeader({
               </option>
             ))}
           </select>
-        ) : (
+        ) : !changes ? (
           <span
             title={targetTitle}
             className="inline-flex shrink-0 rounded-md border border-line bg-widget px-2 py-0.5 text-[11px] text-fg-soft"
           >
             {targetLabel ?? "structural preview"}
           </span>
-        )}
+        ) : null}
         {options.length > 0 && <span className="text-xs text-muted">·</span>}
         {options.length > 1 || (options.length === 1 && overviewValue) ? (
           <select
@@ -190,6 +196,7 @@ export default function AppHeader({
               issueCount={issueCount}
               noteCount={noteCount}
               nothingToFilterNote={nothingToFilterNote}
+              changes={Boolean(changes)}
             />
           </>
         ) : null}
@@ -218,10 +225,10 @@ export default function AppHeader({
               onClick={onCopyReviewSummary}
               className={COPY_BUTTON}
               title={copyReviewTitle ?? "Copy bundle review summary as Markdown"}
-              aria-label="Copy review"
+              aria-label={copyWords}
             >
               <ClipboardCopy size={13} />
-              <span className={COPY_LABEL}>Copy review</span>
+              <span className={COPY_LABEL}>{copyWords}</span>
             </button>
           )
         )}
@@ -229,6 +236,41 @@ export default function AppHeader({
     </header>
   );
 }
+
+/**
+ * What the bundle is compared with. "Another branch" opens VS Code's own list, so the menu keeps
+ * showing the comparison in view until another one is done.
+ * @param {NonNullable<Parameters<typeof AppHeader>[0]["changes"]>} props
+ */
+function CompareMenu({ comparedWith, onCompareWith }) {
+  const { choice, startBranch, others = [] } = comparedWith;
+  const shown = versusWords(comparedWith);
+  const label = shown === undefined ? (needsBranch(comparedWith) ? "Pick a branch" : "Changes") : `Changes ${shown}`;
+  return (
+    <select
+      aria-label="Compare with"
+      title="What this bundle is compared with"
+      value={choice}
+      onChange={({ target: { value } }) => {
+        if (value.startsWith(OFFERED)) onCompareWith("branch", value.slice(OFFERED.length));
+        else onCompareWith(value === "another" ? "branch" : value === "lastCommit" ? "lastCommit" : "start");
+      }}
+      className="w-24 min-w-24 max-w-max grow cursor-pointer truncate rounded-md border border-accent/40 bg-accent/10 px-2 py-1 text-xs font-medium text-link-active outline-none focus:border-accent"
+    >
+      {choice === "start" ? <option value="start">{label}</option> : startBranch !== undefined && <option value="start">vs {startBranch}</option>}
+      {choice === "branch" && <option value="branch">{label}</option>}
+      {others.map((name) => (
+        <option key={name} value={OFFERED + name}>
+          vs {name}
+        </option>
+      ))}
+      <option value="another">vs another branch…</option>
+      <option value="lastCommit">{choice === "lastCommit" ? label : "vs last commit"}</option>
+    </select>
+  );
+}
+/** Before the name of a branch the menu offers, so none can be mistaken for the menu's other entries. */
+const OFFERED = "offered:";
 
 const COPY_BUTTON =
   "inline-flex shrink-0 items-center gap-1.5 rounded-md border border-line bg-widget px-2 py-1 text-xs text-fg-soft outline-none hover:border-line-strong hover:bg-hover hover:text-fg focus:border-accent";

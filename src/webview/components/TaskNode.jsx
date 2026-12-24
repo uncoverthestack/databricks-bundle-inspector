@@ -1,5 +1,6 @@
 // @ts-check
 import { Handle, Position } from "@xyflow/react";
+import { ChangeBadge, MarkedName } from "./ChangeBits";
 import ProblemBadge from "./ProblemBadge";
 import TypeDot from "./TypeDot";
 import { EXIT_TOP, RUN_IF_LABELS } from "../lib/dagFlow";
@@ -13,9 +14,9 @@ const DISABLED_STRIPES = `repeating-linear-gradient(135deg, color-mix(in srgb, $
 
 /**
  * @param {{
- *   data: import("../lib/dagFlow").TaskBoxData & { focusState?: import("../lib/displayNodes").FocusState },
+ *   data: import("../lib/dagFlow").TaskBoxData & { focusState?: import("../lib/displayNodes").FocusState, mark?: import("../lib/bundleChanges").ChangeMark | undefined },
  *   selected?: boolean,
- * }} props
+ * }} props `mark`: what changed in the task, on the Bundle Changes tab (issue 1145).
  */
 export default function TaskNode({ data, selected }) {
   // Red for an error, amber for warnings only, from the problem list Issues uses (issue 393).
@@ -69,7 +70,7 @@ export default function TaskNode({ data, selected }) {
       <TypeDot kind={data.kind} dot />
       <div className="flex-1 min-w-0">
         <div className="text-[13px] font-medium text-fg truncate leading-none mb-0.5">
-          <span>{data.name}</span>
+          <span><MarkedName name={data.name} mark={data.mark} /></span>
         </div>
         {data.disabled ? (
           // A label in heading capitals, first, so it never reads as part of the type text.
@@ -97,6 +98,7 @@ export default function TaskNode({ data, selected }) {
           </div>
         )}
       </div>
+      <ChangeBadge mark={data.mark} />
       {issueCount > 0 && (
         <ProblemBadge
           count={issueCount}

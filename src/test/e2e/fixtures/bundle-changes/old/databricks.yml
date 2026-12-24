@@ -1,0 +1,22 @@
+bundle:
+  name: shop
+
+variables:
+  node_type:
+    default: i3.xlarge
+
+include:
+  - resources/*.yml
+
+targets:
+  dev:
+    mode: development
+    default: true
+  prod:
+    resources:
+      jobs:
+        nightly:
+          job_clusters:
+            - job_cluster_key: main
+              new_cluster:
+                num_workers: 2

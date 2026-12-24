@@ -1,13 +1,17 @@
 // @ts-check
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import BundleSettingsPanel, { BundleProblemIcon } from "./BundleSettingsPanel";
+import { Before, ChangeBadge, ChangeTag, MarkedName, OldNew } from "./ChangeBits";
+import { LineSign, LineWord } from "./ChangedLines";
 import PipelineDetails from "./PipelineDetails";
 import ProblemBadge from "./ProblemBadge";
 import SeverityIcon from "./SeverityIcon";
 import SettingsList from "./SettingsList";
 import TypeDot from "./TypeDot";
 import { problemTone, problemWords as wordsForProblems } from "../lib/taskProblems";
+import { CHANGED_COLOR, linkKey, nearestLine } from "../lib/changedDrawing";
 import {
+  contextOf,
   findMatches,
   foldedGroupIds,
   isUnchecked,
@@ -26,6 +30,7 @@ import {
 } from "../lib/overviewView";
 import { hasTextSelection } from "../lib/textSelection";
 import { UI_COLOR } from "../lib/vscodeTheme";
+import MoreToggle from "./MoreToggle";
 
 /**
  * The overview's bare background: the scroll area, the grid, a column, or the space inside a
@@ -38,6 +43,24 @@ const BACKGROUND = "[data-overview-scroller], [data-overview-canvas], section, [
 /** @typedef {import("../../bundle/bundleOverview").BundleOverview} Overview */
 /** @typedef {Map<string, { view: import("../lib/pipelineView").PipelineViewModel, panel: import("../lib/pipelineView").PipelinePanel }>} Pipelines */
 /** @typedef {"selected" | "related" | "plain" | "dimmed"} RowState */
+/** @typedef {import("../lib/changedDrawing").LinkChange} LinkChange */
+/** @typedef {import("../lib/bundleChanges").ChangeMark} ChangeMark */
+/**
+ * What changed, on the Bundle Changes tab (issue 1145). The inspector passes none of it, and then
+ * nothing here is different.
+ * @typedef {{
+ *   boxes: ReadonlySet<string>,
+ *   touched: ReadonlySet<string>,
+ *   lit: ReadonlySet<string> | null,
+ *   gone: ReadonlySet<string>,
+ *   notes: ReadonlyMap<string, string>,
+ *   links: ReadonlyMap<string, LinkChange>,
+ *   markOf: (id: string) => ChangeMark | undefined,
+ *   panel: import("react").ReactNode,
+ *   detailsOf: (item: OverviewItem) => import("react").ReactNode,
+ *   afterLinksOf: (item: OverviewItem) => import("react").ReactNode,
+ * }} OverviewChanges `boxes` have a change in view; `touched` have any change, in view or not; `lit` are the ones to light when one kind of change is picked; `gone` are only in the old version.
+ */
 /** @typedef {(file: string, line?: number | null, column?: number | null, resourceType?: string) => void} OpenFile */
 
 const COLUMNS = [
@@ -45,13 +68,23 @@ const COLUMNS = [
   { id: "uses", title: "What they use", empty: "No compute, secrets or data in this bundle." },
 ];
 
+/** What a line says about its change, beside the name in a box's details. */
+/** @param {{ change: LinkChange | undefined }} props */
+function LinkChangeWords({ change }) {
+  if (!change) return null;
+  if (change.state === "oldName") return <span className="text-warning"> · still uses {change.oldName}</span>;
+  return change.state === "removed" ? <span className="text-gone"> · link removed</span> : <span className="text-added"> · + new link</span>;
+}
+
 /**
  * A job of this bundle has its own graph to open; a pipeline only its data flow, and only
  * when it has SQL sources to draw it from (issue 436).
  * @param {OverviewItem} item
  * @param {Pipelines | undefined} pipelines
+ * @param {OverviewChanges | undefined} changes only a job that is still here has a graph to show them on
  */
-function opens(item, pipelines) {
+function opens(item, pipelines, changes) {
+  if (changes) return item.kind === "job" && item.source === "bundle" && !changes.gone.has(item.id);
   if (item.source !== "bundle" || !item.resourceKey) return false;
   // A Lakebase project opens its branches (issue 543).
   if (item.kind === "job" || item.kind === "postgres_projects") return true;
@@ -72,6 +105,9 @@ function openWords(item) {
 const LINK_WORDS = { pipeline: "Data flow ›", postgres_projects: "Branches ›" };
 /** @type {Record<string, string>} */
 const LINK_ROOM = { pipeline: "pr-[5.75rem]", postgres_projects: "pr-[5.5rem]" };
+
+/** Said instead of where it is defined: the file no longer has it. */
+const ONLY_OLD = "Only in the old version.";
 
 /** How many problems a box's details list before "and N more". */
 const MAX_PROBLEMS_SHOWN = 3;
@@ -97,16 +133,20 @@ function problemWords(item) {
  *   onOpen: (item: OverviewItem) => void,
  *   register: (id: string, element: HTMLElement | null) => void,
  *   pipelines: Pipelines | undefined,
- * }} props
+ *   changes: OverviewChanges | undefined,
+ *   tagOnLine: boolean,
+ * }} props `tagOnLine`: a line drawn from this box says it uses an old name, so the box doesn't.
  */
-function OverviewRow({ item, note, state, onHover, onToggle, onOpen, register, pipelines }) {
+function OverviewRow({ item, note, state, onHover, onToggle, onOpen, register, pipelines, changes, tagOnLine }) {
+  const mark = changes?.markOf(item.id);
+  const tag = mark?.tagIsOnLine && tagOnLine ? undefined : mark?.tag;
   const problems = problemCount(item);
   const selected = state === "selected";
   const related = state === "related";
   // A box that isn't linked to the active one fades its frame and dot, never its text, so
   // it stays readable at 4.5:1 (issue 425); the themes suite measures it.
   const dimmed = state === "dimmed";
-  const canOpen = Boolean(onOpen) && opens(item, pipelines);
+  const canOpen = Boolean(onOpen) && opens(item, pipelines, changes);
   const row = (
     <button
       ref={(element) => register(item.id, element)}
@@ -114,7 +154,7 @@ function OverviewRow({ item, note, state, onHover, onToggle, onOpen, register, p
       data-overview-item={item.id}
       data-dimmed={dimmed || undefined}
       aria-pressed={selected}
-      title={[`${typeWords(item)} ${item.label}`, sourceSentence(item), problems ? problemWords(item) : ""]
+      title={[`${typeWords(item)} ${item.label}`, mark?.gone ? ONLY_OLD : sourceSentence(item), problems ? problemWords(item) : ""]
         .filter(Boolean)
         .join("\n")}
       onMouseEnter={() => onHover(item.id)}
@@ -155,8 +195,20 @@ function OverviewRow({ item, note, state, onHover, onToggle, onOpen, register, p
       <span className={`flex shrink-0 ${dimmed ? "opacity-45" : ""}`}>
         <TypeDot kind={item.kind} ring={item.source === "default"} />
       </span>
-      <span className={`max-w-[65%] shrink-0 truncate text-[13px] font-medium ${dimmed ? "text-muted" : "text-fg"}`}>{item.label}</span>
-      <span className="min-w-0 flex-1 truncate text-right text-[11px] text-muted">{note}</span>
+      <span className={`max-w-[65%] shrink-0 truncate text-[13px] font-medium ${dimmed ? "text-muted" : "text-fg"}`}>
+        <MarkedName name={item.label} mark={mark} />
+      </span>
+      <span className="min-w-0 flex-1 truncate text-right text-[11px] text-muted">
+        {note}
+        {mark?.rename && (
+          <>
+            {" · "}
+            <OldNew {...mark.rename} />
+          </>
+        )}
+      </span>
+      <ChangeTag words={tag} />
+      <ChangeBadge mark={mark} />
       {problems > 0 && <ProblemBadge count={problems} tone={problemTone(item.problems)} title={problemWords(item)} />}
     </button>
   );
@@ -207,9 +259,11 @@ function OverviewRow({ item, note, state, onHover, onToggle, onOpen, register, p
  *   resolveName?: ((value: string) => string) | undefined,
  *   openSections: Set<string>,
  *   onToggleSection: (title: string) => void,
+ *   changes: OverviewChanges | undefined,
  * }} props
  */
-function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFile, onClose, pipelines, resolveName, openSections, onToggleSection }) {
+function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFile, onClose, pipelines, resolveName, openSections, onToggleSection, changes }) {
+  const gone = changes?.gone.has(item.id) ?? false;
   // The bundle's settings card shows while no box is selected (issue 903); this goes back to it.
   const bundle = overview.bundle;
   const pipeline = item.kind === "pipeline" ? pipelines?.get(item.id) : undefined;
@@ -241,7 +295,8 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
               {/* A long name is cut short and never widens the details; the title has it in full. */}
               <span className="min-w-0 max-w-[65%] shrink-0 truncate font-medium">{other.label}</span>
               <span className="min-w-0 flex-1 truncate text-muted">
-                {link.taskNames.length > 0 ? link.taskNames.join(", ") : typeWords(other)}
+                {link.taskNames.length > 0 ? `${changes ? `${link.taskNames.length === 1 ? "task" : "tasks"} ` : ""}${link.taskNames.join(", ")}` : typeWords(other)}
+                <LinkChangeWords change={changes?.links.get(linkKey(link))} />
               </span>
             </button>
           );
@@ -259,8 +314,8 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
           type="button"
           data-overview-back-to-bundle
           onClick={onClose}
-          title={`Back to ${bundle.label} bundle settings`}
-          className="flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-md px-1.5 py-0.5 text-xs text-link hover:bg-hover hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          title={changes ? "Back to all changes" : `Back to ${bundle.label} bundle settings`}
+          className="flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-md px-1.5 py-0.5 text-sm font-semibold text-link hover:bg-hover hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           <span aria-hidden="true">‹</span>
           <span className="min-w-0 truncate">{bundle.label}</span>
@@ -271,7 +326,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
         <div className="min-w-0 flex-1">
           <div className="text-[11px] text-muted">{typeWords(item)}</div>
           <div className="truncate text-base font-semibold text-fg" title={item.label}>
-            {item.label}
+            {gone ? <Before>{item.label}</Before> : item.label}
           </div>
           {pipeline?.panel.name && (
             <div className="truncate text-[11px] text-muted" title={pipeline.panel.name} data-pipeline-name>
@@ -288,8 +343,8 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
           ×
         </button>
       </div>
-      {!pipeline && <div className="text-xs leading-5 text-fg-soft">{sourceSentence(item)}</div>}
-      {onOpen && !pipeline && opens(item, pipelines) && (
+      {!pipeline && <div className="text-xs leading-5 text-fg-soft">{gone ? ONLY_OLD : sourceSentence(item)}</div>}
+      {onOpen && !pipeline && opens(item, pipelines, changes) && (
         <button
           type="button"
           data-overview-details-open
@@ -299,7 +354,9 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
           Open {openWords(item)}
         </button>
       )}
-      {item.file && (
+      {changes?.detailsOf(item)}
+      {/* A removed box's file is of the old version: each change links to its line there. */}
+      {item.file && !gone && (
         <button
           type="button"
           onClick={() => item.file && onOpenFile?.(item.file, item.line, undefined, item.kind)}
@@ -338,15 +395,9 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
             </div>
           ))}
           {foldedProblems > 0 && (
-            <button
-              type="button"
-              data-overview-more-problems
-              aria-expanded={allProblems}
-              onClick={() => setAllProblems((open) => !open)}
-              className="self-start text-left text-[11px] text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
+            <MoreToggle data-overview-more-problems open={allProblems} onToggle={() => setAllProblems((open) => !open)} className="self-start">
               {allProblems ? "Show fewer" : `Show ${foldedProblems} more`}
-            </button>
+            </MoreToggle>
           )}
         </div>
       )}
@@ -404,7 +455,8 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
       )}
       {/* A pipeline says what runs it under Run by. */}
       {!pipeline && linkList("Used by", usedBy, "from")}
-      {item.source === "bundle" && !item.hasChecks && (
+      {changes?.afterLinksOf(item)}
+      {!changes && item.source === "bundle" && !item.hasChecks && (
         <div className="rounded-lg border border-dashed border-line px-3 py-2 text-xs leading-5 text-muted">
           Not checked yet. The inspector shows this resource but has no checks for its type yet.
         </div>
@@ -436,6 +488,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
  *   pipelines?: Pipelines,
  *   resolveName?: (value: string) => string,
  *   onCloseThanks?: (() => void) | undefined,
+ *   changes?: OverviewChanges | undefined,
  * }} props
  */
 export default function BundleOverview({
@@ -462,6 +515,7 @@ export default function BundleOverview({
   pipelines,
   resolveName,
   onCloseThanks,
+  changes,
 }) {
   const [hoverId, setHoverId] = useState(/** @type {string | null} */ (null));
   const setSelectedId = onSelect;
@@ -484,8 +538,11 @@ export default function BundleOverview({
     return ids;
   }, [openedGroups, localOpened, overview, selectedId]);
   const openGroup = (/** @type {string} */ id) => (onOpenGroup ? onOpenGroup(id) : setLocalOpened((current) => new Set(current).add(id)));
-  /** @typedef {{ key: string, d: string, from: string, to: string, kind: OverviewLink["kind"] }} LinkPath */
+  /** @typedef {{ key: string, d: string, from: string, to: string, kind: OverviewLink["kind"], isInColumn: boolean }} LinkPath */
   const [paths, setPaths] = useState(/** @type {LinkPath[]} */ ([]));
+  const [canvasWidth, setCanvasWidth] = useState(0);
+  // The changed line under the pointer, on the Bundle Changes tab.
+  const [pointedKey, setPointedKey] = useState(/** @type {string | null} */ (null));
   const canvasRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const rowElements = useRef(/** @type {Map<string, HTMLElement>} */ (new Map()));
 
@@ -495,26 +552,28 @@ export default function BundleOverview({
   );
   const selected = selectedId ? itemById.get(selectedId) : undefined;
   const matches = useMemo(() => findMatches(overview, find), [overview, find]);
-  const foundLit = useMemo(() => (matches ? litByFind(overview, matches) : null), [overview, matches]);
+  const foundLit = useMemo(() => (matches ? litByFind(overview, matches) : (changes?.lit ?? null)), [overview, matches, changes]);
   // Issues keeps the selected box too, so picking a search result never selects a hidden box.
   const kept = useMemo(() => {
     if (!problemsOnly) return null;
-    const ids = problemContext(overview);
+    const ids = changes ? contextOf(overview, changes.boxes) : problemContext(overview);
     // With no box to filter to, hiding the rest would leave an empty overview (issue 1138).
     if (ids.size === 0) return null;
     if (selected) ids.add(selected.id);
     return ids;
-  }, [overview, problemsOnly, selected]);
-  const hiddenCount = kept ? overview.groups.reduce((sum, group) => sum + group.items.filter((item) => !kept.has(item.id)).length, 0) : 0;
+  }, [overview, problemsOnly, selected, changes]);
+  const hiddenIds = kept ? overview.groups.flatMap((group) => group.items.filter((item) => !kept.has(item.id)).map(({ id }) => id)) : [];
+  /** Whether one of these changed too, just not in what is picked: then the rest are never said to have no changes. */
+  const anyTouched = (/** @type {string[]} */ ids) => ids.some((id) => changes?.touched.has(id));
   const baseFolded = useMemo(() => foldedGroupIds(overview), [overview]);
-  // A folded group with a match, or with a box kept by Issues, opens.
+  // A folded group with a match, with a box kept by Issues, or with a changed box, opens.
   const folded = useMemo(() => {
-    const keep = foundLit ?? kept;
+    const keep = foundLit ?? kept ?? changes?.touched;
     if (!keep) return baseFolded;
     return new Set(
       [...baseFolded].filter((id) => !overview.groups.find((group) => group.id === id)?.items.some((item) => keep.has(item.id))),
     );
-  }, [baseFolded, foundLit, kept, overview]);
+  }, [baseFolded, foundLit, kept, overview, changes]);
   // The boxes on screen: not filtered out by Issues, and not inside a group still folded.
   const shownIds = useMemo(() => {
     /** @type {Set<string>} */
@@ -553,8 +612,9 @@ export default function BundleOverview({
       if (!from || !to) continue;
       const y1 = from.top + from.height / 2 - origin.top;
       const y2 = to.top + to.height / 2 - origin.top;
+      const isInColumn = Math.abs(from.left - to.left) < 1;
       let d;
-      if (Math.abs(from.left - to.left) < 1) {
+      if (isInColumn) {
         // Same column. Stacked columns share one left edge too, and get no lines.
         if (itemById.get(link.from)?.column !== itemById.get(link.to)?.column) continue;
         const leftColumn = itemById.get(link.from)?.column === "workloads";
@@ -572,8 +632,9 @@ export default function BundleOverview({
         const middle = (x1 + x2) / 2;
         d = `M${x1} ${y1} C${middle} ${y1} ${middle} ${y2} ${x2} ${y2}`;
       }
-      next.push({ key: `${link.from}->${link.to}`, d, from: link.from, to: link.to, kind: link.kind });
+      next.push({ key: linkKey(link), d, from: link.from, to: link.to, kind: link.kind, isInColumn });
     }
+    setCanvasWidth(origin.width);
     setPaths((previous) =>
       previous.length === next.length && previous.every((path, index) => path.d === next[index]?.d && path.key === next[index]?.key)
         ? previous
@@ -593,11 +654,34 @@ export default function BundleOverview({
   /** @type {(item: OverviewItem) => RowState} */
   const stateOf = (item) => {
     if (selected?.id === item.id) return "selected";
+    // The two boxes of the line under the pointer.
+    if (item.id === pointed?.from || item.id === pointed?.to) return "related";
     // While a search is typed it decides what is lit; pointing at a box still lights its links.
     if (foundLit && !hovered) return foundLit.has(item.id) ? "plain" : "dimmed";
     if (!activeId) return "plain";
     if (item.id === activeId || lit.has(item.id)) return "related";
     return "dimmed";
+  };
+
+  const isActive = (/** @type {LinkPath} */ path) =>
+    activeId !== null ? path.from === activeId || path.to === activeId : matches !== null && (matches.has(path.from) || matches.has(path.to));
+  const isFaded = (/** @type {LinkPath} */ path, /** @type {boolean} */ active) => {
+    if (activeId !== null || matches) return !active;
+    // One kind of change is picked: only the lines between its boxes stay lit.
+    return Boolean(changes?.lit) && !(changes?.boxes.has(path.from) && changes.boxes.has(path.to));
+  };
+
+  // A faded line doesn't answer the pointer: the lit ones are what the user is looking at.
+  const canPoint = (/** @type {LinkPath} */ path) => Boolean(changes?.links.has(path.key)) && !isFaded(path, isActive(path));
+  const pointed = paths.find((path) => path.key === pointedKey && canPoint(path));
+  const pointAt = (/** @type {import("react").MouseEvent} */ event) => {
+    const target = /** @type {Element} */ (event.target);
+    const { left, top } = event.currentTarget.getBoundingClientRect();
+    const onSign = target.closest("[data-line]")?.getAttribute("data-line");
+    const line = target.closest("[data-overview-item]")
+      ? undefined
+      : (paths.find((path) => path.key === onSign && canPoint(path)) ?? nearestLine(paths.filter(canPoint), event.clientX - left, event.clientY - top));
+    setPointedKey(line?.key ?? null);
   };
 
   const toggle = (/** @type {string} */ id) => setSelectedId(selectedId === id ? null : id);
@@ -649,7 +733,12 @@ export default function BundleOverview({
         }}
         className="min-h-0 flex-1 overflow-auto"
       >
-        <div ref={canvasRef} data-overview-canvas className="relative grid grid-cols-1 gap-x-28 gap-y-8 px-4 py-6 @3xl:grid-cols-2 @3xl:px-10">
+        <div
+          ref={canvasRef}
+          data-overview-canvas
+          {...(changes ? { onMouseMove: pointAt, onMouseLeave: () => setPointedKey(null) } : {})}
+          className="relative grid grid-cols-1 gap-x-28 gap-y-8 px-4 py-6 @3xl:grid-cols-2 @3xl:px-10"
+        >
           <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full">
             <defs>
               <marker id="overview-runs" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
@@ -657,23 +746,28 @@ export default function BundleOverview({
               </marker>
             </defs>
             {paths.map((path) => {
-              const active =
-                activeId !== null
-                  ? path.from === activeId || path.to === activeId
-                  : matches !== null && (matches.has(path.from) || matches.has(path.to));
-              if (!allLines && !active) return null;
+              const active = isActive(path);
+              // A new or removed line always shows, in its own colour.
+              const change = changes?.links.get(path.key);
+              if (!allLines && !active && !change) return null;
               return (
                 <path
                   key={path.key}
                   d={path.d}
                   fill="none"
                   data-overview-link={path.key}
-                  stroke={active ? UI_COLOR.accent : UI_COLOR.boxLine}
-                  strokeWidth={active ? 1.75 : 1.25}
-                  opacity={(activeId !== null || matches) && !active ? 0.3 : 1}
+                  stroke={change ? (change.state === "oldName" ? UI_COLOR.warning : CHANGED_COLOR[change.state]) : active ? UI_COLOR.accent : UI_COLOR.boxLine}
+                  strokeWidth={active || change ? 1.75 : 1.25}
+                  strokeDasharray={change?.state === "removed" ? "4 3" : undefined}
+                  opacity={isFaded(path, active) ? 0.3 : 1}
                   markerEnd={path.kind === "runs" ? "url(#overview-runs)" : undefined}
                 />
               );
+            })}
+            {/* In a pass of its own, so no line is drawn over a sign. */}
+            {changes && paths.map((path) => {
+              const change = changes.links.get(path.key);
+              return change && <LineSign key={path.key} d={path.d} line={path.key} change={change} faded={isFaded(path, isActive(path))} right={canvasWidth} hasRoom={!path.isInColumn} />;
             })}
           </svg>
           {COLUMNS.map((column) => {
@@ -691,7 +785,7 @@ export default function BundleOverview({
                 <h2 className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">{column.title}</h2>
                 {groups.length === 0 && !kept && <div className="text-xs text-muted">{column.empty}</div>}
                 {column.id === "workloads" && problemsOnly && !kept && (
-                  <div data-overview-no-problems className="text-xs text-muted">{noBoxProblemsWords(overview)}</div>
+                  <div data-overview-no-problems className="text-xs text-muted">{changes ? "No changes in view." : noBoxProblemsWords(overview)}</div>
                 )}
                 {open.map((group) => (
                   <div
@@ -702,24 +796,26 @@ export default function BundleOverview({
                   >
                     <h3 className="text-xs text-fg-soft">
                       {group.name}
-                      {isUnchecked(overview, group) && <span className="text-muted"> · not checked yet</span>}
+                      {!changes && isUnchecked(overview, group) && <span className="text-muted"> · not checked yet</span>}
                     </h3>
                     {group.items.map((item) => (
                       <OverviewRow
                         key={item.id}
                         item={item}
-                        note={itemNote(overview, item)}
+                        note={changes?.notes.get(item.id) ?? itemNote(overview, item)}
                         state={stateOf(item)}
                         onHover={setHoverId}
                         onToggle={toggle}
                         onOpen={onOpen}
                         register={register}
                         pipelines={pipelines}
+                        changes={changes}
+                        tagOnLine={paths.some(({ key, from, isInColumn }) => from === item.id && !isInColumn && changes?.links.get(key)?.state === "oldName")}
                       />
                     ))}
                   </div>
                 ))}
-                {column.id === "workloads" && hiddenCount > 0 && (
+                {column.id === "workloads" && hiddenIds.length > 0 && (
                   <button
                     type="button"
                     data-overview-show-all
@@ -727,14 +823,16 @@ export default function BundleOverview({
                     className="relative z-10 flex h-8 items-center gap-2 rounded-lg border border-line px-3 text-left text-xs text-muted hover:bg-hover hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
                     <span className="min-w-0 flex-1 truncate">
-                      {hiddenCount} {hiddenCount === 1 ? "resource" : "resources"} with no problems
+                      {hiddenIds.length} {anyTouched(hiddenIds) ? "other " : ""}
+                      {hiddenIds.length === 1 ? "resource" : "resources"}
+                      {anyTouched(hiddenIds) ? "" : ` with no ${changes ? "changes" : "problems"}`}
                     </span>
                     <span className="shrink-0">Show all ›</span>
                   </button>
                 )}
                 {closed.length > 0 && (
                   <div className="flex flex-col gap-2">
-                    <h3 className="text-xs text-muted">Not checked yet</h3>
+                    <h3 className="text-xs text-muted">{!changes ? "Not checked yet" : anyTouched(closed.flatMap(({ items }) => items.map(({ id }) => id))) ? "Other resources" : "Without changes"}</h3>
                     {closed.map((group) => (
                       <button
                         key={group.id}
@@ -754,9 +852,18 @@ export default function BundleOverview({
               </section>
             );
           })}
+          {changes && (
+            // Over the boxes, which would cover the start of a word beside them.
+            <svg aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 h-full w-full">
+              {pointed && changes.links.has(pointed.key) && (
+                <LineWord d={pointed.d} change={/** @type {import("../lib/changedDrawing").LinkChange} */ (changes.links.get(pointed.key))} right={canvasWidth} isInColumn={pointed.isInColumn} />
+              )}
+            </svg>
+          )}
         </div>
       </div>
-      {!selected && overview.bundle && (
+      {!selected && changes?.panel}
+      {!selected && !changes && overview.bundle && (
         <BundleSettingsPanel
           bundle={overview.bundle}
           hasTarget={hasTarget}
@@ -780,6 +887,7 @@ export default function BundleOverview({
           resolveName={resolveName}
           openSections={openSections}
           onToggleSection={toggleSection}
+          changes={changes}
         />
       )}
     </div>

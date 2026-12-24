@@ -18,3 +18,12 @@ resources:
       libraries:
         - file:
             path: ../src/transformations/scores.py
+      edition: ADVANCED
+      clusters:
+        - label: default
+          num_workers: 2
+      notifications:
+        - email_recipients: [data-team@example.com]
+          alerts: [on-update-failure]
+      run_as:
+        service_principal_name: sp-scores

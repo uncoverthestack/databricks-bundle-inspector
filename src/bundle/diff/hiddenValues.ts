@@ -13,7 +13,7 @@ function putBack(block: unknown, setting: string, written: () => unknown): unkno
   return value === undefined || value === null ? rest : { ...rest, [setting]: value };
 }
 
-function eachEntry(section: unknown, change: (entry: unknown, name: string) => unknown): unknown {
+export function eachEntry(section: unknown, change: (entry: unknown, name: string) => unknown): unknown {
   return isRecord(section) ? Object.fromEntries(Object.entries(section).map(([name, entry]) => [name, change(entry, name)])) : section;
 }
 
@@ -27,6 +27,39 @@ export function withHiddenValues(config: ParsedBundleConfig, written: WrittenBun
     type === "secrets" ? eachEntry(group, (entry, key) => putBack(entry, "value", () => written.secretValue(key))) : group,
   );
   return { ...config, ...(config.variables ? { variables } : {}), ...(config.resources ? { resources } : {}) } as ParsedBundleConfig;
+}
+
+/**
+ * The bundle with every secret hidden, for a view to draw: what the CLI hides, and the values a
+ * target gives a secret or a sensitive variable, which it prints. A variable that is hidden is also
+ * hidden wherever it is filled in.
+ */
+export function withSecretsHidden(config: ParsedBundleConfig): ParsedBundleConfig {
+  const hide = (setting: string) => (block: unknown) => (isRecord(block) && setting in block ? { ...block, [setting]: HIDDEN_BY_CLI } : block);
+  const inResources = (resources: unknown) => eachEntry(resources, (group, type) => (type === "secrets" ? eachEntry(group, hide("value")) : group));
+  const definitions: Record<string, unknown> = isRecord(config.variables) ? config.variables : {};
+  const isSensitive = (name: string) => {
+    const definition = Object.hasOwn(definitions, name) ? definitions[name] : undefined;
+    return isRecord(definition) && definition.sensitive === true;
+  };
+  const inTargets = (section: unknown) =>
+    eachEntry(section, (target) =>
+      isRecord(target)
+        ? {
+            ...target,
+            ...(target.resources ? { resources: inResources(target.resources) } : {}),
+            ...(target.variables ? { variables: eachEntry(target.variables, (value, name) => (isSensitive(name) ? { default: HIDDEN_BY_CLI } : value)) } : {}),
+          }
+        : target,
+    );
+  const { targets, environments } = config as { targets?: unknown; environments?: unknown };
+  return {
+    ...config,
+    ...(config.variables ? { variables: eachEntry(config.variables, (value, name) => (isSensitive(name) ? hide("default")(value) : value)) } : {}),
+    ...(config.resources ? { resources: inResources(config.resources) } : {}),
+    ...(targets ? { targets: inTargets(targets) } : {}),
+    ...(environments ? { environments: inTargets(environments) } : {}),
+  } as ParsedBundleConfig;
 }
 
 /** The CLI's own words, with nothing from the bundle's values in them. */

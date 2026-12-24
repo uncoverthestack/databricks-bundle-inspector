@@ -2,7 +2,8 @@ import { own } from "../ownKeys.js";
 import { namedByAppResource, RESOURCE_NAMES } from "../resources/resourceNames.js";
 import { RESOURCE_REFERENCES } from "../resources/resourceReferences.js";
 import { findClusterSecretReferences } from "../resources/secretScope.js";
-import type { BundleChange, DiffResource, DiffVersion, PathPart, Wire, WireEnd } from "./bundleDiff.js";
+import type { DiffResource, PathPart, Wire, WireEnd } from "./bundleDiff.js";
+import { endId, id } from "./followWires.js";
 import { ITEM_NAMES, isRecord, writtenOut, type Body, type ResolvedResources } from "./resolvedResources.js";
 
 /**
@@ -71,6 +72,16 @@ export interface PlainName {
   path: PathPart[];
 }
 
+/** A plain name as a version has it: `parts` is the setting of each part, when they aren't all in `path`. */
+interface WrittenName extends PlainName {
+  parts?: PathPart[][];
+}
+
+/** A setting that still has an old name, and which setting of the renamed resource it is behind on. Without `of`, the whole name. */
+export interface OldName extends PlainName {
+  of?: string;
+}
+
 /** What is joined to what in one version, for one target. */
 export interface Wiring {
   wires: Map<string, Pick<Wire, "from" | "to" | "kind">>;
@@ -79,18 +90,22 @@ export interface Wiring {
   /** The key of the resource with a name, by type and name. */
   keyOf: Map<string, string>;
   /** The settings that name something in plain text, by type and name. */
-  namedIn: Map<string, PlainName[]>;
+  namedIn: Map<string, WrittenName[]>;
 }
 
-const id = (...parts: string[]) => parts.join("\0");
+/**
+ * Names Databricks reads whatever their capitals: secret scopes (#605), and catalogs, schemas and
+ * volumes (live, CLI v1.33.0, 2026-12-23). The CLI compares the others as they are written.
+ */
+const IGNORES_CAPITALS: ReadonlySet<string> = new Set(["secret_scopes", "catalogs", "schemas", "volumes"]);
 
-function endId({ type, key, part }: WireEnd): string {
-  if (!part) return id(type, key);
-  return part.kind === "task" ? id(type, key, "task", part.task) : id(type, key, part.list, part.name);
-}
+const nameId = (type: string, name: string) => id(type, IGNORES_CAPITALS.has(type) ? name.toLowerCase() : name);
 
-/** Scope names ignore case (#605); the CLI compares the others as they are written. */
-const nameId = (type: string, name: string) => id(type, type === "secret_scopes" ? name.toLowerCase() : name);
+/** The settings that make up a name of more than one part, in the order Databricks writes them. */
+const NAME_SETTINGS: Readonly<Record<string, readonly string[]>> = {
+  schemas: ["catalog_name", "name"],
+  volumes: ["catalog_name", "schema_name", "name"],
+};
 
 const isName = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
 
@@ -147,16 +162,18 @@ function inCompoundName(text: string, form: keyof typeof FORMS): { type: string;
 }
 
 /** Every name a resource's settings have in plain text, from the closed lists above. */
-function plainNames(type: string, body: Body, inFull: (text: string) => string): { type: string; name: string; path: PathPart[] }[] {
-  const found: { type: string; name: string; path: PathPart[] }[] = [];
-  const add = (named: string, name: string, path: PathPart[]) => found.push({ type: named, name, path });
+function plainNames(type: string, body: Body, inFull: (text: string) => string): { type: string; name: string; path: PathPart[]; parts?: PathPart[][] }[] {
+  const found: ReturnType<typeof plainNames> = [];
+  const add = (named: string, name: string, path: PathPart[], parts?: PathPart[][]) => found.push({ type: named, name, path, ...(parts ? { parts } : {}) });
 
   for (const { block, catalog, schema } of own(CATALOG_AND_SCHEMA, type) ?? []) {
     for (const { value, path } of blocksAt(body, block.split("."))) {
       if (!isRecord(value) || !isName(value[catalog])) continue;
       const catalogName = inFull(value[catalog]);
-      add("catalogs", catalogName, [...path, catalog]);
-      if (isName(value[schema])) add("schemas", `${catalogName}.${inFull(value[schema])}`, [...path, schema]);
+      // A pipeline's catalog goes with its `schema` and with the older `target`: once is enough.
+      const at = [...path, catalog];
+      if (!found.some((other) => other.type === "catalogs" && JSON.stringify(other.path) === JSON.stringify(at))) add("catalogs", catalogName, at);
+      if (isName(value[schema])) add("schemas", `${catalogName}.${inFull(value[schema])}`, [...path, schema], [at, [...path, schema]]);
     }
   }
   for (const { setting, form } of own(COMPOUND_NAMES, type) ?? []) {
@@ -218,11 +235,12 @@ export function wiringOf(side: ResolvedResources, target: string | undefined): W
           }
         });
       }
-      for (const { type: named, name, path } of plainNames(type, body, inFull)) {
+      for (const { type: named, name, path, parts } of plainNames(type, body, inFull)) {
         const nameKey = nameId(named, name);
         const places = wiring.namedIn.get(nameKey);
-        if (places) places.push({ resource, path });
-        else wiring.namedIn.set(nameKey, [{ resource, path }]);
+        const place = { resource, path, ...(parts ? { parts } : {}) };
+        if (places) places.push(place);
+        else wiring.namedIn.set(nameKey, [place]);
         const namedKey = wiring.keyOf.get(nameKey);
         if (namedKey !== undefined) join({ type: named, key: namedKey }, endAt(resource, path), "uses");
       }
@@ -282,67 +300,35 @@ export function lostItsName({ type, key }: DiffResource, old: Wiring, now: Wirin
   return before !== undefined && before.toLowerCase() !== now.nameOf.get(id(type, key))?.toLowerCase() && !now.keyOf.has(before);
 }
 
-/**
- * The settings that named a resource before it was renamed or removed, and still have the old name.
- * Only a setting that had it before counts: one that names it for the first time is meant to.
- */
-export function stillOnOldName(resource: DiffResource, old: Wiring, now: Wiring): PlainName[] {
-  if (!lostItsName(resource, old, now)) return [];
-  const name = old.nameOf.get(id(resource.type, resource.key))!;
-  const before = new Set((old.namedIn.get(name) ?? []).map((place) => JSON.stringify(place)));
-  return (now.namedIn.get(name) ?? []).filter((place) => before.has(JSON.stringify(place)));
+/** The parts of a name of this many. A reference nobody could fill in has dots of its own. */
+function partsOfName(name: string, count: number): string[] | undefined {
+  const parts = name.split(/\.(?![^{}]*\})/);
+  return parts.length === count ? parts : undefined;
 }
 
-/** Where to start following the wires from a change. */
-export function startOf({ resource, jobPart }: Pick<BundleChange, "resource" | "jobPart">): WireEnd {
-  if (jobPart?.kind === "task") return { ...resource, part: jobPart };
-  if (jobPart?.kind === "edge") return { ...resource, part: { kind: "task", task: jobPart.to } };
-  if (jobPart?.kind === "shared" && jobPart.name !== undefined) return { ...resource, part: { kind: "shared", list: jobPart.list, name: jobPart.name } };
-  return { ...resource };
-}
-
-export interface Connection {
-  end: WireEnd;
-  /** How many wires away: 1 for what uses the changed thing itself. */
-  steps: number;
-  /** The last wire on the shortest way there. */
-  wire: Wire;
-}
+/** Every name that has each part from one of the two, `was` itself included. */
+const mixesOf = (was: readonly string[], is: readonly string[]): string[][] =>
+  was.reduce<string[][]>((names, part, index) => names.flatMap((name) => [...new Set([part, is[index]!])].map((either) => [...name, either])), [[]]);
 
 /**
- * Follows the wires of one version, from a changed thing to everything it is connected to, nearest
- * first. One version at a time: a way that is half old and half new never existed.
+ * The settings that named a resource before it was renamed or removed, and still have the old name,
+ * or a part of it: after a new catalog and a new name, a pipeline can have taken only one of them.
+ * Only a setting that had the name before counts: one that names it for the first time is meant to.
  */
-export function wireFollower(wires: readonly Wire[], version: DiffVersion, target?: string): (start: WireEnd) => Connection[] {
-  const from = new Map<string, Wire[]>();
-  for (const wire of wires) {
-    const targets = wire[version];
-    if (!targets || (target !== undefined && !targets.includes(target))) continue;
-    const start = endId(wire.from);
-    const others = from.get(start);
-    if (others) others.push(wire);
-    else from.set(start, [wire]);
-  }
-  return (start) => {
-    const seen = new Set([endId(start)]);
-    const found: Connection[] = [];
-    let nearest = [start];
-    for (let steps = 1; nearest.length > 0; steps++) {
-      const next: WireEnd[] = [];
-      for (const end of nearest) {
-        const { type, key, part } = end;
-        // What runs a job is joined to the job, so it is reached from any of the job's tasks.
-        const ways = [...(from.get(endId(end)) ?? []), ...(part?.kind === "task" ? (from.get(id(type, key)) ?? []) : [])];
-        for (const wire of ways) {
-          const reached = endId(wire.to);
-          if (seen.has(reached)) continue;
-          seen.add(reached);
-          found.push({ end: wire.to, steps, wire });
-          next.push(wire.to);
-        }
-      }
-      nearest = next;
-    }
-    return found;
-  };
+export function stillOnOldName({ type, key }: DiffResource, old: Wiring, now: Wiring): OldName[] {
+  const [before, after] = [old.nameOf.get(id(type, key)), now.nameOf.get(id(type, key))];
+  if (before === undefined || before.toLowerCase() === after?.toLowerCase()) return [];
+  const placeId = ({ resource, path }: PlainName) => JSON.stringify([resource, path]);
+  const hadIt = new Set((old.namedIn.get(before) ?? []).map(placeId));
+  // Another resource can have the name now, such as the same schema under a new key.
+  const stillAt = (name: string) => (now.keyOf.has(name) ? [] : (now.namedIn.get(name) ?? []).filter((place) => hadIt.has(placeId(place))));
+
+  const settings = own(NAME_SETTINGS, type) ?? [];
+  const [was, is] = [before, after].map((name) => name && partsOfName(name, settings.length));
+  if (!was || !is) return stillAt(before).map(({ resource, path }) => ({ resource, path }));
+  return mixesOf(was, is).flatMap((name) =>
+    stillAt(name.join(".")).flatMap(({ resource, path, parts }) =>
+      settings.flatMap((of, index) => (name[index] === was[index] && was[index] !== is[index] ? [{ resource, path: parts?.[index] ?? path, of }] : [])),
+    ),
+  );
 }

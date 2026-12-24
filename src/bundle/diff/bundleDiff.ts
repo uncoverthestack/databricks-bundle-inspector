@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LAYERS } from "./layers.js";
 
 /**
  * What changed in a bundle between two versions of its files (#102): facts only. Colours, layout,
@@ -52,7 +53,7 @@ const WireSchema = z.strictObject({
   kind: z.enum(["uses", "runsAfter"]),
   /**
    * The targets that have it in each version, and neither key when that version doesn't have it.
-   * Empty when the two versions have no target in common.
+   * Empty in the structural preview.
    */
   old: z.array(z.string()).optional(),
   new: z.array(z.string()).optional(),
@@ -61,7 +62,9 @@ const WireSchema = z.strictObject({
 const ChangeSchema = z.strictObject({
   resource: ResourceSchema,
   change: z.enum(["added", "removed", "changed"]),
-  /** Empty when the whole resource was added or removed. */
+  /** What kind of change it is, never how serious: that is `warning` and `oldNameIn`. */
+  layer: z.enum(LAYERS),
+  /** Empty when the whole resource was added or removed. A name with a secret in it has a stand-in there, the same one everywhere (`SecretNames`). */
   path: z.array(PathPartSchema),
   /**
    * The values with variables filled in; a file path is from the bundle folder. For an item of a
@@ -69,21 +72,47 @@ const ChangeSchema = z.strictObject({
    */
   before: z.json().optional(),
   after: z.json().optional(),
+  /** `before` or `after` is one item of a list whose items have no name, and `path` is the list's. */
+  listItem: z.literal(true).optional(),
+  /**
+   * A whole resource that is gone, and the one new resource of its type with the very same
+   * settings: each names the other's key. A fact only, never "renamed": to a deploy they are two.
+   */
+  sameSettingsAs: z.string().optional(),
   /** A secret's value, or a value that contains one: `before` and `after` are left out. */
   valueHidden: z.literal(true).optional(),
-  /** The targets this holds for. Empty when the two versions have no target in common. */
+  /** The targets this holds for. Empty in the structural preview. */
   targets: z.array(z.string()),
   jobPart: JobPartSchema.optional(),
   /** Where it is written: in the new version, or in the old one for something removed. */
   location: LocationSchema.optional(),
   /** The variables it uses whose value changed, and where each is set. */
   variables: z.array(z.strictObject({ name: z.string(), location: LocationSchema.optional() })).optional(),
+  /** With `variables`: the setting itself is written as it was, so only they changed it. */
+  onlyVariables: z.literal(true).optional(),
+  /** The targets, among `targets`, where the same change is written somewhere else than `location`, or set by other variables. */
+  writtenAt: z
+    .array(
+      z.strictObject({
+        targets: z.array(z.string()),
+        location: LocationSchema.optional(),
+        variables: z.array(z.strictObject({ name: z.string(), location: LocationSchema.optional() })).optional(),
+        onlyVariables: z.literal(true).optional(),
+      }),
+    )
+    .optional(),
   /** Both say "may": the diff doesn't know what is deployed. */
   warning: z.enum(["mayBeDeleted", "mayBeRecreated"]).optional(),
   /** After a rename or removal: the settings that named this resource in plain text, and still have the old name. */
   oldNameIn: z
     .array(z.strictObject({ resource: ResourceSchema, path: z.array(PathPartSchema), location: LocationSchema.optional() }))
     .optional(),
+});
+
+const ChangedFileSchema = z.strictObject({
+  /** From the bundle folder, with `/`. */
+  file: z.string(),
+  change: z.enum(["added", "removed", "changed"]),
 });
 
 const FileReasonSchema = z.enum([
@@ -94,6 +123,7 @@ const FileReasonSchema = z.enum([
   "notDownloaded",
   "outsideRepository",
   "tooLarge",
+  "brokenLink",
 ]);
 
 /** What the comparison could not look at. Never the same as "no change". */
@@ -107,6 +137,11 @@ const NotAnalyzedSchema = z.discriminatedUnion("code", [
   }),
   /** The bundle's Python code isn't run, so what it defines or changes isn't seen. */
   z.strictObject({ code: z.literal("pythonCode"), changedFiles: z.array(z.string()), versions: z.array(VersionSchema) }),
+  /**
+   * Code files in the bundle folder that changed. What is in them isn't compared, and which tasks
+   * and resources use them is #103. Files the `python` section names are in `pythonCode`.
+   */
+  z.strictObject({ code: z.literal("codeFiles"), files: z.array(ChangedFileSchema) }),
   /** A bundle file git can't give both versions of. Left out of both. */
   z.strictObject({ code: z.literal("file"), file: z.string(), reason: FileReasonSchema }),
   /** A secret whose value is only known when the bundle is deployed. */
@@ -155,6 +190,12 @@ export const BundleDiffSchema = z.discriminatedUnion("status", [
     changes: z.array(ChangeSchema),
     /** Everything that is joined to something, changed or not. The views decide how much of it to show. */
     wires: z.array(WireSchema),
+    /**
+     * The same with no target applied, as the inspector shows a bundle before a target is picked: a
+     * comparison of its own, never mixed with the targets. A setting every target overrides can
+     * change here and in no target. The only comparison when the two versions share no target.
+     */
+    preview: z.strictObject({ changes: z.array(ChangeSchema), wires: z.array(WireSchema) }),
     notAnalyzed: z.array(NotAnalyzedSchema),
   }),
   z.strictObject({
@@ -173,6 +214,7 @@ export type BundleChange = z.infer<typeof ChangeSchema>;
 export type WireEnd = z.infer<typeof WireEndSchema>;
 export type Wire = z.infer<typeof WireSchema>;
 export type NotAnalyzed = z.infer<typeof NotAnalyzedSchema>;
+export type ChangedFile = z.infer<typeof ChangedFileSchema>;
 export type FileReason = z.infer<typeof FileReasonSchema>;
 export type CannotCompare = z.infer<typeof CannotCompareSchema>;
 export type BundleDiff = z.infer<typeof BundleDiffSchema>;

@@ -53,4 +53,20 @@ describe("job graph lines (issue 554)", () => {
     expect(shown.style?.stroke).toBe(UI_COLOR.accent);
     expect(shown.style?.opacity).toBeUndefined();
   });
+
+  describe("a new or removed line (issue 1145)", () => {
+    const added: FlowEdgeLike = { ...line("load", "report"), style: { stroke: "green" }, markerEnd: { color: "green" }, labelStyle: { fill: "green" }, data: { changed: "added" } };
+
+    test("keeps its own colour when its task is selected or lit", () => {
+      const lit = new Set(["load", "report"]);
+      for (const shown of [displayEdge(added, { ...none, selectedNodeId: "load" }), displayEdge(added, { ...none, focusedTaskIds: lit })]) {
+        expect([shown.style?.stroke, shown.markerEnd]).toEqual(["green", { color: "green" }]);
+      }
+    });
+
+    test("stays lit with the task it leads to, and fades with its sign otherwise", () => {
+      expect(displayEdge(added, { ...none, focusedTaskIds: new Set(["report"]) })).toBe(added);
+      expect(displayEdge(added, { ...none, focusedTaskIds: new Set(["load"]) })).toMatchObject({ style: { opacity: 0.18 }, labelStyle: { fill: "green", opacity: 0.18 } });
+    });
+  });
 });

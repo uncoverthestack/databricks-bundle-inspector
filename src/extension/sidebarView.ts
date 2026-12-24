@@ -1,6 +1,8 @@
 import * as vscode from "vscode";
+import type { RowStart } from "./branchStarts.js";
 import {
   bundleRow,
+  changesRow,
   cliRow,
   graphRow,
   graphRowOffersSignIn,
@@ -23,12 +25,15 @@ export const CHOOSE_CLI_COMMAND = "databricksBundleInspector.chooseCli";
 export const OPEN_PROBLEMS_COMMAND = "databricksBundleInspector.sidebar.openProblems";
 export const OPEN_NOT_CHECKED_COMMAND = "databricksBundleInspector.sidebar.openNotChecked";
 export const INSPECT_COMMAND = "databricksBundleInspector.sidebar.inspect";
+export const CHANGES_COMMAND = "databricksBundleInspector.sidebar.openChanges";
+export const COMPARE_WITH_COMMAND = "databricksBundleInspector.sidebar.compareWith";
 export const SIGN_IN_COMMAND = "databricksBundleInspector.sidebar.openSignInTerminal";
 
 /** A row of the Bundles view. Rows are things (a bundle, its graph, its problems, its targets); actions are icons on them. */
 export type BundlesElement =
   | { kind: "bundle"; root: string }
   | { kind: "graph"; root: string }
+  | { kind: "changes"; root: string }
   | { kind: "problems"; root: string }
   | { kind: "notChecked"; root: string }
   | { kind: "targets"; root: string }
@@ -71,10 +76,15 @@ export class BundlesTreeProvider implements vscode.TreeDataProvider<BundlesEleme
   // render reads this, so a render works them out once, not once per row.
   private snapshot: { list: SidebarBundle[]; byRoot: Map<string, SidebarBundle> } | undefined;
 
-  /** `inspectIcon`: the extension's logo, the same icon as the editor title's Inspect button. */
+  /**
+   * `inspectIcon`: the extension's logo, the same icon as the editor title's Inspect button.
+   * `branchStart`: what a bundle's changes are counted from, asked only for a bundle that is open
+   * in the view. Nothing outside a Git repository.
+   */
   constructor(
     private readonly bundles: () => SidebarBundle[],
     private readonly inspectIcon: { light: vscode.Uri; dark: vscode.Uri },
+    private readonly branchStart: (root: string) => RowStart | undefined,
   ) {}
 
   refresh(): void {
@@ -115,6 +125,7 @@ export class BundlesTreeProvider implements vscode.TreeDataProvider<BundlesEleme
       const bundle = this.find(element.root);
       return [
         this.element("graph", element.root),
+        ...(this.branchStart(element.root) ? [this.element("changes", element.root)] : []),
         this.element("problems", element.root),
         // Only when something wasn't checked (#979).
         ...(bundle && notCheckedRow(bundle) ? [this.element("notChecked", element.root)] : []),
@@ -168,6 +179,17 @@ export class BundlesTreeProvider implements vscode.TreeDataProvider<BundlesEleme
         created.iconPath = this.inspectIcon;
         // The graph opens as a file opens from the Explorer.
         created.command = { command: INSPECT_COMMAND, title: "Open Graph", arguments: [element] };
+        return created;
+      }
+      case "changes": {
+        const row = changesRow(this.branchStart(element.root) ?? {});
+        const created = item("Changes");
+        // The branch button shows only when there is a branch to pick.
+        if (row.canPick) created.contextValue = "changes.pick";
+        created.description = row.description;
+        created.tooltip = row.tooltip;
+        created.iconPath = new vscode.ThemeIcon("git-compare");
+        created.command = { command: CHANGES_COMMAND, title: "Open Bundle Changes", arguments: [element] };
         return created;
       }
       case "problems": {

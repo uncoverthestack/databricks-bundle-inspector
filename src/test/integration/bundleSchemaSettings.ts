@@ -28,6 +28,8 @@ export interface SchemaSetting {
   /** The schema's own word for text, numbers and so on, `time`, `object` for a block that has no settings, or `any`. */
   kind: string;
   values: unknown[] | undefined;
+  /** Databricks' names for the blocks it is in, the outermost first, such as `jobs.CronSchedule`. */
+  blocks: string[];
 }
 
 export const NAME_FIELDS = ["task_key", "job_cluster_key", "environment_key", "label", "name", "principal", "feature_name", "key"];
@@ -82,7 +84,8 @@ export class BundleSchema {
       if (node.type === "object" && typeof node.additionalProperties === "object") return walk(node.additionalProperties, [...path, "{k}"], chain);
       if (node.type === "array") return walk(node.items ?? {}, [...path, "[]"], chain);
       // The schema has a time as a block without settings.
-      return [{ type, path, kind: ref?.endsWith("/time.Time") ? "time" : (node.type ?? "any"), values: node.enum }];
+      const blocks = chain.map((name) => name.split("/").at(-1)!);
+      return [{ type, path, kind: ref?.endsWith("/time.Time") ? "time" : (node.type ?? "any"), values: node.enum, blocks }];
     };
     return walk(this.body(type), [], []);
   }

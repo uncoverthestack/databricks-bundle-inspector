@@ -1,0 +1,48 @@
+resources:
+  jobs:
+    nightly:
+      name: nightly
+      schedule:
+        quartz_cron_expression: 0 0 2 * * ?
+        timezone_id: UTC
+      job_clusters:
+        - job_cluster_key: main
+          new_cluster:
+            spark_version: 16.4.x-scala2.12
+            node_type_id: ${var.node_type}
+            num_workers: 1
+      tasks:
+        - task_key: load
+          job_cluster_key: main
+          notebook_task:
+            notebook_path: ../src/load.py
+            base_parameters:
+              country: de
+        - task_key: refresh
+          depends_on:
+            - task_key: load
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.clean_orders.id}
+        - task_key: report
+          job_cluster_key: main
+          libraries:
+            - pypi:
+                package: matplotlib==3.9.2
+          notebook_task:
+            notebook_path: ../src/report.py
+        - task_key: export_csv
+          depends_on:
+            - task_key: load
+          notebook_task:
+            notebook_path: ../src/export_csv.py
+    weekly_summary:
+      name: weekly_summary
+      tasks:
+        - task_key: run_nightly
+          run_job_task:
+            job_id: ${resources.jobs.nightly.id}
+        - task_key: summary
+          depends_on:
+            - task_key: run_nightly
+          notebook_task:
+            notebook_path: ../src/summary.ipynb

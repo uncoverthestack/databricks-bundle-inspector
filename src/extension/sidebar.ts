@@ -3,6 +3,9 @@ import path from "path";
 import { LineCounter, parseDocument } from "yaml";
 import { anchorsOf, entries } from "../bundle/variableSources.js";
 import { isOlderThanSupported, legacyCliVersion, MIN_SUPPORTED_CLI_VERSION } from "../databricksCli/parsing.js";
+import { needsBranch, oldVersionWords, versusWords } from "../shared/comparedWith.js";
+import type { RowStart } from "./branchStarts.js";
+import { comparedWith } from "./changesSession.js";
 import {
   bundleSummary,
   describeContents,
@@ -180,6 +183,26 @@ function signInRow(target: string, signIn: NonNullable<NonNullable<SidebarBundle
 export function graphRowOffersSignIn(bundle: SidebarBundle): boolean {
   const signIn = bundle.graphTarget?.signIn;
   return signIn?.stage === "needed" && !signIn.blockedReason;
+}
+
+export interface ChangesRow extends ChildRow {
+  /** There is another branch, so the row has the button that lists them. */
+  canPick: boolean;
+}
+
+/** The row that opens the Bundle Changes tab (#1145). It counts nothing: comparing takes the CLI, and nobody asked yet. */
+export function changesRow({ start, picked }: RowStart): ChangesRow {
+  const compared = comparedWith(picked ? { choice: "branch", branch: picked } : { choice: "start" }, start);
+  const canPick = compared.others !== undefined || picked !== undefined;
+  if (needsBranch(compared)) {
+    return { description: "pick a branch", tooltip: "This repository has no main or master branch. Click to pick the branch to compare this bundle with.", canPick };
+  }
+  const description = versusWords(compared);
+  return {
+    description: description ?? "",
+    tooltip: description === undefined ? "Click to see what changed in this bundle." : `Compares this bundle with ${oldVersionWords(compared)}. Click to see what changed.`,
+    canPick,
+  };
 }
 
 export interface ProblemsRow extends ChildRow {
