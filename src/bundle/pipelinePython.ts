@@ -40,7 +40,7 @@ import {
 import { STANDARD_LIBRARY } from "./localImports.js";
 import { own } from "./ownKeys.js";
 import { READS_AT_RUN_TIME } from "./pipelineDataFlow.js";
-import { readPipelineSql, type NameAtRunTime, type PipelineDatasetKind, type PipelineSqlResult } from "./pipelineSql.js";
+import { readPipelineSql, tokenize, type NameAtRunTime, type PipelineDatasetKind, type PipelineSqlResult } from "./pipelineSql.js";
 import { sourceLineAt, viewsFor } from "./taskFileDetections.js";
 
 export interface PipelinePythonFile {
@@ -119,6 +119,15 @@ const isPartlyKnown = (text: Text) => text.some((piece) => "text" in piece && /\
 const makesUdf = (node: PyNode) => /(?:^|\.)(?:pandas_)?udf$/.test(dottedName(node.kind === "call" ? node.func : node) ?? "");
 const notInBundle = (does: "calls" | "uses", module: string) => `${does} ${module}, which isn't in the bundle`;
 const atRunTime = (text: Text): NameAtRunTime => (isPartlyKnown(text) ? "part" : "all");
+
+/**
+ * Whether SQL starts as a query, past its comments and brackets. Goes through the text once: a
+ * single pattern for this took minutes on a run of comment marks.
+ */
+function isQuery(sql: string): boolean {
+  const first = tokenize(sql)[0]?.find(({ text }) => text !== "(");
+  return first?.kind === "word" && /^(?:SELECT|WITH|FROM|TABLE|VALUES)\b/.test(first.upper);
+}
 
 /** `LIVE.` is the older way to name the pipeline's own tables. */
 function withoutLive(text: Text): Text {
@@ -478,7 +487,7 @@ class Reader {
     let sql = text.map((piece) => ("text" in piece ? piece.text : marker(piece.code))).join("");
     // `spark.sql("... {df}", df=df)`: a DataFrame, read where it is made.
     for (const { keyword } of call.args) if (keyword) sql = sql.replaceAll(`{${keyword}}`, marker(keyword));
-    if (!/^\s*(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/|\()\s*)*(?:SELECT|WITH|FROM|TABLE|VALUES)\b/i.test(sql)) return { reads: [], more: ["runs SQL that is set at run time or isn't a query"] };
+    if (!isQuery(sql)) return { reads: [], more: ["runs SQL that is set at run time or isn't a query"] };
     const result = readPipelineSql(`CREATE MATERIALIZED VIEW query AS ${sql}`, this.configuration);
     const inputs: Inputs = { reads: [], more: [] };
     const pieces = (name: string): Text => name.split(/(\$\{__python_\d+__\})/).filter(Boolean).map((part) => {

@@ -935,6 +935,23 @@ dlt.apply_changes("c", pick(), ["id"], "s")
 });
 
 describe("what a table reads", () => {
+  test.each([
+    ["a comment", "/* daily */ SELECT * FROM a", ["a"]],
+    ["a comment in a comment", "/* a /* b */ c */ SELECT * FROM a", ["a"]],
+    ["line comments and brackets", "-- daily\\n  -- again\\n(SELECT * FROM a)", ["a"]],
+    ["small letters", "with x as (select * from a) select * from x", ["a"]],
+    ["another statement", "/* SELECT * FROM b */ DROP TABLE a", []],
+    // Took minutes with one pattern for all of it: the time doubled with every pair.
+    ["a long run of comment marks", `/*${"*//*".repeat(5_000)}`, []],
+  ])("spark.sql with %s in front", async (_name, sql, reads) => {
+    const found = await read({ "main.py": `${DP}@dp.table
+def t():
+  return spark.sql("${sql}")
+` });
+    expect(found.reads.map(({ source }) => source)).toEqual(reads);
+    expect(found.datasets[0]!.mayReadMore).toEqual(reads.length > 0 ? undefined : "runs SQL that is set at run time or isn't a query");
+  });
+
   test("spark.sql, through the SQL reader, with parts set at run time", async () => {
     const found = await read({ "main.py": `${DP}CATALOG = spark.conf.get("nope")
 @dp.table
