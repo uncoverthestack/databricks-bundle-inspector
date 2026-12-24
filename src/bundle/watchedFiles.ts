@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import ignore from "ignore";
-import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import type { BundleGraph, ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { hasGlobCharacters, includeSelects, matchGoSegment } from "./goGlob.js";
 import { CLI_NOTEBOOK_EXTENSIONS } from "./notebookFiles.js";
@@ -94,7 +94,9 @@ export function collectWatchSpec(
   // An entry can lead out of the bundle folder (`../shared/*.yml`), where `includes` below doesn't look.
   for (const entry of includePatterns) {
     const path = isAbsolute(entry) ? entry : join(bundleRoot, entry);
-    if (!isInside(path, bundleRoot)) addPath(path);
+    if (isInside(path, bundleRoot)) continue;
+    if (hasGlobCharacters(entry)) patterns.push(path);
+    else files.add(path);
   }
 
   for (const node of graph.nodes) {
@@ -173,6 +175,18 @@ export function collectIncludeSpec(
     patterns: [...new Set([...checked.patterns, ...included.patterns])],
     includes: (relativePath) => checked.includes(relativePath) || included.includes(relativePath),
   };
+}
+
+/** Whether one of the bundle's `include` entries selects the file, by the CLI's own rules only. */
+export function includeEntriesSelect(
+  bundleRoot: string,
+  includePatterns: readonly string[],
+  file: string,
+  options: { ignoresCase?: boolean } = {},
+): boolean {
+  const key = (path: string) => (options.ignoresCase ? path.toLowerCase() : path);
+  const wanted = key(relative(bundleRoot, file));
+  return includePatterns.some((entry) => matchesGlobPattern(key(normalize(entry)), wanted));
 }
 
 function includeMatcher(patterns: readonly string[], ignoreCase: boolean): (relativePath: string) => boolean {
@@ -256,8 +270,9 @@ export function classifyChange(
     if (spec.includes(rel)) return "config";
   }
 
-  // A notebook referenced without its extension, created as `name.py` or `name.ipynb`.
-  if (files.has(withoutExtension(changed))) return "source";
+  // A notebook referenced without its extension, created as `name.py` or `name.ipynb`. Not any
+  // extension: `job.yml.swp` is an editor's own copy, written again and again while it is open.
+  if (CLI_NOTEBOOK_EXTENSIONS.includes(extname(changed).toLowerCase()) && files.has(withoutExtension(changed))) return "source";
 
   // A `.gitignore` edit changes which files are deployed. Its rules apply even when it
   // skips itself (`.gitignore` listed in it), so what counts is that its folder is read:

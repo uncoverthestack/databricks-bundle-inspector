@@ -229,6 +229,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   const session = new BundleSession((bundleRoot, folder, pattern) => {
     const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, pattern));
     const onEvent = (uri: vscode.Uri) => {
+      // VS Code's Git extension reports its own copy of a file here, as `databricks.yml.git`.
+      if (uri.scheme !== "file") return;
       const change = session.watches.changeFor(bundleRoot, uri.fsPath);
       if (change) scheduleRefresh(bundleRoot, change);
     };
@@ -307,14 +309,16 @@ export function activate(extensionContext: vscode.ExtensionContext) {
 
   /**
    * The bundle an editor's file belongs to: the bundle file itself, or a file the bundle's
-   * last check loaded through `include`, by the CLI's own list.
+   * last check loaded through `include`, by the CLI's own list. Without such a check, a file
+   * its `include` entries select.
    */
   function bundleOfEditor(editor: vscode.TextEditor | undefined): string | undefined {
     const filePath = editor?.document.uri.scheme === "file" ? editor.document.fileName : undefined;
     if (!filePath) return undefined;
     return (
       getBundleDirFromEditor(editor) ??
-      bundleThatLoaded(filePath, bundleLoadedFiles(), (root) => session.watches.ignoresCase(root))
+      bundleThatLoaded(filePath, bundleLoadedFiles(), (root) => session.watches.ignoresCase(root)) ??
+      session.watches.bundleIncluding(filePath)
     );
   }
 

@@ -74,6 +74,21 @@ async function replaceText(document: vscode.TextDocument, text: string): Promise
   await vscode.workspace.applyEdit(edit);
 }
 
+/** What a command says in popups, none of which stays on screen. */
+async function messagesOf(command: string): Promise<string[]> {
+  const window = vscode.window as Record<string, unknown>;
+  const kinds = ["showErrorMessage", "showWarningMessage", "showInformationMessage"];
+  const originals = Object.fromEntries(kinds.map((kind) => [kind, window[kind]]));
+  const messages: string[] = [];
+  for (const kind of kinds) window[kind] = async (message: string) => void messages.push(message);
+  try {
+    await vscode.commands.executeCommand(command);
+  } finally {
+    Object.assign(window, originals);
+  }
+  return messages;
+}
+
 function realCli(): string | undefined {
   try {
     return execFileSync(process.platform === "win32" ? "where" : "which", ["databricks"], { encoding: "utf8" })
@@ -289,6 +304,12 @@ export function workspaceChangesSuite(): void {
           await idle();
           if (how === "saved in the editor") {
             const document = await vscode.workspace.openTextDocument(included);
+            // The file is the bundle's, though no check has loaded it: Open Graph says what is wrong.
+            await vscode.window.showTextDocument(document);
+            assert.deepEqual(await messagesOf("databricksBundleInspector.inspectBundle"), [
+              "Bundle has errors — see the Problems panel for details.",
+            ]);
+            await idle();
             await replaceText(document, fixed);
             await document.save();
           } else {
@@ -303,6 +324,41 @@ export function workspaceChangesSuite(): void {
         }
       });
     }
+
+    it("a change to another extension's copy of databricks.yml checks nothing; one to the file does", async () => {
+      // VS Code's Git extension announces changes to `git:` files next to the real ones.
+      const changed = new vscode.EventEmitter<vscode.FileChangeEvent[]>();
+      const none = () => { throw vscode.FileSystemError.FileNotFound(); };
+      const provider = vscode.workspace.registerFileSystemProvider("e2e-copy", {
+        onDidChangeFile: changed.event,
+        watch: () => new vscode.Disposable(() => undefined),
+        stat: none, readDirectory: none, createDirectory: none, readFile: none, writeFile: none, delete: none, rename: none,
+      });
+      const seen: string[] = [];
+      const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder("alpha"), "**/*"));
+      watcher.onDidChange((uri) => seen.push(uri.scheme));
+      const checked = async () => {
+        for (let waited = 0; waited < 3_000; waited += 50) {
+          if ((await vscode.commands.executeCommand<{ checksPending: boolean }>("databricksBundleInspector.test.statusBar"))!.checksPending) return true;
+          await sleep(50);
+        }
+        return false;
+      };
+      const original = await readFile(bundleFile("alpha"), "utf8");
+      try {
+        changed.fire([{ type: vscode.FileChangeType.Changed, uri: vscode.Uri.file(bundleFile("alpha")).with({ scheme: "e2e-copy" }) }]);
+        assert.equal(await checked(), false, "a copy is not the bundle's file");
+        assert.deepEqual(seen, ["e2e-copy"], "VS Code does report the copy to a watcher of the folder");
+        await writeFile(bundleFile("alpha"), `${original}\n`);
+        assert.equal(await checked(), true, "the file itself is (control)");
+      } finally {
+        await writeFile(bundleFile("alpha"), original);
+        watcher.dispose();
+        provider.dispose();
+        await sleep(1_000);
+        await idle();
+      }
+    });
 
     it("a bundle past the ten checked on open is checked when a file it includes is saved, and no other is", async () => {
       const names = Array.from({ length: 13 }, (_, index) => `b${String(index + 1).padStart(2, "0")}`);

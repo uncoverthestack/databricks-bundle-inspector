@@ -8,6 +8,7 @@ import {
   classifyChange,
   collectIncludeSpec,
   collectWatchSpec,
+  includeEntriesSelect,
   watchersOutsideRoot,
   type BundleChange,
   type BundleWatchSpec,
@@ -19,6 +20,8 @@ export type WatchFiles = (bundleRoot: string, folder: string, pattern: string) =
 
 interface BundleWatch {
   spec: BundleWatchSpec;
+  /** The `include` entries of `databricks.yml` when the last check began. */
+  patterns: readonly string[];
   /** From the last check that succeeded, which knows the tasks' files as well. */
   checked: BundleWatchSpec | undefined;
   /** By folder and pattern, so a check that finds one more file leaves the other watchers alone. */
@@ -46,7 +49,7 @@ export class BundleWatches {
     const { patterns, ignoresCase } = await this.read(bundleRoot);
     if (!stillOpen()) return;
     const checked = this.watches.get(bundleRoot)?.checked;
-    this.watch(bundleRoot, collectIncludeSpec(bundleRoot, patterns, { ignoresCase, checked }), checked);
+    this.watch(bundleRoot, patterns, collectIncludeSpec(bundleRoot, patterns, { ignoresCase, checked }), checked);
   }
 
   /** Watches every file a check that succeeded found the bundle points at. */
@@ -59,13 +62,24 @@ export class BundleWatches {
     const { patterns, ignoresCase } = await this.read(bundleRoot);
     if (!stillOpen()) return;
     const checked = collectWatchSpec(graph, config, bundleRoot, patterns, { ignoresCase });
-    this.watch(bundleRoot, checked, checked);
+    this.watch(bundleRoot, patterns, checked, checked);
   }
 
   /** What a change to the file means for one bundle, or undefined when it means nothing. */
   changeFor(bundleRoot: string, filePath: string): BundleChange | undefined {
     const spec = this.watches.get(bundleRoot)?.spec;
     return spec && classifyChange(spec, filePath);
+  }
+
+  /**
+   * The bundle whose `include` entries select the file, for when no check has said yet which
+   * files it loaded: the first one is running, or it failed. The deepest bundle wins.
+   */
+  bundleIncluding(filePath: string): string | undefined {
+    return [...this.watches]
+      .filter(([bundleRoot, { patterns, spec }]) => includeEntriesSelect(bundleRoot, patterns, filePath, spec))
+      .map(([bundleRoot]) => bundleRoot)
+      .sort((a, b) => b.length - a.length)[0];
   }
 
   /** Every bundle a change to the file matters to: several can load the same file. */
@@ -103,7 +117,12 @@ export class BundleWatches {
     };
   }
 
-  private watch(bundleRoot: string, spec: BundleWatchSpec, checked: BundleWatchSpec | undefined): void {
+  private watch(
+    bundleRoot: string,
+    patterns: readonly string[],
+    spec: BundleWatchSpec,
+    checked: BundleWatchSpec | undefined,
+  ): void {
     const watchers = this.watches.get(bundleRoot)?.watchers ?? new Map<string, { dispose(): void }>();
     const wanted = new Map(
       [{ folder: bundleRoot, pattern: "**/*" }, ...watchersOutsideRoot(spec)].map((watcher) => [
@@ -119,6 +138,6 @@ export class BundleWatches {
     for (const [key, { folder, pattern }] of wanted) {
       if (!watchers.has(key)) watchers.set(key, this.watchFiles(bundleRoot, folder, pattern));
     }
-    this.watches.set(bundleRoot, { spec, checked, watchers });
+    this.watches.set(bundleRoot, { spec, patterns, checked, watchers });
   }
 }

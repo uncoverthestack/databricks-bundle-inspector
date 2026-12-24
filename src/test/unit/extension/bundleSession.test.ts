@@ -131,6 +131,34 @@ describe("a bundle no check has looked at yet (#1206)", () => {
     expect(running).toEqual([]);
   });
 
+  test("a file is the bundle's from the moment its check begins, by the CLI's include rules", async () => {
+    const root = bundle("demo", "./resources/*.yml", "../shared/job.yml");
+    expect(session.watches.bundleIncluding(at("demo", "resources", "job.yml"))).toBeUndefined();
+    await session.watches.beforeCheck(root, always);
+    expect(session.watches.bundleIncluding(at("demo", "resources", "job.yml"))).toBe(root);
+    expect(session.watches.bundleIncluding(at("shared", "job.yml"))).toBe(root);
+    // Near misses: a folder deeper than `*` reaches, and files the entries don't name.
+    expect(session.watches.bundleIncluding(at("demo", "resources", "deeper", "job.yml"))).toBeUndefined();
+    expect(session.watches.bundleIncluding(at("demo", "other.yml"))).toBeUndefined();
+    expect(session.watches.bundleIncluding(at("shared", "other.yml"))).toBeUndefined();
+    session.forgetBundle(root);
+    expect(session.watches.bundleIncluding(at("demo", "resources", "job.yml"))).toBeUndefined();
+  });
+
+  test("of two bundles that include a file, it belongs to the deepest", async () => {
+    await session.watches.beforeCheck(bundle("demo", "teams/sales/resources/*.yml"), always);
+    await session.watches.beforeCheck(bundle("demo/teams/sales", "resources/*.yml"), always);
+    expect(session.watches.bundleIncluding(at("demo", "teams", "sales", "resources", "job.yml"))).toBe(at("demo", "teams", "sales"));
+  });
+
+  test("a folder name with brackets is not read as a pattern", async () => {
+    const root = bundle("team [a]/demo", "resources/*.yml", "../shared/job.yml");
+    await session.watches.beforeCheck(root, always);
+    expect(session.watches.bundleIncluding(at("team [a]", "demo", "resources", "job.yml"))).toBe(root);
+    expect(session.watches.changeFor(root, at("team [a]", "shared", "job.yml"))).toBe("config");
+    expect(running.slice(1)).toEqual([{ bundle: "team [a]/demo", folder: "team [a]/shared", pattern: "job.yml" }]);
+  });
+
   test("a bundle that is watched is left to its watcher", async () => {
     const root = bundle("demo", "resources/*.yml");
     await session.watches.beforeCheck(root, always);

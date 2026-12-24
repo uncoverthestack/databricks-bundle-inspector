@@ -370,6 +370,20 @@ describe("files the checks read that weren't watched (issue 590)", () => {
     expect(classifyChange(spec, path.join(external, "new.sql"))).toBe("source");
   });
 
+  test("a copy an editor or Git keeps next to a file is not that file", async () => {
+    const { root, spec } = await specFor(
+      { "etl.py": "# Databricks notebook source\nprint(1)\n" },
+      { jobs: { j: { name: "j", tasks: [{ task_key: "t", notebook_task: { notebook_path: "./etl" } }] } } },
+    );
+    expect(classifyChange(spec, path.join(root, "databricks.yml"))).toBe("config");
+    for (const copy of ["databricks.yml.git", "databricks.yml.swp", "databricks.yml.bak", "etl.swp"]) {
+      expect([copy, classifyChange(spec, path.join(root, copy))]).toEqual([copy, undefined]);
+    }
+    // Still the notebook the task names without its extension.
+    expect(classifyChange(spec, path.join(root, "etl.py"))).toBe("source");
+    expect(classifyChange(spec, path.join(root, "etl.ipynb"))).toBe("source");
+  });
+
   test("a glob folder inside the bundle needs no watcher of its own (control)", async () => {
     const { spec } = await specFor(
       { "main.py": "print(1)\n" },
