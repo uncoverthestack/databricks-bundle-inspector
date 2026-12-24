@@ -110,6 +110,12 @@ export function bundleChangesSuite() {
         return listed;
       });
     const activeTab = () => vscode.window.tabGroups.activeTabGroup.activeTab;
+    /** Waits for the cursor's line: a file can be the active editor before the cursor is on its line (#1197). */
+    const cursorOn = (line: RegExp, what: string) =>
+      until(() => {
+        const editor = vscode.window.activeTextEditor;
+        return editor !== undefined && line.test(editor.document.lineAt(editor.selection.active.line).text);
+      }, what);
     /** Back to the tab, with no box picked: opening a file leaves an editor over it, and VS Code may rebuild a page it shows again. */
     const backToTab = async () => {
       for (const group of vscode.window.tabGroups.all) await vscode.window.tabGroups.close(group.tabs.filter((tab) => !(tab.input instanceof vscode.TabInputWebview)));
@@ -282,15 +288,14 @@ export function bundleChangesSuite() {
       await says("sales_v2", "[data-change-section]");
       await click("[data-change-section] [data-change-line]");
       await until(() => vscode.window.activeTextEditor?.document.uri.scheme === "file", "the file");
-      const now = vscode.window.activeTextEditor!;
-      assert.match(now.document.lineAt(now.selection.active.line).text, /^ +schema(_name)?: sales$/, "a line that still has the old name");
+      await cursorOn(/^ +schema(_name)?: sales$/, "the cursor on a line that still has the old name");
 
       await backToTab();
       await click(box("volumes.raw_files"));
       await click("[data-change-section] [data-change-line]");
       await until(() => vscode.window.activeTextEditor?.document.uri.scheme === "dbi-old-version", "the old file");
       const old = vscode.window.activeTextEditor!;
-      assert.equal(old.document.lineAt(old.selection.active.line).text.trim(), "raw_files:");
+      await cursorOn(/^ +raw_files:$/, "the cursor on the removed volume");
       assert.equal(old.document.languageId, "yaml");
       assert.equal(activeTab()?.label, "data.yml (old version)");
       assert.equal(vscode.workspace.fs.isWritableFileSystem("dbi-old-version"), false);
