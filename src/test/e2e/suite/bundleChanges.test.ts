@@ -45,8 +45,9 @@ export function bundleChangesSuite() {
     }
     const text = (selector = "body") => evaluate(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? ""`) as Promise<string>;
     const says = (words: string, selector?: string) => until(async () => (await text(selector)).includes(words), `"${words}" in ${selector ?? "the tab"}`);
-    const click = async (selector: string) =>
-      assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector)}) !== null && (document.querySelector(${JSON.stringify(selector)}).click(), true)`), true, `${selector} is there to click`);
+    /** Waits for it first: a save can start two comparisons, and what the first one drew is gone while the second runs. */
+    const click = (selector: string) =>
+      until(async () => (await evaluate(`document.querySelector(${JSON.stringify(selector)}) !== null && (document.querySelector(${JSON.stringify(selector)}).click(), true)`)) as boolean, `${selector} to click`);
     /** Picks an entry of one of the header's menus, as a person would. */
     const pick = (menu: string, value: string) =>
       evaluate(`(() => {
