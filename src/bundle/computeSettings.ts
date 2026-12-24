@@ -414,8 +414,9 @@ function pipelineClusterRows(label: string, cluster: Record<string, unknown>, re
   const rows = [
     row(named("Worker type"), cluster.node_type_id, resolve),
     row(named("Driver type"), cluster.driver_node_type_id, resolve),
-    // With both sizes set, both show: which one Databricks uses for a pipeline isn't tested.
-    row(named("Workers"), cluster.num_workers, resolve),
+    // With both sizes set, Databricks keeps autoscale and drops the worker count, as for a job's
+    // cluster: deployed twice and read back (#1126, live, CLI v1.33.0, 2026-12-24).
+    autoscale ? undefined : row(named("Workers"), cluster.num_workers, resolve),
     autoscale ? { label: named("Workers"), value: `${size(autoscale.min_workers)} – ${size(autoscale.max_workers)}, ${mode}autoscaling` } : undefined,
   ].filter((entry): entry is SettingRow => entry !== undefined);
   const whole = Object.keys(cluster).every((field) => !isSet(cluster[field]) || PIPELINE_CLUSTER_FIELDS.has(field)) && (autoscale !== undefined || !isSet(cluster.autoscale));
