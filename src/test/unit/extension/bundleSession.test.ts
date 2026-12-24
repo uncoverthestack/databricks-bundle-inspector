@@ -151,6 +151,21 @@ describe("a bundle no check has looked at yet (#1206)", () => {
     expect(session.watches.bundleIncluding(at("demo", "teams", "sales", "resources", "job.yml"))).toBe(at("demo", "teams", "sales"));
   });
 
+  test("an outer bundle that loaded a file leaves it to a deeper one with no check yet (#1228)", async () => {
+    const outer = bundle("demo", "teams/sales/resources/*.yml");
+    const inner = bundle("demo/teams/sales", "resources/*.yml");
+    const file = at("demo", "teams", "sales", "resources", "job.yml");
+    await session.watches.beforeCheck(outer, always);
+    await session.watches.beforeCheck(inner, always);
+    const loadedFiles = new Map([[outer, new Set([file])]]);
+    expect(session.bundleOfFile(file, loadedFiles)).toBe(inner);
+    // Near miss: once the deeper one was checked, what it loaded counts, not what it might include.
+    loadedFiles.set(inner, new Set([at("demo", "teams", "sales", "databricks.yml")]));
+    expect(session.bundleOfFile(file, loadedFiles)).toBe(outer);
+    loadedFiles.get(inner)!.add(file);
+    expect(session.bundleOfFile(file, loadedFiles)).toBe(inner);
+  });
+
   test("a folder name with brackets is not read as a pattern", async () => {
     const root = bundle("team [a]/demo", "resources/*.yml", "../shared/job.yml");
     await session.watches.beforeCheck(root, always);
