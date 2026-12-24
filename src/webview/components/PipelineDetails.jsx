@@ -191,6 +191,7 @@ export default function PipelineDetails({ view, panel, onSelectItem, onOpenFile,
         <div className="flex flex-col gap-1.5" data-pipeline-data-flow-summary>
           <Heading>Data flow</Heading>
           <div className="text-xs text-fg-soft">{panel.dataFlow.summary}</div>
+          {panel.dataFlow.note && <div className="text-[11px] text-muted" data-pipeline-data-flow-note>{panel.dataFlow.note}</div>}
           {panel.dataFlow.opens && (
             <button
               type="button"

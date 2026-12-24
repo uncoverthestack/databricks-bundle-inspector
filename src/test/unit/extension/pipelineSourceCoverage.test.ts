@@ -7,6 +7,7 @@ import { stringify } from "yaml";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
 import { buildInspectorIssues } from "../../../bundle/issues.js";
+import { collectWatchSpec } from "../../../bundle/watchedFiles.js";
 
 // P03/P04/P05: workspace deployment, file presence, pipeline updates and working controls
 // were checked live on CLI v1.28.0 (2026-11-25). These regressions run locally.
@@ -61,6 +62,44 @@ describe("hidden SQL sources that deploy uploads", () => {
     await writeFile(path.join(root, "sql", ".probe.sql"), "CREATE MATERIALIZED VIEW probe AS SELECT secret('scope', 'key') AS token;");
     const found = await inspect(configFor());
     expect(found.graph.edges.some(e => e.source === "resources.pipelines.p" && e.data?.file === path.join(root, "sql", ".probe.sql"))).toBe(true);
+  });
+});
+
+describe("Python sources in the data flow (#437)", () => {
+  const python = `from pyspark import pipelines as dp
+from shared.names import ORDERS
+@dp.table(name=ORDERS)
+def orders():
+  return spark.table("anchor")
+`;
+  const withPython = async (file: string, text: string, selected: string) => {
+    await mkdir(path.join(root, "src", "shared"), { recursive: true });
+    await writeFile(path.join(root, "src", "shared", "names.py"), 'ORDERS = "orders"\n');
+    await writeFile(path.join(root, "sql", file), text);
+    return inspect(configFor(selected));
+  };
+  const cell = (language: string, source: string) => JSON.stringify({ cells: [{ cell_type: "code", source }], metadata: { language_info: { name: language } } });
+
+  test("join the SQL ones, with a name from a local module, whose changes are watched", async () => {
+    const found = await withPython("orders.py", python, "orders");
+    const flow = found.pipeline.pipelineDataFlow!;
+    expect(names(found)).toEqual(["anchor", "orders"]);
+    expect(flow.edges.map((edge) => `${edge.from} -> ${edge.to}`)).toEqual(["dataset:anchor -> dataset:orders"]);
+    expect([flow.sqlFiles, flow.pythonFiles, flow.notRead]).toEqual([1, 2, []]);
+    const names_py = path.join(root, "src", "shared", "names.py");
+    expect(flow.modules).toEqual([names_py]);
+    expect(collectWatchSpec(found.graph, configFor(), root, []).files.has(names_py)).toBe(true);
+  });
+  test("never judge a selection: the view is only the best the code shows", async () => {
+    expect(selections(await inspect(configFor("not_there")))).toHaveLength(1);
+    expect(selections(await withPython("orders.py", python, "not_there"))).toEqual([]);
+  });
+  test("a Python notebook is read; one in another language is listed as not read", async () => {
+    const read = await withPython("orders.ipynb", cell("python", python), "orders");
+    expect(names(read)).toEqual(["anchor", "orders"]);
+    const scala = await withPython("orders.ipynb", cell("scala", "val x = 1"), "orders");
+    expect(scala.pipeline.pipelineDataFlow).toMatchObject({ notRead: [{ file: path.join(root, "sql", "orders.ipynb"), reason: "notebook" }] });
+    expect(scala.pipeline.pipelineDataFlow?.pythonFiles).toBeUndefined();
   });
 });
 

@@ -156,7 +156,7 @@ export default function App({
     }
     return models;
   }, [graph, parsedBundle, pipelineKeys, inspectorIssues, resolveName]);
-  // Only a pipeline with SQL sources has a page of its own: its data flow.
+  // Only a pipeline with SQL or Python sources has a page of its own: its data flow.
   const dataFlowKeys = useMemo(
     () => pipelineKeys.filter((key) => hasDataFlowPage(pipelineModels.get(`resources.pipelines.${key}`)?.view)),
     [pipelineKeys, pipelineModels],

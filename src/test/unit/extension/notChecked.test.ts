@@ -106,12 +106,20 @@ describe("notCheckedIn", () => {
       nodeType: "resource",
       displayName: "p",
       data: {},
-      pipelineDataFlow: { nodes: [], edges: [], sqlFiles: 0, notRead: [{ file: "/b/x.py", reason: "Python" }], unread: [] } as unknown as PipelineDataFlow,
+      pipelineDataFlow: { nodes: [], edges: [], sqlFiles: 0, notRead: [{ file: "/b/x.ipynb", reason: "notebook" }], unread: [] } as unknown as PipelineDataFlow,
     };
     expect(notCheckedIn(graphOf(pipeline))).toEqual([]);
   });
 
-  test("a pipeline's data flow: Python sources and statements it couldn't read", () => {
+  test("a pipeline's data flow: from Python it is only the best view (#437)", () => {
+    const flow: PipelineDataFlow = { nodes: [], edges: [], sqlFiles: 0, pythonFiles: 1, notRead: [], unread: [{ file: "/b/src/t.py", line: 3, reason: "runs another notebook with %run" }] };
+    expect(dataFlowNotChecked(flow, "p").map((item) => item.text)).toEqual([
+      "The data flow (pipeline p) is the best we can see from its Python: some tables or links may be missing.",
+      "Not followed by the data flow: t.py:3 (pipeline p), runs another notebook with %run.",
+    ]);
+  });
+
+  test("a pipeline's data flow: notebooks and statements it couldn't read", () => {
     const pipeline: BundleGraphNode = {
       id: "resources.pipelines.p",
       kind: "pipeline",
@@ -123,12 +131,12 @@ describe("notCheckedIn", () => {
         nodes: [],
         edges: [],
         sqlFiles: 1,
-        notRead: [{ file: "/b/src/ingest.py", reason: "Python" }],
+        notRead: [{ file: "/b/src/ingest.ipynb", reason: "notebook" }],
         unread: [{ file: "/b/src/t.sql", line: 3, reason: "a table named by a setting: IDENTIFIER('main.sales.orders')" }],
       } as unknown as PipelineDataFlow,
     };
     expect(dataFlowNotChecked(pipeline.pipelineDataFlow!, "p").map((item) => item.text)).toEqual([
-      "Not in the data flow (Python): ingest.py (pipeline p).",
+      "Not in the data flow (notebook): ingest.ipynb (pipeline p).",
       "Not followed by the data flow: t.sql:3 (pipeline p), a table named by a setting: IDENTIFIER('main.sales.orders').",
     ]);
   });

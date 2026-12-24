@@ -69,18 +69,27 @@ describe("pipelinePanel", () => {
     expect(pipelinePanel(view({ dataFlow: flow(1, []) })).dataFlow).toEqual({ summary: "No tables or views found in this pipeline's SQL.", opens: true });
   });
 
-  test("data flow: no link without SQL sources, and says why", () => {
-    const python = flow(0, [], [{ file: "a.py", reason: "Python" }]);
-    expect(pipelinePanel(view({ dataFlow: python })).dataFlow).toEqual({ summary: "From SQL sources only. This pipeline's are Python.", opens: false });
-    const notebook = flow(0, [], [{ file: "a.py", reason: "Python" }, { file: "n.py", reason: "notebook" }]);
-    expect(pipelinePanel(view({ dataFlow: notebook })).dataFlow?.summary).toBe("From SQL sources only. This pipeline has none.");
+  test("data flow: from Python it says it is the best we can see (#437)", () => {
+    const note = "The best we can see from the code.";
+    const python = (kinds: string[], more: Partial<NonNullable<PipelineViewModel["dataFlow"]>> = {}) => pipelinePanel(view({ dataFlow: { ...flow(0, kinds), pythonFiles: 1, ...more } })).dataFlow;
+    expect(python(["table", "outside", "files", "sink"])).toEqual({ summary: "Creates 1 table or view, reads 2 from outside.", note, opens: true });
+    expect(python(["table", "view"], { mayCreateMore: true })).toEqual({ summary: "Creates 2 tables and views and may create more.", note, opens: true });
+    expect(python(["outside"], { mayCreateMore: true })?.summary).toBe("Creates tables and views named at run time, reads 1 from outside.");
+    expect(python([])).toEqual({ summary: "No tables or views found in this pipeline's Python.", note, opens: true });
+    expect(python([], { sqlFiles: 1 })?.summary).toBe("No tables or views found in this pipeline's SQL and Python.");
+  });
+
+  test("data flow: no link without SQL or Python sources, and says why", () => {
+    const notebook = flow(0, [], [{ file: "n.ipynb", reason: "notebook" }]);
+    expect(pipelinePanel(view({ dataFlow: notebook })).dataFlow).toEqual({ summary: "From SQL and Python sources only. This pipeline has none.", opens: false });
     expect(pipelinePanel(view()).dataFlow).toBeUndefined();
   });
 });
 
 describe("hasDataFlowPage", () => {
-  test("only a pipeline with SQL sources", () => {
+  test("only a pipeline with SQL or Python sources", () => {
     expect(hasDataFlowPage(view({ dataFlow: flow(1, []) }))).toBe(true);
+    expect(hasDataFlowPage(view({ dataFlow: { ...flow(0, []), pythonFiles: 1 } }))).toBe(true);
     expect(hasDataFlowPage(view({ dataFlow: flow(0, []) }))).toBe(false);
     expect(hasDataFlowPage(view())).toBe(false);
     expect(hasDataFlowPage(undefined)).toBe(false);
@@ -103,6 +112,52 @@ function loadWebviewComponent(relativePath: string) {
   fn(req, mod, mod.exports);
   return mod.exports.default!;
 }
+
+describe("PipelineDataFlow from Python (#437)", () => {
+  const PipelineDataFlow = loadWebviewComponent("src/webview/components/PipelineDataFlow.jsx");
+  const node = { file: "/b/a.py", line: 3, kind: "table" };
+  const render = (extra: object) => renderToStaticMarkup(React.createElement(PipelineDataFlow, {
+    flow: { nodes: [], edges: [], unread: [], notRead: [], sqlFiles: 0, pythonFiles: 1, ...extra },
+  }));
+  const bestView = "This is the best we can see from the code.</span> Some tables or links may be missing.";
+
+  test("always says it is the best we can see, also with nothing found; SQL alone never does", () => {
+    expect(render({ nodes: [{ ...node, id: "a", name: "orders" }] })).toContain(bestView);
+    expect(render({})).toContain(bestView);
+    expect(render({})).toContain("No tables or views found in this pipeline&#x27;s Python.");
+    expect(render({ sqlFiles: 1 })).toContain("Data flow · from SQL and Python");
+    const sql = render({ sqlFiles: 1, pythonFiles: undefined });
+    expect(sql).toContain("Data flow · from SQL</h3>");
+    expect(sql).not.toContain(bestView);
+  });
+
+  test("a box says when its name is set at run time and when it may read more", () => {
+    const html = render({
+      nodes: [
+        { ...node, id: "a", name: "orders_{region}", nameAtRunTime: "part", mayReadMore: "calls acme.read, which isn't in the bundle" },
+        { ...node, id: "b", name: "report", mayReadMore: "reads a name set at run time: source" },
+        { ...node, id: "c", name: "daily", mayReadMore: "no flow into it was found" },
+        { ...node, id: "d", name: "events", kind: "sink" },
+      ],
+      edges: [{ from: "d", to: "a", streaming: false, file: "/b/a.py", line: 4 }],
+    });
+    expect(html).toContain("table · name set at run time");
+    expect(html.match(/data-data-flow-may-read-more="true">[^<]+/g)).toEqual([
+      'data-data-flow-may-read-more="true">reads tables set at run time',
+      'data-data-flow-may-read-more="true">may read tables not shown',
+      // In the next column: the only one with a line into it.
+      'data-data-flow-may-read-more="true">may read more',
+    ]);
+    expect(html).toContain("May read more: calls acme.read, which isn&#x27;t in the bundle.");
+    expect(html).toContain("sink · written outside this pipeline");
+  });
+
+  test("places in the code it could not follow are listed", () => {
+    const unread = [{ file: "/b/a.py", line: 9, reason: "uses acme.flow, which isn't in the bundle" }];
+    expect(render({ unread })).toContain("1 place in the code could not be followed");
+    expect(render({ unread, sqlFiles: 1, pythonFiles: undefined })).toContain("1 name could not be read");
+  });
+});
 
 describe("PipelineDetails own settings (issue 542)", () => {
   const PipelineDetails = loadWebviewComponent("src/webview/components/PipelineDetails.jsx");

@@ -17,7 +17,8 @@ const SELECTION_PIPELINE = /^\$\{resources\.pipelines\.([^.}]+)\.id\}$/;
  * `bundle validate` and `bundle deploy` accept any name; the run fails with
  * INVALID_REFRESH_SELECTION, and letter case counts (live, CLI v1.27.0, 2026-11-24). Only
  * checked when the pipeline's data flow lists every name: all its sources are local SQL the
- * inspector read, and no name was left unread.
+ * inspector read, and no name was left unread. Never with Python sources, whose data flow is
+ * only the best the code shows (#437).
  */
 export function pipelineSelectionIssues(graph: BundleGraph): InspectorIssue[] {
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
@@ -41,6 +42,7 @@ export function pipelineSelectionIssues(graph: BundleGraph): InspectorIssue[] {
       const complete =
         flow &&
         flow.sqlFiles > 0 &&
+        !flow.pythonFiles &&
         flow.notRead.length === 0 &&
         flow.unread.length === 0 &&
         !flow.incomplete &&

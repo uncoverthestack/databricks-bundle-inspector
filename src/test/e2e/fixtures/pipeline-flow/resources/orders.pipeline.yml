@@ -10,7 +10,7 @@ resources:
       libraries:
         - glob:
             include: ../src/transformations/**
-    # Python only: no data flow page, and its details say why (issue 436).
+    # Python only: its data flow says it is the best we can see (#437).
     scores_py:
       name: scores_py
       catalog: main

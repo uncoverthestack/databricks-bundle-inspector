@@ -11,7 +11,14 @@
  */
 import { own } from "./ownKeys.js";
 
-export type PipelineDatasetKind = "streaming_table" | "materialized_view" | "view" | "table";
+/**
+ * A Python name set when the code runs (#437), kept as its code: "part" of it is known in
+ * `orders_{region}`, nothing in `entry["target"]`.
+ */
+export type NameAtRunTime = "part" | "all";
+
+/** A sink writes outside the pipeline; a router hands one stream to many tables. Neither is a table. */
+export type PipelineDatasetKind = "streaming_table" | "materialized_view" | "view" | "table" | "sink" | "router";
 
 /**
  * The catalog and schema a `USE` statement set for what follows it in the same file.
@@ -34,6 +41,14 @@ export interface PipelineDataset {
   /** `PRIVATE` or `TEMPORARY`: only inside this pipeline. */
   pipelineOnly: boolean;
   namespace?: SqlNamespace;
+  /** Python only (#437), see {@link NameAtRunTime}. */
+  nameAtRunTime?: NameAtRunTime;
+  /** Python only: why its code may read more than was found. */
+  mayReadMore?: string;
+  /** Python only: what reads and flows point at it with, besides its name. */
+  refs?: string[];
+  /** Python only: made without a query, so a flow has to fill it. */
+  filledByFlows?: true;
 }
 
 export interface PipelineRead {
@@ -47,6 +62,13 @@ export interface PipelineRead {
   flow?: string;
   /** The USE context of the statement, for both its source and its target. */
   namespace?: SqlNamespace;
+  /** Python only (#437): where the read is, when a function in another file makes it. */
+  file?: string;
+  /** Python only: how much of `source` is only set at run time. */
+  nameAtRunTime?: NameAtRunTime;
+  /** Python only: the dataset meant by `source` or `target`, by one of its `refs`. */
+  sourceRef?: string;
+  targetRef?: string;
 }
 
 export interface PipelineFlowTarget {
@@ -54,6 +76,11 @@ export interface PipelineFlowTarget {
   /** A named CREATE FLOW, even when its query reads no source table (#607). */
   flow?: string;
   namespace?: SqlNamespace;
+  /** Python only (#437), as on a dataset; `ref` is one of the target's `refs`. */
+  line?: number;
+  nameAtRunTime?: NameAtRunTime;
+  mayReadMore?: string;
+  ref?: string;
 }
 
 export interface PipelineUnread {
@@ -73,6 +100,8 @@ export interface PipelineSqlResult {
   unread: PipelineUnread[];
   /** Statements that are not pipeline definitions (SET, USE, comments-only cells…), counted only. */
   ignored: number;
+  /** Python only (#437): some code may create tables that can't be named or seen. */
+  mayCreateMore?: true;
 }
 
 export interface Token {

@@ -388,7 +388,7 @@ export interface BundleGraphNode {
   taskTypeLabel?: string;
   /** Local sources in a pipeline's `libraries` (pipeline nodes only, when bundleRoot is known). */
   pipelineLibraries?: PipelineLibraryReference[];
-  /** A pipeline's data flow from its SQL sources (pipeline nodes only, issue 398). */
+  /** A pipeline's data flow from its SQL and Python sources (pipeline nodes only, issue 398, #437). */
   pipelineDataFlow?: import("../pipelineDataFlow.js").PipelineDataFlow;
   /** Settings the pipeline's sources read and none of them sets (pipeline nodes only, #1125). */
   pipelineSettingUse?: import("../pipelineSettings.js").PipelineSettingUse;

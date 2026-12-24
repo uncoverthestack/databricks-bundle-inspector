@@ -18,7 +18,7 @@ async function waitFor(check: () => Promise<boolean>, label: string): Promise<vo
 
 const PIPELINE = "resources.pipelines.orders_etl";
 
-/** What the data flow shows: its boxes, lines, the could-not-read box and the not-read note. */
+/** What the data flow shows: its boxes, lines, the could-not-read box, and the note that it is the best we can see. */
 const READ = `(() => {
   const nodes = [...document.querySelectorAll("[data-data-flow-node]")].map((node) => ({
     id: node.dataset.dataFlowNode,
@@ -30,12 +30,12 @@ const READ = `(() => {
     nodes,
     links: [...document.querySelectorAll("[data-data-flow-link]")].map((link) => link.dataset.dataFlowLink),
     unread: document.querySelector("[data-data-flow-unread]")?.innerText ?? null,
-    notRead: document.querySelector("[data-data-flow-not-read]")?.textContent ?? null,
+    bestView: document.querySelector("[data-data-flow-best-view]")?.textContent ?? null,
   };
 })()`;
 
 /**
- * A pipeline's data flow, read from its SQL (issue 398), in the real panel: the lines are
+ * A pipeline's data flow, read from its SQL (issue 398) and Python (#437), in the real panel: the lines are
  * measured from the boxes on screen, and the file links open VS Code editors.
  */
 export function pipelineFlowSuite() {
@@ -56,7 +56,7 @@ export function pipelineFlowSuite() {
       nodes: { id: string; kind: string; faded: boolean; dashed: boolean }[];
       links: string[];
       unread: string | null;
-      notRead: string | null;
+      bestView: string | null;
     }>;
     const panelSize = () => evaluate("({ width: innerWidth, height: innerHeight })") as Promise<PanelSize>;
 
@@ -115,8 +115,8 @@ export function pipelineFlowSuite() {
       await vscode.commands.executeCommand("workbench.action.closeAllEditors");
     });
 
-    it("shows what the pipeline's SQL creates and reads, with outside sources dashed", async () => {
-      await waitFor(async () => (await read()).links.length === 6, "the six reads");
+    it("shows what the pipeline's SQL and Python create and read, with outside sources dashed", async () => {
+      await waitFor(async () => (await read()).links.length === 7, "the seven reads");
       const shown = await read();
       const kinds = Object.fromEntries(shown.nodes.map((node) => [node.id, node.kind]));
       assert.deepEqual(kinds, {
@@ -125,6 +125,8 @@ export function pipelineFlowSuite() {
         "dataset:orders_silver": "streaming_table",
         "dataset:orders_by_region": "materialized_view",
         "dataset:orders_by_region_with_a_long_descriptive_name": "materialized_view",
+        // In scores.py, from a table made in SQL (#437).
+        "dataset:order_scores": "table",
         "outside:main.archive.orders_2024": "outside",
         // The pipeline's configuration fills ${landing} in the file path.
         "files:/Volumes/main/sales/landing/orders": "files",
@@ -135,15 +137,16 @@ export function pipelineFlowSuite() {
       }
       assert.deepEqual(shown.links.map((link) => link.slice(0, link.lastIndexOf(":"))).sort(), [
         "dataset:orders_bronze->dataset:orders_silver",
+        "dataset:orders_silver->dataset:order_scores",
         "dataset:orders_silver->dataset:orders_by_region",
         "dataset:orders_silver->dataset:orders_by_region_with_a_long_descriptive_name",
         "files:/Volumes/main/sales/landing/orders->dataset:orders_bronze",
         "outside:main.archive.orders_2024->dataset:orders_silver",
         "outside:main.reference.regions->dataset:orders_by_region",
       ]);
-      assert.match(shown.unread ?? "", /1 name could not be read/);
+      assert.match(shown.unread ?? "", /1 place in the code could not be followed/);
       assert.match(shown.unread ?? "", /backfill\.sql:6/);
-      assert.match(shown.notRead ?? "", /1 Python file is not read yet/);
+      assert.equal(shown.bestView, "This is the best we can see from the code. Some tables or links may be missing.");
       // Every table's box shows its type and keeps its name and file link inside it, even
       // with a long name in a file named after it (seen on Databricks' lakeflow example).
       const boxes = await evaluate(`[...document.querySelectorAll("[data-data-flow-node]")].map((node) => {
@@ -168,7 +171,7 @@ export function pipelineFlowSuite() {
         assert.match(source?.kindText ?? "", /outside this pipeline/);
         assert.match(source?.link ?? "", /\.sql · line \d+$/);
       }
-      assert.match(await evaluate(`document.querySelector("[data-data-flow-summary]")?.textContent ?? ""`), /tables and views · .* SQL files?/);
+      assert.match(await evaluate(`document.querySelector("[data-data-flow-summary]")?.textContent ?? ""`), /6 tables and views · .* 4 SQL files · 1 Python file/);
       const headings = JSON.parse(await evaluate(`JSON.stringify([...document.querySelectorAll("[data-data-flow-heading]")].map((h) => h.textContent))`));
       assert.ok(headings.includes("Step 1") && headings.every((h: string) => h === "Outside sources" || /^Step \d+$/.test(h)), `columns are headed: ${JSON.stringify(headings)}`);
       // The table whose only read could not be read says so on its own box.
@@ -253,7 +256,7 @@ export function pipelineFlowSuite() {
         await vscode.workspace.fs.writeFile(files[0]!, Buffer.from("", "utf8"));
         await vscode.workspace.fs.writeFile(files[1]!, Buffer.from("CREATE OR REFRESH STREAMING TABLE orders_silver\nAS SELECT * FROM STREAM(orders_bronze);\n", "utf8"));
         await vscode.workspace.fs.writeFile(files[2]!, Buffer.from("", "utf8"));
-        await waitFor(async () => (await read()).nodes.length === 3, "the smaller data flow after the save");
+        await waitFor(async () => (await read()).nodes.length === 4, "the smaller data flow after the save");
         await sleep(400);
         const shown = await read();
         assert.deepEqual(shown.nodes.filter((node) => node.faded).map((node) => node.id), [], "no box fades for a table that is gone");
@@ -272,7 +275,7 @@ export function pipelineFlowSuite() {
         } finally {
           for (let i = 0; i < files.length; i++) await vscode.workspace.fs.writeFile(files[i]!, Buffer.from(original[i]!, "utf8"));
         }
-        await waitFor(async () => (await read()).nodes.length === 8, "the full data flow again");
+        await waitFor(async () => (await read()).nodes.length === 9, "the full data flow again");
       }
     });
 
@@ -288,16 +291,16 @@ export function pipelineFlowSuite() {
         summary: ${details("orders_etl")}.querySelector('[data-pipeline-data-flow-summary]').innerText,
         opens: Boolean(${details("orders_etl")}.querySelector('[data-pipeline-open-data-flow]')),
         boxLink: document.querySelector('[data-overview-open="${PIPELINE}"]')?.textContent,
-        pythonBoxLink: Boolean(document.querySelector('[data-overview-open="resources.pipelines.scores_py"]')),
+        pythonBoxLink: document.querySelector('[data-overview-open="resources.pipelines.scores_py"]')?.textContent,
       })`);
       assert.equal(shown.place, "overview");
-      // Only the pipeline with SQL sources has a page, listed as its data flow.
-      assert.deepEqual(shown.pipelines, [["pipelines:orders_etl", "orders_etl · data flow"]]);
-      // 5 tables and views; 2 tables and 1 file path from outside.
-      assert.match(shown.summary, /Creates 5 tables and views, reads 3 from outside\./);
+      // A pipeline with SQL or Python sources has a page, listed as its data flow.
+      assert.deepEqual(shown.pipelines, [["pipelines:orders_etl", "orders_etl · data flow"], ["pipelines:scores_py", "scores_py · data flow"]]);
+      // 6 tables and views; 2 tables and 1 file path from outside.
+      assert.match(shown.summary, /Creates 6 tables and views, reads 3 from outside\./);
       assert.equal(shown.opens, true);
       assert.equal(shown.boxLink, "Data flow ›");
-      assert.equal(shown.pythonBoxLink, false, "a Python-only pipeline's box has no link");
+      assert.equal(shown.pythonBoxLink, "Data flow ›", "a Python-only pipeline's box has a link too (#437)");
       await screenshot("pipeline-details");
 
       // Its configuration is one folded line that opens on a click, and stays open from one
@@ -310,7 +313,7 @@ export function pipelineFlowSuite() {
       await evaluate(`${configuration}.scrollIntoView({ block: "center" })`);
       await screenshot("pipeline-configuration");
 
-      // A Python-only pipeline says why it has no data flow, and offers none.
+      // A Python-only pipeline has its data flow too, and says it is the best we can see (#437).
       await evaluate(`document.querySelector('[data-overview-item="resources.pipelines.scores_py"]').click()`);
       await waitFor(async () => await evaluate(`Boolean(${details("scores_py")})`), "scores_py's details");
       // Compute and Alerts fold; Runs as has one value, so it is on the line (issue 542).
@@ -328,8 +331,8 @@ export function pipelineFlowSuite() {
         const editor = vscode.window.activeTextEditor;
         return Boolean(editor?.document.fileName.endsWith("orders.pipeline.yml") && editor.document.lineAt(editor.selection.active.line).text.trim() === "notifications:");
       }, "the YAML open on notifications");
-      assert.match(await evaluate(`${details("scores_py")}.querySelector('[data-pipeline-data-flow-summary]').innerText`), /From SQL sources only\. This pipeline's are Python\./);
-      assert.equal(await evaluate(`Boolean(document.querySelector('[data-pipeline-open-data-flow]'))`), false);
+      assert.match(await evaluate(`${details("scores_py")}.querySelector('[data-pipeline-data-flow-summary]').innerText`),
+        /Creates 1 table or view, reads 1 from outside\.\s+The best we can see from the code\.\s+Open data flow/);
 
       // The details' button opens the data flow page, and Copy review there describes the pipeline.
       await evaluate(`document.querySelector('[data-overview-item="${PIPELINE}"]').click()`);
@@ -340,6 +343,24 @@ export function pipelineFlowSuite() {
       await vscode.env.clipboard.writeText("");
       await evaluate(`[...document.querySelectorAll('header button')].find(b => b.textContent.includes('Copy review')).click()`);
       await waitFor(async () => (await vscode.env.clipboard.readText()).includes("Pipeline: orders\\_etl"), "the copied pipeline review");
+
+      // The Python pipeline's own page: its table, what it reads, and a link to the line (#437).
+      await evaluate(`document.querySelector("[data-back-to-overview]").click()`);
+      await waitFor(async () => await evaluate(`Boolean(document.querySelector('[data-overview-item="resources.pipelines.scores_py"]'))`), "the overview again");
+      await evaluate(`document.querySelector('[data-overview-item="resources.pipelines.scores_py"]').click()`);
+      await waitFor(async () => await evaluate(`Boolean(${details("scores_py")})`), "scores_py's details again");
+      await evaluate(`${details("scores_py")}.querySelector('[data-pipeline-open-data-flow]').click()`);
+      await waitFor(async () => await evaluate(`Boolean(document.querySelector('[data-data-flow-page="scores_py"]'))`), "the Python data flow page");
+      assert.match((await read()).bestView ?? "", /best we can see from the code/);
+      assert.deepEqual((await read()).links, ["outside:orders_silver->dataset:order_scores:"]);
+      await screenshot("pipeline-flow-python");
+      await evaluate(`document.querySelector('[data-data-flow-open="dataset:order_scores"]').click()`);
+      await waitFor(async () => {
+        const editor = vscode.window.activeTextEditor;
+        return Boolean(editor?.document.fileName.endsWith("scores.py")) && editor!.document.lineAt(editor!.selection.active.line).text === "@dp.table";
+      }, "scores.py on the line that creates the table");
+      // Back on the overview, where the next test opens orders_etl from.
+      await evaluate(`document.querySelector("[data-back-to-overview]").click()`);
     });
 
     it("a self-read has a visible loop above its box (#607)", async () => {
@@ -355,7 +376,7 @@ export function pipelineFlowSuite() {
         await screenshot("pipeline-self-read");
       } finally {
         await unlink(file);
-        await waitFor(async () => (await read()).nodes.length === 8, "the original data flow after removing the self-read");
+        await waitFor(async () => (await read()).nodes.length === 9, "the original data flow after removing the self-read");
       }
     });
 

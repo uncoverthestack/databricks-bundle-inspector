@@ -37,7 +37,7 @@ The inspector also reports **Not checked** when a variable prevents it from chec
 
 - **Job graph**: tasks and what they depend on, with pan, zoom and search.
 - **Task details**: type, source file, parameters, compute, linked pipelines and problems labelled **Error**, **Warning** or **Note**.
-- **Pipelines**: select a pipeline on the bundle overview to see the jobs in the bundle that run it, its default catalog and schema, its settings, and each source in `libraries` with its problems, all from the YAML. A pipeline with SQL sources has a **Data flow** page of the tables and views they create.
+- **Pipelines**: select a pipeline on the bundle overview to see the jobs in the bundle that run it, its default catalog and schema, its settings, and each source in `libraries` with its problems, all from the YAML. A pipeline with SQL or Python sources has a **Data flow** page of the tables and views they create.
 - **Secrets and widgets** found in each task's code.
 - **Targets**: pick a target in the graph to see its variables and issues resolved for it. The Problems panel keeps showing the structural preview, which needs no login.
 - **Review report**: copy a short summary for chat, or a full report for a pull request with a picture of the job's tasks, its errors and warnings, and tables of tasks, parameters and files.

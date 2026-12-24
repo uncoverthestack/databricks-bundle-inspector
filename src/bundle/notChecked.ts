@@ -115,10 +115,11 @@ function forTask(graph: BundleGraph, task: BundleGraphNode, data: TaskNodeData, 
   return items;
 }
 
-/** What a pipeline's data flow doesn't read: whole sources (Python), and statements in SQL it couldn't follow. */
+/** What a pipeline's data flow doesn't read: whole notebooks, and code it couldn't follow. From Python it is always only the best the code shows (#437). */
 export function dataFlowNotChecked(flow: PipelineDataFlow, name: string, resourceId?: string): NotChecked[] {
   const at = resourceId ? { resourceId } : {};
   return [
+    ...(flow.pythonFiles ? [{ reason: "data_flow_not_read" as const, text: `The data flow (pipeline ${name}) is the best we can see from its Python: some tables or links may be missing.`, ...at }] : []),
     ...flow.notRead.map((source): NotChecked => ({
       reason: "data_flow_not_read",
       text: `Not in the data flow (${source.reason}): ${baseName(source.file)} (pipeline ${name}).`,
