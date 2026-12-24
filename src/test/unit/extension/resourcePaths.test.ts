@@ -1,5 +1,7 @@
-import { describe, expect, test } from "@jest/globals";
+import { afterEach, beforeEach, describe, expect, test } from "@jest/globals";
 import { readFileSync } from "node:fs";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
@@ -94,4 +96,76 @@ test("creating a missing dashboard, alert, app or alert step's file checks the b
     expect(`${file}: ${classifyChange(spec, path.join(ROOT, file))}`).toBe(`${file}: source`);
   }
   expect(classifyChange(spec, path.join(ROOT, "src/unrelated.dbalert.json"))).toBeUndefined();
+});
+
+// With a target the CLI prints these paths counted from another folder than the YAML file they are
+// written in (#1184). The fixture has its real output, and the other printed values below are what
+// it gave for the same bundle after each change (CLI v1.33.0, 2026-12-24).
+describe("with a target, a path is read as the YAML has it", () => {
+  let parent: string;
+  let root: string;
+  beforeEach(async () => {
+    parent = await mkdtemp(path.join(tmpdir(), "resource-paths-"));
+    root = path.join(parent, "proj");
+    await cp(path.resolve("src/test/fixtures/target-file-paths"), root, { recursive: true });
+  });
+  afterEach(() => rm(parent, { recursive: true, force: true }));
+
+  type Printed = Partial<Record<"dashboard" | "alert" | "app" | "step", string>>;
+  const missing = async (printed: Printed = {}) => {
+    const bundle = JSON.parse(readFileSync(path.join(root, "validated-bundle.dev.json"), "utf8")) as ParsedBundleConfig;
+    const { dashboards, alerts, apps, jobs } = bundle.resources as Record<string, Record<string, any>>;
+    if (printed.dashboard) dashboards!.sales.file_path = printed.dashboard;
+    if (printed.alert) alerts!.stock.file_path = printed.alert;
+    if (printed.app) apps!.front.source_code_path = printed.app;
+    if (printed.step) jobs!.nightly.tasks[0].alert_task.workspace_path = printed.step;
+    const graph = await enrichGraphWithFileContent(await extractBundleGraph(bundle, root, { target: "dev" }));
+    return buildInspectorIssues(graph, bundle, [], root, "dev")
+      .filter((issue) => issue.kind === "missing_file")
+      .map((issue) => `${path.relative(root, issue.file!).replaceAll("\\", "/")}:${issue.line} ${issue.title}: ${issue.detail}`);
+  };
+  const FILES = "/Workspace/Users/me@example.com/.bundle/target_file_paths/dev/files";
+  const edit = async (file: string, change: (text: string) => string) => {
+    const full = path.join(root, file);
+    await writeFile(full, change(readFileSync(full, "utf8")));
+  };
+  const setDashboardPath = (value: string) => edit("resources/all.yml", (text) => text.replace("../src/sales.lvdash.json", value));
+  /** The dashboard's path as the target sets it. In databricks.yml it goes under `dev`. */
+  const targetSection = (value: string) => `    resources:\n      dashboards:\n        sales:\n          file_path: ${value}\n`;
+
+  test("near miss (missing_file): files that are there get no finding from a YAML file in a subfolder", async () => {
+    expect(await missing()).toEqual([]);
+  });
+
+  test("near miss (missing_file): nor when sync.paths reaches outside the bundle", async () => {
+    expect(await missing({ dashboard: "proj/src/sales.lvdash.json", app: `${FILES}/proj/src/app`, step: `${FILES}/proj/src/stock.dbalert.json` })).toEqual([]);
+  });
+
+  test("a file that is missing is reported alone, though the CLI then prints every path from the bundle folder", async () => {
+    await rm(path.join(root, "src/sales.lvdash.json"));
+    expect(await missing({ app: "src/app", step: "src/stock.dbalert.json" })).toEqual(["resources/all.yml:6 File not found: ../src/sales.lvdash.json"]);
+  });
+
+  test("a path the target sets is counted from the file the target is in", async () => {
+    await writeFile(path.join(root, "src/dev.lvdash.json"), "{}");
+    const before = readFileSync(path.join(root, "databricks.yml"), "utf8");
+    await edit("databricks.yml", (text) => text + targetSection("./src/dev.lvdash.json"));
+    expect(await missing({ dashboard: "src/dev.lvdash.json" })).toEqual([]);
+    await edit("databricks.yml", () => before + targetSection("./src/gone.lvdash.json"));
+    expect(await missing({ dashboard: "src/gone.lvdash.json" })).toEqual(["databricks.yml:16 File not found: ./src/gone.lvdash.json"]);
+  });
+
+  test("a variable is filled in, and a path that can't be known gets no finding", async () => {
+    await rm(path.join(root, "src/sales.lvdash.json"));
+    await setDashboardPath("../src/${var.name}.lvdash.json");
+    expect(await missing()).toEqual(["resources/all.yml:6 File not found: ../src/sales.lvdash.json"]);
+    await edit("resources/all.yml", (text) => text.replace("${var.name}", "${workspace.current_user.short_name}"));
+    expect(await missing({ dashboard: "src/me.lvdash.json" })).toEqual([]);
+  });
+
+  test("two files that both set the path for the target: nothing is said", async () => {
+    await edit("databricks.yml", (text) => text + targetSection("./src/a.lvdash.json"));
+    await edit("resources/all.yml", (text) => `${text}targets:\n  dev:\n${targetSection("../src/b.lvdash.json")}`);
+    expect(await missing({ dashboard: "src/b.lvdash.json" })).toEqual([]);
+  });
 });
