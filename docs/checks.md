@@ -134,9 +134,18 @@ A file outside every `sync.paths` folder gets it too, when `sync.paths` names fo
 
 A pipeline glob (`folder/**`) gets it too when every file in its folder is left out. Nothing is uploaded, so the folder isn't in the workspace, and the pipeline update fails with `LIBRARY_FILE_NOT_FOUND` (checked by deploying and running, Databricks CLI v1.27.0). One file uploaded is enough for no warning, hidden files included: deploy uploads a `.gitignore` or `.gitkeep` in the folder too.
 
+A local module that code imports gets it as well (#480): `from helpers import clean` with `helpers.py` next to the notebook and in `sync.exclude`. `bundle validate` and `bundle deploy` pass, and the run fails with "No module named 'helpers'" (checked by deploying and running, Databricks CLI v1.33.0, serverless, two runs per case). The warning is on the import. It covers:
+
+- a job's notebook or Python file, a pipeline's Python sources, and the local modules they import in turn
+- a module's own file, a module inside a package (`from lib import dates`), and a package none of whose files is uploaded
+- the folders Python looks in: the notebook's or file's own folder, and for a pipeline also its `root_path`
+
+A module that several files import is listed once in the Problems panel.
+
 - **Severity:** warning.
 - **Example:** `notebook_path: ../scripts/report.py`, with `scripts/` in `.gitignore`. For a glob: `include: ../src/dlt/**` with `*.sql` in `.gitignore`, which says `Add "src/dlt/**" to sync.include`, a pattern written from the bundle root as `sync.include` reads it.
 - **Fix:** add the file to `sync.include`, or remove the matching rule. The suggested `sync.include` pattern is the file's path from the bundle root, as `sync.include` reads it, whatever folder the reference is written in (#882). The warning names the rule: the `.gitignore` file, or the `sync.exclude` pattern as written with the YAML file and line that hold it (#867). When the same pattern is written in more than one place, the fix lists each, as removing one still leaves the file out (#869); different patterns that each match the file are not listed. When the files under a pipeline glob are left out by different `sync.exclude` patterns, none is named. For a symbolic link, point the path at the real file, or replace the link with a copy.
+- **Imports it leaves alone:** one in a `try`, a branch or a function, as it may not run or its failure may be handled; Python's own modules (`import secrets` next to a `secrets.py`); code that changes where Python looks (`sys.path`, `%cd`, `addPyFile`); and a task or pipeline that may get the module another way: a wheel, a requirements file, a package with the module's name, an existing cluster, a cluster policy, an init script or an image, or a pipeline's own `clusters`. An import in a notebook loaded with `%run` isn't checked, and neither is classic compute's own search path, which wasn't tested.
 - **Limits:** not checked when `sync.paths` reaches outside the bundle folder, which makes the Databricks CLI sync from a different root, or uses a variable the inspector can't resolve; a `check_incomplete` note says so. A target's `sync.paths` is added to the root's list, as the Databricks CLI does, so a root entry outside the bundle still counts when a target sets `["."]` (checked with `bundle validate`, Databricks CLI v1.30.0). The default, `sync.paths: ["."]`, and folders inside the bundle are checked.
 
 ### `path_not_checked`

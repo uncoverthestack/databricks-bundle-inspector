@@ -5,7 +5,8 @@ import path from "node:path";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
 import { buildInspectorIssues } from "../../../bundle/issues.js";
-import { findLocalImports, mayInstall, packageNames, pipelineMayInstall } from "../../../bundle/localImports.js";
+import { mayInstall, pipelineMayInstall } from "../../../bundle/importUploadChecks.js";
+import { findLocalImports, packageNames } from "../../../bundle/localImports.js";
 import { oncePerNotebookLine } from "../../../bundle/repeatedFindings.js";
 
 // Imports of local modules that deploy leaves out (#480): live, serverless, CLI v1.33.0,

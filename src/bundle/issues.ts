@@ -18,7 +18,7 @@ import { rejectedVariable, suggestReference } from "./settingVariables.js";
 import { notebookHeaderFor, NOTEBOOK_MARKER_RULE_CLI_VERSION, type NotebookHeaderRule, type NotebookPathProblem } from "./notebookFiles.js";
 import { createSyncExclusion, ignoreFileLabel, syncsFromBundleRoot, type SyncExclusion, type UploadSyncLimitation } from "./syncRules.js";
 import { globSync, hasGlobCharacters } from "./goGlob.js";
-import { importUploadIssues, mayInstall, pipelineMayInstall } from "./localImports.js";
+import { importUploadIssues, mayInstall, pipelineMayInstall } from "./importUploadChecks.js";
 import { mayBeBuilt, requirementsFile, wheelBuildHint } from "./localLibraries.js";
 import { findUnloadedResourceFiles, readIncludeEntries } from "./includeFiles.js";
 import { writtenValueAt } from "./quickFix.js";
