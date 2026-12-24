@@ -177,9 +177,9 @@ function byInterest([a, countA]: [string, number], [b, countB]: [string, number]
 }
 
 /**
- * "19 resources: 12 jobs (188 tasks), 2 pipelines, 5 schemas. 90 local files", without its
+ * "19 resources: 12 jobs, 2 pipelines, 5 schemas. 90 local files", without its
  * last full stop, leaving out what there is none of. Resources only targets write come last
- * and apart (`plus 3 only in prod`): the tasks and files counted are never theirs.
+ * and apart (`plus 3 only in prod`): the files counted are never theirs.
  */
 export function describeContents(contents: BundleContents): string {
   const files = contents.files > 0 ? plural(contents.files, "local file") : "";
@@ -187,11 +187,7 @@ export function describeContents(contents: BundleContents): string {
   if (total === 0) return files;
   const types = Object.entries(contents.resources).sort(byInterest);
   const named = types.slice(0, TOOLTIP_TYPE_LIMIT);
-  const words = named.map(([group, count]) =>
-    group === "jobs" && contents.tasks > 0
-      ? `${countOfGroup(count, group)} (${plural(contents.tasks, "task")})`
-      : countOfGroup(count, group),
-  );
+  const words = named.map(([group, count]) => countOfGroup(count, group));
   const targetOnly = contents.targetOnly;
   const onlyIn = targetOnly ? `only in ${targetOnly.targets.length === 1 ? targetOnly.targets[0] : "targets"}` : "";
   const more = total - (targetOnly?.count ?? 0) - named.reduce((sum, [, count]) => sum + count, 0);

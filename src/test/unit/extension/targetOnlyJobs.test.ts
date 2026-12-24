@@ -87,7 +87,7 @@ describe("resources only targets write, for the status bar's count (#1192)", () 
   test("the recorded bundle: each job once, also when two targets write it, and in the status bar's words", async () => {
     const graph = await extractBundleGraph(preview(), ROOT);
     expect(graph.targetOnlyResources).toEqual({ count: 2, targets: ["dev", "prod"] });
-    expect(describeContents(bundleContents(graph))).toBe("3 resources: 1 job (1 task), plus 2 only in targets. 1 local file");
+    expect(describeContents(bundleContents(graph))).toBe("3 resources: 1 job, plus 2 only in targets. 1 local file");
   });
 
   test("any type counts, and the same key in two types is two resources", () => {

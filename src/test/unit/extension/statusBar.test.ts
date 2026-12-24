@@ -68,7 +68,7 @@ describe("statusBarView, one bundle", () => {
   test("says what was checked when it found nothing", () => {
     const view = one("checked", none, { contents: sales });
     expect(view).toMatchObject({ text: "$(pass) Bundle: no problems · 6 resources", warning: false });
-    expect(view?.tooltip).toBe("6 resources: 3 jobs (12 tasks), 1 pipeline, 2 schemas. 8 local files.");
+    expect(view?.tooltip).toBe("6 resources: 3 jobs, 1 pipeline, 2 schemas. 8 local files.");
   });
 
   test("counts every resource type, and says nothing when the bundle has none (#1192)", () => {
@@ -94,7 +94,7 @@ describe("statusBarView, one bundle", () => {
     expect(one("checked", { problems: 1, notes: 0 }, { contents: sales })?.text).toBe("$(warning) Bundle: 1 problem");
     const view = one("checked", { problems: 3, notes: 0 }, { contents: sales });
     expect(view?.text).toBe("$(warning) Bundle: 3 problems");
-    expect(view?.tooltip).toBe("6 resources: 3 jobs (12 tasks), 1 pipeline, 2 schemas. 8 local files.");
+    expect(view?.tooltip).toBe("6 resources: 3 jobs, 1 pipeline, 2 schemas. 8 local files.");
   });
 
   test("does not say 'no problems' when there are only notes", () => {
@@ -337,14 +337,14 @@ describe("bundleContents", () => {
 
 describe("describeContents", () => {
   test.each([
-    [{ resources: { schemas: 5, pipelines: 2, jobs: 12 }, tasks: 188, files: 90 }, "19 resources: 12 jobs (188 tasks), 2 pipelines, 5 schemas. 90 local files"],
-    [{ resources: { jobs: 1 }, tasks: 1, files: 1 }, "1 resource: 1 job (1 task). 1 local file"],
+    [{ resources: { schemas: 5, pipelines: 2, jobs: 12 }, tasks: 188, files: 90 }, "19 resources: 12 jobs, 2 pipelines, 5 schemas. 90 local files"],
+    [{ resources: { jobs: 1 }, tasks: 1, files: 1 }, "1 resource: 1 job. 1 local file"],
     [{ resources: { jobs: 2 }, tasks: 0, files: 0 }, "2 resources: 2 jobs"],
     [{ resources: { apps: 1, dashboards: 3 }, tasks: 0, files: 0 }, "4 resources: 3 dashboards, 1 app"],
     [{ resources: { sql_warehouses: 1, postgres_branches: 2 }, tasks: 0, files: 0 }, "3 resources: 2 Postgres branches, 1 SQL warehouse"],
     [{ resources: { postgres_data_apis: 2, mcp_services: 1 }, tasks: 0, files: 0 }, "3 resources: 2 Postgres data APIs, 1 MCP service"],
-    [{ resources: { jobs: 2 }, targetOnly: { count: 3, targets: ["prod"] }, tasks: 4, files: 1 }, "5 resources: 2 jobs (4 tasks), plus 3 only in prod. 1 local file"],
-    [{ resources: { jobs: 2 }, targetOnly: { count: 1, targets: ["dev", "prod"] }, tasks: 4, files: 0 }, "3 resources: 2 jobs (4 tasks), plus 1 only in targets"],
+    [{ resources: { jobs: 2 }, targetOnly: { count: 3, targets: ["prod"] }, tasks: 4, files: 1 }, "5 resources: 2 jobs, plus 3 only in prod. 1 local file"],
+    [{ resources: { jobs: 2 }, targetOnly: { count: 1, targets: ["dev", "prod"] }, tasks: 4, files: 0 }, "3 resources: 2 jobs, plus 1 only in targets"],
     [{ resources: {}, targetOnly: { count: 3, targets: ["prod"] }, tasks: 0, files: 0 }, "3 resources, only in prod"],
     [
       { resources: { jobs: 1, apps: 1, alerts: 1, volumes: 2, schemas: 3 }, targetOnly: { count: 2, targets: ["dev"] }, tasks: 0, files: 0 },
@@ -364,7 +364,7 @@ describe("describeContents", () => {
   test("names the first few types and counts the rest, so it stays short", () => {
     const resources = { apps: 1, alerts: 2, volumes: 6, schemas: 9, dashboards: 5, jobs: 1, pipelines: 1 };
     expect(describeContents({ resources, tasks: 3, files: 0 })).toBe(
-      "25 resources: 1 job (3 tasks), 1 pipeline, 9 schemas, 6 volumes and 8 more",
+      "25 resources: 1 job, 1 pipeline, 9 schemas, 6 volumes and 8 more",
     );
     // Near miss: exactly as many types as it names leaves nothing to count.
     expect(describeContents({ resources: { jobs: 1, schemas: 1, volumes: 1, apps: 1 }, tasks: 0, files: 0 })).not.toContain("more");

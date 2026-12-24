@@ -62,7 +62,7 @@ describe("bundleRow", () => {
       [
         "work/analytics/databricks.yml",
         "2 problems.",
-        "6 resources: 3 jobs (11 tasks), 1 pipeline, 2 schemas. 4 local files.",
+        "6 resources: 3 jobs, 1 pipeline, 2 schemas. 4 local files.",
         "Problems come from the structural preview.",
       ].join("\n"),
     );
