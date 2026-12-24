@@ -75,9 +75,9 @@ export class BundleWatches {
    * The bundle whose `include` entries select the file, for when no check has said yet which
    * files it loaded: the first one is running, or it failed. The deepest bundle wins.
    */
-  bundleIncluding(filePath: string): string | undefined {
+  bundleIncluding(filePath: string, among: (bundleRoot: string) => boolean = () => true): string | undefined {
     return [...this.watches]
-      .filter(([bundleRoot, { patterns, spec }]) => includeEntriesSelect(bundleRoot, patterns, filePath, spec))
+      .filter(([bundleRoot, { patterns, spec }]) => among(bundleRoot) && includeEntriesSelect(bundleRoot, patterns, filePath, spec))
       .map(([bundleRoot]) => bundleRoot)
       .sort((a, b) => b.length - a.length)[0];
   }

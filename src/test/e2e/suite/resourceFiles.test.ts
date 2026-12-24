@@ -77,8 +77,10 @@ export function resourceFilesSuite() {
       };
       await waitFor(async () => {
         const shown = await realExecute<{ view?: { text: string } }>("databricksBundleInspector.test.statusBar");
-        return Boolean(shown?.view?.text.includes("3 bundles:"));
+        // "3 bundles: not checked yet" is no check at all (#1228).
+        return /3 bundles: (?!not checked)/.test(shown?.view?.text ?? "");
       }, "all three bundles checked");
+      await idle();
     });
 
     after(async function () {
