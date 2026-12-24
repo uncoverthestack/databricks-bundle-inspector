@@ -27,6 +27,7 @@ import { closestName } from "./closestName.js";
 import { suggestName } from "./nameSuggestion.js";
 import { queryOutputColumns } from "./sqlColumns.js";
 import { splitName } from "./pipelineDataFlow.js";
+import { pipelineSettingIssues } from "./pipelineSettings.js";
 import { UNREADABLE_READ_ID } from "./notCheckedFindings.js";
 import { checkRunTarget, unquote } from "./runTargets.js";
 import { findVariableLoops } from "./variableLoops.js";
@@ -1289,6 +1290,7 @@ function buildInspectorIssuesIndexed(
   issues.push(...secretScopeNameIssues(graph));
   issues.push(...pipelineSelectionIssues(graph));
   issues.push(...continuousPipelineTaskIssues(graph, parsedBundle, targetName));
+  issues.push(...pipelineSettingIssues(graph, parsedBundle, bundleRoot));
   issues.push(...alertColumnIssues(graph));
   issues.push(...resourcePathIssues(graph));
   issues.push(...taskValueIssues(graph));

@@ -1,11 +1,12 @@
 import { collectFileFacts, type CollectedFileScan, type FileScanTarget } from "../analysis/collectFileFacts.js";
 import { readdirSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { detectSecretInNotebook } from "../taskFileDetections.js";
 import { matchSecretScope } from "../resources/secretScope.js";
 import { bundleSecretScopes, type BundleGraph, type BundleGraphNode } from "./bundleGraph.js";
 import { buildPipelineDataFlow, type DataFlowFile } from "../pipelineDataFlow.js";
+import { pipelineSettingUse } from "../pipelineSettings.js";
 import { readPipelineSql } from "../pipelineSql.js";
 import type { BundleEdge } from "./edges.js";
 import { createSyncExclusion, type SyncExclusion } from "../syncRules.js";
@@ -207,7 +208,10 @@ export async function enrichGraphWithFileContent(
       .filter((node) => node.pipelineLibraries?.length)
       .map(async (pipeline) => {
         const flow = await pipelineDataFlowOf(pipeline, pipelineSources.get(pipeline.id)!, (file) => failed(pipeline.id, file, "SQL data flow"));
-        if (flow) nodeMap.set(pipeline.id, { ...pipeline, pipelineDataFlow: flow });
+        const settings = await settingUseOf(pipeline, pipelineSources.get(pipeline.id)!, graph.sourceUpload?.root, (file) => failed(pipeline.id, file, "pipeline settings"));
+        if (flow || settings) {
+          nodeMap.set(pipeline.id, { ...pipeline, ...(flow ? { pipelineDataFlow: flow } : {}), ...(settings ? { pipelineSettingUse: settings } : {}) });
+        }
       }),
   );
 
@@ -219,6 +223,25 @@ export async function enrichGraphWithFileContent(
     }),
     edges: [...graph.edges, ...newEdges],
   };
+}
+
+/**
+ * The settings a pipeline's sources read and don't set (#1125). Nothing when a source wasn't
+ * read, such as a workspace path or one from a variable: it may set any of them.
+ */
+async function settingUseOf(pipeline: BundleGraphNode, sources: PipelineSources, bundleRoot: string | undefined, failed: (file: string) => void) {
+  const { files, truncated, failures } = sources;
+  const refs = pipeline.pipelineLibraries ?? [];
+  const written = Array.isArray(pipeline.data.libraries) ? (pipeline.data.libraries as unknown[]) : [];
+  const everyLibraryRead = written.length === refs.length && refs.every((ref) =>
+    ref.checked && ref.exists && ref.resolvedPath && (/\/\*\*?$/.test(ref.path) || !isDirectory(ref.resolvedPath)));
+  if (truncated || failures.length > 0 || files.length === 0 || !everyLibraryRead) return undefined;
+  const rootPath = pipeline.data.root_path;
+  const roots = [
+    ...(typeof rootPath === "string" && !rootPath.includes("${") && pipeline.sourceFile ? [resolve(dirname(pipeline.sourceFile), rootPath)] : []),
+    ...(bundleRoot ? [bundleRoot, join(bundleRoot, "src")] : []),
+  ];
+  return pipelineSettingUse(files, roots, failed);
 }
 
 /** Text values of a pipeline's `configuration`, which its SQL reads as `${key}`. */

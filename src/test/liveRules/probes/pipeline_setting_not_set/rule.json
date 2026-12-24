@@ -1,0 +1,72 @@
+{
+  "check": "pipeline_setting_not_set",
+  "issue": 1125,
+  "note": "docs/checks.md#pipeline_setting_not_set: a setting the pipeline's configuration doesn't have fails a Python read and becomes empty text in SQL, also with SET above it (Databricks CLI v1.33.0, serverless, 2026-12-24, 2 runs per variant). The SQL tables refuse empty text, so that shows as a failed update.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Workload failed"
+    },
+    "broken_letter_case": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Workload failed"
+    },
+    "broken_in_table_function": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Workload failed"
+    },
+    "broken_in_called_function": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Workload failed"
+    },
+    "broken_sql": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Workload failed"
+    },
+    "broken_sql_letter_case": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Workload failed"
+    },
+    "broken_sql_set_above": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Workload failed"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_default": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_not_called": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_sql": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  },
+  "tables": [
+    "workspace.default.__NAME__"
+  ]
+}
