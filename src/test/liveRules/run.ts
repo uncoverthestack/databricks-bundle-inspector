@@ -144,7 +144,7 @@ for (const probe of probes) {
         cli(["workspace", "delete", folder, "--recursive"]);
         if (cli(["workspace", "get-status", folder]).ok) leftovers.push(folder);
         for (const table of probe.tables ?? []) {
-          const fullName = table.replaceAll("__NAME__", name);
+          const fullName = table.replaceAll("__NAME__", name).replaceAll("__ID__", id);
           cli(["tables", "delete", fullName]);
           if (cli(["tables", "get", fullName]).ok) leftovers.push(fullName);
         }

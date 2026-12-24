@@ -1,0 +1,22 @@
+{
+  "check": "unknown_task_reference",
+  "issue": 1214,
+  "note": "docs/checks.md#unknown_task_reference: Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant. AI Function tasks are in Beta: the workspace needs the Lakeflow AI Function Task preview. The working variant pays for a model on one row.",
+  "tables": [
+    "workspace.default.dbi_probe___ID__",
+    "workspace.default.dbi_probe___ID___labels",
+    "workspace.default.dbi_probe___ID___again"
+  ],
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Task 'clasify' does not exist"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

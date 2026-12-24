@@ -10,7 +10,7 @@
 const BARE_OR_QUOTED = "(`[^`{}]+`|[\\w-]+)";
 const FORMS: readonly { pattern: RegExp; names: readonly HyphenatedName["what"][] }[] = [
   { pattern: new RegExp(`^tasks\\.${BARE_OR_QUOTED}\\.values\\.${BARE_OR_QUOTED}$`), names: ["task key", "value key"] },
-  { pattern: new RegExp(`^tasks\\.${BARE_OR_QUOTED}\\.(?:result_state|error_code|run_id|output\\.rows)$`), names: ["task key"] },
+  { pattern: new RegExp(`^tasks\\.${BARE_OR_QUOTED}\\.(?:result_state|error_code|run_id|output\\.rows|output\\.table_name)$`), names: ["task key"] },
   { pattern: new RegExp(`^job\\.parameters\\.${BARE_OR_QUOTED}$`), names: ["job parameter"] },
   { pattern: new RegExp(`^input\\.${BARE_OR_QUOTED}$`), names: ["input key"] },
 ];

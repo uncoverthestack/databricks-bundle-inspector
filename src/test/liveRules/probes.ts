@@ -110,8 +110,8 @@ export interface Probe {
   note: string;
   variants: Record<string, VariantExpectation>;
   /**
-   * Tables a run makes, as catalog.schema.table with `__NAME__` for the run's name. Deleting a
-   * pipeline doesn't drop its tables, so the runner drops these and checks they are gone.
+   * Tables a run makes, as catalog.schema.table with `__NAME__` or `__ID__` for the run's own part.
+   * Deleting a pipeline doesn't drop its tables, so the runner drops these and checks they are gone.
    */
   tables?: string[];
   folder: string;

@@ -1020,6 +1020,81 @@ ${where === "notebook"
   });
 });
 
+// Live, CLI v1.33.0, 2026-12-24, two deploys each: deploy reads references in these three settings
+// of an AI Function task, with the same messages as elsewhere. The correct job deploys and runs.
+describe("references in an AI Function task (#1214)", () => {
+  const ai = (table: string, more = "") =>
+    `{ ai_classify: { version: "2.1", inline_labels: { labels: [{ name: urgent }, { name: normal }] } }, delta_table: { input_column: response${table} }, output: { catalog: main, schema: ai${more} } }`;
+  const job = (task: string, { first = "first", dependsOn, parameters = "[]" }: { first?: string; dependsOn?: string; parameters?: string } = {}) => `resources:
+  jobs:
+    j:
+      parameters: ${parameters}
+      tasks:
+        - task_key: ${first}
+          ai_function_task: ${ai(", table_name: main.ai.tickets")}
+        - task_key: second
+          depends_on: ${dependsOn ?? `[{ task_key: ${first} }]`}
+          ${task}
+`;
+  const second = (table: string, more?: string) => `ai_function_task: ${ai(table, more)}`;
+
+  test.each([
+    ["the table", second(', table_name: "{{tasks.frist.output.table_name}}"')],
+    ["the column", second(', table_name: a.b.c').replace("input_column: response", 'input_column: "{{tasks.frist.output.table_name}}"')],
+    ["an ID column", second(', table_name: a.b.c, merge_key_columns: ["{{tasks.frist.output.table_name}}"]')],
+    ["a task value", second(', table_name: "{{tasks.frist.values.x}}"')],
+    ["inside a loop", `for_each_task: { inputs: "[1]", task: { task_key: inner, ${second(', table_name: "{{tasks.frist.output.table_name}}"')} } }`],
+  ])("a misspelled task in %s fails deploy", (_where, task) => {
+    const findings = check(job(task));
+    expect(summary(findings)).toEqual(['unknown_task_reference @10: Task reference names "frist", which is not in this job, so deploy may fail. Did you mean "first"?']);
+    expect(findings[0]!.fixHint).toContain("Task 'frist' does not exist.");
+  });
+
+  test("an output table of a task it doesn't run after fails deploy, also in a notebook's parameters", () => {
+    for (const task of [second(', table_name: "{{tasks.first.output.table_name}}"'), 'notebook_task: { notebook_path: ./nb.py, base_parameters: { t: "{{tasks.first.output.table_name}}" } }']) {
+      const findings = check(job(task, { dependsOn: "[]" }));
+      expect(summary(findings)).toEqual([
+        'task_reference_not_upstream @10: Add "first" to depends_on: task "second" reads its output.table_name without running after it, so deploy may fail.',
+      ]);
+      expect(findings[0]!.fixHint).toContain("Task 'first' must be a dependency of task 'second'.");
+    }
+  });
+
+  test("its own output table fails deploy", () => {
+    expect(summary(check(job(second(', table_name: "{{tasks.second.output.table_name}}"'))))).toEqual([
+      'task_reference_not_upstream @10: Task "second" reads its own output.table_name, so deploy may fail.',
+    ]);
+  });
+
+  test("a job parameter that isn't declared, or has a dot, fails deploy", () => {
+    expect(kinds(check(job(second(', table_name: "{{job.parameters.nope}}"'))))).toEqual(["unknown_job_parameter"]);
+    expect(kinds(check(job(second(', table_name: "{{job.parameters.a.b}}"'), { parameters: "[{ name: a.b, default: x }]" })))).toEqual(["job_parameter_reference_with_dot"]);
+    expect(kinds(check(job(second(', table_name: "{{input}}"'))))).toEqual(["input_outside_for_each"]);
+  });
+
+  test("a hyphen without backticks is passed on as text, also when a job parameter is called table_name", () => {
+    const task = second(', table_name: "{{tasks.fir-st.output.table_name}}"');
+    expect(kinds(check(job(task, { first: "fir-st" })))).toEqual(["reference_needs_backticks"]);
+    expect(kinds(check(job(task, { first: "fir-st", parameters: "[{ name: table_name, default: x }]" })))).toEqual(["reference_needs_backticks"]);
+    expect(check(job(second(', table_name: "{{tasks.`fir-st`.output.table_name}}"'), { first: "fir-st" }))).toEqual([]);
+  });
+
+  test("near miss (unknown_task_reference, task_reference_not_upstream): a correct chain, direct, indirect and in a loop", () => {
+    const table = ', table_name: "{{tasks.first.output.table_name}}"';
+    expect(check(job(second(table)))).toEqual([]);
+    expect(check(job(`for_each_task: { inputs: "[1]", task: { task_key: inner, ${second(table)} } }`))).toEqual([]);
+    expect(check(job(second(', table_name: "{{job.parameters.t}}"'), { parameters: "[{ name: t, default: a.b.c }]" }))).toEqual([]);
+    const indirect = job(second(table), { dependsOn: "[{ task_key: mid }]" }) + `        - task_key: mid\n          depends_on: [{ task_key: first }]\n          ${NB}\n`;
+    expect(check(indirect)).toEqual([]);
+  });
+
+  test("near miss: where deploy doesn't read references, nothing is said", () => {
+    const table = ", table_name: a.b.c";
+    expect(check(job(second(table, ', table: "{{tasks.frist.output.table_name}}"')))).toEqual([]);
+    expect(check(job(second(table).replace("inline_labels", 'instructions: "Use {{tasks.frist.output.table_name}}", inline_labels')))).toEqual([]);
+  });
+});
+
 describe("isReferenceFieldPath (#926)", () => {
   // Must name the fields referenceFields reads, so a task value of a missing task there is
   // reported once, by unknown_task_reference, and elsewhere by task_value_unknown_task.
@@ -1033,10 +1108,14 @@ describe("isReferenceFieldPath (#926)", () => {
     "sql_task.parameters.p",
     "dbt_task.commands[0]",
     "for_each_task.inputs",
+    "ai_function_task.delta_table.table_name",
+    "ai_function_task.delta_table.input_column",
+    "ai_function_task.delta_table.merge_key_columns[0]",
+    "for_each_task.task.ai_function_task.delta_table.table_name",
     "for_each_task.task.notebook_task.base_parameters.p",
   ])("%s is read", (path) => expect(isReferenceFieldPath(path)).toBe(true));
 
-  test.each(["description", "notebook_task.notebook_path", "run_job_task.job_parameters.p", "for_each_task.task.for_each_task.inputs"])(
+  test.each(["description", "ai_function_task.output.table", "ai_function_task.ai_classify.instructions", "notebook_task.notebook_path", "run_job_task.job_parameters.p", "for_each_task.task.for_each_task.inputs"])(
     "%s is not",
     (path) => expect(isReferenceFieldPath(path)).toBe(false),
   );
