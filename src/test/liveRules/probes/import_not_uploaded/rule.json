@@ -1,7 +1,7 @@
 {
   "check": "excluded_from_sync",
   "issue": 480,
-  "note": "docs/checks.md#excluded_from_sync: Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant.",
+  "note": "docs/checks.md#excluded_from_sync: Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant. Classic compute, same CLI and date, 2 runs each: broken, broken_submodule, broken_python_file and working did the same. The others were not run there.",
   "variants": {
     "broken": {
       "validate": "pass",
