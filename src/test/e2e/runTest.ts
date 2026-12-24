@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
  * Runs the e2e suite inside a real VS Code with this extension loaded.
  * Build first with `npm run test:e2e`, which bundles this file to out/e2e.
  */
-import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
+import { cp, mkdtemp, readdir, rm, utimes } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import net from "node:net";
@@ -44,6 +44,11 @@ async function branchWithChanges(fixture: string): Promise<string> {
   git("checkout", "-qb", "feature");
   for (const name of await readdir(folder)) if (name !== ".git") await rm(path.join(folder, name), { recursive: true });
   await cp(path.join(fixture, "new"), folder, { recursive: true });
+  // A copy keeps the file's time on Windows. With the same size too, Git takes a changed file for the old one.
+  const now = new Date();
+  for (const entry of await readdir(path.join(fixture, "new"), { recursive: true, withFileTypes: true })) {
+    if (entry.isFile()) await utimes(path.join(folder, path.relative(path.join(fixture, "new"), entry.parentPath), entry.name), now, now);
+  }
   return folder;
 }
 

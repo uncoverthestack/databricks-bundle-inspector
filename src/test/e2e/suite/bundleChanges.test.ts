@@ -133,8 +133,10 @@ export function bundleChangesSuite() {
     const git = (...args: string[]) =>
       execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: root, encoding: "utf8" }).trim();
     /** Changes a file and saves it in VS Code, without an editor over the tab. */
-    const edit = async (name: string, from: string, to: string) => {
+    const edit = async (name: string, before: string, after: string) => {
       const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file(name)));
+      // Git on Windows checks the files out with its own line endings.
+      const [from, to] = [before, after].map((part) => (document.eol === vscode.EndOfLine.CRLF ? part.replaceAll("\n", "\r\n") : part)) as [string, string];
       const at = document.getText().indexOf(from);
       assert.ok(at >= 0, `${from} is in ${name}`);
       const change = new vscode.WorkspaceEdit();
