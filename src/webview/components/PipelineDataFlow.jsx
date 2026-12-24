@@ -206,6 +206,7 @@ export default function PipelineDataFlow({ flow, onOpenFile, resolveName }) {
                             name(node.name),
                             KIND_WORDS[node.kind],
                             node.maybeSameAs ? `May be the same as ${node.maybeSameAs}.` : "",
+                            node.mayMean ? `This pipeline creates ${name(node.mayMean)}, which is spelled almost the same. Did you mean that one?` : "",
                             node.nameAtRunTime ? "Its name is set at run time, so this is its code. It may be more than one table." : "",
                             node.mayReadMore ? `May read more: ${node.mayReadMore}.` : "",
                           ].filter(Boolean).join("\n")}
@@ -221,7 +222,7 @@ export default function PipelineDataFlow({ flow, onOpenFile, resolveName }) {
                           <span className="min-w-0 truncate text-[13px] font-medium text-fg">{name(node.name)}</span>
                           {/* The kind has its own line, so a long file link can never squeeze it out. */}
                           <span className="truncate text-[11px] text-muted" data-data-flow-kind-words>
-                            {node.maybeSameAs ? `may be the same as ${node.maybeSameAs}` : KIND_WORDS[node.kind]}
+                            {node.maybeSameAs ? `may be the same as ${node.maybeSameAs}` : node.mayMean ? `did you mean ${name(node.mayMean)}?` : KIND_WORDS[node.kind]}
                             {node.pipelineOnly ? " · this pipeline only" : ""}
                             {node.nameAtRunTime ? " · name set at run time" : ""}
                           </span>

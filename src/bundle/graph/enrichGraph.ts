@@ -5,7 +5,7 @@ import { dirname, extname, join, resolve } from "node:path";
 import { detectSecretInNotebook, viewsFor } from "../taskFileDetections.js";
 import { matchSecretScope } from "../resources/secretScope.js";
 import { bundleSecretScopes, type BundleGraph, type BundleGraphNode } from "./bundleGraph.js";
-import { buildPipelineDataFlow, type DataFlowFile } from "../pipelineDataFlow.js";
+import { buildPipelineDataFlow, createdNames, withoutNearNames, type DataFlowFile } from "../pipelineDataFlow.js";
 import { findLocalImports } from "../localImports.js";
 import { pipelineSettingUse } from "../pipelineSettings.js";
 import { readPipelinePython } from "../pipelinePython.js";
@@ -223,6 +223,15 @@ export async function enrichGraphWithFileContent(
       }),
   );
 
+  // A name another pipeline of the bundle creates is that pipeline's table, not a slip (#1240).
+  const flows = [...nodeMap.values()].flatMap((node) => (node.pipelineDataFlow ? [{ node, flow: node.pipelineDataFlow, names: createdNames(node.pipelineDataFlow) }] : []));
+  for (const { node, flow } of flows) {
+    if (!flow.nodes.some((item) => item.mayMean)) continue;
+    const elsewhere = new Set(flows.flatMap((other) => (other.node === node ? [] : other.names)));
+    const pipelineDataFlow = withoutNearNames(flow, elsewhere);
+    if (pipelineDataFlow !== flow) nodeMap.set(node.id, { ...node, pipelineDataFlow });
+  }
+
   return {
     ...graph,
     nodes: [...nodeMap.values()].map((node) => {
@@ -302,8 +311,9 @@ async function pipelineDataFlowOf(pipeline: BundleGraphNode, sourceSet: Pipeline
     // `target` is the older name for the schema.
     schema: text(pipeline.data.schema) ?? text(pipeline.data.target),
   });
+  const everySourceRead = !incomplete && (pipeline.pipelineLibraries ?? []).every((library) => library.checked && library.exists);
   return {
-    ...flow,
+    ...(everySourceRead ? flow : withoutNearNames(flow)),
     ...(python.modules.length > 0 ? { modules: python.modules } : {}),
     ...(incomplete ? { incomplete: true as const } : {}),
   };

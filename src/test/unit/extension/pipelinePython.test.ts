@@ -1058,6 +1058,17 @@ describe("one data flow from the files", () => {
     return { ...flow, lines: flow.edges.map((edge) => `${name.get(edge.from)} -> ${name.get(edge.to)}`).sort() };
   };
 
+  test("a read one typing mistake away from its own table, unless code may create that one (#1240)", async () => {
+    const own = `${DP}@dp.table\ndef orders_clean():\n  return spark.range(1)\n`;
+    const meant = async (text: string) => (await flowOf({ "main.py": own + text })).nodes.flatMap(({ name, mayMean }) => (mayMean ? [`${name} -> ${mayMean}`] : []));
+    for (const reads of ['spark.read.table("orders_claen")', 'dp.read("orders_claen")', 'spark.read.table("LIVE.orders_claen")', 'spark.readStream.table("orders_claen")', 'spark.sql("SELECT * FROM orders_claen")']) {
+      const report = `@dp.table\ndef report():\n  return ${reads}\n`;
+      expect(await meant(report)).toEqual(["orders_claen -> orders_clean"]);
+      expect(await meant(`${report}for t in tables():\n  @dp.table(name=t)\n  def each():\n    return spark.range(1)\n`)).toEqual([]);
+      expect(await meant(`${report}import acme\nacme.build(spark)\n`)).toEqual([]);
+    }
+  });
+
   test("names made by a project function join, also from another file", async () => {
     const flow = await flowOf({
       "lib/names.py": "def silver(t):\n  return f'{spark.conf.get(\"c\")}.silver.{t}'\n",

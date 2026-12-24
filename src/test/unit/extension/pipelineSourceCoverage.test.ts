@@ -244,3 +244,25 @@ test("a gitignored unreadable folder without a reinclude does not create a false
   const enriched = await enrichGraphWithFileContent(graph);
   expect(buildInspectorIssues(enriched, config, [], root).filter(i => i.kind === "file_scan_failed")).toEqual([]);
 });
+
+describe("a near name is only said when it can't be another table (#1240)", () => {
+  const bundle = (pipelines: Record<string, string[]>): ParsedBundleConfig => ({
+    ...configFor(),
+    resources: { pipelines: Object.fromEntries(Object.entries(pipelines).map(([key, files]) => [key, { name: key, catalog: "main", schema: "sales", libraries: files.map((file) => ({ file: { path: file } })) }])) },
+  });
+  const meant = async (config: ParsedBundleConfig) => (await inspect(config)).pipeline.pipelineDataFlow!.nodes.flatMap(({ mayMean }) => (mayMean ? [mayMean] : []));
+  beforeEach(async () => {
+    await writeFile(path.join(root, "sql", "p.sql"), "CREATE MATERIALIZED VIEW customers AS SELECT 1 AS id;\nCREATE MATERIALIZED VIEW report AS SELECT * FROM customer;\n");
+    await writeFile(path.join(root, "sql", "other.sql"), "CREATE MATERIALIZED VIEW Customer AS SELECT 1 AS id;\n");
+  });
+  test("said for a pipeline on its own, and beside one that creates other tables", async () => {
+    expect(await meant(bundle({ p: ["./sql/p.sql"] }))).toEqual(["customers"]);
+    expect(await meant(bundle({ p: ["./sql/p.sql"], q: ["./sql/anchor.sql"] }))).toEqual(["customers"]);
+  });
+  test("not said when another pipeline of the bundle creates that table", async () => {
+    expect(await meant(bundle({ p: ["./sql/p.sql"], q: ["./sql/other.sql"] }))).toEqual([]);
+  });
+  test("not said when one of its sources is missing", async () => {
+    expect(await meant(bundle({ p: ["./sql/p.sql", "./sql/gone.sql"] }))).toEqual([]);
+  });
+});
