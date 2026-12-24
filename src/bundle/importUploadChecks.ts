@@ -61,6 +61,16 @@ export function pipelineMayInstall(rawPipeline: unknown): string[] | undefined {
   return found.every((names) => names !== undefined) ? found.flat() : undefined;
 }
 
+/**
+ * Whether one of these packages may bring the module: `acme-mylib` is often where `mylib` comes
+ * from, and `PyYAML` is where `yaml` does. A package's name doesn't say what is in it, so the
+ * module's name as whole words in it is enough to say nothing.
+ */
+function mayBring(packages: readonly string[], module: string): boolean {
+  const asWords = new RegExp(`(?:^|_)(?:py)?${importName(module)}(?:_|$)`);
+  return packages.some((name) => asWords.test(name));
+}
+
 const MAX_FOLDER_FILES = 2000;
 
 /** Every file under a folder but Python's own cache; `undefined` when it can't all be read. */
@@ -91,11 +101,11 @@ export function importUploadIssues(
   bundleRoot: string,
 ): InspectorIssue[] {
   if (!found || !installed) return [];
-  const packages = new Set([...installed, ...found.installs]);
+  const packages = [...installed, ...found.installs];
   const issues = new Map<string, InspectorIssue>();
   for (const { file, line, topName, needs } of found.imports) {
     // A module that isn't uploaded has its own finding, at the line that imports it.
-    if (packages.has(importName(topName)) || exclusionOf(file)) continue;
+    if ((topName !== undefined && mayBring(packages, topName)) || exclusionOf(file)) continue;
     for (const need of needs) {
       const at = "file" in need ? need.file : need.folder;
       const missing = "file" in need ? exclusionOf(need.file) : folderExclusion(need, exclusionOf);

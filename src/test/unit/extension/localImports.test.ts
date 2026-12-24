@@ -5,7 +5,7 @@ import path from "node:path";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
 import { buildInspectorIssues } from "../../../bundle/issues.js";
-import { mayInstall, pipelineMayInstall } from "../../../bundle/importUploadChecks.js";
+import { importUploadIssues, mayInstall, pipelineMayInstall } from "../../../bundle/importUploadChecks.js";
 import { findLocalImports, packageNames } from "../../../bundle/localImports.js";
 import { oncePerNotebookLine } from "../../../bundle/repeatedFindings.js";
 
@@ -68,8 +68,13 @@ describe("a task imports a local module that deploy leaves out", () => {
     };
     expect(await withTask(() => undefined)).toBe(1);
     expect(await withTask((task) => { delete task.environment_key; task.existing_cluster_id = "0101-000000-abc"; })).toBe(0);
-    expect(await withTask((_, job) => { (job.environments as Array<{ spec: Task }>)[0]!.spec.dependencies = ["helpers==1.0"]; })).toBe(0);
-    expect(await withTask((_, job) => { (job.environments as Array<{ spec: Task }>)[0]!.spec.dependencies = ["${var.wheel}"]; })).toBe(0);
+    const withDependency = (dependency: string) => withTask((_, job) => { (job.environments as Array<{ spec: Task }>)[0]!.spec.dependencies = [dependency]; });
+    expect(await withDependency("${var.wheel}")).toBe(0);
+    // Under its own name, or as words of a longer one.
+    for (const dependency of ["helpers==1.0", "acme-helpers", "acme.helpers-core[x]>=1", "helpers_py", "PyHelpers==6.0"]) {
+      expect([dependency, await withDependency(dependency)]).toEqual([dependency, 0]);
+    }
+    for (const dependency of ["pandas", "acmehelpers", "helpers2", "help"]) expect([dependency, await withDependency(dependency)]).toEqual([dependency, 1]);
   });
 });
 
@@ -101,6 +106,7 @@ describe("the local modules a task's file imports", () => {
     ["several on one line", "import a, b", { "a.py": "", "b.py": "" }, ["a.py", "b.py"]],
     ["modules that import each other", "import a", { "a.py": "import b", "b.py": "import a" }, ["a.py", "b.py", "a.py"]],
     ["next to a pip install of something else", "# MAGIC %pip install -q other==1.0\nimport a", { "a.py": "" }, ["a.py"]],
+    ["next to the word install", "import a\nprint('pip', a)\n# then\nsteps = ['install']", { "a.py": "" }, ["a.py"]],
   ])("finds %s", async (_, main, files, expected) => {
     expect(await needs(main, files)).toEqual(expected);
   });
@@ -122,9 +128,21 @@ describe("the local modules a task's file imports", () => {
     ["a notebook that moves to another folder", "# MAGIC %cd ../lib\nimport a", { "a.py": "" }],
     ["a file handed to Spark", "sc.addPyFile('a.zip')\nimport a", { "a.py": "" }],
     ["a pip install of a local wheel", "# MAGIC %pip install ../dist/a-1.0-py3-none-any.whl\nimport a", { "a.py": "" }],
+    ["pip started as a program", 'import subprocess, sys\nsubprocess.check_call([\n    sys.executable, "-m", "pip",\n    "install", name])\nimport a', { "a.py": "" }],
+    ["pip called from code", "import pip\npip.main(['install', name])\nimport a", { "a.py": "" }],
     ["code that doesn't parse", "import a b c", { "a.py": "" }],
   ])("leaves out %s", async (_, main, files) => {
     expect(await needs(main, files)).toBeUndefined();
+  });
+
+  test("an installed package never brings what a local one imports from itself", async () => {
+    folder = mkdtempSync(path.join(os.tmpdir(), "dbi-imports-"));
+    const file = (name: string) => path.join(folder!, name);
+    mkdirSync(file("lib"));
+    for (const [name, text] of [["main.py", "import lib\nimport dates"], ["dates.py", ""], ["lib/__init__.py", "from .dates import x"], ["lib/dates.py", "x = 1"]] as const) writeFileSync(file(name), text);
+    const excluded = new Set([file("dates.py"), file("lib/dates.py")]);
+    const issues = importUploadIssues({}, await findLocalImports(file("main.py")), ["acme_dates"], (each) => (excluded.has(each) ? { rule: "gitignore", gitignoreFile: file(".gitignore") } : undefined), folder);
+    expect(issues.map((issue) => path.relative(folder!, issue.file!))).toEqual([path.join("lib", "__init__.py")]);
   });
 
   test("keeps the package but not a name its __init__.py has", async () => {

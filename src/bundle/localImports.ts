@@ -20,8 +20,8 @@ export interface LocalImport {
   /** The file with the import. */
   file: string;
   line: number;
-  /** The first part of the module's name, which an installed package may also have. */
-  topName: string;
+  /** The first part of the module's name, when an installed package may bring it: not for `from .dates import x`. */
+  topName?: string;
   needs: LocalImportNeed[];
 }
 
@@ -56,6 +56,8 @@ const STANDARD_LIBRARY = new Set((
 /** Code that changes where Python looks for modules, or adds one by hand. */
 const CHANGES_IMPORT_PATH = /\bsys\s*\.\s*(?:path|modules|meta_path|path_hooks)\b|\bfrom\s+sys\s+import\b|\badd(?:PyFile|Artifacts?|sitedir)\b|\bPYTHONPATH\b|\bchdir\b|%cd\b/;
 const PIP_INSTALL = /\bpip3?\s+install\s+(.*)$/gm;
+/** pip started from code, such as `[sys.executable, "-m", "pip", "install", name]` or `pip.main(["install", name])`. */
+const PIP_FROM_CODE = /\bpip3?\b[^#]{0,40}?["']install["']/;
 
 /**
  * The import names a pip requirement may supply; `undefined` when it can't be told: a local file
@@ -76,7 +78,7 @@ export const importName = (name: string) => name.toLowerCase().replace(/[-.]+/g,
 
 /** The packages code installs; `undefined` when it may install or find a module the files don't show. */
 function installsIn(document: string): string[] | undefined {
-  if (CHANGES_IMPORT_PATH.test(document) || /\binstallPyPI\b|\bdbutils\.library\.install\b/.test(document)) return undefined;
+  if (CHANGES_IMPORT_PATH.test(document) || PIP_FROM_CODE.test(document) || /\binstallPyPI\b|\bdbutils\.library\.install\b/.test(document)) return undefined;
   const names: string[] = [];
   for (const [, requirement] of document.matchAll(PIP_INSTALL)) {
     const found = packageNames(requirement!);
@@ -182,7 +184,7 @@ export async function findLocalImports(taskFile: string, alsoRuns: readonly stri
         // A file with the notebook header can't be imported, uploaded or not.
         const texts = await Promise.all(local.runs.map((run) => readFile(run, "utf8")));
         if (texts.some((run) => /^\s*# Databricks notebook source/.test(run))) continue;
-        imports.push({ file, line: sourceLineAt(views, start), topName: parts[0] ?? "", needs: local.needs });
+        imports.push({ file, line: sourceLineAt(views, start), ...(dots === 0 ? { topName: parts[0]! } : {}), needs: local.needs });
         for (const run of local.runs) {
           if (seen.has(run)) continue;
           seen.add(run);
