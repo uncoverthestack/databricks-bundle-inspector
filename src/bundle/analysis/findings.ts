@@ -173,6 +173,8 @@ export interface InspectorIssue {
   endColumn?: number;
   yamlPath?: string;
   fixHint?: string;
+  /** What holds for this task alone, said right before the fix in its details. Not in a list that has one line for several tasks. */
+  taskHint?: string;
   fix?: IssueFix;
   /** For a rejected `depends_on` entry: the task it names and the outcome written. */
   dependency?: { taskKey: string; outcome?: string };

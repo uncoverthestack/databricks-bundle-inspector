@@ -18,7 +18,7 @@ import { rejectedVariable, suggestReference } from "./settingVariables.js";
 import { notebookHeaderFor, NOTEBOOK_MARKER_RULE_CLI_VERSION, type NotebookHeaderRule, type NotebookPathProblem } from "./notebookFiles.js";
 import { createSyncExclusion, ignoreFileLabel, syncsFromBundleRoot, type SyncExclusion, type UploadSyncLimitation } from "./syncRules.js";
 import { globSync, hasGlobCharacters } from "./goGlob.js";
-import { importUploadIssues, mayInstall, pipelineMayInstall } from "./importUploadChecks.js";
+import { importUploadIssues, otherSources, pipelineOtherSources } from "./importUploadChecks.js";
 import { mayBeBuilt, requirementsFile, wheelBuildHint } from "./localLibraries.js";
 import { findUnloadedResourceFiles, readIncludeEntries } from "./includeFiles.js";
 import { writtenValueAt } from "./quickFix.js";
@@ -947,7 +947,7 @@ function buildInspectorIssuesIndexed(
           const imports = nodeWithId(graph, `file:${ref.resolvedPath}`)?.codeFacts?.localImports;
           if (!imports) continue;
           const rawJob = nodeWithId(graph, task.parentId ?? data.parentJobId)?.data;
-          issues.push(...importUploadIssues({ taskId: task.id, taskName: task.displayName, yamlPath: ref.yamlPath }, imports, mayInstall(rawPart, rawJob), syncExclusionOf, bundleRoot));
+          issues.push(...importUploadIssues({ taskId: task.id, taskName: task.displayName, yamlPath: ref.yamlPath }, imports, otherSources(rawPart, rawJob), syncExclusionOf, bundleRoot));
         }
       }
     }
@@ -1324,8 +1324,8 @@ function buildInspectorIssuesIndexed(
   for (const pipeline of graph.nodes) {
     if (!pipeline.pipelineLocalImports) continue;
     const owner = { resourceId: pipeline.id, yamlPath: `${pipeline.id}.libraries` };
-    const installed = pipelineMayInstall(pipeline.data);
-    const found = pipeline.pipelineLocalImports.flatMap((imports) => importUploadIssues(owner, imports, installed, syncExclusionOf, bundleRoot));
+    const sources = pipelineOtherSources(pipeline.data);
+    const found = pipeline.pipelineLocalImports.flatMap((imports) => importUploadIssues(owner, imports, sources, syncExclusionOf, bundleRoot));
     // One finding per module, at the first source that imports it.
     issues.push(...found.filter((issue, index) => found.findIndex((other) => other.id === issue.id) === index));
   }
