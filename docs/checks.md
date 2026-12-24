@@ -78,6 +78,7 @@ A task installs a local wheel or JAR that isn't there, or a job environment list
 - **Built at deploy:** deploy builds artifacts before it checks these files, so no finding is shown for a file deploy may build: in an artifact's `files` folder, in `<path>/dist` for a `whl` artifact, in `dist` when there are no `artifacts` and a `setup.py` in the bundle root, or anywhere when an `experimental.scripts` build hook (`preinit`, `prebuild`, `postbuild`) or an artifact with a `build` and no `files` is set.
 - **A `pyproject.toml` project:** with no `artifacts` and no `setup.py`, deploy builds no wheel, so a missing `.whl` is reported, and the fix says why: build it before deploy (for example `uv build --wheel`), or add an `artifacts` entry with `build: uv build --wheel`. An artifact of type `whl` without `build` runs `setup.py bdist_wheel` (checked in the Databricks CLI's source, v1.28.0).
 - **Fix:** build the library, or correct the path. Paths are relative to the YAML file they are written in.
+- **A package with a space around it**, such as `" pandas==2.0"`, is a file to the Databricks CLI before v1.32.0, and gets the error only there (#1236; checked by deploying to a pretend workspace, v1.31.0, v1.32.0 and v1.33.0, 2026-12-24).
 - **Not checked:** `-r` and `-e` paths (a missing requirements file already fails `bundle validate`), cluster libraries and pipeline environment dependencies.
 
 ### `not_a_notebook`

@@ -36,6 +36,11 @@ describe("isLocalDependency, as the CLI's IsLibraryLocal", () => {
     expect(isLocalDependency(dependency)).toBe(false);
   });
 
+  test.each([" pandas==2.0", "pandas==2.0 "])("%j is a file only before CLI v1.32.0", (dependency) => {
+    expect(["v1.31.0", "v1.32.0", "v1.33.0", undefined].map((version) => isLocalDependency(dependency, version))).toEqual([true, false, false, false]);
+    expect(isLocalDependency(" dist/a.whl")).toBe(true);
+  });
+
   test("wheel extras are left out before matching", () => {
     expect(withoutWheelExtras("./dist/a-0.1-py3-none-any.whl[extra,other]")).toBe("./dist/a-0.1-py3-none-any.whl");
     expect(withoutWheelExtras("./dist/[x]/a.whl")).toBe("./dist/[x]/a.whl");
