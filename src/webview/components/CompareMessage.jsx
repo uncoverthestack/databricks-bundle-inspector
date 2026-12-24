@@ -1,7 +1,7 @@
 // @ts-check
 import { GitBranch } from "lucide-react";
 import { oldVersionWords, versusWords } from "../../shared/comparedWith";
-import { cannotCompareWords } from "../lib/compareWords";
+import { cannotCompareWords } from "../../bundle/diff/words/compareWords";
 
 /** @typedef {import("../../shared/changesMessages").ChangesMessage} ChangesMessage */
 /** @typedef {import("../../shared/changesMessages").CompareChoice} CompareChoice */
@@ -17,7 +17,7 @@ const offerWords = ({ startBranch }) => ({
 });
 
 /** What went wrong, in words. Nothing while a comparison is running. */
-/** @param {ChangesMessage} message @returns {import("../lib/compareWords").CannotCompareWords | undefined} */
+/** @param {ChangesMessage} message @returns {import("../../bundle/diff/words/compareWords").CannotCompareWords | undefined} */
 function wordsOf(message) {
   if (message.state === "cannotCompare") return cannotCompareWords(message.reason, message.comparedWith);
   if (message.state === "failed") return { title: "The inspector couldn't finish the comparison.", next: "This is a fault in the inspector, not in the bundle.", message: message.message, offers: [] };

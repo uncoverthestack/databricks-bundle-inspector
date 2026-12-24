@@ -1,0 +1,180 @@
+import { describe, expect, test } from "@jest/globals";
+import type { ChangedFile } from "../../../bundle/diff/bundleDiff.js";
+import { mermaidText } from "../../../cli/changesGraph.js";
+import { changesMarkdown, LONGEST_REPORT, type BundleChanges } from "../../../cli/changesMarkdown.js";
+import { neutraliseCommands } from "../../../cli/formats.js";
+import { changedBundle } from "../../changedBundle.js";
+
+const TARGETS = "targets: { dev: {}, prod: {} }\n";
+const task = (key: string, more = "", after = "") => `{ task_key: ${key}, ${after ? `depends_on: [{ task_key: ${after} }], ` : ""}notebook_task: { notebook_path: ./${key}.py }${more ? `, ${more}` : ""} }`;
+const job = (tasks: string[], more = "") => `jobs: { nightly: { ${more}tasks: [${tasks.join(", ")}] } }`;
+const bundle = (resources: string, more = "") => `bundle: { name: shop }\n${more}resources: { ${resources} }\n${more.includes("targets:") ? "" : TARGETS}`;
+
+async function compared(old: string, now: string, changedFiles: ChangedFile[] = [], more: { path?: string; name?: string } = { name: "shop" }): Promise<BundleChanges> {
+  const { diff, drawn } = await changedBundle(old, now, { changedFiles });
+  return { path: ".", ...more, diff, comparedWith: "main", versions: { old: drawn.old, now: drawn.now.config } };
+}
+const written = (...bundles: BundleChanges[]) => changesMarkdown({ version: "1.2.3", databricksCli: "v1.33.0", bundles });
+const report = async (old: string, now: string, files?: ChangedFile[]) => written(await compared(old, now, files));
+const linesWith = (text: string, words: string) => text.split("\n").filter((line) => line.includes(words));
+const graphsIn = (text: string) => [...text.matchAll(/```mermaid\n([\s\S]*?)\n```/g)].map((match) => match[1]!);
+
+describe("the change report (#104)", () => {
+  test("a small change, as a reviewer sees it", async () => {
+    const old = bundle(`${job([task("load"), task("clean", "", "load"), task("export", "", "load")])}, schemas: { raw: { name: raw, catalog_name: c } }, volumes: { files: { name: f, catalog_name: c, schema_name: s } }`);
+    const now = bundle(`${job([task("load", "max_retries: 2"), task("clean", "timeout_seconds: 60"), task("check", "", "clean")], "max_concurrent_runs: 3, ")}, schemas: { raw: { name: raw, catalog_name: c } }`);
+    expect(await report(old, now, [{ file: "load.py", change: "changed", lines: { added: 4, removed: 1 } }])).toBe(`## Bundle changes: shop
+
+Compared with \`main\` (c): **8 changes** in 2 resources. No changes found in 1 other resource.
+
+**Check before you deploy**
+
+- volume ~~files~~ removed. The next deploy may delete this volume.
+
+| Resource | Changes |
+| --- | --- |
+| job nightly | 7 changes |
+| volume files | removed |
+
+<details open><summary><b>job nightly</b>: 7 changes</summary>
+
+\`\`\`mermaid
+flowchart LR
+  t0["load<br>2 changes"]:::changed
+  t1["clean<br>2 changes"]:::changed
+  t2["check<br>new"]:::added
+  t3["export<br>removed"]:::removed
+  t0 -. removed .-> t1
+  t0 -.-> t3
+  t1 ==> t2
+  classDef changed stroke-width:3px
+  classDef added stroke:#2da44e,stroke-width:3px
+  classDef removed stroke:#cf222e,stroke-width:3px,stroke-dasharray:5
+\`\`\`
+
+- task load: max\\_retries added: 2
+- task clean: no longer waits for task ~~load~~
+- task clean: timeout\\_seconds added: 60
+- task ~~export~~ removed
+- task check added
+- max\\_concurrent\\_runs added: 3
+- task load: load.py changed, 4 lines added, 1 removed
+
+</details>
+
+**Not compared**
+
+- Notebooks and other files may still use the old name of volume files. Search for it there.
+
+<sub>Values are shown with no target applied, except below a target's name. Databricks Bundle Inspector 1.2.3, Databricks CLI v1.33.0.</sub>
+`);
+  });
+
+  test("a bundle without a job has no graph, and every change in it", async () => {
+    const text = await report(bundle("schemas: { a: { name: a, catalog_name: c, comment: one } }, dashboards: { d: { display_name: d, warehouse_id: w, file_path: ./d.lvdash.json } }"), bundle("schemas: { a: { name: a, catalog_name: c, comment: two } }, dashboards: { d: { display_name: d, warehouse_id: x, file_path: ./d.lvdash.json } }"));
+    expect(graphsIn(text)).toEqual([]);
+    expect(linesWith(text, "| ")).toEqual(["| Resource | Changes |", "| --- | --- |", "| schema a | comment changed: ~~one~~ → two |", expect.stringMatching(/^\| dashboard d \| warehouse.*~~w~~ → x \|$/)]);
+  });
+
+  test("one shared cluster of a thousand tasks is one line, and says how many use it", async () => {
+    const tasks = Array.from({ length: 1000 }, (_, index) => task(`t${index}`, "job_cluster_key: main", index > 0 ? `t${index - 1}` : ""));
+    const at = (workers: number) => bundle(job(tasks, `job_clusters: [{ job_cluster_key: main, new_cluster: { num_workers: ${workers} } }], `));
+    const text = await report(at(2), at(8));
+    expect(linesWith(text, "num")).toEqual(["| job nightly | cluster main: num\\_workers changed: ~~2~~ → 8, used by 1000 tasks |"]);
+    expect([graphsIn(text), text.length < 1000]).toEqual([[], true]);
+  }, 30_000);
+
+  test("a commit that touches every task says the same change once, and leaves the graph out with the reason", async () => {
+    const all = (more: (index: number) => string) => bundle(job(Array.from({ length: 60 }, (_, index) => task(`t${index}`, more(index), index > 0 ? `t${index - 1}` : ""))));
+    const same = await report(all(() => ""), all(() => "max_retries: 2"));
+    expect(linesWith(same, "max")).toEqual(["| job nightly | 60 tasks (t0, t1, t2, t3, t4 and 55 more): max\\_retries added: 2 |"]);
+    const each = await report(all(() => ""), all((index) => `max_retries: ${index + 1}, timeout_seconds: 60`));
+    expect(linesWith(each, "No graph here")).toEqual(["No graph here: with its 60 tasks, the graphs of this report would have more than 30."]);
+    expect(linesWith(each, "- task t")).toHaveLength(39);
+    expect(linesWith(each, "timeout")).toEqual(["- 60 tasks (t0, t1, t2, t3, t4 and 55 more): timeout\\_seconds added: 60"]);
+    expect([linesWith(each, " more"), graphsIn(each)]).toEqual([expect.arrayContaining(["- and 21 more"]), []]);
+  });
+
+  test("the graphs of all jobs together have room for 30 tasks", async () => {
+    const jobs = (more: string) => bundle(`jobs: { ${["a", "b", "c"].map((key) => `${key}: { tasks: [${Array.from({ length: 12 }, (_, index) => task(`${key}${index}`, more && `${more}, description: ${key}${index}`, index > 0 ? `${key}${index - 1}` : "")).join(", ")}] }`).join(", ")} }`);
+    const text = await report(jobs(""), jobs("max_retries: 1"));
+    expect(graphsIn(text)).toHaveLength(2);
+    expect(linesWith(text, "No graph here: with its 12 tasks")).toHaveLength(1);
+  });
+
+  test("a variable used by many types of resource is one change", async () => {
+    const at = (catalog: string) => bundle(
+      `schemas: { ${Array.from({ length: 6 }, (_, index) => `s${index}: { name: s${index}, catalog_name: "\${var.catalog}" }`).join(", ")} }, volumes: { v: { name: v, catalog_name: "\${var.catalog}", schema_name: s } }, pipelines: { p: { name: p, catalog: "\${var.catalog}" } }`,
+      `variables: { catalog: { default: ${catalog} } }\n`,
+    );
+    const text = await report(at("one"), at("two"));
+    expect(text).toContain("**1 change** in 8 resources.");
+    expect(linesWith(text, "variable catalog")).toEqual([
+      "- variable catalog: catalog\\_name changed: ~~one~~ → two. The next deploy may delete and recreate 6 schemas and 1 volume. (s0, s1, s2, s3, s4 and 2 more)",
+      "- pipeline p: catalog changed: ~~one~~ → two, from variable catalog. The next deploy may delete and recreate this pipeline.",
+      "- variable catalog changed: ~~one~~ → two, used by 8 resources",
+    ].filter((line) => text.includes(line)));
+    expect(linesWith(text, "| ")).toEqual([]);
+  });
+
+  test("the same edit in three resources is one line, not three rows", async () => {
+    const at = (more: string) => bundle(`jobs: { ${["a", "b", "c"].map((key) => `${key}: { name: ${key}${more} }`).join(", ")} }`);
+    const text = await report(at(""), at(", max_concurrent_runs: 2"));
+    expect(linesWith(text, "max")).toEqual(["- 3 jobs (a, b and c): max\\_concurrent\\_runs added: 2"]);
+    expect(linesWith(text, "| ")).toEqual([]);
+  });
+
+  test("what only some targets have is below their names, once for those with the same", async () => {
+    const at = (runs: string) => `bundle: { name: shop }\nresources: { jobs: { a: { name: a } } }\ntargets: { dev: {}, ${["test", "prod"].map((name) => `${name}: { resources: { jobs: { a: { ${runs} } } } }`).join(", ")} }\n`;
+    const text = await report(at("max_concurrent_runs: 1"), at("max_concurrent_runs: 4"));
+    expect(text).toContain("No changes here.");
+    expect(text).toContain("**Targets test and prod: 1 more change**\n\n- job a: max\\_concurrent\\_runs changed: ~~1~~ → 4\n");
+  });
+
+  test("text from a bundle stays text", async () => {
+    const evil = "<img src=x onerror=alert(1)> [a](https://example.com) @someone #12 | `x` **b** https://example.com";
+    const resources = (comment: string) => bundle(`schemas: { a: { name: a, catalog_name: c, comment: ${JSON.stringify(comment)}, properties: { ${JSON.stringify("</summary>")}: x${comment.length} } } }, ${job([`{ task_key: ${JSON.stringify(`</details>\n::error::${evil}`)}, max_retries: ${comment.length} }`])}`);
+    const text = neutraliseCommands(await report(resources("one"), resources(`${evil}\n\n# Title\n::warning::x`)));
+    expect(text).not.toMatch(/<img|(?<!\\)\]\(|@someone|(?:^|[^\w])#12|https:\/\/|^# Title|^\s*::/m);
+    expect(text.match(/<\/?(?:details|summary)[^>]*>/g)).toEqual(["<details open>", "<summary>", "</summary>", "</details>"]);
+    for (const row of linesWith(text, "| schema")) expect(row.replaceAll("\\|", "").split("|")).toHaveLength(4);
+  });
+
+  test("no value of a secret, also not in the name of a task", async () => {
+    const at = (value: string) => bundle(`secrets: { k: { scope: s, name: k, value: ${value} } }, ${job([task("load", "max_retries: 1"), `{ task_key: ${value}, max_retries: ${value.length} }`, task("last", `max_retries: ${value.length}`, value)])}`);
+    const text = await report(at("hunter2"), at("hunter22"));
+    expect(text).not.toContain("hunter");
+    expect(text).toContain("last");
+  });
+
+  test("too long for a comment: single resources go first, and the warnings always stay", async () => {
+    const long = "x".repeat(150);
+    const many = (value: string) => bundle(`volumes: { ${value === "a" ? "gone: { name: g, catalog_name: c, schema_name: s }, " : ""}keep: { name: k, catalog_name: c, schema_name: s } }, jobs: { ${Array.from({ length: 12 }, (_, index) => `j${index}: { tasks: [${Array.from({ length: 20 }, (__, at) => task(`t${at}`, `description: ${value}${index}${at}${long}`)).join(", ")}] }`).join(", ")} }`);
+    const one = await compared(many("a"), many("b"), [], { path: "x" });
+    const text = written(one);
+    expect(text.length).toBeLessThanOrEqual(LONGEST_REPORT);
+    expect(text).toContain("The next deploy may delete this volume.");
+    expect(text).toMatch(/The details of \d+ more resources are left out: the report would be too long for a comment\./);
+    expect(text.match(/<details/g)!.length).toBe(text.match(/<\/details>/g)!.length);
+    // Hundreds of such bundles: still one report that fits, and says where it stops.
+    const all = written(...Array.from({ length: 250 }, () => one));
+    expect(all.length).toBeLessThanOrEqual(LONGEST_REPORT);
+    expect(all).toContain("The report was too long and stops here.");
+  });
+
+  test("bundles without changes are named on one line, and one that can't be compared says why", async () => {
+    const same = bundle("jobs: { a: { name: a } }");
+    const quiet = (path: string) => compared(same, same, [], { path });
+    expect(written(await quiet("etl"), await quiet("ml"))).toMatch(/^## Bundle changes\n\nNo settings changed in `etl` and `ml`\.\n/);
+    const text = written({ path: "new", notCompared: ["This bundle is new: everything in it is added."] }, await quiet("ml"));
+    expect(text).toMatch(/^## Bundle changes: `new`\n\nThis bundle is new: everything in it is added\.\n\nNo settings changed in `ml`\.\n/);
+  });
+});
+
+test("a name in a graph is only ever text", () => {
+  expect(mermaidText("load_sales-1")).toBe("load_sales-1");
+  expect(mermaidText('a"]; click')).toBe("a#34;#93;#59; click");
+  expect(mermaidText("fa:fa-car")).toBe("fa#58;\u200bfa-car");
+  expect(mermaidText("x".repeat(60))).toBe(`${"x".repeat(39)}#8230;`);
+  expect(mermaidText("a\nb")).toBe("a#10;b");
+});

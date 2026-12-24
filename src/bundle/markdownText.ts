@@ -25,10 +25,20 @@ export function withoutAutolinks(text: string): string {
 /**
  * `#12` with a zero-width space after the `#`, so GitHub doesn't link it to an issue or pull
  * request. Checked with GitHub's renderer: a backslash before the `#` still links, the space
- * doesn't. `run#12` is never linked, so only a `#` at the start or after a non-word character.
+ * doesn't. `owner/repository#12` and `user#12` can be links to another repository, and `GH-12` is
+ * the same as `#12`.
  */
 export function withoutIssueReferences(text: string): string {
-  return text.replace(/(^|[^\w])#(?=\d)/g, "$1#\u200b");
+  return text.replace(/#(?=\d)/g, "#\u200b").replace(/\b(GH)-(?=\d)/gi, "$1\u200b-");
+}
+
+/**
+ * GitHub shows `$x^2$` and `$$x$$` as a formula, also with a backslash before the `$`. With a zero-width
+ * space on both sides of it, it stays text. `${var.a}.${var.b}` never becomes a formula, so it is left as it is.
+ * Two of the bundle's own `$${var.a}` on a line can.
+ */
+export function withoutFormulas(text: string): string {
+  return text.replace(/\$(?!\{)/g, "\u200b$$\u200b");
 }
 
 /**
@@ -43,7 +53,7 @@ export function withoutDevUser(text: string): string {
 
 /** HTML and Markdown escaped, on one line. `|` too, for table cells. Not for code spans, which show text as it is. */
 export function escapeMarkdown(text: string): string {
-  return withoutIssueReferences(withoutAutolinks(
+  return withoutFormulas(withoutIssueReferences(withoutAutolinks(
     withoutMentions(
       withVisibleDirectionControls(text)
         .replaceAll("&", "&amp;")
@@ -54,7 +64,7 @@ export function escapeMarkdown(text: string): string {
         .replaceAll("|", "\\|")
         .replace(/\r\n?|\n/g, " "),
     ),
-  ));
+  )));
 }
 
 /** Inline code on one line. Table cells need a GFM pipe escape; prose code spans do not. */

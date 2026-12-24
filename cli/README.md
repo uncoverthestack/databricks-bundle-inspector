@@ -6,12 +6,13 @@
 
 Find Databricks bundle problems before you deploy, including ones `databricks bundle validate` misses, from a terminal or a CI pipeline.
 
-It runs the same checks as the [Databricks Bundle Inspector extension](https://marketplace.visualstudio.com/items?itemName=UncoverTheStack.databricks-bundle-inspector) for VS Code, on every Declarative Automation Bundle (formerly Databricks Asset Bundle) under a folder, and exits with `1` when it finds errors, so a pull request can fail before anything is deployed.
+It runs the same checks as the [Databricks Bundle Inspector extension](https://marketplace.visualstudio.com/items?itemName=UncoverTheStack.databricks-bundle-inspector) for VS Code, on every Declarative Automation Bundle (formerly Databricks Asset Bundle) under a folder, and exits with `1` when it finds errors, so a pull request can fail before anything is deployed. It can also [report what a pull request changes](#what-a-pull-request-changes) in each bundle.
 
 ## Requirements
 
 - **The [Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install), `v0.299.0` or newer.** The inspector runs `databricks bundle validate` to read each bundle exactly as a deploy would. No sign-in is needed.
 - Node.js 22 or newer.
+- For `changes`: Git, and Databricks CLI `v1.26.0` or newer.
 
 ## Run it
 
@@ -53,6 +54,55 @@ jobs:
 
 In other CI systems, install the Databricks CLI the way you do for `bundle deploy`, then run the same command with `--format text`, `markdown` or `json`.
 
+## What a pull request changes
+
+`changes` writes what a branch adds, removes and changes in each bundle, as Markdown a reviewer can read without knowing the YAML. It is the [Bundle Changes tab](https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/docs/usage.md#bundle-changes) of the VS Code extension as a report:
+
+```sh
+npx @uncoverthestack/databricks-bundle-inspector changes
+```
+
+```text
+## Bundle changes: etl
+
+Compared with `main` (1d0c774): **3 changes** in 2 resources. No changes found in 5 other resources.
+
+**Check before you deploy**
+
+- volume ~~raw\_files~~ removed. The next deploy may delete this volume.
+
+| Resource | Changes |
+| --- | --- |
+| job nightly | 2 changes |
+| volume raw\_files | removed |
+```
+
+Below the table, each job has its changes one by one, also those of notebooks and other files its tasks use, and a graph of the changed tasks with the tasks before and after them. A setting that differs for one target is listed under that target. What the report can't compare, such as jobs defined in Python, is listed at the end.
+
+To put it on the summary page of every pull request's run:
+
+```yaml
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the pull request, and the commit it is compared with
+      - uses: databricks/setup-cli@12452ad4003a2dd61d5a7cee30bc068f750a2e00 # v1.27.0
+      - run: npx @uncoverthestack/databricks-bundle-inspector@<version> changes --format github
+```
+
+The job needs no secret, no sign-in and no permission to write. Use the `pull_request` event, as above. `pull_request_target` runs with your repository's secrets, so never check out a pull request's code in it.
+
+- **What it compares with.** In a pull request, the branch it is for. Elsewhere, where Git says your branch was made from, with what you saved but didn't commit. `--base main` names another branch, a tag or a commit.
+- **It never fails on what it finds.** Changes aren't mistakes: the exit code is `0`, also with a warning in the report. It is `1` when a bundle doesn't load.
+- **Only bundles that are there now** are in the report. One whose whole folder the branch deletes isn't.
+- **It fits in a comment.** GitHub refuses comments over 65,536 characters, so the report stays under 65,000. When there is more to say, the details of some resources are left out, and it says so. `--output changes.md` writes it to a file.
+
 ## What it catches
 
 Problems that pass `databricks bundle validate` and only fail when you deploy or run the job:
@@ -82,6 +132,8 @@ A target that can't be checked is never replaced by the preview: no sign-in, a p
 
 ## Options
 
+For `check`:
+
 | Option | Default | |
 | --- | --- | --- |
 | `--format <text\|json\|markdown\|github>` | `text` | How to print the findings |
@@ -93,6 +145,15 @@ A target that can't be checked is never replaced by the preview: no sign-in, a p
 | `--show-ignored` | | List what a `# dabi-ignore` comment hides, not only how many |
 | `--no-color` | | Plain text. Also when `NO_COLOR` is set or the output isn't a terminal |
 
+For `changes`:
+
+| Option | Default | |
+| --- | --- | --- |
+| `--base <branch\|commit>` | the start of the pull request or the branch | Compare with where this branch left another one |
+| `--format <markdown\|github>` | `markdown` | `github` puts the report on the run's summary page, and one line in the log |
+| `--output <file>` | | Write the report to a file instead of the terminal |
+| `--databricks-cli <path>` | `databricks` on `PATH` | The Databricks CLI to run |
+
 `--format json` has a `schemaVersion`, so scripts can rely on its shape. New fields can be added under the same version; a field that is removed or changes meaning raises it. Each bundle lists its findings in `findings` (with `fix`, how to fix it, when the check has advice, and `tasks` in place of `task` when several tasks run the notebook with the mistake) and what the checks couldn't look at in `notChecked` (`reason`, `message`, and `file`, `line`, `task` when known). Findings hidden by a comment are in `ignored`, never in `findings`.
 
 ## Ignoring a finding
@@ -103,18 +164,19 @@ Put `# dabi-ignore` (`-- dabi-ignore` in SQL) on the line of a finding you accep
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Nothing at or above `--fail-on` |
-| `1` | Findings at or above `--fail-on`, including errors the Databricks CLI reports |
+| `0` | `check`: nothing at or above `--fail-on`. `changes`: the report is written |
+| `1` | `check`: findings at or above `--fail-on`, including errors the Databricks CLI reports. `changes`: a bundle doesn't load, so its changes aren't known |
 | `2` | Wrong usage, no bundle found, or a `--target` the bundle doesn't have |
-| `3` | Setup problem: no Databricks CLI, one older than `v0.299.0`, or no working sign-in for `--target` |
+| `3` | Setup problem: no Databricks CLI, one older than `v0.299.0` (`v1.26.0` for `changes`), no working sign-in for `--target`, or no commit to compare with |
 | `4` | The inspector itself failed |
 
 ## Safety
 
-- It runs one program, the Databricks CLI, and only `databricks bundle validate`. Nothing is deployed, planned or run. It sets `DATABRICKS_BUNDLE_RESTRICTED_CODE_EXECUTION`, so the CLI doesn't run scripts or Python a bundle asks it to run.
-- It writes nothing into your bundle folders.
+- It runs the Databricks CLI, and only `databricks bundle validate`. `changes` also runs Git, to read the older version. Nothing is deployed, planned or run. It sets `DATABRICKS_BUNDLE_RESTRICTED_CODE_EXECUTION`, so the CLI doesn't run scripts or Python a bundle asks it to run.
+- It writes nothing into your bundle folders. `changes` puts a copy of the older version in the system's temporary folder and removes it afterwards.
 - No telemetry, and no network calls of its own. Only with `--target` does the Databricks CLI contact your workspace.
 - Names and messages from a bundle are printed as text: never a link, a mention or a GitHub workflow command.
+- The `changes` report never shows the value of a `secrets` resource or of a variable marked `sensitive`, only that it changed.
 - The package has no dependencies: `dist/cli.cjs` is one readable file, and `dist/tree-sitter/` holds the Python parser it loads (a JavaScript file and two WebAssembly files, which only read code). The libraries in both are listed in `THIRD_PARTY_NOTICES.md`.
 
 ## Versions

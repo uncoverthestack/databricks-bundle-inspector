@@ -2,7 +2,9 @@
 
 import { appendFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { HELP, parseCliArgs, type CheckOptions } from "./args.js";
+import { HELP, parseCliArgs, type ChangesOptions, type CheckOptions } from "./args.js";
+import { changesIn, summaryFile } from "./changes.js";
+import { changesMarkdown } from "./changesMarkdown.js";
 import { checkBundles, findDatabricksCli } from "./check.js";
 import { discoverBundles } from "./discover.js";
 import { exitCodeFor, formatMarkdown, formatReport, neutraliseCommands } from "./formats.js";
@@ -60,6 +62,32 @@ async function check(options: CheckOptions, io: CliIo): Promise<number> {
   return exitCodeFor(outcome.report, options.failOn);
 }
 
+async function changes(options: ChangesOptions, io: CliIo): Promise<number> {
+  const discovery = discoverBundles(options.paths, io.cwd);
+  if (!discovery.ok) {
+    io.stderr(`${discovery.message}\n`);
+    return EXIT.usage;
+  }
+  const cli = await findDatabricksCli(options.databricksCli, io.cwd);
+  if (!cli.ok) {
+    io.stderr(`${cli.message}\n`);
+    return EXIT.setup;
+  }
+  const outcome = await changesIn(discovery.roots, { base: options.base, databricksCli: cli.path }, io.cwd, io.env, VERSION);
+  if (!outcome.ok) {
+    io.stderr(`${outcome.message}\n`);
+    return EXIT.setup;
+  }
+  const text = neutraliseCommands(changesMarkdown(outcome.report));
+  const summary = options.format === "github" ? summaryFile(io.env, io.cwd) : undefined;
+  if (options.output) writeFileSync(path.resolve(io.cwd, options.output), text);
+  if (summary !== undefined) appendFileSync(summary, text);
+  // The report has names from the bundle in it, so it stays out of a CI log when it has another place.
+  if (options.output || summary !== undefined) io.stdout(`Databricks Bundle Inspector: the report on ${outcome.report.bundles.length === 1 ? "1 bundle" : `${outcome.report.bundles.length} bundles`} is ${summary !== undefined ? "on the run's summary page" : "written"}.\n`);
+  else io.stdout(text);
+  return outcome.isBroken ? EXIT.findings : EXIT.ok;
+}
+
 /** Runs one command. Returns the exit code; never throws. */
 export async function runCli(argv: readonly string[], cliIo: CliIo): Promise<number> {
   // Error messages quote paths and names from the bundle's folder, so they get the same
@@ -76,10 +104,11 @@ export async function runCli(argv: readonly string[], cliIo: CliIo): Promise<num
     case "usage_error":
       io.stderr(`${args.message}\n\n${HELP}`);
       return EXIT.usage;
-    case "check": {
+    case "check":
+    case "changes": {
       const restore = silenceCoreLogs();
       try {
-        return await check(args, io);
+        return await (args.command === "check" ? check(args, io) : changes(args, io));
       } catch (error) {
         io.stderr(`The inspector failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
         return EXIT.failed;

@@ -3,10 +3,10 @@ import { buildBundleOverview } from "../../bundle/bundleOverview.js";
 import { compareVersions } from "../../bundle/diff/compareVersions.js";
 import { WrittenBundle } from "../../bundle/diff/writtenBundle.js";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
-import { changeAsText, placeChanges, scopeOf } from "../../webview/lib/bundleChanges.js";
-import { placeSettings } from "../../webview/lib/bundleSettings.js";
+import { changeAsText, placeChanges, scopeOf } from "../../bundle/diff/words/bundleChanges.js";
+import { placeSettings } from "../../bundle/diff/words/bundleSettings.js";
 import { OWN_NAMES } from "../../bundle/diff/ownNames.js";
-import { sentenceOf } from "../../webview/lib/changeWords.js";
+import { sentenceOf } from "../../bundle/diff/words/changeWords.js";
 import { BundleSchema, databricksCli, inParallel, valuePairs } from "./bundleSchemaSettings.js";
 import { cliIsAtLeast } from "./cliVersion.js";
 

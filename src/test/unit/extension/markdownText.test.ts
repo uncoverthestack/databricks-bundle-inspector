@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { escapeMarkdown, markdownCode, withoutAutolinks, withoutMentions } from "../../../bundle/markdownText.js";
+import { escapeMarkdown, markdownCode, withoutAutolinks, withoutFormulas, withoutIssueReferences, withoutMentions } from "../../../bundle/markdownText.js";
 
 describe("markdownText (#473)", () => {
   test("a mention notifies no one, and an email or a lone @ stays readable", () => {
@@ -80,5 +80,29 @@ describe("a lone carriage return never starts a new line", () => {
   test("escapeMarkdown and markdownCode flatten \\r", () => {
     expect(escapeMarkdown("a\rb")).not.toMatch(/\r/);
     expect(markdownCode("a\rb")).not.toMatch(/\r/);
+  });
+});
+
+// GitHub's renderer (POST /markdown, gfm, 2026-12-24): each input was a formula or a link as written, and
+// text with the spaces. A backslash or an HTML code for the dollar sign was still a formula.
+describe("formulas and GH-12 stay text (#104)", () => {
+  const ZW = "\u200b";
+  const DOLLAR = `${ZW}$${ZW}`;
+  test.each([
+    ["$x^2$", `${DOLLAR}x^2${DOLLAR}`],
+    ["AS $$ return 1 $$", `AS ${DOLLAR}${DOLLAR} return 1 ${DOLLAR}${DOLLAR}`],
+    ["${a}$x$", "${a}" + `${DOLLAR}x${DOLLAR}`],
+    ["$${a} $${b}", DOLLAR + "${a} " + DOLLAR + "${b}"],
+  ])("%s", (input, expected) => {
+    expect(withoutFormulas(input)).toBe(expected);
+    expect(escapeMarkdown(input)).toBe(expected);
+  });
+
+  test("a value with variables is left as it is: GitHub never shows one as a formula", () => {
+    for (const text of ["${var.a}.${var.b}", "s3://${var.a}/${var.b}/"]) expect(withoutFormulas(text)).toBe(text);
+  });
+
+  test("GH-12", () => {
+    expect(withoutIssueReferences("GH-12, gh-3 and HIGH-4")).toBe(`GH${ZW}-12, gh${ZW}-3 and HIGH-4`);
   });
 });

@@ -81,7 +81,7 @@ function onlyByDefault(item) {
  *   pinnedId: string | null | undefined,
  *   onHover: (id: string | null) => void,
  *   onTogglePin: (id: string) => void,
- *   markOf?: ((item: UsesItem) => import("../lib/bundleChanges").ChangeMark | undefined) | undefined,
+ *   markOf?: ((item: UsesItem) => import("../../bundle/diff/words/bundleChanges").ChangeMark | undefined) | undefined,
  * }} props `markOf`: what changed in each, on the Bundle Changes tab (issue 1145).
  */
 export default function UsesRow({ items, activeId, pinnedId, onHover, onTogglePin, markOf }) {

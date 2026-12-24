@@ -14,7 +14,7 @@ const DISABLED_STRIPES = `repeating-linear-gradient(135deg, color-mix(in srgb, $
 
 /**
  * @param {{
- *   data: import("../lib/dagFlow").TaskBoxData & { focusState?: import("../lib/displayNodes").FocusState, mark?: import("../lib/bundleChanges").ChangeMark | undefined },
+ *   data: import("../lib/dagFlow").TaskBoxData & { focusState?: import("../lib/displayNodes").FocusState, mark?: import("../../bundle/diff/words/bundleChanges").ChangeMark | undefined },
  *   selected?: boolean,
  * }} props `mark`: what changed in the task, on the Bundle Changes tab (issue 1145).
  */

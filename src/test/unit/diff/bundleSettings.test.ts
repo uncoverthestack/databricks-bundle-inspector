@@ -1,7 +1,7 @@
 import { describe, expect, test } from "@jest/globals";
-import { changedFiles, countEdits, foldAlike } from "../../../webview/lib/bundleChanges.js";
-import { settingAsText, settingsBehind } from "../../../webview/lib/bundleSettings.js";
-import { changesAsText } from "../../../webview/lib/changesAsText.js";
+import { changedFiles, countEdits, foldAlike } from "../../../bundle/diff/words/bundleChanges.js";
+import { settingAsText, settingsBehind } from "../../../bundle/diff/words/bundleSettings.js";
+import { changesAsText } from "../../../bundle/diff/words/changesAsText.js";
 import { changedBundle } from "../../changedBundle.js";
 
 /** What the Bundle Changes tab says of a change to the bundle's own settings (#1136). */

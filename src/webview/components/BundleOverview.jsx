@@ -48,7 +48,7 @@ const BACKGROUND = "[data-overview-scroller], [data-overview-canvas], section, [
 /** @typedef {Map<string, { view: import("../lib/pipelineView").PipelineViewModel, panel: import("../lib/pipelineView").PipelinePanel }>} Pipelines */
 /** @typedef {"selected" | "related" | "plain" | "dimmed"} RowState */
 /** @typedef {import("../lib/changedDrawing").LinkChange} LinkChange */
-/** @typedef {import("../lib/bundleChanges").ChangeMark} ChangeMark */
+/** @typedef {import("../../bundle/diff/words/bundleChanges").ChangeMark} ChangeMark */
 /**
  * What changed, on the Bundle Changes tab (issue 1145). The inspector passes none of it, and then
  * nothing here is different.

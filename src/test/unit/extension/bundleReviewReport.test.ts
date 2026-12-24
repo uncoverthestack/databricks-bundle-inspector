@@ -251,7 +251,8 @@ describe("variable report edge cases (#609)", () => {
     const markdown = await report(parsed);
     const varsSection = markdown.split("#### Variables")[1]!;
     expect(varsSection).toContain("| x | val | default |");
-    expect(varsSection).toContain("| escaped | $${var.x} | default |  | none |");
+    // Zero-width spaces around the first dollar sign: GitHub would show two such values on a line as a formula.
+    expect(varsSection).toContain("| escaped | \u200b$\u200b${var.x} | default |  | none |");
     expect(varsSection).not.toContain("jobs.clean");
   });
 

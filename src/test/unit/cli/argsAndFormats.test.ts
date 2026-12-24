@@ -1,7 +1,7 @@
 import { describe, expect, test } from "@jest/globals";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { parseCliArgs } from "../../../cli/args.js";
+import { HELP, parseCliArgs } from "../../../cli/args.js";
 import {
   cliErrorLine,
   findingFromIssue,
@@ -88,6 +88,22 @@ describe("arguments (#348)", () => {
     });
   });
 
+  test("changes, with its defaults and with every option (#104)", () => {
+    expect(parseCliArgs(["changes"], {})).toEqual({ command: "changes", paths: ["."], format: "markdown", base: undefined, output: undefined, databricksCli: undefined });
+    expect(parseCliArgs(["changes", "a", "b", "--format", "github", "--base", " release/1 ", "--output", "r.md", "--databricks-cli", "/x/databricks", "--no-color"], {})).toEqual({
+      command: "changes",
+      paths: ["a", "b"],
+      format: "github",
+      base: "release/1",
+      output: "r.md",
+      databricksCli: "/x/databricks",
+    });
+  });
+
+  test("the help names every option", () => {
+    for (const option of ["--format", "--fail-on", "--output", "--databricks-cli", "--target", "--profile", "--show-ignored", "--no-color", "--base", "--help", "--version"]) expect(HELP).toContain(option);
+  });
+
   test("NO_COLOR turns colour off", () => {
     expect(parseCliArgs(["check"], { NO_COLOR: "1" })).toMatchObject({ color: false });
     expect(parseCliArgs(["check"], { NO_COLOR: "" })).toMatchObject({ color: true });
@@ -111,6 +127,12 @@ describe("arguments (#348)", () => {
     [["check", "--target", ""], "--target needs a value"],
     [["check", "--output", " "], "--output needs a value"],
     [["check", "--format"], "argument missing"],
+    [["check", "--base", "main"], "--base is not an option of check"],
+    [["changes", "--fail-on", "error"], "--fail-on is not an option of changes"],
+    [["changes", "--target", "prod"], "--target is not an option of changes"],
+    [["changes", "--format", "json"], "--format of changes must be one of: markdown, github"],
+    [["changes", "--base", ""], "--base needs a value"],
+    [["changes", "--base=--output=x"], "--base must be a branch, a tag or a commit"],
   ])("wrong usage %j", (argv, message) => {
     const parsed = parseCliArgs(argv, {});
     expect(parsed.command).toBe("usage_error");

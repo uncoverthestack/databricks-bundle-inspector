@@ -1,0 +1,270 @@
+import { afterAll, beforeAll, describe, expect, jest, test } from "@jest/globals";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { runCli, type CliIo } from "../../cli/main.js";
+import { GitRepository, useEmptyGitSettings, type Files } from "../gitRepository.js";
+import { databricksCli } from "./bundleSchemaSettings.js";
+import { cliIsAtLeast } from "./cliVersion.js";
+
+/**
+ * `changes` (#104) as a pull request meets it: real git, the real CLI, and checkouts made the way
+ * `actions/checkout` makes them. Every case makes its own repositories, so they run together.
+ */
+
+const hasDiff = cliIsAtLeast(1, 26, 0);
+const environmentBefore = { ...process.env };
+let folder: string;
+let made = 0;
+
+beforeAll(async () => {
+  // Each run mutes these for itself, but here several runs overlap.
+  for (const name of ["log", "info", "debug", "warn"] as const) jest.spyOn(console, name).mockImplementation(() => {});
+  folder = await realpath(await mkdtemp(path.join(os.tmpdir(), "dbi-cli-changes-")));
+  const empty = path.join(folder, "empty");
+  await writeFile(empty, "");
+  useEmptyGitSettings(empty);
+  process.env.DATABRICKS_CONFIG_FILE = empty;
+  for (const name of Object.keys(process.env)) if (/^(DATABRICKS_(HOST|TOKEN|CONFIG_PROFILE)|BUNDLE_VAR_)/.test(name)) delete process.env[name];
+});
+afterAll(async () => {
+  process.env = environmentBefore;
+  await rm(folder, { recursive: true, force: true, maxRetries: 5 });
+});
+
+interface Ran {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+async function changes(cwd: string, argv: string[] = [], env: NodeJS.ProcessEnv = {}): Promise<Ran> {
+  let stdout = "";
+  let stderr = "";
+  const io: CliIo = { stdout: (text) => (stdout += text), stderr: (text) => (stderr += text), cwd, env, isTty: false };
+  const code = await runCli(["changes", "--databricks-cli", databricksCli, ...argv], io);
+  return { code, stdout, stderr };
+}
+
+/** A bundle with one job for each name, such as `{ load: "one" }`. */
+const bundle = (names: Record<string, string>, extra = ""): string =>
+  `bundle:\n  name: t\n${extra}resources:\n  jobs:\n${Object.entries(names).map(([key, name]) => `    ${key}:\n      name: ${name}\n`).join("")}`;
+const START = { load: "one", mate: "two" };
+
+const server = (files: Files): Promise<GitRepository> => GitRepository.create(path.join(folder, String(made++), "origin"), files);
+
+/**
+ * A pull request that renames job `load`, and its base, on which someone renamed job `mate` since.
+ * GitHub makes the merge commit; a run gets it as `refs/pull/1/merge`.
+ */
+async function pullRequest(base = "main"): Promise<{ origin: GitRepository; env: NodeJS.ProcessEnv; head: string }> {
+  const origin = await server({ "databricks.yml": bundle(START) });
+  if (base !== "main") {
+    await origin.git("checkout", "-qb", base);
+    await origin.commit({ "databricks.yml": bundle({ ...START, release: "only here" }) });
+  }
+  const start = base === "main" ? START : { ...START, release: "only here" };
+  await origin.git("checkout", "-qb", "feat");
+  await origin.commit({ "databricks.yml": bundle({ ...start, load: "renamed" }) });
+  const head = await origin.git("rev-parse", "HEAD");
+  await origin.git("checkout", "-q", base);
+  await origin.commit({ "resources/later.yml": "resources: {}\n", "databricks.yml": bundle(start, "# someone else\ninclude: [resources/*.yml]\n") });
+  await origin.git("checkout", "-q", "--detach");
+  await origin.git("merge", "-q", "--no-ff", "-m", "Merge feat", "-X", "ours", "feat");
+  const merge = await origin.git("rev-parse", "HEAD");
+  await origin.git("update-ref", "refs/pull/1/merge", merge);
+  await origin.git("checkout", "-q", "main");
+  return { origin, head, env: { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request", GITHUB_BASE_REF: base, GITHUB_HEAD_REF: "feat", GITHUB_REF: "refs/pull/1/merge", GITHUB_SHA: merge } };
+}
+
+/** What `actions/checkout` does with this `fetch-depth`; 0 is the whole history and every branch. */
+async function checkout(origin: GitRepository, sha: string, depth: number): Promise<GitRepository> {
+  const root = path.join(path.dirname(origin.root), `checkout-${depth}`);
+  await mkdir(root);
+  const run = new GitRepository(root);
+  await origin.git("config", "uploadpack.allowAnySHA1InWant", "true");
+  await run.git("init", "-q");
+  await run.git("remote", "add", "origin", origin.url);
+  if (depth === 0) await run.git("fetch", "-q", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*", `+${sha}:refs/remotes/pull/1/merge`);
+  else await run.git("fetch", "-q", "--no-tags", `--depth=${depth}`, "origin", `+${sha}:refs/remotes/pull/1/merge`);
+  await run.git("checkout", "-q", "--force", "refs/remotes/pull/1/merge");
+  return run;
+}
+
+/** The report of the pull request above: its own change, and not the one made on the base since. */
+const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name changed: ~~one~~ → renamed \|\n/;
+
+(hasDiff ? describe : describe.skip)(`the report on a pull request (${databricksCli})`, () => {
+  test.concurrent.each([["main"], ["release"]])("two commits are enough, also when it is for branch %s", async (base) => {
+    const { origin, env } = await pullRequest(base);
+    const run = await checkout(origin, env.GITHUB_SHA!, 2);
+    const { code, stdout, stderr } = await changes(run.root, [], env);
+    expect(stderr).toBe("");
+    expect(stdout).toMatch(ITS_CHANGE);
+    expect(stdout).toContain(`Compared with \`${base}\``);
+    expect(code).toBe(0);
+  });
+
+  test.concurrent.each([["main"], ["release"]])("the whole history gives the same report for branch %s", async (base) => {
+    const { origin, env } = await pullRequest(base);
+    const [two, whole] = await Promise.all([2, 0].map(async (depth) => changes((await checkout(origin, env.GITHUB_SHA!, depth)).root, [], env)));
+    expect(whole).toEqual(two);
+  });
+
+  test.concurrent("one commit isn't enough: it says what to set", async () => {
+    const { origin, env } = await pullRequest();
+    const run = await checkout(origin, env.GITHUB_SHA!, 1);
+    expect(await changes(run.root, [], env)).toEqual({
+      code: 3,
+      stdout: "",
+      stderr: "The commit of main this pull request is compared with isn't in this checkout. Set fetch-depth: 2 in actions/checkout.\n",
+    });
+  });
+
+  test.concurrent("a workflow that checks out the pull request's own last commit", async () => {
+    const { origin, env, head } = await pullRequest();
+    const run = await checkout(origin, env.GITHUB_SHA!, 0);
+    await run.git("checkout", "-q", head);
+    const { code, stdout } = await changes(run.root, [], env);
+    expect(stdout).toMatch(ITS_CHANGE);
+    expect(code).toBe(0);
+
+    const short = await checkout(origin, head, 1);
+    expect(await changes(short.root, [], env)).toMatchObject({ code: 3, stdout: "", stderr: "Branch main, which this pull request is for, isn't in this checkout. Set fetch-depth: 0 in actions/checkout.\n" });
+  });
+
+  test.concurrent("--format github: the report on the summary page after what is there, and one line in the log", async () => {
+    const { origin, env } = await pullRequest();
+    const run = await checkout(origin, env.GITHUB_SHA!, 2);
+    const summary = path.join(path.dirname(origin.root), "summary.md");
+    await writeFile(summary, "An earlier step\n");
+    const { code, stdout } = await changes(run.root, ["--format", "github"], { ...env, GITHUB_STEP_SUMMARY: summary });
+    expect(stdout).toBe("Databricks Bundle Inspector: the report on 1 bundle is on the run's summary page.\n");
+    expect(await readFile(summary, "utf-8")).toMatch(new RegExp(`^An earlier step\n[\\s\\S]*${ITS_CHANGE.source}`));
+    expect(code).toBe(0);
+  });
+});
+
+(hasDiff ? describe : describe.skip)(`the report on a branch (${databricksCli})`, () => {
+  /** A clone on a new branch, with what is saved but not committed. */
+  async function branch(before: Files, after: Files): Promise<GitRepository> {
+    const me = await (await server(before)).clone("me");
+    await me.git("checkout", "-qb", "feat");
+    await me.write(after);
+    return me;
+  }
+
+  test.concurrent("saved changes, compared with where the branch was made from", async () => {
+    const me = await branch({ "databricks.yml": bundle(START) }, { "databricks.yml": bundle({ ...START, load: "renamed" }) });
+    const { code, stdout } = await changes(me.root);
+    expect(stdout).toMatch(ITS_CHANGE);
+    expect(stdout).toContain("Compared with `main`");
+    expect(code).toBe(0);
+  });
+
+  test.concurrent("--base names a branch, a tag or a commit, and one that isn't there is a setup problem", async () => {
+    const me = await branch({ "databricks.yml": bundle(START) }, {});
+    const first = await me.git("rev-parse", "HEAD");
+    await me.git("tag", "v1");
+    await me.commit({ "databricks.yml": bundle({ ...START, load: "renamed" }) });
+    for (const base of ["main", "origin/main", "v1", first]) expect((await changes(me.root, ["--base", base])).stdout).toMatch(ITS_CHANGE);
+    expect(await changes(me.root, ["--base", "gone"])).toMatchObject({ code: 3, stdout: "", stderr: expect.stringContaining('"gone" was not found in this repository.') });
+  });
+
+  test.concurrent("several bundles: changed, new, broken now, broken before and the same", async () => {
+    const same = bundle(START);
+    const broken = "bundle:\n  name: t\nresources: [\n";
+    const me = await branch(
+      { "a/databricks.yml": same, "c/databricks.yml": same, "d/databricks.yml": broken, "e/databricks.yml": same },
+      { "a/databricks.yml": bundle({ ...START, load: "renamed" }), "b/databricks.yml": same, "c/databricks.yml": broken, "d/databricks.yml": same },
+    );
+    const { code, stdout } = await changes(me.root);
+    const parts = Object.fromEntries(stdout.split(/^## Bundle changes: /m).slice(1).map((part) => [part[1], part]));
+    expect(parts.a).toMatch(ITS_CHANGE);
+    expect(parts.b).toContain("This bundle is new: everything in it is added.");
+    expect(Object.keys(parts)).toEqual(["a", "b", "c", "d"]);
+    expect(parts.c).toContain("This bundle can't be loaded.");
+    expect(parts.d).toContain("The old version can't be loaded.");
+    expect(parts.d).toContain("No settings changed in `e`.");
+    // No path of the machine it ran on, also not in what the Databricks CLI says.
+    for (const place of [folder, os.tmpdir(), os.homedir()]) expect(stdout).not.toContain(place);
+    // One that doesn't load now has no report, so the run fails. One that didn't load before is no reason to.
+    expect(code).toBe(1);
+    await me.write({ "c/databricks.yml": same });
+    expect((await changes(me.root)).code).toBe(0);
+  });
+
+  test.concurrent("a repository with nothing to compare with", async () => {
+    const alone = await GitRepository.create(path.join(folder, String(made++), "alone"), { "databricks.yml": bundle(START) });
+    await alone.git("checkout", "-q", "--detach");
+    await alone.git("branch", "-D", "main");
+    expect(await changes(alone.root)).toMatchObject({ code: 3, stdout: "", stderr: expect.stringContaining("Name it with --base") });
+
+    const plain = path.join(folder, String(made++));
+    await mkdir(plain);
+    await writeFile(path.join(plain, "databricks.yml"), bundle(START));
+    expect(await changes(plain)).toMatchObject({ code: 3, stdout: "" });
+  });
+
+  test.concurrent("runs nothing from the bundle and leaves the repository as it was", async () => {
+    const scripts = (when: string) => `experimental:\n  scripts:\n    ${when}: "echo ran > RAN.txt"\nartifacts:\n  wheel:\n    type: whl\n    build: "echo ran > BUILT.txt"\n`;
+    const [after, before] = await Promise.all(["postinit", "preinit"].map((when) => branch({ "databricks.yml": bundle(START, scripts(when)) }, { "databricks.yml": bundle({ ...START, load: "renamed" }, scripts(when)) })));
+    const state = (me: GitRepository) => Promise.all([readdir(me.root), me.git("status", "--porcelain", "--ignored"), me.git("for-each-ref"), me.git("reflog")]);
+    const saved = await Promise.all([after!, before!].map(state));
+    expect((await changes(after!.root)).stdout).toMatch(ITS_CHANGE);
+    // This one can change the files before the Databricks CLI reads them.
+    expect((await changes(before!.root)).stdout).toContain("preinit script");
+    expect(await Promise.all([after!, before!].map(state))).toEqual(saved);
+  });
+});
+
+(hasDiff ? describe : describe.skip)(`the report and the network (${databricksCli})`, () => {
+  test("contacts no workspace and nothing else, also when there is a sign-in", async () => {
+    const workspace = "targets:\n  dev:\n    default: true\n    workspace: { host: https://dbi-test.cloud.databricks.com }\n";
+    const origin = await server({ "databricks.yml": bundle(START, workspace) });
+    await origin.write({ "databricks.yml": bundle({ ...START, load: "renamed" }, workspace) });
+    // Everything the Databricks CLI sends to another machine goes through this proxy, which refuses it.
+    const asked: string[] = [];
+    const proxy = http.createServer((request, response) => {
+      asked.push(String(request.url));
+      response.writeHead(403).end();
+    });
+    proxy.on("connect", (request, socket) => {
+      asked.push(String(request.url));
+      socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const saved = { ...process.env };
+    const address = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+    Object.assign(process.env, { HTTPS_PROXY: address, HTTP_PROXY: address, NO_PROXY: "", DATABRICKS_HOST: "https://dbi-test.cloud.databricks.com", DATABRICKS_TOKEN: "not-a-token" });
+    try {
+      const { code, stdout } = await changes(origin.root, ["--base", "main"]);
+      expect(stdout).toMatch(ITS_CHANGE);
+      expect(code).toBe(0);
+      expect(asked).toEqual([]);
+      // The proof that the proxy would have seen it: the same bundle, validated with the sign-in.
+      await new Promise((resolve) => execFile(databricksCli, ["bundle", "validate", "-t", "dev"], { cwd: origin.root, env: process.env, timeout: 20_000 }, resolve));
+      expect(asked).toContain("dbi-test.cloud.databricks.com:443");
+    } finally {
+      process.env = saved;
+      proxy.close();
+    }
+  });
+});
+
+test("no Databricks CLI at the path given: a setup problem", async () => {
+  const origin = await server({ "databricks.yml": bundle(START) });
+  const missing = path.join(folder, "no-databricks");
+  expect(await changes(origin.root, ["--databricks-cli", missing])).toMatchObject({ code: 3, stdout: "", stderr: expect.stringContaining("is not a working Databricks CLI") });
+});
+
+(hasDiff ? describe.skip : describe)(`the report on an older CLI (${databricksCli})`, () => {
+  test("says which release it needs", async () => {
+    const origin = await server({ "databricks.yml": bundle(START) });
+    const { code, stderr } = await changes(origin.root, ["--base", "main"]);
+    expect(stderr).toContain("v1.26.0");
+    expect(code).toBe(3);
+  });
+});

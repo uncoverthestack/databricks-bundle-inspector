@@ -1,8 +1,8 @@
 /** The changes to the bundle's own settings (#1136), such as a variable or `workspace.root_path`, in words and with what uses them. */
-import { BUNDLE_NAME } from "../../bundle/diff/ownNames.js";
-import type { BundleSettingChange, PathPart } from "../../bundle/diff/bundleDiff.js";
-import type { ComparedDiff } from "../../shared/changesMessages.js";
-import { boxOf, changeAsText, inScope, joinItems, toldValues, toldWhere, variableWords, type InScope, type PlacedChange, type ToldChange } from "./bundleChanges.js";
+import { BUNDLE_NAME } from "../ownNames.js";
+import type { BundleSettingChange, PathPart } from "../bundleDiff.js";
+import type { ComparedDiff } from "../../../shared/changesMessages.js";
+import { boxOf, changeAsText, inScope, joinItems, toldValues, toldWhere, variableWords, type CleanText, type InScope, type PlacedChange, type ToldChange } from "./bundleChanges.js";
 import { plural, type SettingWords } from "./changeWords.js";
 
 export interface PlacedSetting extends ToldChange {
@@ -58,9 +58,9 @@ export function settingsBehind(settings: readonly PlacedSetting[], changes: read
 }
 
 /** A change on one line of plain Markdown. */
-export function settingAsText(setting: PlacedSetting, allTargets: number): string {
+export function settingAsText(setting: PlacedSetting, allTargets: number, clean: CleanText = (text) => text): string {
   const { onlyVariables, variables = [], usedBy, note } = setting;
-  const from = onlyVariables ? `, from ${variableWords(variables)}` : "";
+  const from = onlyVariables ? `, from ${clean(variableWords(variables))}` : "";
   const users = usedBy.length > 0 ? `, used by ${plural(usedBy.length, "resource")}` : "";
-  return `${changeAsText(setting, allTargets)}${from}${users}${note ? `. ${note}` : ""}`;
+  return `${changeAsText(setting, allTargets, clean)}${from}${users}${note ? `. ${note}` : ""}`;
 }
