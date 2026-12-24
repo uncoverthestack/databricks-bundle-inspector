@@ -1,0 +1,18 @@
+{
+  "check": "variable_in_bundle_name",
+  "issue": 648,
+  "note": "docs/checks.md#variable_in_bundle_name: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. Nothing fails: validate warns. The harm comes with a second name, when the bundle is deployed again beside the first.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "validateSays": "Please do not use variable interpolation in the name of your bundle"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

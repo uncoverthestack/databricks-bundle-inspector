@@ -1,7 +1,7 @@
 /**
- * For each check without a bundle in src/test/liveRules/probes: the mistake, and the closest thing
- * that is right (#648). nearMisses.integration.test.ts runs them, and checkList.test.ts fails when
- * a check has neither.
+ * The mistake a check finds, and the closest thing that is right (#648). For every check that has
+ * no bundle in src/test/liveRules/probes, and a second case for many that do.
+ * nearMisses.integration.test.ts runs them, and checkList.test.ts fails when a check has neither.
  */
 import type { InspectorIssueKind } from "../bundle/issues.js";
 

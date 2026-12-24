@@ -1,0 +1,40 @@
+{
+  "check": "sql_parameter_not_set",
+  "issue": 648,
+  "note": "docs/checks.md#sql_parameter_not_set: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. Needs a warehouse named \"Serverless Starter Warehouse\". In quotes, {{name}} stays as text and the query runs on it, which raise_error shows. Databricks fills it in with quotes of its own, so the working ones have none.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "UNBOUND_SQL_PARAMETER"
+    },
+    "broken_braces": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "PARSE_SYNTAX_ERROR"
+    },
+    "broken_braces_quoted": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "the query ran on the placeholder itself"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_braces": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_braces_quoted": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

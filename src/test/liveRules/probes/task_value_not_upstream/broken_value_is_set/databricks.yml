@@ -1,0 +1,15 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: ingest
+          notebook_task: { notebook_path: ./ingest.py }
+        - task_key: report
+          notebook_task: { notebook_path: ./report.py }

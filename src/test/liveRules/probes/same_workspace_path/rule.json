@@ -1,0 +1,22 @@
+{
+  "check": "same_workspace_path",
+  "issue": 648,
+  "note": "docs/checks.md#same_workspace_path: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. A plain .py file keeps its extension, so the working one has the same two names.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "both src/dup.py and src/dup.sql point to the same remote file location"
+    },
+    "broken_folder": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "due to type mismatch (asked: NOTEBOOK, actual: DIRECTORY)"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

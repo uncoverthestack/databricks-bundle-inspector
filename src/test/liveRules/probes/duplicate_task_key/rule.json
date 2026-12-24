@@ -1,0 +1,33 @@
+{
+  "check": "duplicate_task_key",
+  "issue": 648,
+  "note": "docs/checks.md#duplicate_task_key: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. Two tasks written, one deployed, with the timeout of the first and the notebook of the second, which is the only one that ran.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "jobSettingsPresent": [
+        "tasks.0.timeout_seconds"
+      ],
+      "jobSettingsAbsent": [
+        "tasks.1"
+      ],
+      "tasksRan": [
+        "same"
+      ]
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "jobSettingsPresent": [
+        "tasks.1"
+      ],
+      "tasksRan": [
+        "first",
+        "second"
+      ]
+    }
+  }
+}

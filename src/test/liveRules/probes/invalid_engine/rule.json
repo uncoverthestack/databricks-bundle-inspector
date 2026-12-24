@@ -1,0 +1,16 @@
+{
+  "check": "invalid_engine",
+  "issue": 648,
+  "note": "docs/checks.md#invalid_engine: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless.",
+  "variants": {
+    "broken": {
+      "validate": "fail",
+      "failsWith": "invalid value \"drect\" for bundle.engine"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

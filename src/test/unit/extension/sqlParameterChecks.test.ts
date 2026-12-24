@@ -58,8 +58,20 @@ describe("SQL parameter rule boundary", () => {
     expect((await check("SELECT {{ v }}", {}, [{ name: "v", default: "" }])).issues).toEqual([]);
   });
 
+  test.each([
+    ["the whole string", "SELECT '{{day}}'", "SELECT {{day}}"],
+    ["part of a string", "SELECT 'day {{day}}'", "SELECT 'day ' || {{day}}"],
+  ])("the fix for an unpassed parameter in quotes is complete: %s", async (_, before, after) => {
+    const [issue, ...others] = (await check(before)).issues;
+    expect(others).toEqual([]);
+    expect(issue).toMatchObject({ kind: "sql_parameter_not_set", fixHint: expect.stringContaining("outside the quotes") });
+    // Only the first half of it leaves the next mistake, and all of it leaves none.
+    expect((await check(before, { day: "2026-01-01" })).issues).toMatchObject([{ kind: "sql_parameter_quoted" }]);
+    expect((await check(after, { day: "2026-01-01" })).issues).toEqual([]);
+  });
+
   test("unpassed references retain main's explanation, and same-named parameters are checked", async () => {
-    expect((await check("SELECT '{{job.id}}'")).issues).toMatchObject([{ kind: "sql_parameter_not_set", fixHint: "Add a task parameter whose value is {{job.id}}, and write that parameter's name in the file." }]);
+    expect((await check("SELECT '{{job.id}}'")).issues).toMatchObject([{ kind: "sql_parameter_not_set", fixHint: "Add a task parameter whose value is {{job.id}}, and write that parameter's name in the file, outside the quotes: Databricks adds its own." }]);
     expect((await check("SELECT '{{job.id}}'", { "job.id": "123" })).issues.map(issue => issue.kind)).toEqual(["sql_parameter_quoted"]);
     // Deprecated dot-less references like {{job_id}} get the same unfilled-reference explanation, not IDENTIFIER().
     expect((await check("SELECT * FROM {{job_id}}")).issues).toMatchObject([{

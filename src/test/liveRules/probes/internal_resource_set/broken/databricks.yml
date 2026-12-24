@@ -1,0 +1,15 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  internal_immutable_snapshots:
+    immutable: { bundle_id: 123 }
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: load
+          notebook_task: { notebook_path: ./nb.py }

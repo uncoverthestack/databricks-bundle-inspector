@@ -1,0 +1,18 @@
+{
+  "check": "task_value_unknown_task",
+  "issue": 648,
+  "note": "docs/checks.md#task_value_unknown_task: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Task key does not exist in run: ingets"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

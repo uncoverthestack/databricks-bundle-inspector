@@ -1,0 +1,30 @@
+{
+  "check": "condition_operand_missing",
+  "issue": 648,
+  "note": "docs/checks.md#condition_operand_missing: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. Nothing fails: validate warns, the missing side counts as empty, and the false branch runs.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "validateSays": "required field \"right\" is not set",
+      "tasksSkipped": [
+        "when_true"
+      ],
+      "tasksRan": [
+        "when_false"
+      ]
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "tasksSkipped": [
+        "when_false"
+      ],
+      "tasksRan": [
+        "when_true"
+      ]
+    }
+  }
+}

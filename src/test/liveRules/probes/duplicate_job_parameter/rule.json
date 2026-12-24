@@ -1,0 +1,27 @@
+{
+  "check": "duplicate_job_parameter",
+  "issue": 648,
+  "note": "docs/checks.md#duplicate_job_parameter: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. One parameter deployed, with the later default, which the notebook's error shows.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "the later default was used",
+      "jobSettingsPresent": [
+        "parameters.0"
+      ],
+      "jobSettingsAbsent": [
+        "parameters.1"
+      ]
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "jobSettingsPresent": [
+        "parameters.1"
+      ]
+    }
+  }
+}

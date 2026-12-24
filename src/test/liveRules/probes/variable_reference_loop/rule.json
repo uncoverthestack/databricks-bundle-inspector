@@ -1,0 +1,16 @@
+{
+  "check": "variable_reference_loop",
+  "issue": 648,
+  "note": "docs/checks.md#variable_reference_loop: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless.",
+  "variants": {
+    "broken": {
+      "validate": "fail",
+      "failsWith": "cycle detected in field resolution"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "check": "empty_bundle_name_in_root_path",
+  "issue": 648,
+  "note": "docs/checks.md#empty_bundle_name_in_root_path: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. The notebook looks at the folder it was deployed to and fails when the bundle's name is missing from it. That two such bundles delete each other's jobs was tested in issue 341.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "the folder has no bundle name in it"
+    },
+    "broken_no_name": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "the folder has no bundle name in it",
+      "validateSays": "required field \"name\" is not set"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

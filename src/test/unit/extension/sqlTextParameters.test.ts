@@ -83,8 +83,9 @@ describe("SQL file {{name}} text parameters (issue 484)", () => {
 
   test("says how to fix it", () => {
     expect(issues.find((i) => i.taskName === "u_string")?.fixHint).toBe(
-      'Pass "run_date" in the task\'s sql_task.parameters or the job\'s parameters.',
+      'Pass "run_date" in the task\'s sql_task.parameters or the job\'s parameters, and write {{run_date}} outside the quotes: Databricks adds its own.',
     );
+    expect(issues.find((i) => i.taskName === "u_value")?.fixHint).toBe('Pass "run_date" in the task\'s sql_task.parameters or the job\'s parameters.');
     expect(issues.find((i) => i.taskName === "p_string")?.fixHint).toBe("Write {{run_date}} without quotes.");
   });
 });

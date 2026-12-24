@@ -1,0 +1,22 @@
+{
+  "check": "unknown_task_dependency",
+  "issue": 648,
+  "note": "docs/checks.md#unknown_task_dependency: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "job specification does not contain task with key 'laod'"
+    },
+    "broken_letter_case": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "job specification does not contain task with key 'LOAD'"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+scripts:
+  probe:
+    content: echo $TARGET
+    env:
+      TARGET: ${bundle.target}
+resources:
+  jobs:
+    nightly:
+      name: __NAME__

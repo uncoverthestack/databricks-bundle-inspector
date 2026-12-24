@@ -1,0 +1,16 @@
+{
+  "check": "terraform_engine_removed",
+  "issue": 648,
+  "note": "docs/checks.md#terraform_engine_removed: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless.",
+  "variants": {
+    "broken": {
+      "validate": "fail",
+      "failsWith": "the Terraform deployment engine has been removed"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

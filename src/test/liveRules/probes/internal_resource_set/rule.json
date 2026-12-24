@@ -1,0 +1,16 @@
+{
+  "check": "internal_resource_set",
+  "issue": 648,
+  "note": "docs/checks.md#internal_resource_set: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless.",
+  "variants": {
+    "broken": {
+      "validate": "fail",
+      "failsWith": "Internal resources cannot be set in bundle configuration"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

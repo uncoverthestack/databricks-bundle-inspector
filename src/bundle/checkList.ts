@@ -14,8 +14,8 @@
  * - `coverage`: not a mistake in the bundle, but something the inspector couldn't check.
  * - `cli`: passed through from the Databricks CLI as it reported it.
  *
- * Left out where docs/checks.md doesn't say which step fails: those are listed in the test,
- * which only lets the list shrink, as each is confirmed by deploying and running (#650).
+ * Each of the first four was confirmed by deploying and running a bundle with the mistake in it
+ * (src/test/liveRules/probes). A code whose cases stop at different steps has the first of them.
  *
  * A code not shipped yet must meet the bar in docs/adding-a-check.md: a live probe, a near-miss
  * test and a step here (checked by checkList.test.ts), and the real-bundles pull request check.
@@ -32,14 +32,14 @@ export type CheckStops = "validate" | "deploy" | "run" | "silent" | "advice" | "
 
 export interface CheckInfo {
   family: CheckFamily;
-  stops?: CheckStops;
+  stops: CheckStops;
 }
 
 export const CHECKS = {
   // Files and paths
   missing_file: { family: "files", stops: "validate" },
   notebook_missing_extension: { family: "files", stops: "validate" },
-  missing_pipeline_source: { family: "files", stops: "deploy" },
+  missing_pipeline_source: { family: "files", stops: "validate" },
   unsupported_pipeline_file: { family: "files", stops: "run" },
   missing_library: { family: "files", stops: "deploy" },
   not_a_notebook: { family: "files", stops: "validate" },
@@ -90,7 +90,7 @@ export const CHECKS = {
   condition_operand_not_number: { family: "jobs", stops: "deploy" },
   condition_default_not_number: { family: "jobs", stops: "run" },
   condition_op_invalid: { family: "jobs", stops: "deploy" },
-  condition_operand_missing: { family: "jobs", stops: "run" },
+  condition_operand_missing: { family: "jobs", stops: "silent" },
   outcome_without_condition: { family: "jobs", stops: "deploy" },
   invalid_outcome: { family: "jobs", stops: "deploy" },
   outcome_missing: { family: "jobs", stops: "deploy" },
@@ -138,7 +138,7 @@ export const CHECKS = {
   warehouse_notebook_not_sql: { family: "code", stops: "run" },
   pipeline_setting_not_set: { family: "code", stops: "run" },
   // Bundle configuration
-  missing_bundle_name: { family: "configuration", stops: "deploy" },
+  missing_bundle_name: { family: "configuration", stops: "validate" },
   empty_bundle_name_in_root_path: { family: "configuration", stops: "silent" },
   wheel_artifact_without_build: { family: "configuration", stops: "deploy" },
   unresolved_variable: { family: "configuration", stops: "validate" },
@@ -146,7 +146,7 @@ export const CHECKS = {
   resource_key_has_dot: { family: "configuration", stops: "validate" },
   internal_resource_set: { family: "configuration", stops: "validate" },
   resource_not_defined: { family: "configuration", stops: "validate" },
-  variable_in_auth_field: { family: "configuration" },
+  variable_in_auth_field: { family: "configuration", stops: "validate" },
   variable_in_bundle_name: { family: "configuration", stops: "silent" },
   invalid_engine: { family: "configuration", stops: "validate" },
   terraform_engine_removed: { family: "configuration", stops: "validate" },
@@ -159,8 +159,8 @@ export const CHECKS = {
   invalid_volume_name: { family: "configuration", stops: "deploy" },
   pipeline_schema_and_target: { family: "configuration", stops: "deploy" },
   serverless_pipeline_clusters: { family: "configuration", stops: "deploy" },
-  secret_value_not_variable: { family: "configuration" },
-  secret_variable_has_default: { family: "configuration" },
+  secret_value_not_variable: { family: "configuration", stops: "validate" },
+  secret_variable_has_default: { family: "configuration", stops: "validate" },
   cli_diagnostic: { family: "configuration", stops: "cli" },
   unknown_or_deprecated_field: { family: "configuration", stops: "cli" },
   unknown_task_type: { family: "configuration", stops: "coverage" },

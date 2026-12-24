@@ -1,0 +1,31 @@
+{
+  "check": "git_source_not_recommended",
+  "issue": 648,
+  "note": "docs/checks.md#git_source_not_recommended: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. working_git is only deployed: a run would read the notebook from GitHub.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "source is set to GIT but no git_source settings are provided"
+    },
+    "broken_workspace_path": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Only absolute paths are currently supported"
+    },
+    "broken_workspace_python": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Relative paths are only supported when source is set to GIT"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_git": {
+      "validate": "pass",
+      "deploy": "pass"
+    }
+  }
+}
