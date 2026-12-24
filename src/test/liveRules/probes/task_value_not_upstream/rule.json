@@ -1,7 +1,10 @@
 {
   "check": "task_value_not_upstream",
   "issue": 648,
+  "mistake": "A task reads a value from a task it doesn't wait for",
+  "happens": "\"No task values with key\". On serverless an automatic retry can hide it",
   "note": "docs/checks.md#task_value_not_upstream: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. The value is set a minute later than it is read. The automatic retry on serverless is off in the broken one: with it, the second try found the value and the job passed. In broken_value_is_set the reader waits until the value is there, and nothing fails: that is luck, not order.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

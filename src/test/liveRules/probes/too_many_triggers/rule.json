@@ -1,7 +1,10 @@
 {
   "check": "too_many_triggers",
   "issue": 261,
+  "mistake": "A `triggers` list has 6 entries",
+  "happens": "\"more than 5 triggers\"",
   "note": "docs/checks.md#too_many_triggers: deploy fails (CLI v1.32.0).",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

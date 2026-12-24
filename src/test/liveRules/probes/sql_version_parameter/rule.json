@@ -1,7 +1,10 @@
 {
   "check": "widget_not_set",
   "issue": 871,
+  "mistake": "A SQL cell uses `VERSION AS OF :v`, and the task doesn't pass `v`",
+  "happens": "`UNBOUND_SQL_PARAMETER`",
   "note": "Databricks CLI v1.30.0, DEFAULT serverless, 2026-12-06: twice missing VERSION AS OF :v failed with UNBOUND_SQL_PARAMETER; bound and literal controls deployed and ran twice. Each variant passes an unrelated probe_sentinel parameter to exercise the binding path: an empty-widget missing-marker experiment produced a serverless parser error or timeout and was not counted. Table setup is idempotent to tolerate serverless retries. Tables, jobs and workspace folders removed.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "tables": [
     "workspace.default.__NAME__"
   ],

@@ -5,6 +5,7 @@ import path from "node:path";
 import { runCli, type CliIo } from "../../cli/main.js";
 import { loadProbes, STEPS, writeVariant } from "../liveRules/probes.js";
 import { cliIsAtLeast } from "./cliVersion.js";
+import { NOT_FOUND } from "../liveRules/notFound.js";
 import { startFakeWorkspace, type FakeWorkspace } from "./fakeWorkspace.js";
 
 /**
@@ -13,7 +14,7 @@ import { startFakeWorkspace, type FakeWorkspace } from "./fakeWorkspace.js";
  * happened. So a finding here is right or wrong by what Databricks did, not by what we expect:
  *
  * - a bundle that ran, or was only deployed and deployed well, must get no error: that is a false alarm;
- * - a bundle that failed must get the finding its rule backs, or be listed below with the reason.
+ * - a bundle that failed must get the finding its rule backs, or be listed in notFound.ts with the reason.
  *
  * Both without a target, and with one that a pretend workspace on this computer answers for. With a
  * target the Databricks CLI reports more itself, and a new release may report more still
@@ -23,25 +24,6 @@ import { startFakeWorkspace, type FakeWorkspace } from "./fakeWorkspace.js";
 const cli = process.env.SEMANTIC_CLI_COMMAND?.trim() || "databricks";
 /** The oldest release the bundles were deployed with. */
 const isTested = cliIsAtLeast(1, 28, 0);
-
-type Mode = "preview" | "target";
-
-/** Failed on a workspace, and the inspector doesn't say so. A new line here needs a reason a user would accept. */
-const NOT_FOUND: Record<Mode, Record<string, string>> = {
-  preview: {
-    "environments_from_variable/broken": "says it isn't checked: the environments are in a variable",
-    "multiple_task_types/broken": "the second type is only in the target",
-    "run_target_outside_bundle/broken": "says it isn't followed: the notebook is outside the bundle, and one that ran looks the same",
-    "run_text_above_loses_widgets/broken_ipynb_variable": "a Python variable, not a widget: the inspector doesn't check those",
-    "unresolved_variable/broken": "a variable without a value: one can be given when deploying",
-    "widget_dynamic_create/broken": "says it isn't checked: the names of its widgets are only known when it runs",
-  },
-  target: {
-    "run_target_outside_bundle/broken": "as in the preview",
-    "run_text_above_loses_widgets/broken_ipynb_variable": "as in the preview",
-    "widget_dynamic_create/broken": "as in the preview",
-  },
-};
 
 /** Worked on a workspace, and gets a warning all the same. Not errors: those have no exceptions. */
 const WARNED: Record<string, string> = {
@@ -91,7 +73,7 @@ afterAll(async () => {
 });
 
 /** The findings of each bundle, by its id. */
-async function findingsOf(mode: Mode): Promise<Map<string, Finding[]>> {
+async function findingsOf(mode: keyof typeof NOT_FOUND): Promise<Map<string, Finding[]>> {
   const groups = Math.min(8, os.availableParallelism());
   const found = new Map<string, Finding[]>();
   await Promise.all(
@@ -131,7 +113,7 @@ async function findingsOf(mode: Mode): Promise<Map<string, Finding[]>> {
     expect(Object.fromEntries(warned)).toEqual(WARNED);
   });
 
-  test("one that failed gets the finding its rule is about, or is listed above with the reason", () => {
+  test("one that failed gets the finding its rule is about, or is listed in notFound.ts with the reason", () => {
     const says = mode === "target" ? FROM_THE_CLI : [];
     const missed = bundles.filter(({ id, check, isBroken }) => isBroken && !found.get(id)!.some(({ code }) => code === check || says.includes(code))).map(({ id }) => id);
     expect(missed.sort()).toEqual(Object.keys(NOT_FOUND[mode]).sort());

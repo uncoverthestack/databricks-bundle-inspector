@@ -16,6 +16,7 @@ const PACKED_FILES = [
   "package.json",
   "README.md",
   "LICENSE",
+  "NOTICE",
   "THIRD_PARTY_NOTICES.md",
   "dist/cli.cjs",
   // The Python parser, loaded from next to cli.cjs (#649).

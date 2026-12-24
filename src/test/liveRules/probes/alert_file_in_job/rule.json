@@ -1,7 +1,10 @@
 {
   "check": "alert_file_in_job",
   "issue": 1175,
+  "mistake": "A job's alert step names an alert file in the bundle instead of the alert's ID",
+  "happens": "The step can't find the uploaded file",
   "note": "docs/checks.md#alert_file_in_job: a job can't find an uploaded alert file that nothing has read yet, also when the alert is defined in the bundle and the step still names the file (Databricks CLI v1.33.0, serverless starter warehouse, 2026-12-24, 8 runs per variant). Using the defined alert's ID runs.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 8 },
   "variants": {
     "broken": { "validate": "pass", "deploy": "pass", "run": "fail", "failsWith": "not found" },
     "broken_also_defined": { "validate": "pass", "deploy": "pass", "run": "fail", "failsWith": "not found" },

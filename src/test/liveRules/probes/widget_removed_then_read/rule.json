@@ -1,12 +1,16 @@
 {
   "check": "widget_not_set",
   "issue": 602,
+  "mistake": "A notebook removes a widget, then reads it",
+  "happens": "The run fails",
   "note": "docs/checks.md#widget_not_set: a widget removed and then read fails the run (CLI v1.28.0).",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",
       "deploy": "pass",
-      "run": "fail"
+      "run": "fail",
+      "failsWith": "No input widget named needed is defined"
     },
     "working": {
       "validate": "pass",

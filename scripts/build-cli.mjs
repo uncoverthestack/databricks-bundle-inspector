@@ -68,5 +68,5 @@ writeFileSync(
 );
 
 if (!existsSync(cliDir)) mkdirSync(cliDir);
-copyFileSync(path.join(root, "LICENSE"), path.join(cliDir, "LICENSE"));
+for (const file of ["LICENSE", "NOTICE"]) copyFileSync(path.join(root, file), path.join(cliDir, file));
 console.log(`cli/dist/cli.cjs ${version}: ${notices.length} bundled packages (${notices.map((entry) => entry.name).join(", ")})`);

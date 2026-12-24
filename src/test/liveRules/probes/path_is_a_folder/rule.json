@@ -1,7 +1,10 @@
 {
   "check": "path_is_a_folder",
   "issue": 648,
+  "mistake": "A notebook task points at a folder",
+  "happens": "The path \"is a directory\"",
   "note": "docs/checks.md#path_is_a_folder: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. Validate stops where it reads the notebook.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "fail",

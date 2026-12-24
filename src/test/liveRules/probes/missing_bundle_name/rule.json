@@ -1,7 +1,10 @@
 {
   "check": "missing_bundle_name",
   "issue": 648,
+  "mistake": "`databricks.yml` has no bundle name",
+  "happens": "\"bundle name not defined\"",
   "note": "docs/checks.md#missing_bundle_name: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. Validate stops already. With a root_path of its own the bundle deploys and runs, and the CLI only warns.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "fail",

@@ -1,7 +1,10 @@
 {
   "check": "duplicate_task_key",
   "issue": 648,
+  "mistake": "Two tasks in a job have the same `task_key`",
+  "happens": "One task is deployed: the timeout of the first with the notebook of the second",
   "note": "docs/checks.md#duplicate_task_key: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. Two tasks written, one deployed, with the timeout of the first and the notebook of the second, which is the only one that ran.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

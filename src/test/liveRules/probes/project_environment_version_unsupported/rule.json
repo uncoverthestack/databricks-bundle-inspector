@@ -1,7 +1,10 @@
 {
   "check": "project_environment_version_unsupported",
   "issue": 604,
+  "mistake": "A project's `pyproject.toml` sets `environment_version` to `4`",
+  "happens": "The run asks for `environment_version` 5 or later",
   "note": "docs/checks.md#project_environment_version_unsupported: confirmed by the probe, Databricks CLI v1.28.0, 2026-11-26, 2 runs.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

@@ -1,7 +1,10 @@
 {
   "check": "run_target_not_found",
   "issue": 768,
+  "mistake": "A `%run` path leaves the bundle's folder, to a notebook the bundle doesn't deploy",
+  "happens": "\"Notebook not found\", unless something else put it there",
   "note": "docs/checks.md#run_target_not_found: a %run path that leaves the bundle folder resolves from the notebook's workspace folder, to a notebook the bundle doesn't deploy (2 runs, CLI v1.30.0, 2026-12-03). The working job puts one there first and runs; the broken one doesn't and fails with Notebook not found. The local files can't tell them apart, so neither is reported.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

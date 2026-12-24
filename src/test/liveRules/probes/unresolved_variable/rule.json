@@ -1,7 +1,10 @@
 {
   "check": "unresolved_variable",
   "issue": 650,
+  "mistake": "A variable has no default and no value",
+  "happens": "\"no value assigned to required variable x\"",
   "note": "Live, Databricks CLI v1.28.0, 2026-11-26, profile with serverless, 3 runs: validate stops: \"no value assigned to required variable x\". Control deployed and ran. Outside tasks (#229) and a reference with no name (#1163): Databricks CLI v1.33.0, 2026-12-24, 2 runs each.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "fail",

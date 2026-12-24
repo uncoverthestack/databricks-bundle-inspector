@@ -1,7 +1,10 @@
 {
   "check": "pipeline_setting_not_set",
   "issue": 1125,
+  "mistake": "A pipeline's Python code reads a setting its `configuration` doesn't have",
+  "happens": "The update fails. In SQL the setting becomes empty text instead",
   "note": "docs/checks.md#pipeline_setting_not_set: a setting the pipeline's configuration doesn't have fails a Python read and becomes empty text in SQL, also with SET above it (Databricks CLI v1.33.0, serverless, 2026-12-24, 2 runs per variant). The SQL tables refuse empty text, so that shows as a failed update.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

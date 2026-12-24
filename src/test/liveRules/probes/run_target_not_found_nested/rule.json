@@ -1,7 +1,10 @@
 {
   "check": "run_target_not_found",
   "issue": 935,
+  "mistake": "A notebook loaded with `%run` has a typo in a `%run` of its own",
+  "happens": "\"Notebook not found\"",
   "note": "docs/checks.md#run_target_not_found: a wrong %run in a notebook loaded with %run. Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each. broken: a typo. broken_caller_folder: the notebook is only in the first notebook's folder. broken_plain_file: no notebook header. broken_two_deep: a typo two notebooks down. Classic compute, Databricks CLI v1.33.0, 2026-12-24: broken failed the same way in 2 runs, working passed in 1.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

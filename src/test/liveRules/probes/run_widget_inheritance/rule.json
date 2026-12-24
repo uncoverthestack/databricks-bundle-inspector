@@ -1,7 +1,10 @@
 {
   "check": "widget_not_set",
   "issue": 871,
+  "mistake": "A notebook loaded with `%run` reads a widget that nothing creates or passes",
+  "happens": "\"No input widget named env\"",
   "note": "Databricks CLI v1.30.0, 2026-12-06, two runs per variant. DEFAULT serverless. Child reads inherit caller-created widgets and task base parameters; explicit %run arguments also work. Without any source, the child read fails. Temporary jobs and workspace folders removed.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

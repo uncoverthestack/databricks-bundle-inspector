@@ -11,6 +11,8 @@ resources:
       serverless: true
       catalog: workspace
       schema: default
+      configuration:
+        pipelines.numUpdateRetryAttempts: "0"
       libraries:
         - glob:
             include: ./dlt/**

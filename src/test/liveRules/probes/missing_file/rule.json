@@ -1,7 +1,10 @@
 {
   "check": "missing_file",
   "issue": 650,
+  "mistake": "A task points at a notebook that doesn't exist",
+  "happens": "\"notebook missing.py not found\"",
   "note": "Live, Databricks CLI v1.28.0, 2026-11-26, profile with serverless, 3 runs: validate stops: \"notebook missing.py not found\". Control deployed and ran. Alert step (#573): CLI v1.33.0, 2026-12-24, 2 runs: \"file sale.dbalert.json not found\". Its control stops at deploy: a run needs the uploaded alert to have been opened once.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "fail",

@@ -1,7 +1,10 @@
 {
   "check": "run_job_reference_singular_plural",
   "issue": 902,
+  "mistake": "A Run Job task passes a reference with a singular where Databricks has a plural",
+  "happens": "\"Unexpected error while resolving references\"",
   "note": "docs/checks.md#run_job_reference_singular_plural: Free Edition, Databricks CLI v1.32.0, 2026-12-22, 2 runs each. The working_same_name variants: Databricks CLI v1.33.0, 2026-12-23, two or more runs each, on Free Edition and a trial workspace.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

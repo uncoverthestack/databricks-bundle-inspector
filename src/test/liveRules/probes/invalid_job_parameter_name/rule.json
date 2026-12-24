@@ -1,7 +1,10 @@
 {
   "check": "invalid_job_parameter_name",
   "issue": 237,
+  "mistake": "A job parameter has a space in its name",
+  "happens": "\"invalid character\"",
   "note": "docs/checks.md#invalid_job_parameter_name: confirmed by the probe, Databricks CLI v1.28.0, 2026-11-26, 2 runs.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

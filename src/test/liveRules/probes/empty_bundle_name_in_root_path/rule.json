@@ -1,7 +1,10 @@
 {
   "check": "empty_bundle_name_in_root_path",
   "issue": 648,
+  "mistake": "`root_path` uses `${bundle.name}` and the bundle's name is empty",
+  "happens": "The bundle goes to a folder without its name in the path, which another nameless bundle would share",
   "note": "docs/checks.md#empty_bundle_name_in_root_path: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. The notebook looks at the folder it was deployed to and fails when the bundle's name is missing from it. That two such bundles delete each other's jobs was tested in issue 341.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

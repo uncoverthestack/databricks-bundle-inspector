@@ -4,6 +4,8 @@ Many checks rest on what Databricks did when a small bundle was deployed and run
 
 Each folder in `probes/` is one rule: `rule.json` says which finding code it backs and what each step does, and `broken/` and `working/` are the bundles. The working bundle is the control: it must deploy and run.
 
+`mistake` and `happens` in `rule.json` say in plain words what is wrong in `broken/` and what comes of it. [docs/tested-rules.md](../../../docs/tested-rules.md) lists them for everyone: after changing a probe, `npm run tested-rules:update` writes it again, and a unit test fails when it is out of date.
+
 ```sh
 npm run live-rules -- --profile <profile>
 npm run live-rules -- --profile <profile> --probe widget_removed_then_read --runs 1
@@ -15,11 +17,14 @@ npm run live-rules -- --profile <profile> --variant broken --show-output   # why
 - `__WORKSPACE_ID__` becomes the ID of the profile's workspace, for a setting that must name it, such as `job_completion`. Never write a real one in a probe.
 - `--record <directory>` saves full step output, deployed job settings and task run errors locally. These records can contain workspace identities and paths; keep them out of git.
 - Silent-change probes may set `jobSettingsPresent` and `jobSettingsAbsent` to paths such as `trigger.periodic`. The runner reads the deployed job back and checks these even without `--record`; a successful manual run alone cannot confirm a scheduling change.
+- Every step that fails needs `failsWith`, a part of the error Databricks gives, so that a failure for another reason isn't a match. `bundle run` often prints only "Workload failed", so the runner also reads the task's output, the job a Run Job task ran and the pipeline's event log (#1239).
+- A run that got no compute (`RESOURCE_EXHAUSTED`, or a timeout before the code starts) says nothing about the rule. The runner tries it up to 3 times, then reports it as `UNKNOWN`: neither a pass nor a fail. About 7 runners at a time stayed within the limit of a trial workspace; 12 didn't.
+- `tested` is the Databricks CLI version, the date and the number of runs per variant of the last time **every** variant did what `rule.json` says. Change it only after such a run, never for a part of the variants or an unknown result.
 - `validateSays` is text `bundle validate` must print, for a mistake the Databricks CLI only warns about.
 - `variables` holds values for the bundle's variables, passed as someone deploying it would, so they aren't in the bundle's files. For a secret, whose value the CLI refuses to read from the bundle.
 - Probes where the run succeeds but a task is skipped may set `tasksSkipped` and `tasksRan` to task keys. The runner reads each task's result from the run and checks them (#918).
 - Probes for a failure inside a for-each loop may set `forEachFailure` with the loop task key, the expected error message, and the number of successful iterations. The runner checks the nested runs for exactly one matching failure.
-- The `environment_on_legacy_compute` probe has deployment-only classic variants. Run those with a classic-capable profile; its `working` serverless variant can run separately on a serverless profile. No classic cluster is started.
+- `environment_on_legacy_compute` and `cluster_setting_dropped` have variants that are only deployed (`broken` and `classic_control`). Run those with a profile whose workspace allows classic compute, and `working` with a serverless one. No cluster is started: reading the deployed job back shows what was dropped.
 - Steps marked `unknown` are rules not confirmed yet: the run says what happened without failing. Once two runs agree, write the step in `rule.json`, `docs/checks.md` and `src/bundle/checkList.ts` (#648).
 - Run it on release day with the newest Databricks CLI, and after a CLI release that mentions bundles.
 - Every new check needs a probe before it ships: [Adding a check](../../../docs/adding-a-check.md).

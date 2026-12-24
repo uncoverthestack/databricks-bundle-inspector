@@ -1,7 +1,10 @@
 {
   "check": "secret_scope_name_mismatch",
   "issue": 648,
+  "mistake": "Code uses a secret scope's key from the bundle instead of the scope's name",
+  "happens": "\"Scope does not exist with name app_secrets\"",
   "note": "docs/checks.md#secret_scope_name_mismatch: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. The scope is empty, so the notebook lists it instead of reading a secret.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

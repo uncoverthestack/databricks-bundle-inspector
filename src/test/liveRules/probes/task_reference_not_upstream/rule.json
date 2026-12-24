@@ -1,7 +1,10 @@
 {
   "check": "task_reference_not_upstream",
   "issue": 927,
+  "mistake": "A task reads how another task ended without waiting for it",
+  "happens": "The other task \"must be a dependency of task\"",
   "note": "docs/checks.md#task_reference_not_upstream: Databricks CLI v1.31.0, 2026-12-11.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

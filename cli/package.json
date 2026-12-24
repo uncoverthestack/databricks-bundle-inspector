@@ -29,6 +29,7 @@
     "dist/tree-sitter/",
     "README.md",
     "LICENSE",
+    "NOTICE",
     "THIRD_PARTY_NOTICES.md"
   ],
   "engines": {

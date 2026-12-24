@@ -1,7 +1,10 @@
 {
   "check": "script_env_reference_not_resolved",
   "issue": 648,
+  "mistake": "A script's `env` uses a job's ID: `${resources.jobs.nightly.id}`",
+  "happens": "The job's ID \"cannot be used\" there",
   "note": "docs/checks.md#script_env_reference_not_resolved: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. bundle run runs the script on this computer.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "fail",

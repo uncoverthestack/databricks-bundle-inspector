@@ -1,7 +1,10 @@
 {
   "check": "widget_not_set",
   "issue": 602,
+  "mistake": "A notebook loaded with `%run` reads a widget by name that nothing sets",
+  "happens": "`InputWidgetNotDefined`",
   "note": "docs/checks.md#widget_not_set: a %run notebook reading one widget by a variable and another by name; the named read fails the run when nothing sets it (CLI v1.28.0).",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

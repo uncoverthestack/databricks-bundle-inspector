@@ -1,7 +1,10 @@
 {
   "check": "sql_parameter_as_name",
   "issue": 707,
+  "mistake": "A SQL file inserts or merges into a parameter: `INSERT INTO {{tbl}}`",
+  "happens": "`PARSE_SYNTAX_ERROR`",
   "note": "docs/checks.md#sql_parameter_as_name: INSERT INTO {{tbl}}, INSERT INTO TABLE {{tbl}}, and MERGE INTO {{tbl}} fail the run with PARSE_SYNTAX_ERROR; IDENTIFIER({{tbl}}) runs (Databricks CLI v1.30.0, 2026-12-06, needs a warehouse named \"Serverless Starter Warehouse\").",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "tables": [
     "workspace.default.__NAME___insert",
     "workspace.default.__NAME___insert_table",

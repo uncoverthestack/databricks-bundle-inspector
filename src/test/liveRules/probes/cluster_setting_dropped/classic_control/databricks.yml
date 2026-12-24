@@ -1,0 +1,27 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+# Only deployed and read back: the job never runs, so no cluster starts.
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      job_clusters:
+        - job_cluster_key: sized
+          new_cluster:
+            spark_version: 15.4.x-scala2.12
+            node_type_id: m5d.large
+            num_workers: 1
+      tasks:
+        - task_key: a_own
+          notebook_task: { notebook_path: ./nb.py }
+          new_cluster:
+            spark_version: 15.4.x-scala2.12
+            node_type_id: m5d.large
+            num_workers: 1
+        - task_key: b_sizes
+          notebook_task: { notebook_path: ./nb.py }
+          job_cluster_key: sized

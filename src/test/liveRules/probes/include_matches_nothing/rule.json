@@ -1,7 +1,10 @@
 {
   "check": "include_matches_nothing",
   "issue": 650,
+  "mistake": "An `include` pattern has a typo in its folder, so it matches no file",
+  "happens": "The deploy passes without the job",
   "note": "Live, Databricks CLI v1.32.0, 2026-12-21, two serverless workspaces, 2 runs each: deploy passes without the job: bundle run says resource with key \"probe\" not found (silent). Control deployed and ran. CLI v1.28.0 said \"resource not found or not yet deployed\" when nothing is deployed yet.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",

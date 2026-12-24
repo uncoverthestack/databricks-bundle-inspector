@@ -1,13 +1,22 @@
 {
   "check": "cluster_setting_dropped",
   "issue": 752,
-  "note": "docs/checks.md#cluster_setting_dropped: beside job_cluster_key a task's new_cluster is dropped; beside autoscale num_workers is, on a task's cluster and a job cluster (CLI v1.28.0). Classic compute: needs a workspace that allows it.",
+  "mistake": "A task has both `job_cluster_key` and its own `new_cluster`, or a cluster has both `num_workers` and `autoscale`",
+  "happens": "One of the two is dropped: the task's own cluster, or `num_workers`",
+  "note": "docs/checks.md#cluster_setting_dropped: beside job_cluster_key a task's new_cluster is dropped; beside autoscale num_workers is, on a task's cluster and a job cluster. Broken and classic_control are only deployed and read back, so no cluster starts; the workspace must allow classic compute. Working runs on serverless.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "pass",
       "deploy": "pass",
-      "run": "fail",
-      "failsWith": "CLUSTER_SETTING_DROPPED"
+      "jobSettingsPresent": ["tasks.0.job_cluster_key", "tasks.1.new_cluster.autoscale", "job_clusters.0.new_cluster.autoscale"],
+      "jobSettingsAbsent": ["tasks.0.new_cluster", "tasks.1.new_cluster.num_workers", "job_clusters.0.new_cluster.num_workers"]
+    },
+    "classic_control": {
+      "validate": "pass",
+      "deploy": "pass",
+      "jobSettingsPresent": ["tasks.0.new_cluster.num_workers", "tasks.1.job_cluster_key", "job_clusters.0.new_cluster.num_workers"],
+      "jobSettingsAbsent": ["tasks.0.job_cluster_key"]
     },
     "working": {
       "validate": "pass",
