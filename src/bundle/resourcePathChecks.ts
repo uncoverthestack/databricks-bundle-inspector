@@ -7,7 +7,7 @@
 
 import { statSync } from "node:fs";
 import path from "node:path";
-import type { BundleGraph } from "./graph/bundleGraph.js";
+import type { BundleGraph, BundleGraphNode } from "./graph/bundleGraph.js";
 import type { InspectorIssue } from "./analysis/findings.js";
 import { issueLocation } from "./issueParts.js";
 
@@ -17,17 +17,24 @@ const FIELDS: ReadonlyArray<{ group: string; field: string; folder: boolean; wha
   { group: "apps", field: "source_code_path", folder: true, what: "app" },
 ];
 
+/** The local file or folder a dashboard, alert or app names, whether or not it is there. */
+export function resourcePath(node: BundleGraphNode) {
+  const spec = FIELDS.find((entry) => entry.group === node.resourceGroup);
+  if (!spec) return undefined;
+  const written = (node.data as Record<string, unknown> | undefined)?.[spec.field];
+  // A path from `/` is a workspace path, and `${...}` can't be filled in here.
+  if (typeof written !== "string" || !written || written.includes("${") || written.startsWith("/") || path.isAbsolute(written)) return undefined;
+  const yamlFile = node.fieldFiles?.[spec.field] ?? node.sourceFile;
+  return yamlFile ? { spec, written, yamlFile, resolvedPath: path.resolve(path.dirname(yamlFile), written) } : undefined;
+}
+
 export function resourcePathIssues(graph: BundleGraph): InspectorIssue[] {
   const issues: InspectorIssue[] = [];
   for (const node of graph.nodes) {
-    const spec = FIELDS.find((entry) => entry.group === node.resourceGroup);
-    if (!spec) continue;
-    const written = (node.data as Record<string, unknown> | undefined)?.[spec.field];
-    // A path from `/` is a workspace path, and `${...}` can't be filled in here.
-    if (typeof written !== "string" || !written || written.includes("${") || written.startsWith("/") || path.isAbsolute(written)) continue;
-    const yamlFile = node.fieldFiles?.[spec.field] ?? node.sourceFile;
-    if (!yamlFile) continue;
-    const stat = statSync(path.resolve(path.dirname(yamlFile), written), { throwIfNoEntry: false });
+    const own = resourcePath(node);
+    if (!own) continue;
+    const { spec, written, yamlFile } = own;
+    const stat = statSync(own.resolvedPath, { throwIfNoEntry: false });
     const wrongKind = stat && (spec.folder ? !stat.isDirectory() : !stat.isFile());
     if (stat && !wrongKind) continue;
     issues.push({

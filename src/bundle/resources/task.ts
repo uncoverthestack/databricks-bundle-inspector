@@ -20,6 +20,8 @@ export interface TaskNodeData {
   sourceColumn: number;
 
   fileReferences: FileReference[];
+  /** An alert step's file in the bundle (#573). Not in fileReferences, which are code to read. */
+  alertFile?: AlertFile;
   variableReferences: VariableReference[];
   libraryReferences: LibraryReference[];
   resourceReferences: ResourceReference[];
@@ -223,6 +225,11 @@ export interface FileReference {
   sourceColumn?: number;
   yamlPath: string;
 }
+
+/** The local file `alert_task.workspace_path` names, which `bundle validate` requires. */
+export type AlertFile = Pick<FileReference, "path" | "exists" | "sourceFile" | "sourceLine" | "sourceColumn" | "yamlPath"> & {
+  resolvedPath: string;
+};
 
 export interface LibraryReference {
   libraryType: "pypi" | "maven" | "whl" | "jar" | "cran" | "egg";
@@ -734,6 +741,38 @@ function getFileReferences(
 }
 
 /**
+ * An alert step's `workspace_path`, when it is a file in the bundle: the CLI turns a relative path
+ * into the workspace one, and stops when the file isn't there (live, CLI v1.33.0, #573). It leaves
+ * a path from `/`, one with a scheme and any path of a job with a `git_source` as they are.
+ */
+function getAlertFile(
+  task: Record<string, unknown>,
+  taskKey: string,
+  sourceFileDir: string,
+  bundleRoot: string,
+  sourceFile: string,
+  resolveSourceLocation: SourceLocationResolver | undefined,
+  jobHasGitSource: boolean,
+): AlertFile | undefined {
+  const written = (task.alert_task as { workspace_path?: unknown } | null | undefined)?.workspace_path;
+  if (jobHasGitSource || typeof written !== "string" || !written) return undefined;
+  if (written.startsWith("/") || isAbsolute(written) || /^[a-z][a-z0-9+.-]*:/i.test(written)) return undefined;
+  const { resolvedPath, exists } = resolveLocalPath(written, sourceFileDir, bundleRoot);
+  if (!resolvedPath) return undefined;
+  const yamlPath = `tasks.${taskKey}.alert_task.workspace_path`;
+  const location = resolveSourceLocation?.(yamlPath);
+  return {
+    path: written,
+    resolvedPath,
+    exists,
+    sourceFile: location?.file ?? sourceFile,
+    sourceLine: location?.line ?? 0,
+    ...(location ? { sourceColumn: location.column } : {}),
+    yamlPath,
+  };
+}
+
+/**
  * A task library's local file. Deploy expands a `whl` or `jar` glob (`../dist/*.whl`) and
  * requires at least one match (CLI v1.27.0, expand_glob_references.go). Every match must
  * be a regular file: directories fail upload (#612). An `egg` glob is not expanded.
@@ -1049,6 +1088,15 @@ export function buildTaskNodeData(
     notebookRule,
     Boolean(gitSource && typeof gitSource === "object"),
   );
+  const alertFile = getAlertFile(
+    rawTask,
+    taskKey,
+    resolveBase,
+    bundleRoot,
+    sourceFile,
+    resolveSourceLocation,
+    Boolean(gitSource && typeof gitSource === "object"),
+  );
   const libraryReferences = getLibraryReferences(
     rawTask,
     taskKey,
@@ -1118,6 +1166,7 @@ export function buildTaskNodeData(
     sourceLine: taskSourceLocation?.line ?? 0,
     sourceColumn: taskSourceLocation?.column ?? 0,
     fileReferences,
+    ...(alertFile ? { alertFile } : {}),
     variableReferences,
     taskValueReferences,
     libraryReferences,

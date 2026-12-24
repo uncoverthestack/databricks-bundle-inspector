@@ -1678,9 +1678,9 @@ async function buildBundleGraph(
           )
         : undefined;
 
-      const hasMissingFile = taskData?.fileReferences.some(
+      const hasMissingFile = taskData?.alertFile?.exists === false || (taskData?.fileReferences.some(
         (ref) => ref.resolvedPath !== undefined && !ref.exists,
-      ) ?? false;
+      ) ?? false);
 
       addNode({
         id: taskId,

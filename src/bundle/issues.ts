@@ -950,6 +950,41 @@ function buildInspectorIssuesIndexed(
       }
     }
 
+    const addMissingFile = (
+      ref: Pick<FileReference, "path" | "resolvedPath" | "sourceFile" | "sourceLine" | "sourceColumn" | "yamlPath">,
+      expected: ExpectedFile | undefined,
+    ) => {
+      missingFileKeys.add(path.posix.normalize(ref.path.replaceAll("\\", "/")));
+      if (ref.resolvedPath) missingFileKeys.add(path.resolve(ref.resolvedPath));
+      issues.push({
+        id: `missing-file:${task.id}:${ref.yamlPath}:${ref.path}`,
+        severity: "error",
+        kind: "missing_file",
+        title: "File not found",
+        ...missingPathSuggestion(
+          ref.path,
+          ref.resolvedPath,
+          ref.sourceFile || sourceFileForTask(task),
+          ref.sourceLine || undefined,
+          ref.sourceColumn,
+          expected,
+          bundleFiles,
+          excludedFromSync,
+          graph.notebookRule,
+        ),
+        taskId: task.id,
+        taskName: task.displayName,
+        yamlPath: ref.yamlPath,
+        fixHint:
+          "Create the file or update the path in the task configuration.",
+        ...issueLocation(
+          ref.sourceFile || sourceFileForTask(task),
+          ref.sourceLine || undefined,
+          ref.sourceColumn,
+        ),
+      });
+    };
+
     for (const ref of checkedTaskData.flatMap((data) => data.fileReferences)) {
       // Deploy refuses it (live, CLI 1.27.0): "source is set to GIT but no git_source settings
       // are provided" for a notebook, "Invalid use of git source" for a Python file (#521).
@@ -1070,35 +1105,10 @@ function buildInspectorIssuesIndexed(
       // A job with a git_source reads its task paths from the repo, which the CLI doesn't check
       // locally, and sets source: GIT on tasks that leave it out (CLI apply_default_task_source.go).
       if (!isMissingLocalPath(ref) || parentJobHasGitSource(graph, task)) continue;
-      missingFileKeys.add(path.posix.normalize(ref.path.replaceAll("\\", "/")));
-      if (ref.resolvedPath) missingFileKeys.add(path.resolve(ref.resolvedPath));
-      issues.push({
-        id: `missing-file:${task.id}:${ref.yamlPath}:${ref.path}`,
-        severity: "error",
-        kind: "missing_file",
-        title: "File not found",
-        ...missingPathSuggestion(
-          ref.path,
-          ref.resolvedPath,
-          ref.sourceFile || sourceFileForTask(task),
-          ref.sourceLine || undefined,
-          ref.sourceColumn,
-          expectedFileFor(ref),
-          bundleFiles,
-          excludedFromSync,
-          graph.notebookRule,
-        ),
-        taskId: task.id,
-        taskName: task.displayName,
-        yamlPath: ref.yamlPath,
-        fixHint:
-          "Create the file or update the path in the task configuration.",
-        ...issueLocation(
-          ref.sourceFile || sourceFileForTask(task),
-          ref.sourceLine || undefined,
-          ref.sourceColumn,
-        ),
-      });
+      addMissingFile(ref, expectedFileFor(ref));
+    }
+    for (const { alertFile } of checkedTaskData) {
+      if (alertFile && !alertFile.exists) addMissingFile(alertFile, "file");
     }
 
     for (const ref of checkedTaskData.flatMap((data) => data.libraryReferences)) {

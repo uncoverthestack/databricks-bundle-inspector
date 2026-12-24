@@ -4,6 +4,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, sep } from "nod
 import type { BundleGraph, ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { hasGlobCharacters, includeSelects, matchGoSegment } from "./goGlob.js";
 import { CLI_NOTEBOOK_EXTENSIONS } from "./notebookFiles.js";
+import { resourcePath } from "./resourcePathChecks.js";
 import { unquote } from "./runTargets.js";
 import { createSyncFilter, type SyncFilter } from "./syncRules.js";
 
@@ -92,6 +93,9 @@ export function collectWatchSpec(
   }
 
   for (const node of graph.nodes) {
+    // A dashboard's, alert's or app's own file or folder: creating a missing one clears its finding.
+    const own = resourcePath(node);
+    if (own) files.add(own.resolvedPath);
     const taskData = node.taskData;
     const checked = taskData
       ? taskData.nestedTask
@@ -107,6 +111,7 @@ export function collectWatchSpec(
           files.add(ref.resolvedPath);
         }
       }
+      if (data.alertFile) files.add(data.alertFile.resolvedPath);
       for (const ref of data.libraryReferences) {
         if (ref.isLocal && ref.resolvedPath) addPath(ref.resolvedPath);
       }
