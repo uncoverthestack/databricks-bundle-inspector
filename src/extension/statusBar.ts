@@ -128,10 +128,8 @@ export function bundleSummary(
 export interface BundleContents {
   /** How many resources of each type the bundle defines, by resource group (`jobs`, `schemas`). */
   resources: Readonly<Record<string, number>>;
-  /** Resources only targets write. The check applies no target, so it built no tasks or files for them. */
+  /** Resources only targets write. The check applies no target, so it found no files for them. */
   targetOnly?: TargetOnlyResources;
-  /** A `for_each` task counts once: its inner task is not a task of its own. */
-  tasks: number;
   /** Local files the tasks point at, each path once. */
   files: number;
 }
@@ -145,11 +143,9 @@ export function bundleContents(graph: {
   targetOnlyResources?: TargetOnlyResources;
 }): BundleContents {
   const resources = new Map<string, number>();
-  let tasks = 0;
   let files = 0;
   for (const { id, nodeType, resourceGroup, resourceKey, location } of graph.nodes) {
-    if (nodeType === "task") tasks++;
-    else if (nodeType === "file" && location === "local") files++;
+    if (nodeType === "file" && location === "local") files++;
     else if (resourceGroup && resourceKey && id === `resources.${resourceGroup}.${resourceKey}`) {
       resources.set(resourceGroup, (resources.get(resourceGroup) ?? 0) + 1);
     }
@@ -157,7 +153,6 @@ export function bundleContents(graph: {
   return {
     resources: Object.fromEntries(resources),
     ...(graph.targetOnlyResources ? { targetOnly: graph.targetOnlyResources } : {}),
-    tasks,
     files,
   };
 }

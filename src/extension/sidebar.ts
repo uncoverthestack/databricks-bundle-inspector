@@ -67,13 +67,12 @@ export function bundleStatus(bundle: SidebarBundle): SidebarStatus {
 
 const plural = (count: number, word: string) => (count === 1 ? `1 ${word}` : `${count} ${word}s`);
 
-/** What the last check covered, short enough for a row: `3 jobs · 11 tasks`. Local files stay in the tooltip. */
+/** What the last check covered, short enough for a row: `3 jobs · 1 pipeline`. Local files stay in the tooltip. */
 export function compactContents(contents: BundleContents | undefined): string {
   if (!contents) return "";
   const { jobs = 0, pipelines = 0 } = contents.resources;
   return [
     jobs > 0 ? plural(jobs, "job") : undefined,
-    contents.tasks > 0 ? plural(contents.tasks, "task") : undefined,
     pipelines > 0 ? plural(pipelines, "pipeline") : undefined,
   ]
     .filter((part): part is string => part !== undefined)
@@ -128,7 +127,7 @@ export interface ChildRow {
 
 /**
  * The Graph row: what the graph shows. On the structural preview, what the check covered
- * (`3 jobs · 11 tasks`); with a target picked in the graph, that target. Clicking it opens the graph.
+ * (`3 jobs · 1 pipeline`); with a target picked in the graph, that target. Clicking it opens the graph.
  */
 export function graphRow(bundle: SidebarBundle): ChildRow {
   const picked = bundle.graphTarget;
