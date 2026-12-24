@@ -1,5 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
+import { isAtLeastVersion } from "../databricksCli/parsing.js";
 import { globSync, hasGlobCharacters } from "./goGlob.js";
 
 /**
@@ -15,6 +16,8 @@ const PEP440 =
 const PACKAGE = new RegExp(String.raw`^[a-zA-Z0-9\-_]+\s?(\[.*\])?\s?((==|!=|<=|>=|~=|>|<)\s?${PEP440}(\.\*)?,?)*$`);
 const PIP_FLAG = /(^|\s+)--?[a-zA-Z0-9-]+(([\s|=]+)|$)/;
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+/** Before this release, a space around a package, as in `" pandas==2.0"`, made it a file (deploys on v1.31.0, v1.32.0 and v1.33.0, 2026-12-24). */
+const SPACES_LEFT_OUT_SINCE = "v1.32.0";
 
 /** The simple unquoted requirements form confirmed by the live upload probes. */
 export function requirementsFile(dependency: string): string | undefined {
@@ -28,11 +31,12 @@ export function requirementsFile(dependency: string): string | undefined {
  * the CLI; a missing requirements file already fails `bundle validate`. A local
  * `-r ./file` excluded from sync is checked separately because installation needs it.
  */
-export function isLocalDependency(dependency: string): boolean {
+export function isLocalDependency(dependency: string, cliVersion?: string): boolean {
   if (!dependency) return false;
   if (dependency.startsWith(".")) return true;
   if (PIP_FLAG.test(dependency)) return false;
-  if (PACKAGE.test(dependency) || dependency.split(" @ ").length === 2) return false;
+  const keepsSpaces = cliVersion !== undefined && isAtLeastVersion(cliVersion, SPACES_LEFT_OUT_SINCE) === false;
+  if (PACKAGE.test(keepsSpaces ? dependency : dependency.trim()) || dependency.split(" @ ").length === 2) return false;
   const unquoted = dependency.replace(/^["']+|["']+$/g, "");
   return !unquoted.startsWith("/") && !SCHEME.test(unquoted);
 }

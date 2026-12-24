@@ -1894,7 +1894,7 @@ async function buildBundleGraph(
         ...jobStructureOptions,
         // Relative to the job's YAML folder, as the CLI reads it; a real target's workspace
         // path is already mapped back to the local file. Only a small file is read.
-        isLocalDependency,
+        isLocalDependency: (value) => isLocalDependency(value, options.cliVersion),
         missingDependency: (jobKey, value) => {
           if (!bundleRoot) return undefined;
           const written = withoutWheelExtras(value);
