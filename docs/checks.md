@@ -557,7 +557,7 @@ An if/else task is a for-each task's inner task.
 A Run Job task's `job_id` is a reference that isn't a job in the bundle.
 
 - **Severity:** error.
-- **Example:** `${resources.jobs.chld.id}` when the job is `child`. Validate passes; deploy fails with `invalid dependency "${resources.jobs.chld.id}", no such node "resources.jobs.chld"`. A pipeline's ID or a job's `name` fails because it is not a number.
+- **Example:** `${resources.jobs.chld.id}` when the job is `child`. Validate passes; deploy fails with `${resources.jobs.chld.id} refers to resources.jobs.chld, which is not defined in the bundle configuration` (Databricks CLI v1.33.0, 2026-12-24; older versions: `no such node "resources.jobs.chld"`). A pipeline's ID or a job's `name` fails because it is not a number.
 - **Fix:** write `${resources.jobs.<job key>.id}`.
 - **Checked:** CLI v1.31.0, 2026-12-11, twice each: a missing job (also in a loop's inner task), `resources.job`, a pipeline and a job's `name` fail; `.id` and `.job_id` of a real job deploy.
 - **Limits:** literal numeric IDs are not checked. Other resource types and job fields weren't tested and get no finding. A bundle that defines resources in Python, and in the structural preview a job only a target defines, are left alone.

@@ -444,23 +444,23 @@ function someTargetSetsParameters(options: JobStructureOptions, jobKey: string):
  * Why deploy can't use a `run_job_task.job_id` written as a reference to the bundle's resources
  * (live, CLI v1.31.0, 2026-12-11, #938), or undefined when it can or that wasn't tested.
  */
-function jobIdProblem(jobId: unknown, jobs: Record<string, unknown>, options: JobStructureOptions): { why: string; error: string } | undefined {
+function jobIdProblem(jobId: unknown, jobs: Record<string, unknown>, options: JobStructureOptions): { why: string; fails: string } | undefined {
   if (typeof jobId !== "string") return undefined;
   const reference = /^\$\{resources\.([^.{}$]+)\.([^.{}$]+)\.([^.{}$]+)\}$/.exec(jobId.trim());
   if (!reference) return undefined;
   const [, type, key, field] = reference as unknown as [string, string, string, string];
-  const text = jobId.trim();
-  if (type === "pipelines") return { why: "is a pipeline, not a job", error: "cannot parse \"<pipeline id>\" as int64" };
-  const noSuchNode = `invalid dependency "${text}", no such node "resources.${type}.${key}"`;
-  if (type === "job") return { why: `should start with resources.jobs, not resources.job`, error: noSuchNode };
+  if (type === "pipelines") return { why: "is a pipeline, not a job", fails: "with \"cannot parse \"<pipeline id>\" as int64\"" };
+  // Not quoted: Databricks CLI v1.33.0 words this error differently from older versions (#1244).
+  const notDefined = `because the bundle has no resources.${type}.${key}`;
+  if (type === "job") return { why: `should start with resources.jobs, not resources.job`, fails: notDefined };
   if (type !== "jobs") return undefined;
   if (Object.hasOwn(jobs, key)) {
-    return field === "name" ? { why: "is the job's name, not its ID", error: "cannot parse \"<job name>\" as int64" } : undefined;
+    return field === "name" ? { why: "is the job's name, not its ID", fails: "with \"cannot parse \"<job name>\" as int64\"" } : undefined;
   }
   // The preview may lack a job that a target or Python code adds.
   const addedElsewhere = options.pythonResources === true || (options.activeTarget === undefined &&
     Object.values(options.targets ?? {}).some((settings) => Object.hasOwn(record(record(record(settings).resources).jobs), key)));
-  return addedElsewhere ? undefined : { why: `names no job in this bundle`, error: noSuchNode };
+  return addedElsewhere ? undefined : { why: `names no job in this bundle`, fails: notDefined };
 }
 
 /** `output.row` was only tested on a SQL task's output, so another task's stays quiet (#902). */
@@ -1256,7 +1256,7 @@ export function findJobSettingProblems(
             taskKey: graphKey,
             subject: `${written}${prefix.length ? "#inner" : ""}`,
             title: `job_id ${written} ${badId.why}, so deploy may fail.${suggestion && badId.why.startsWith("names no job") ? ` Did you mean "${suggestion}"?` : ""}`,
-            fixHint: `Write \${resources.jobs.<job key>.id} with the key of a job in this bundle. Deploy fails with "${badId.error}".`,
+            fixHint: `Write \${resources.jobs.<job key>.id} with the key of a job in this bundle. Deploy fails ${badId.fails}.`,
             ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "run_job_task", "job_id"], options)),
           });
         }

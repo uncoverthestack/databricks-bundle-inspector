@@ -1340,6 +1340,15 @@ describe("run_job_unknown_job", () => {
     expect(summary(check(job(id)))).toEqual([`run_job_unknown_job @6: job_id ${id} ${why}`]);
   });
 
+  // Databricks CLI v1.33.0 words this error differently from older versions, so it isn't quoted (#1244).
+  test.each([
+    ["${resources.jobs.chld.id}", "Deploy fails because the bundle has no resources.jobs.chld."],
+    ["${resources.job.child.id}", "Deploy fails because the bundle has no resources.job.child."],
+    ["${resources.jobs.child.name}", 'Deploy fails with "cannot parse "<job name>" as int64".'],
+  ])("%s says why deploy fails", (id, fails) => {
+    expect(check(job(id))[0]!.fixHint).toBe(`Write \${resources.jobs.<job key>.id} with the key of a job in this bundle. ${fails}`);
+  });
+
   test.each(["${resources.jobs.child.id}", "${resources.jobs.child.job_id}", "123", "${var.child_id}"])(
     "near miss (run_job_unknown_job): %s is not reported", (id) => {
       expect(check(job(id))).toEqual([]);
