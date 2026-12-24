@@ -242,6 +242,24 @@ describe("overview edge cases from review", () => {
     expect(noBoxProblemsWords(shown({ errors: 0, warnings: 0 }))).toBe("No problems found in this bundle.");
   });
 
+  test("a schema that keeps its secrets outside Databricks says so before what uses it (#1097)", () => {
+    const secret_storage = { storage_type: "STORAGE_TYPE_EXTERNAL", connection_name: "prod_secrets" };
+    const shownOverview = buildBundleOverview({
+      nodes: [
+        resource("schemas", "payments", { data: { secret_storage } }),
+        resource("schemas", "sales", { data: { secret_storage: { storage_type: "STORAGE_TYPE_MANAGED" } } }),
+        // Only a schema has this setting: the same words on another resource mean nothing.
+        resource("volumes", "files", { data: { secret_storage } }),
+        resource("pipelines", "load"),
+      ],
+      edges: [uses("resources.pipelines.load", "resources.schemas.payments", "references")],
+    });
+    const box = (label: string) => shownOverview.groups.flatMap((group) => group.items).find((entry) => entry.label === label)!;
+    expect(itemNote(shownOverview, box("payments"))).toMatch(/^schema · outside secret store/);
+    expect(box("payments").trigger).toMatchObject({ label: "Secrets", detail: ["Connection: prod_secrets"] });
+    expect(itemNote(shownOverview, box("sales"))).toBe("schema");
+    expect(box("files").trigger).toBeUndefined();
+  });
   test("the selected box's group is found, so a folded group can open for it", () => {
     expect(groupOfSelected(shown({ errors: 0, warnings: 0 }), "app")).toBe("h");
     expect(groupOfSelected(shown({ errors: 0, warnings: 0 }), null)).toBeUndefined();

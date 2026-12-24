@@ -3,7 +3,7 @@
  * links between them. Built from the graph the extension sends, so it shows only what the
  * bundle says. Left column: what runs or shows something. Right column: what those use.
  */
-import { featureScheduleWords, scheduleWords, scopeBackendWords, syncModeWords, type JobTriggerWords } from "./jobTrigger.js";
+import { featureScheduleWords, scheduleWords, schemaSecretWords, scopeBackendWords, syncModeWords, type JobTriggerWords } from "./jobTrigger.js";
 import { buildJobUses, computeName, jobUsesIndex, type UsesSource } from "./jobUses.js";
 import { clusterSettings, jobOwnSettings, pipelineOwnSettings, objectValue, serverlessSettings, warehouseSettings, type AlsoSetField, type ComputeSettings } from "./computeSettings.js";
 import { bundleSettings, type BundleSettings, type BundleSettingsSource } from "./bundleSettings.js";
@@ -582,10 +582,12 @@ export function buildBundleOverview(
     if (words) item.trigger = words;
   }
 
-  // Where a bundle secret scope keeps its secrets, when not in Databricks (issue 571).
+  // Where a bundle secret scope (issue 571) or schema (issue 1097) keeps its secrets, when not in Databricks.
   for (const item of items.values()) {
-    if (item.source !== "bundle" || item.resourceGroup !== "secret_scopes") continue;
-    const words = scopeBackendWords((nodeById.get(item.id)?.data ?? {}) as Record<string, unknown>);
+    if (item.source !== "bundle") continue;
+    const config = (nodeById.get(item.id)?.data ?? {}) as Record<string, unknown>;
+    const words =
+      item.resourceGroup === "secret_scopes" ? scopeBackendWords(config) : item.resourceGroup === "schemas" ? schemaSecretWords(config) : undefined;
     if (words) item.trigger = words;
   }
 
