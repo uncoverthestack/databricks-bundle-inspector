@@ -2,7 +2,7 @@ import { describe, expect, test } from "@jest/globals";
 import { boxMark, changeAsText, changedFiles, changesOn, checksOf, countEdits, editedFirst, foldAlike, joinedWords, markOf, onlyWords, reachOf, resourceLines, scopeOf, tasksFirst, type PlacedChange } from "../../../webview/lib/bundleChanges.js";
 import { changesAsText } from "../../../webview/lib/changesAsText.js";
 import { listed, plural, shortened, valueText } from "../../../webview/lib/changeWords.js";
-import { resourceGroupWords } from "../../../webview/lib/overviewView.js";
+import { goneSentence, resourceGroupWords } from "../../../webview/lib/overviewView.js";
 import { RECREATE_SETTINGS } from "../../../bundle/diff/recreateSettings.js";
 import { notComparedNotes } from "../../../webview/lib/compareWords.js";
 import { changedBundle } from "../../changedBundle.js";
@@ -686,4 +686,31 @@ ${TARGETS}`;
   expect(new Set(changes.map(({ taskId }) => taskId)).size).toBe(8);
   expect(graph.graph.nodes.filter(({ nodeType }) => nodeType === "task")).toHaveLength(8);
   expect(JSON.stringify([changes, graph.graph])).not.toContain("sentinel");
+});
+
+describe("a cluster only the old version has", () => {
+  const job = (name: string, compute: string, clusters = "") => `    ${name}:
+${clusters}      tasks: [{ task_key: load, ${compute}, notebook_task: { notebook_path: a.py } }]
+`;
+  const shared = "      job_clusters: [{ job_cluster_key: main, new_cluster: { num_workers: 1 } }]\n";
+  const old = `resources:
+  clusters: { own: { cluster_name: own, num_workers: 1 } }
+  jobs:
+${job("gone_job", "job_cluster_key: main", shared)}${job("kept_job", "job_cluster_key: main", shared)}${job("task_job", "new_cluster: { num_workers: 1 }")}${job("idle_job", "job_cluster_key: main", shared)}`;
+  const now = `resources:
+  jobs:
+${job("kept_job", "environment_key: e")}${job("task_job", "environment_key: e")}${job("idle_job", "environment_key: e", shared)}`;
+
+  test("says a job's cluster is part of the job, and only the bundle's own one may be deleted", async () => {
+    const { overview, changes } = await changedBundle(old, now);
+    const items = overview.overview.groups.flatMap(({ items }) => items).filter(({ id, kind }) => kind === "cluster" && overview.gone.has(id));
+    expect(Object.fromEntries(items.map((item) => [`${item.definedIn?.replace("resources.jobs.", "") ?? "bundle"}/${item.label}`, goneSentence(item, overview.gone)]))).toEqual({
+      "bundle/own": "Only in the old version.",
+      "gone_job/main": "Part of gone_job, which was removed. Not a separate cluster.",
+      "kept_job/main": "No longer used by kept_job. Part of the job, not a separate cluster.",
+      "task_job/load": "No longer used by task_job. Part of the job, not a separate cluster.",
+      "idle_job/main": "No longer used by idle_job. Part of the job, not a separate cluster.",
+    });
+    expect(changes.filter(({ check }) => check?.tag === "may be deleted").map(({ owner }) => owner).sort()).toEqual(["resources.clusters.own", "resources.jobs.gone_job"]);
+  });
 });

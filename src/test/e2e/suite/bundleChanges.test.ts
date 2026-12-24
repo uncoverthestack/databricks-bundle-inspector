@@ -178,6 +178,22 @@ export function bundleChangesSuite() {
       assert.match(await text("[data-check-before-deploy]"), /raw_files/, "a volume that goes comes first");
       assert.equal(await text('[data-overview-item="resources.jobs.nightly.job_clusters.main"] [data-change-via]'), "via node_type", "nobody edited the cluster, only its variable");
       await screenshot("tab");
+      // Longer names, put in by hand: the marks stay inside the box, and the type is readable or not there.
+      for (const name of ["finance_tables_5", "finance_tables_for_the_whole_year"]) {
+        const { over, badge, note } = (await evaluate(`(() => {
+          const box = document.querySelector(${JSON.stringify(box("volumes.raw_files"))});
+          box.querySelector("del").firstChild.data = ${JSON.stringify(name)};
+          const badge = box.querySelector("[data-change-tag]") && box.querySelector("[data-change-badge]");
+          const words = box.querySelector("[data-box-note]");
+          const shown = words.getBoundingClientRect().top < words.parentElement.getBoundingClientRect().bottom;
+          return { badge: badge !== null, over: badge.getBoundingClientRect().right - box.getBoundingClientRect().right, note: shown ? words.clientWidth : null };
+        })()`)) as { over: number; badge: boolean; note: number | null };
+        assert.ok(badge, "the box has both marks");
+        await screenshot(`long-name-${name.length}`);
+        assert.ok(over < 0, `the marks of ${name} end ${over}px past the box`);
+        assert.ok(note === null || note >= 32, `the type of ${name} has ${note}px`);
+      }
+      await evaluate(`document.querySelector(${JSON.stringify(box("volumes.raw_files"))}).querySelector("del").firstChild.data = "raw_files"`);
     });
 
     it("each changed line says what happened to it while a real pointer is on it, and never another line's word", async () => {

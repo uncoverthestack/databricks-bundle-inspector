@@ -25,6 +25,7 @@ import {
   problemContext,
   problemsFirst,
   showsAllLines,
+  goneSentence,
   sourceSentence,
   taskWords,
   typeWords,
@@ -107,9 +108,6 @@ const LINK_WORDS = { pipeline: "Data flow ›", postgres_projects: "Branches ›
 /** @type {Record<string, string>} */
 const LINK_ROOM = { pipeline: "pr-[5.75rem]", postgres_projects: "pr-[5.5rem]" };
 
-/** Said instead of where it is defined: the file no longer has it. */
-const ONLY_OLD = "Only in the old version.";
-
 /** How many problems a box's details list before "and N more". */
 const MAX_PROBLEMS_SHOWN = 3;
 
@@ -155,7 +153,7 @@ function OverviewRow({ item, note, state, onHover, onToggle, onOpen, register, p
       data-overview-item={item.id}
       data-dimmed={dimmed || undefined}
       aria-pressed={selected}
-      title={[`${typeWords(item)} ${item.label}`, mark?.gone ? ONLY_OLD : sourceSentence(item), problems ? problemWords(item) : ""]
+      title={[`${typeWords(item)} ${item.label}`, mark?.gone ? goneSentence(item, changes?.gone ?? new Set()) : sourceSentence(item), problems ? problemWords(item) : ""]
         .filter(Boolean)
         .join("\n")}
       onMouseEnter={() => onHover(item.id)}
@@ -196,17 +194,22 @@ function OverviewRow({ item, note, state, onHover, onToggle, onOpen, register, p
       <span className={`flex shrink-0 ${dimmed ? "opacity-45" : ""}`}>
         <TypeDot kind={item.kind} ring={item.source === "default"} />
       </span>
-      <span className={`max-w-[65%] shrink-0 truncate text-[13px] font-medium ${dimmed ? "text-muted" : "text-fg"}`}>
+      {/* Shortened when the marks after it need the room, so they never run past the box's edge. */}
+      <span className={`min-w-0 max-w-[65%] truncate text-[13px] font-medium ${dimmed ? "text-muted" : "text-fg"}`}>
         <MarkedName name={item.label} mark={mark} />
       </span>
-      <span className="min-w-0 flex-1 truncate text-right text-[11px] text-muted">
-        {note}
-        {mark?.rename && (
-          <>
-            {" · "}
-            <OldNew {...mark.rename} />
-          </>
-        )}
+      {/* With under 2rem left, the words wrap to a second line that is cut off: "j…" says nothing. */}
+      <span className="flex h-4 min-w-0 flex-1 flex-wrap overflow-hidden text-right text-[11px] leading-4 text-muted">
+        <span className="h-4 w-0" aria-hidden="true" />
+        <span data-box-note className="min-w-8 flex-1 truncate">
+          {note}
+          {mark?.rename && (
+            <>
+              {" · "}
+              <OldNew {...mark.rename} />
+            </>
+          )}
+        </span>
       </span>
       <ChangeTag words={tag} />
       <ChangeBadge mark={mark} />
@@ -344,7 +347,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
           ×
         </button>
       </div>
-      {!pipeline && <div className="text-xs leading-5 text-fg-soft">{gone ? ONLY_OLD : sourceSentence(item)}</div>}
+      {!pipeline && <div className="text-xs leading-5 text-fg-soft">{gone && changes ? goneSentence(item, changes.gone) : sourceSentence(item)}</div>}
       {onOpen && !pipeline && opens(item, pipelines, changes) && (
         <button
           type="button"
