@@ -89,18 +89,24 @@ describe("where the panel is and what is open in it (issue 392)", () => {
   });
 
   test("a list with nothing left in it is left, once", () => {
-    const both = { issues: true, notChecked: true };
-    expect(leaveEmptyLists(busy, both)).toEqual({ ...busy, mode: "all", list: null });
+    const all = { issues: true, notChecked: true, ignored: true };
+    const none = { issues: false, notChecked: false, ignored: false };
+    expect(leaveEmptyLists(busy, all)).toEqual({ ...busy, mode: "all", list: null });
     // Not checked opened over Issues mode: each goes for its own reason.
     const over: PanelView = { ...busy, list: "notChecked" };
-    expect(leaveEmptyLists(over, { issues: true, notChecked: false })).toEqual({ ...over, mode: "all" });
-    expect(leaveEmptyLists(over, { issues: false, notChecked: true })).toEqual({ ...over, list: null });
-    expect(leaveEmptyLists(over, both)).toEqual({ ...over, mode: "all", list: null });
+    expect(leaveEmptyLists(over, { ...none, issues: true })).toEqual({ ...over, mode: "all" });
+    expect(leaveEmptyLists(over, { ...none, notChecked: true })).toEqual({ ...over, list: null });
+    expect(leaveEmptyLists(over, all)).toEqual({ ...over, mode: "all", list: null });
+    // Ignored closes for its own reason too (#760).
+    const ignored: PanelView = { ...busy, list: "ignored" };
+    expect(leaveEmptyLists(ignored, { ...none, ignored: true })).toEqual({ ...ignored, list: null });
+    expect(leaveEmptyLists(ignored, { ...none, notChecked: true })).toBe(ignored);
     // The very same view when there is nothing to leave: it runs on every render, and a new one would never end.
     for (const [view, empty] of [
-      [busy, { issues: false, notChecked: true }],
-      [start, both],
-      [leaveEmptyLists(over, both), both],
+      [busy, { ...all, issues: false }],
+      [over, { ...all, issues: false, notChecked: false }],
+      [start, all],
+      [leaveEmptyLists(over, all), all],
     ] as const) {
       expect(leaveEmptyLists(view, empty)).toBe(view);
     }

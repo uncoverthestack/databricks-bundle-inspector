@@ -513,3 +513,18 @@ describe("notCheckedRow (#979)", () => {
     expect(notCheckedRow(withNotChecked(2, 0, { state: "pending" }))).toBeUndefined();
   });
 });
+
+describe("findings a comment hides (#760)", () => {
+  const described = (count: SidebarBundle["count"]) => problemsRow(bundle({ count })).description;
+
+  test("the Problems row says how many, whatever else it found", () => {
+    expect(described({ problems: 0, notes: 0, ignored: 2 })).toMatch(/^none found, 2 ignored · /);
+    expect(described({ problems: 3, notes: 0, ignored: 2 })).toBe("3, 2 ignored · structural preview");
+    expect(described({ problems: 0, notes: 1, ignored: 1 })).toBe("1 note, 1 ignored · structural preview");
+    expect(problemsRow(bundle({ count: { problems: 0, notes: 0, ignored: 1 } })).tooltip).toContain("1 more is hidden by a dabi-ignore comment");
+  });
+
+  test("and nothing when there are none", () => {
+    for (const count of [{ problems: 0, notes: 0 }, { problems: 0, notes: 0, ignored: 0 }]) expect(described(count)).not.toContain("ignored");
+  });
+});

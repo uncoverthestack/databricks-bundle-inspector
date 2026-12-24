@@ -931,6 +931,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       extensionVersion,
       checkedAt: shown.checkedAt,
       bundleRoot: data.bundleRoot,
+      ignored: data.ignoredIssues ?? [],
     };
     return jobKey === undefined
       ? bundleReviewReport(data.parsedBundle, data.graph, data.inspectorIssues ?? [], {
@@ -1033,7 +1034,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       notebookRule: notebookHeaderRuleFor(result.cliVersion),
       ...(result.cliVersion ? { cliVersion: result.cliVersion } : {}),
     };
-    const { graph: checkedGraph, issues: inspectorIssues } = await inspectorFindingsAt(
+    const { graph: checkedGraph, issues: inspectorIssues, ignored: ignoredIssues } = await inspectorFindingsAt(
       result,
       bundleDir,
       resolutionBundle,
@@ -1061,6 +1062,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       outsideVariables: inspectedTargetMode === "target" ? outsideVariables : [],
       enrichedGraph,
       inspectorIssues,
+      ignoredIssues,
       targetOptions,
       structuralResolutionBundle,
       resolutionBundle,
@@ -1122,6 +1124,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       resolutionBundle: inspection.resolutionBundle ?? bundleData,
       graph: enrichedGraph,
       validationIssues: result.issues ?? [],
+      ignoredIssues: inspection.ignoredIssues ?? [],
       inspectorIssues,
       targetOptions: inspection.targetOptions ?? [],
       inspectedTarget: inspection.inspectedTarget,
@@ -2224,7 +2227,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     }),
     vscode.commands.registerCommand(SQL_PREVIEW_COMMAND, (uri?: unknown) => openSqlPreview(sqlPreviewIndex, uri)),
     vscode.languages.registerCodeActionsProvider(
-      [{ scheme: "file", language: "yaml" }],
+      // Code files get only the entry that ignores a line's warnings (issue 760).
+      [{ scheme: "file", language: "yaml" }, { scheme: "file", pattern: "**/*.{py,sql}" }],
       new InspectorQuickFixProvider(),
       { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] },
     ),

@@ -56,7 +56,7 @@ describe("the panel's state in the screen (issue 392)", () => {
   });
 
   test("an empty list is left while drawing, and then the drawing stops", () => {
-    const leave = (actions: PanelViewActions, view: PanelView) => actions.leaveEmptyLists(view, { issues: true, notChecked: true });
+    const leave = (actions: PanelViewActions, view: PanelView) => actions.leaveEmptyLists(view, { issues: true, notChecked: true, ignored: true });
     const issues = draws([leave, leave, leave], [1, null]).map(({ view }) => view);
     expect(issues.map(({ mode, list }) => [mode, list])).toEqual([["issues", "issues"], ["all", null]]);
     const notChecked = draws([leave, leave, leave], [1, "notChecked"]).map(({ view }) => view);

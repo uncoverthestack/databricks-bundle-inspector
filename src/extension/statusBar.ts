@@ -79,6 +79,8 @@ export interface BundleCount {
   graphOnly?: number;
   /** What the check couldn't look at: in neither count above (#979). */
   notChecked?: NotCheckedCount | undefined;
+  /** How many findings a `# dabi-ignore` comment hides: in no count above (#760). */
+  ignored?: number;
 }
 
 /**

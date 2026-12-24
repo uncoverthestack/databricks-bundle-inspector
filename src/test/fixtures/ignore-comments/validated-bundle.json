@@ -1,0 +1,83 @@
+{
+  "bundle": {
+    "name": "ignore-comments"
+  },
+  "include": [
+    "resources/by_variable.job.yml",
+    "resources/orders.job.yml"
+  ],
+  "resources": {
+    "jobs": {
+      "by_variable": {
+        "name": "by_variable",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "${var.notebook}"
+            },
+            "task_key": "run"
+          }
+        ]
+      },
+      "orders": {
+        "name": "orders",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "../src/generated.py"
+            },
+            "task_key": "ingest"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "../src/loaded_later.py"
+            },
+            "task_key": "load"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "../src/really_missing.py"
+            },
+            "task_key": "still_shown"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "../src/read_widgets.py"
+            },
+            "task_key": "read_widgets"
+          },
+          {
+            "sql_task": {
+              "file": {
+                "path": "../src/totals.sql"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "totals"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "../src/read_jupyter.ipynb"
+            },
+            "task_key": "read_jupyter"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "../src/healthy.py"
+            },
+            "task_key": "healthy"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "default": {}
+  },
+  "variables": {
+    "notebook": {
+      "default": "../src/healthy.py",
+      "description": "The notebook each target runs"
+    }
+  }
+}

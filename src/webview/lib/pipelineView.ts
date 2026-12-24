@@ -4,6 +4,7 @@
  * its data flow (issue 398), read without running anything and never guessed.
  */
 
+import { ignoredLine } from "../../bundle/bundleReviewSummary.js";
 import { dataFlowNotChecked, notCheckedMarkdown } from "../../bundle/notChecked.js";
 import type { PipelineDataFlow } from "../../bundle/pipelineDataFlow.js";
 import { orderBySeverity, severityMeta } from "./issueSeverity.js";
@@ -244,10 +245,12 @@ const STATUS_WORDS: Record<SourceStatus, string> = {
  */
 export function pipelineReviewSummary(
   view: PipelineViewModel,
-  { bundleName, targetLabel, bundleRoot, resolveName = (value) => value }: {
+  { bundleName, targetLabel, bundleRoot, ignoredCount = 0, resolveName = (value) => value }: {
     bundleName: string;
     targetLabel: string;
     bundleRoot?: string;
+    /** How many of its findings an ignore comment hides (#760). */
+    ignoredCount?: number;
     resolveName?: (value: string) => string;
   },
 ): string {
@@ -268,6 +271,7 @@ export function pipelineReviewSummary(
     lines.push(`- **${severityMeta(issue.severity).label}** · ${text(issueMessage(issue))}${location ? ` (${text(location)})` : ""}`);
   }
   if (view.issues.length > 12) lines.push(`- ...and ${view.issues.length - 12} more.`);
+  if (ignoredCount > 0) lines.push(ignoredLine(ignoredCount));
 
   lines.push("", "### Run by");
   if (view.runBy.length === 0) lines.push("- No job in this bundle runs this pipeline.");

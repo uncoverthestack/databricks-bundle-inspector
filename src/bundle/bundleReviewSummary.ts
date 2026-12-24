@@ -56,6 +56,13 @@ export interface BundleReviewSummaryInput {
   parameterFlows?: readonly ParameterFlow[] | null | undefined;
   /** What the checks couldn't look at in the bundle (see notChecked.ts); the job's own are listed. */
   notChecked?: readonly NotChecked[] | undefined;
+  /** How many findings an ignore comment hides in this job (#760). */
+  ignoredCount?: number | undefined;
+}
+
+/** What a review says when comments hide findings, so "No issues" never does so silently. */
+export function ignoredLine(count: number): string {
+  return `- ${count} ignored by a \`dabi-ignore\` comment.`;
 }
 
 export function buildBundleReviewSummary({
@@ -67,6 +74,7 @@ export function buildBundleReviewSummary({
   headerPanelItems,
   parameterFlows,
   notChecked,
+  ignoredCount = 0,
 }: BundleReviewSummaryInput): string {
   const bundleName = parsedBundle?.bundle?.name ?? "Unknown bundle";
   const jobName = jobNode?.displayName ?? "Selected job";
@@ -96,6 +104,7 @@ export function buildBundleReviewSummary({
       lines.push(`- ...and ${issues.length - REVIEW_SUMMARY_ISSUE_LIMIT} more.`);
     }
   }
+  if (ignoredCount > 0) lines.push(ignoredLine(ignoredCount));
 
   lines.push("", "### Parameter Flow");
   const flows = parameterFlows ?? [];

@@ -8,6 +8,7 @@ import type { AnalysisSnapshot } from "./analysis/snapshot.js";
 
 import type { BundleGraph, ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { enrichGraphWithFileContent } from "./graph/enrichGraph.js";
+import { applyIgnoreComments } from "./ignoredFindings.js";
 import { buildInspectorIssues, type InspectorIssue } from "./issues.js";
 import { notebookHeaderRuleFor } from "./notebookFiles.js";
 import type { BundleDiagnostic } from "./parseBundleDiagnostics.js";
@@ -46,16 +47,20 @@ export async function checkedGraphOf(result: ValidatedBundle, bundleRoot: string
   return enrichGraphWithFileContent(baseGraph);
 }
 
+/** A bundle's graph, its findings, and those a `# dabi-ignore` comment hides (#760). */
+export interface InspectedBundle {
+  graph: BundleGraph;
+  issues: InspectorIssue[];
+  ignored: InspectorIssue[];
+}
+
 /**
  * Every finding for a bundle the CLI validated: the inspector's checks, which already hold each
  * CLI diagnostic with its code. Throws when a step fails, so the caller decides what to show.
  */
-export async function inspectorFindings(
-  result: ValidatedBundle,
-  bundleRoot: string,
-): Promise<{ graph: BundleGraph; issues: InspectorIssue[] }> {
-  const { graph, issues } = await inspectBundleAnalysis(result, bundleRoot);
-  return { graph, issues };
+export async function inspectorFindings(result: ValidatedBundle, bundleRoot: string): Promise<InspectedBundle> {
+  const { graph, issues, ignored } = await inspectBundleAnalysis(result, bundleRoot);
+  return { graph, issues, ignored };
 }
 
 /** The variables and targets a target's findings resolve against, and the targets a bundle has. */
@@ -109,9 +114,9 @@ export async function inspectorFindingsAt(
   resolutionBundle: ParsedBundleConfig,
   target: string | undefined,
   preview?: ParsedBundleConfig,
-): Promise<{ graph: BundleGraph; issues: InspectorIssue[] }> {
-  const { graph, issues } = await inspectBundleAnalysis(result, bundleRoot, { resolutionBundle, ...(target !== undefined ? { target } : {}), ...(preview ? { preview } : {}) });
-  return { graph, issues };
+): Promise<InspectedBundle> {
+  const { graph, issues, ignored } = await inspectBundleAnalysis(result, bundleRoot, { resolutionBundle, ...(target !== undefined ? { target } : {}), ...(preview ? { preview } : {}) });
+  return { graph, issues, ignored };
 }
 
 /**
@@ -123,10 +128,10 @@ export async function inspectBundleAnalysis(
   result: ValidatedBundle,
   bundleRoot: string,
   options: { resolutionBundle?: ParsedBundleConfig; target?: string; preview?: ParsedBundleConfig } = {},
-): Promise<{ analysis: AnalysisSnapshot; graph: BundleGraph; issues: InspectorIssue[] }> {
+): Promise<InspectedBundle & { analysis: AnalysisSnapshot }> {
   const graph = await checkedGraphOf(result, bundleRoot, options.target);
   const analysis = prepareAnalysis(analysisFactsFromGraph(graph, { bundleRoot, ...(options.target !== undefined ? { target: options.target } : {}), ...(result.cliVersion ? { cliVersion: result.cliVersion } : {}) }));
-  const issues = buildInspectorIssues(
+  const found = buildInspectorIssues(
     graph,
     // Keep sync/include from the full config; only resolution fields are merged.
     { ...result.data, ...options.resolutionBundle },
@@ -136,5 +141,6 @@ export async function inspectBundleAnalysis(
     options.preview,
     analysis,
   );
-  return { analysis: { ...analysis, findings: issues }, graph, issues };
+  const { issues, ignored } = await applyIgnoreComments(found, { bundleRoot, graph, bundle: result.data, target: options.target });
+  return { analysis: { ...analysis, findings: issues }, graph, issues, ignored };
 }

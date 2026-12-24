@@ -4,7 +4,7 @@ import type { GraphSelection, PanelPlace } from "./jobSelection.js";
 export type GraphMode = "all" | "issues";
 
 /** The list open under the header, by the name its items have in `headerItems.ts`. */
-export type HeaderList = "tasks" | "files" | "pipelines" | "variables" | "secrets" | "compute" | "issues" | "notChecked";
+export type HeaderList = "tasks" | "files" | "pipelines" | "variables" | "secrets" | "compute" | "issues" | "notChecked" | "ignored";
 
 /**
  * Where the panel is and what is open in it. One value, so a step that changes several of
@@ -75,16 +75,23 @@ export function toggleList(view: PanelView, list: HeaderList): PanelView {
   return { ...view, list: view.list === list ? null : list };
 }
 
+/** Which lists have nothing in them now. */
+export interface EmptyLists {
+  issues: boolean;
+  notChecked: boolean;
+  ignored: boolean;
+}
+
 /**
  * Leaves what has nothing left to show: Issues shows All once nothing in view has a problem
- * (issue 390), and the Not checked list closes. The same view when there is nothing to leave,
- * so it can run on every render.
+ * (issue 390), and the Not checked and Ignored lists close. The same view when there is nothing
+ * to leave, so it can run on every render.
  */
-export function leaveEmptyLists(view: PanelView, empty: { issues: boolean; notChecked: boolean }): PanelView {
+export function leaveEmptyLists(view: PanelView, empty: EmptyLists): PanelView {
   let next = view;
   if (empty.issues && (next.mode === "issues" || next.list === "issues")) {
     next = { ...next, mode: "all", list: next.list === "issues" ? null : next.list };
   }
-  if (empty.notChecked && next.list === "notChecked") next = { ...next, list: null };
+  if ((next.list === "notChecked" || next.list === "ignored") && empty[next.list]) next = { ...next, list: null };
   return next;
 }

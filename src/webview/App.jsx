@@ -43,6 +43,9 @@ import { usePanelView } from "./hooks/usePanelView";
 
 // ── App ───────────────────────────────────────────────────────
 
+/** One empty list for every render, so nothing that reads it works again. */
+const NO_FINDINGS = /** @type {import("../bundle/issues").InspectorIssue[]} */ ([]);
+
 /**
  * The whole panel. Props come from Bootstrap.jsx, which checks each message field first.
  * This file isn't type-checked yet (issue 697); the type here is what callers are checked against.
@@ -54,6 +57,7 @@ import { usePanelView } from "./hooks/usePanelView";
  *   graph: import("../bundle/graph/bundleGraph").BundleGraph | null,
  *   validationIssues?: import("../bundle/validateBundle").ValidationIssue[],
  *   inspectorIssues?: import("../bundle/issues").InspectorIssue[],
+ *   ignoredIssues?: import("../bundle/issues").InspectorIssue[],
  *   inspectedTarget: string | null,
  *   inspectedTargetMode: string | null,
  *   requestedTarget: string | null,
@@ -84,6 +88,7 @@ export default function App({
   graph,
   validationIssues = [],
   inspectorIssues: allFindings = [],
+  ignoredIssues = NO_FINDINGS,
   inspectedTarget,
   inspectedTargetMode,
   requestedTarget,
@@ -284,6 +289,14 @@ export default function App({
     () => (graph ? buildNotCheckedItems(graph, jobNode ?? null, notCheckedFindings, targetPicked) : []),
     [graph, jobNode, notCheckedFindings, targetPicked],
   );
+  // What ignore comments hide in the job in view, or in the bundle (issue 760), by the same rule as Issues.
+  const ignoredItems = useMemo(
+    () =>
+      graph && ignoredIssues.length > 0
+        ? buildIssueItems(graph, jobNode ?? null, effectiveResolutionBundle, effectiveTargetName, [], ignoredIssues)
+        : [],
+    [graph, jobNode, effectiveResolutionBundle, effectiveTargetName, ignoredIssues],
+  );
   // The copied review keeps every finding, as before: nothing goes silent there.
   const reviewIssueItems = useMemo(
     () =>
@@ -344,9 +357,11 @@ export default function App({
   const activeHeaderPanelItems =
     activeHeaderPanel === "notChecked"
       ? notCheckedItems
-      : activeHeaderPanel
-        ? (headerPanelItems[activeHeaderPanel] ?? [])
-        : [];
+      : activeHeaderPanel === "ignored"
+        ? ignoredItems
+        : activeHeaderPanel
+          ? (headerPanelItems[activeHeaderPanel] ?? [])
+          : [];
   const activeHeaderPanelTitle =
     {
       tasks: "Tasks",
@@ -357,6 +372,7 @@ export default function App({
       compute: "Compute",
       issues: selectedJobKey ? "Issues in This Job" : "Bundle Issues",
       notChecked: "Not Checked",
+      ignored: "Ignored",
     }[activeHeaderPanel] ?? "";
   // Issues are errors and warnings; notes are counted beside them, never as issues (issue 1008).
   const selectedJobFindings = splitNotes(headerPanelItems.issues ?? []);
@@ -371,7 +387,11 @@ export default function App({
         ? "No problems found in this job."
         : "No problems found in this bundle."
       : undefined;
-  actions.leaveEmptyLists(view, { issues: Boolean(nothingToFilterNote), notChecked: Boolean(graph) && notCheckedItems.length === 0 });
+  actions.leaveEmptyLists(view, {
+    issues: Boolean(nothingToFilterNote),
+    notChecked: Boolean(graph) && notCheckedItems.length === 0,
+    ignored: Boolean(graph) && ignoredItems.length === 0,
+  });
   const parameterFlowsForJob = useMemo(
     () => buildParameterFlowsForJob(graph, jobNode),
     [graph, jobNode],
@@ -604,6 +624,7 @@ export default function App({
           bundleName: parsedBundle?.bundle?.name ?? "Unknown bundle",
           targetLabel,
           bundleRoot,
+          ignoredCount: ignoredIssues.filter((issue) => issue.resourceId === pipelineView.id).length,
           resolveName: (value) => displayResolvedValue(value, effectiveResolutionBundle, effectiveTargetName),
         }),
       );
@@ -619,6 +640,7 @@ export default function App({
         headerPanelItems: { ...headerPanelItems, issues: reviewIssueItems },
         parameterFlows: parameterFlowsForJob,
         notChecked: graph ? notCheckedIn(graph) : [],
+        ignoredCount: ignoredItems.length,
       }),
     );
   }
@@ -662,6 +684,9 @@ export default function App({
         notCheckedCount={notCheckedItems.length}
         notCheckedOpen={activeHeaderPanel === "notChecked"}
         onToggleNotChecked={() => actions.toggleList("notChecked")}
+        ignoredCount={ignoredItems.length}
+        ignoredOpen={activeHeaderPanel === "ignored"}
+        onToggleIgnored={() => actions.toggleList("ignored")}
         onCopyReviewSummary={
           onCopyReviewSummary && !lakebaseProject ? handleCopyReviewSummary : undefined
         }
@@ -715,6 +740,7 @@ export default function App({
         <HeaderChipPanel
           title={activeHeaderPanelTitle}
           items={activeHeaderPanelItems}
+          ignored={activeHeaderPanel === "ignored"}
           onClose={actions.closeList}
           onSelectItem={selectPanelItem}
         />

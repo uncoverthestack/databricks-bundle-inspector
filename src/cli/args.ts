@@ -15,6 +15,8 @@ export interface CheckOptions {
   failOn: FailOn;
   output: string | undefined;
   color: boolean;
+  /** List what `# dabi-ignore` comments hide, not only how many. For the text format; JSON and Markdown always do. */
+  showIgnored: boolean;
   databricksCli: string | undefined;
   /** A real target to check instead of the structural preview. Needs a sign-in. */
   target: string | undefined;
@@ -46,6 +48,8 @@ Options:
                                          (default: the structural preview, no sign-in).
                                          Needs a sign-in to the target's workspace
   -p, --profile <name>                   The ~/.databrickscfg profile for --target
+  --show-ignored                         List the warnings a # dabi-ignore comment hides,
+                                         not only how many
   --no-color                             Plain text, no colours
   -h, --help                             Show this help
   -v, --version                          Show the version
@@ -78,6 +82,7 @@ export function parseCliArgs(argv: readonly string[], env: NodeJS.ProcessEnv = p
         "databricks-cli": { type: "string" },
         target: { type: "string", short: "t" },
         profile: { type: "string", short: "p" },
+        "show-ignored": { type: "boolean" },
         "no-color": { type: "boolean" },
         help: { type: "boolean", short: "h" },
         version: { type: "boolean", short: "v" },
@@ -121,6 +126,7 @@ export function parseCliArgs(argv: readonly string[], env: NodeJS.ProcessEnv = p
     failOn,
     output: values.output,
     color,
+    showIgnored: values["show-ignored"] === true,
     databricksCli: values["databricks-cli"],
     target: values.target?.trim(),
     profile: values.profile?.trim(),
