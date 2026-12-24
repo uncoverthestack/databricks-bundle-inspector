@@ -274,8 +274,11 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
   const bundle = overview.bundle;
   const pipeline = item.kind === "pipeline" ? pipelines?.get(item.id) : undefined;
   const links = linksOf(overview, item.id);
-  const uses = links.filter((link) => link.from === item.id);
-  const usedBy = links.filter((link) => link.to === item.id);
+  // A job that starts when this one finishes doesn't use it, so it has a list of its own (issue 1215).
+  const uses = links.filter((link) => link.from === item.id && link.kind !== "starts");
+  const usedBy = links.filter((link) => link.to === item.id && link.kind !== "starts");
+  const starts = links.filter((link) => link.from === item.id && link.kind === "starts");
+  const startsAfter = links.filter((link) => link.to === item.id && link.kind === "starts");
   const fileName = item.file ? item.file.split(/[\\/]/).pop() : "";
   // Past the first few, the rest open here (issue 1050): the Issues list folds alike problems,
   // so sending people there hid them again. A new box starts folded: the parent keys this by id.
@@ -459,6 +462,8 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
           ))}
         </div>
       )}
+      {linkList("Starts after", startsAfter, "from")}
+      {linkList("Starts", starts, "to")}
       {/* A pipeline says what runs it under Run by. */}
       {!pipeline && linkList("Used by", usedBy, "from")}
       {changes?.afterLinksOf(item)}
@@ -766,7 +771,7 @@ export default function BundleOverview({
                   strokeWidth={active || change ? 1.75 : 1.25}
                   strokeDasharray={change?.state === "removed" ? "4 3" : undefined}
                   opacity={isFaded(path, active) ? 0.3 : 1}
-                  markerEnd={path.kind === "runs" ? "url(#overview-runs)" : undefined}
+                  markerEnd={path.kind === "uses" ? undefined : "url(#overview-runs)"}
                 />
               );
             })}

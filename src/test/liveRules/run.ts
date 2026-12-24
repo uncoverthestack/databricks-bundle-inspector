@@ -72,6 +72,10 @@ function checkForEachFailure(expected: NonNullable<VariantExpectation["forEachFa
 const me = cli(["current-user", "me", "-o", "json"]);
 if (!me.ok) throw new Error(`Can't sign in with profile ${profile}:\n${me.output}`);
 const user = (JSON.parse(me.output.slice(me.output.indexOf("{"))) as { userName: string }).userName;
+// Read from the profile each time, so no workspace's ID is ever written in a probe.
+const workspaceId = (JSON.parse(cli(["auth", "profiles", "--skip-validate", "-o", "json"]).stdout) as {
+  profiles?: Array<{ name: string; workspace_id?: string }>;
+}).profiles?.find(({ name }) => name === profile)?.workspace_id;
 const cliVersion = spawnSync(values.cli!, ["--version"], { encoding: "utf8" }).stdout.trim();
 
 const probes = loadProbes(values.probes!).filter((probe) => !values.probe || values.probe.includes(probe.id));
@@ -88,7 +92,7 @@ for (const probe of probes) {
       const id = Math.random().toString(36).slice(2, 8);
       const name = `dbi-probe-${probe.id}-${variant}-${run}-${id}`.replace(/_/g, "-").toLowerCase();
       const dir = mkdtempSync(path.join(tmpdir(), "dbi-probe-"));
-      writeVariant(probe, variant, dir, { name, id });
+      writeVariant(probe, variant, dir, { name, id, ...(workspaceId ? { workspaceId } : {}) });
       const results: StepResult[] = [];
       const readbackProblems: string[] = [];
       const evidence: Record<string, unknown> = { name, profile, cliVersion, probe: probe.id, variant, run, results };

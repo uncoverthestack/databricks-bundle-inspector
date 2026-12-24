@@ -687,11 +687,11 @@ export function findJobSettingProblems(
       });
     }
 
-    const triggerKinds = ["periodic", "file_arrival", "table_update"].filter((field) => isMap(record(settings.trigger)[field]));
+    const triggerKinds = ["periodic", "file_arrival", "table_update", "job_completion"].filter((field) => isMap(record(settings.trigger)[field]));
     if (triggerKinds.length > 1) {findings.push({
       kind: "multiple_trigger_types", jobKey, subject: triggerKinds.join("+"),
       title: `Job "${jobKey}" sets multiple trigger types: ${quoted(triggerKinds)}. Databricks may keep only one.`,
-      fixHint: "Keep one type inside trigger. Validate, deploy and manual runs can succeed while another trigger is silently dropped.",
+      fixHint: "Give each its own entry in the triggers list (Beta) to keep them all, or keep one type inside trigger. Validate, deploy and manual runs can succeed while the others are silently dropped.",
       ...located(jobFieldLocation(files, locate, jobKey, "trigger", options)?.location),
     });}
 

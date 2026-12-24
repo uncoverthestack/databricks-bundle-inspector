@@ -1378,6 +1378,32 @@ describe("condition op and operands in the preview", () => {
   });
 });
 
+// Read back live on CLI v1.33.0, 2026-12-24: src/test/liveRules/probes/multiple_trigger_types_job_completion.
+describe("a job_completion trigger beside another type (#1215)", () => {
+  const COMPLETION = "job_completion: { jobs: [{ workspace_id: '1', job_id: '2' }] }";
+  const job = (lines: string[]) => check(`resources:\n  jobs:\n    j:\n${lines.map((l) => `      ${l}\n`).join("")}`);
+
+  test.each(["periodic: { interval: 1, unit: DAYS }", "file_arrival: { url: /Volumes/a/b/c/ }", "table_update: { table_names: [a.b.c] }"])(
+    "in one trigger with %s, one of the two is dropped, and the fix keeps both",
+    (other) => {
+      const findings = job(["trigger:", `  ${other}`, `  ${COMPLETION}`]);
+      expect(summary(findings)).toEqual([
+        `multiple_trigger_types @4: Job "j" sets multiple trigger types: ${other.split(":")[0]} and job_completion. Databricks may keep only one.`,
+      ]);
+      expect(findings[0]!.fixHint).toMatch(/^Give each its own entry in the triggers list \(Beta\) to keep them all/);
+    },
+  );
+
+  test("near miss (multiple_trigger_types): job_completion alone, or with a pause and a SQL condition", () => {
+    expect(job(["trigger:", `  ${COMPLETION}`])).toEqual([]);
+    expect(job(["trigger:", "  pause_status: PAUSED", "  sql_condition: { sql_query: SELECT 1 }", `  ${COMPLETION}`])).toEqual([]);
+  });
+
+  test("near miss (multiple_trigger_types): each type in its own entry of triggers", () => {
+    expect(job(["triggers:", "  - periodic: { interval: 1, unit: DAYS }", `  - ${COMPLETION}`])).toEqual([]);
+  });
+});
+
 describe("the triggers list (#261)", () => {
   const PERIODIC = "- periodic: { interval: 1, unit: DAYS }";
   const job = (lines: string[]) => check(`resources:\n  jobs:\n    j:\n${lines.map((l) => `      ${l}\n`).join("")}`);
