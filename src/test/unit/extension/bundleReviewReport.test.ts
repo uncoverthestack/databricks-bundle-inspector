@@ -74,7 +74,12 @@ describe("whole-bundle review (#410)", () => {
     const markdown = await report();
     expect(markdown).toContain("**0 errors, 0 warnings**");
     expect(markdown).toContain("<summary>2 jobs with no reported problems</summary>");
-    expect(markdown).toContain("Resource groups with no checks yet:");
+    expect(markdown).toContain("Resource groups with no checks yet: catalogs, sql\\_warehouses.");
+    expect(markdown).toContain("Resource groups with only some settings checked: schemas (name), volumes (name), dashboards (file).");
+    const row = (key: string) => markdown.split("\n").find((line) => line.startsWith(`| ${key} |`));
+    expect(row("raw")).toMatch(/\| none \|$/);
+    // This dashboard names no file, so nothing of it was checked.
+    expect(row("dash")).toMatch(/\| not checked yet \|$/);
     expect(markdown).toContain("| scope | Scope |");
   });
 

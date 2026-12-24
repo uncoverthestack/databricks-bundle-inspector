@@ -13,6 +13,7 @@ import { CHANGED_COLOR, linkKey, nearestLine } from "../lib/changedDrawing";
 import {
   contextOf,
   findMatches,
+  checkedSentence,
   foldedGroupIds,
   isUnchecked,
   itemNote,
@@ -27,6 +28,7 @@ import {
   showsAllLines,
   goneSentence,
   sourceSentence,
+  uncheckedSentence,
   taskWords,
   typeWords,
 } from "../lib/overviewView";
@@ -347,7 +349,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
           ×
         </button>
       </div>
-      {!pipeline && <div className="text-xs leading-5 text-fg-soft">{gone && changes ? goneSentence(item, changes.gone) : sourceSentence(item)}</div>}
+      {!pipeline && <div className="text-xs leading-5 text-fg-soft">{gone && changes ? goneSentence(item, changes.gone) : `${sourceSentence(item)} ${changes ? "" : checkedSentence(item)}`.trim()}</div>}
       {onOpen && !pipeline && opens(item, pipelines, changes) && (
         <button
           type="button"
@@ -462,7 +464,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
       {changes?.afterLinksOf(item)}
       {!changes && item.source === "bundle" && !item.hasChecks && (
         <div className="rounded-lg border border-dashed border-line px-3 py-2 text-xs leading-5 text-muted">
-          Not checked yet. The inspector shows this resource but has no checks for its type yet.
+          {uncheckedSentence(item)}
         </div>
       )}
     </aside>

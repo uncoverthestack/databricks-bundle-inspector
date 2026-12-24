@@ -151,7 +151,7 @@ describe("bundle schema coverage", () => {
 
   test("no resource group is in both tables of docs/supported-resources.md", () => {
     const { supported, notSupported } = documentedResourceGroups();
-    expect(supported).toEqual(["jobs", "pipelines", "secret_scopes", "clusters"]);
+    expect(supported).toEqual(["jobs", "pipelines", "secret_scopes", "clusters", "dashboards", "alerts", "apps", "schemas", "volumes", "secrets"]);
     expect(notSupported.length).toBeGreaterThan(0);
     expect(notSupported.filter((group) => supported.includes(group))).toEqual([]);
   });

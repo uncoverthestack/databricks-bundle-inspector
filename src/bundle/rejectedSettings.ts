@@ -108,20 +108,13 @@ interface Deployed {
   value: (field: string) => unknown;
 }
 
-/**
- * @param cliOutput What `bundle validate -o json` prints, before any path in it is changed.
- * @param activeTarget The target the CLI resolved, if any.
- */
-export function findRejectedSettings(cliOutput: unknown, files: SourceFile[], activeTarget?: string | null): RejectedSetting[] {
+/** What each target deploys of a group's resources, with its variables filled in. */
+function deployedResources(cliOutput: unknown, activeTarget?: string | null) {
   const bundle = cliOutput as ParsedBundleConfig;
   const targets = record(entry(cliOutput, "targets")) ?? {};
   // With a target picked, the CLI prints that target's settings filled in, and no `targets`.
   const resolved = Object.keys(targets).length === 0;
   const names: Array<string | undefined> = resolved ? [activeTarget ?? undefined] : Object.keys(targets);
-  // It also puts the target's prefix (`dev_ana_`) in front of a schema's name, which the file doesn't have.
-  const prefixed = resolved && Boolean(entry(entry(cliOutput, "presets"), "name_prefix"));
-  const locate = keyLocator(files);
-  const findings: RejectedSetting[] = [];
 
   /** Each resource of a group, with what every target that has it deploys. */
   const resourcesOf = (group: string): Array<{ key: string; deployed: Deployed[] }> => {
@@ -143,6 +136,34 @@ export function findRejectedSettings(cliOutput: unknown, files: SourceFile[], ac
       }),
     }));
   };
+  return { resolved, resourcesOf };
+}
+
+/**
+ * The ids of the resources whose name is judged below. A name that is only a reference the files
+ * don't fill, on any target, is not one of them.
+ */
+export function resourcesWithJudgedName(cliOutput: unknown, activeTarget?: string | null): Set<string> {
+  const { resourcesOf } = deployedResources(cliOutput, activeTarget);
+  const judged = (name: unknown) => typeof name === "string" && name.replace(REFERENCE, "") !== "";
+  return new Set(
+    NAME_CHECKS.flatMap(({ group }) =>
+      resourcesOf(group)
+        .filter(({ deployed }) => deployed.length > 0 && deployed.every((at) => judged(at.value("name"))))
+        .map(({ key }) => `resources.${group}.${key}`)),
+  );
+}
+
+/**
+ * @param cliOutput What `bundle validate -o json` prints, before any path in it is changed.
+ * @param activeTarget The target the CLI resolved, if any.
+ */
+export function findRejectedSettings(cliOutput: unknown, files: SourceFile[], activeTarget?: string | null): RejectedSetting[] {
+  const { resolved, resourcesOf } = deployedResources(cliOutput, activeTarget);
+  // With a target picked, the CLI puts its prefix (`dev_ana_`) in front of a schema's name, which the file doesn't have.
+  const prefixed = resolved && Boolean(entry(entry(cliOutput, "presets"), "name_prefix"));
+  const locate = keyLocator(files);
+  const findings: RejectedSetting[] = [];
 
   /**
    * One finding per mistake in each place that writes the field, however many targets it is wrong

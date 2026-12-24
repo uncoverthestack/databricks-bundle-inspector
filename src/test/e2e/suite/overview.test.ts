@@ -613,6 +613,23 @@ export function overviewSuite() {
       assert.equal((await selections()).length, before + 2, "closing details sends no selection");
     });
 
+    it("the details say what was checked, and only a type with no checks says it isn't (#1195)", async () => {
+      const details = async (id: string) => {
+        await click(id);
+        await waitFor(async () => (await read()).details === id, `the details of ${id}`);
+        const text = String(await evaluate(`document.querySelector("[data-overview-details]").innerText`));
+        await click(id);
+        await waitFor(async () => (await read()).details === null, "the details to close");
+        return text;
+      };
+      const schema = await details("resources.schemas.sales");
+      assert.match(schema, /Defined in this bundle\. Only its name is checked\./);
+      assert.doesNotMatch(schema, /Not checked yet/);
+      const experiment = await details("resources.experiments.tracking");
+      assert.match(experiment, /Defined in this bundle\.\n/);
+      assert.match(experiment, /Not checked yet\. The inspector shows this resource but has no checks for its type yet\./);
+    });
+
     it("long file and resource names in the details never scroll them sideways (issue 395)", async () => {
       await showPanel();
       await click(CLUSTER);

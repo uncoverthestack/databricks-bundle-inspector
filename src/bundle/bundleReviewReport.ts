@@ -4,7 +4,7 @@ import { resolveExpressionForPreview, resolveVariableForTarget } from "./targetR
 import { outsideReportVariables, type OutsideReportVariable } from "./reportVariableSources.js";
 import { reportLocation } from "./reportLocation.js";
 import { ignoredText, plural, REVIEW_REPORT_MAX_CHARACTERS, REVIEW_REPORT_TASK_LIMIT, startsText, type ReviewReportContext } from "./reviewReport.js";
-import { buildBundleOverview, CHECKED_RESOURCE_GROUPS } from "./bundleOverview.js";
+import { buildBundleOverview, CHECKED_RESOURCE_GROUPS, hasChecks, PARTLY_CHECKED_GROUPS } from "./bundleOverview.js";
 import { own } from "./ownKeys.js";
 import { escapeMarkdown, withoutDevUser } from "./markdownText.js";
 
@@ -133,7 +133,7 @@ export function bundleReviewReport(
       const data = record(node.data);
       const name = data.name ?? data.cluster_name ?? data.display_name;
       const fullName = [data.catalog_name, data.schema_name, name].filter(value => value !== undefined).map(text).join(".");
-      const common = [where(node.sourceFile, node.sourceLine), summary(own, CHECKED_RESOURCE_GROUPS.includes(group))];
+      const common = [where(node.sourceFile, node.sourceLine), summary(own, hasChecks(node))];
       let cells: string[];
       if (group === "jobs") {
         const tasks = graph.nodes.filter(task => task.nodeType === "task" && task.parentId === node.id);
@@ -190,6 +190,7 @@ export function bundleReviewReport(
   }
   if (fileProblems.size) tables.push({ heading: "Files with problems", columns: ["File", "Problems"], rows: [...fileProblems].map(([file, own]) => ({ cells: [where(file), summary(own, true)], problems: true })) });
   const unchecked = [...groups.keys()].filter(group => !CHECKED_RESOURCE_GROUPS.includes(group));
+  const partly = [...groups.keys()].flatMap(group => PARTLY_CHECKED_GROUPS[group] ? [`${inline(group)} (${PARTLY_CHECKED_GROUPS[group].join(" and ")})`] : []);
   const header = [
     `## Databricks Bundle Review: ${inline(parsed.bundle.name ?? "Unknown bundle")}`, "",
     "| | |", "|---|---|",
@@ -208,6 +209,7 @@ export function bundleReviewReport(
     "- Whether the workspace objects named in the bundle exist.",
     "- Code that the bundle's files import.",
     ...(unchecked.length ? [`- Resource groups with no checks yet: ${unchecked.map(inline).join(", ")}.`] : []),
+    ...(partly.length ? [`- Resource groups with only some settings checked: ${partly.join(", ")}.`] : []),
     "- Each job's task detail is in that job's own report.",
     "- Values supplied outside the repository, workspace hosts and user names are omitted.",
   ].join("\n");

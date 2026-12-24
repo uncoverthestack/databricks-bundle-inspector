@@ -253,6 +253,7 @@ describe("buildBundleOverview", () => {
       "resources.jobs.weekly",
       "resources.pipelines.events",
       "resources.pipelines.orders",
+      "resources.schemas.sales",
       "resources.secret_scopes.app_secrets",
     ]);
   });

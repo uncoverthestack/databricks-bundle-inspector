@@ -47,7 +47,8 @@ import { BUNDLE_PROBE_TARGET } from "../validateBundle.js";
 import type { NotebookHeaderRule } from "../notebookFiles.js";
 import { findTargetCheckProblems, type TargetCheckFinding } from "../targetChecks.js";
 import { findUnresolvedSettingVariables, type UnresolvedSettingVariable } from "../settingVariables.js";
-import { findRejectedSettings, type RejectedSetting } from "../rejectedSettings.js";
+import { findRejectedSettings, resourcesWithJudgedName, type RejectedSetting } from "../rejectedSettings.js";
+import { checkedParts } from "../checkedParts.js";
 import { findResourceKeyProblems, type ResourceKeyFinding } from "../resourceKeys.js";
 import { findTargetOnlyJobs, findTargetOnlyResources, type TargetOnlyJob, type TargetOnlyResources } from "../targetOnlyJobs.js";
 import {
@@ -408,6 +409,8 @@ export interface BundleGraphNode {
    * written in. Null when that isn't known. The CLI's own value is counted from another folder (#1184).
    */
   writtenPath?: { value: string; file: string } | null;
+  /** The settings that were checked, for a type where the inspector checks only some (#1195). */
+  checkedParts?: readonly import("../bundleOverview.js").CheckedPart[];
   subtitle?: string;
   status?: string;
   trigger?: string;
@@ -1851,6 +1854,11 @@ async function buildBundleGraph(
   };
   const settings = bundleSettings(bundleSource, { ...(bundleFile ? { file: bundleFile } : {}) });
   const targetOnlyResources = findTargetOnlyResources(cliOutput);
+  const judgedNames = resourcesWithJudgedName(cliOutput, activeTarget);
+  for (const node of nodeMap.values()) {
+    const parts = checkedParts(node, judgedNames);
+    if (parts.length > 0) node.checkedParts = parts;
+  }
   return {
     nodes: [...nodeMap.values()],
     edges,
