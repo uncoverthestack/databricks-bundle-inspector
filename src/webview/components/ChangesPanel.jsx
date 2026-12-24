@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { changedFiles, checksOf, countEdits, foldAlike, joinedWords, onlyWords, resourceLines, variableWords } from "../lib/bundleChanges";
 import { LAYER_WORDS, plural, sentenceOf } from "../lib/changeWords";
+import { taskWords } from "../lib/overviewView";
 import { Before, MoreButton, OldNew, OpenDiff } from "./ChangeBits";
 
 /** @typedef {import("../lib/bundleChanges").PlacedChange} PlacedChange */
@@ -156,7 +157,7 @@ export function FurtherAlong({ reach, onSelect }) {
         >
           <span className="min-w-0 max-w-[65%] shrink-0 truncate font-medium" title={label}>{label}</span>
           <span className="min-w-0 flex-1 truncate text-muted" title={tasks.join(", ")}>
-            {tasks.length > 0 ? `${tasks.length === 1 ? "task" : "tasks"} ${tasks.join(", ")}` : kind}
+            {tasks.length > 0 ? taskWords(tasks) : kind}
           </span>
         </button>
       ))}

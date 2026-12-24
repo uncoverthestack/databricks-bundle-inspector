@@ -26,6 +26,7 @@ import {
   problemsFirst,
   showsAllLines,
   sourceSentence,
+  taskWords,
   typeWords,
 } from "../lib/overviewView";
 import { hasTextSelection } from "../lib/textSelection";
@@ -295,7 +296,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
               {/* A long name is cut short and never widens the details; the title has it in full. */}
               <span className="min-w-0 max-w-[65%] shrink-0 truncate font-medium">{other.label}</span>
               <span className="min-w-0 flex-1 truncate text-muted">
-                {link.taskNames.length > 0 ? `${changes ? `${link.taskNames.length === 1 ? "task" : "tasks"} ` : ""}${link.taskNames.join(", ")}` : typeWords(other)}
+                {link.taskNames.length > 0 ? taskWords(link.taskNames) : typeWords(other)}
                 <LinkChangeWords change={changes?.links.get(linkKey(link))} />
               </span>
             </button>
@@ -448,7 +449,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
             >
               <TypeDot kind="secret_scope" />
               <span className="min-w-0 max-w-[65%] shrink-0 truncate text-fg-soft">{secret.label}</span>
-              <span className="min-w-0 flex-1 truncate text-muted">{secret.taskNames.length > 0 ? secret.taskNames.join(", ") : "secret scope"}</span>
+              <span className="min-w-0 flex-1 truncate text-muted">{secret.taskNames.length > 0 ? taskWords(secret.taskNames) : "secret scope"}</span>
             </div>
           ))}
         </div>

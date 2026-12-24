@@ -40,6 +40,11 @@ export function typeWords(item: OverviewItem): string {
   return KIND_WORDS[item.kind] ?? resourceGroupWords(item.resourceGroup ?? item.kind);
 }
 
+/** The tasks behind a link, named as tasks: "refresh" alone reads as a resource (#1146). */
+export function taskWords(taskNames: string[]): string {
+  return `${taskNames.length === 1 ? "task" : "tasks"} ${taskNames.join(", ")}`;
+}
+
 /** True when the name points outside this bundle, so only what the bundle says is known. */
 export function namedOutside(item: OverviewItem): boolean {
   return item.source === "variable" || item.source === "fixed" || item.source === "workspace" || item.source === "missing";
