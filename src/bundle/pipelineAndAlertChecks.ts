@@ -143,13 +143,13 @@ function targetsRunningContinuously(bundle: ParsedBundleConfig, key: string, own
   return { on, off };
 }
 
-/** Which targets a finding affects, the shorter way round; nothing when it is all of them. */
+/** Where a finding holds, the shorter way round, to end its sentence; nothing when it is every target. */
 function affectedTargets(on: Array<string | undefined>, off: Array<string | undefined>, total: number): string {
   if (on.length >= total) return "";
   const list = (names: Array<string | undefined>) => names.map((name) => `"${name}"`).join(", ");
-  // A target that wasn't judged may be affected too, so it can't be left out of "all except".
-  if (on.length + off.length === total && off.length < on.length) return ` Affects all targets except ${list(off)}.`;
-  return ` Affects ${on.length === 1 ? "target" : "targets"} ${list(on)}.`;
+  // A target that wasn't judged may be affected too, so "except" can't be used.
+  if (on.length + off.length === total && off.length < on.length) return `, except in ${list(off)}`;
+  return ` in ${list(on)}`;
 }
 
 /**
@@ -185,12 +185,11 @@ export function continuousPipelineTaskIssues(graph: BundleGraph, parsedBundle: P
         id: `continuous-pipeline-task:${task.id}:${key}`,
         severity: "warning",
         kind: "continuous_pipeline_in_job",
-        title: `This task may fail: pipeline "${key}" is always running (continuous: true), so the job can't start it again.${affectedTargets(on, off, total)}`,
+        title: `This task may fail: pipeline "${key}" is already running${affectedTargets(on, off, total)}.`,
         taskId: task.id,
         taskName: task.displayName,
         ...(written ? { yamlPath: written.yamlPath } : {}),
-        fixHint:
-          `Remove continuous: true from pipeline "${key}" so the job can start it. Or, to keep the pipeline always running, remove this task.`,
+        fixHint: "Remove continuous: true from the pipeline, or remove this task.",
         ...issueLocation(written?.sourceFile || task.taskData.sourceFile || undefined, written?.sourceLine || undefined, written?.sourceColumn),
       });
     }
