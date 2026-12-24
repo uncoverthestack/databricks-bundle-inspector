@@ -174,3 +174,45 @@ describe("summary line and column headings (#883)", () => {
     expect(headings.filter((h) => h.startsWith("Step"))).toEqual(["Step 1", "Step 2", "Step 3"]);
   });
 });
+
+// Live, CLI v1.33.0, 2026-12-24, two runs each: a read of a name no table has passes validate and
+// deploy, and the run fails at the start with only that name. An older table with it is read quietly.
+describe("a read one typing mistake away from the pipeline's own table (#1240)", () => {
+  const made = "CREATE MATERIALIZED VIEW orders_clean AS SELECT 1; ";
+  const meant = (flow: ReturnType<typeof flowOf>) => flow.nodes.flatMap((node) => (node.mayMean ? [`${node.name} -> ${node.mayMean}`] : []));
+  const reading = (name: string, sql = made) => ({ "a.sql": `${sql}CREATE MATERIALIZED VIEW report AS SELECT * FROM ${name}` });
+
+  test.each([
+    ["two letters swapped", "orders_claen"],
+    ["a letter left out", "orders_clan"],
+    ["a letter too many", "orders_cleann"],
+    ["a wrong letter", "orders_cleam"],
+    ["no underscore", "ordersclean"],
+    ["the older LIVE. in front", "LIVE.orders_claen"],
+    ["the pipeline's catalog and schema written out", "main.sales.orders_claen"],
+  ])("%s", (_name, name) => {
+    expect(meant(flowOf(reading(name), { catalog: "main", schema: "sales" }))).toEqual([`${name.replace("LIVE.", "")} -> orders_clean`]);
+  });
+
+  test("across files, and with the catalog and schema not known", () => {
+    expect(meant(flowOf({ "a.sql": made, "b.sql": "CREATE MATERIALIZED VIEW report AS SELECT * FROM orders_claen" }))).toEqual(["orders_claen -> orders_clean"]);
+  });
+
+  test.each([
+    ["the right name", reading("orders_clean")],
+    ["another schema", reading("main.raw.orders_claen")],
+    ["another catalog", reading("raw.sales.orders_claen")],
+    ["two mistakes", reading("order_claen")],
+    ["only a number differs", reading("orders_2", "CREATE MATERIALIZED VIEW orders_1 AS SELECT 1; ")],
+    ["a word more", reading("raw_orders_clean")],
+    ["very short", reading("tb", "CREATE MATERIALIZED VIEW ta AS SELECT 1; ")],
+    ["two of its tables are as close", reading("orders_clea", `${made}CREATE MATERIALIZED VIEW orders_clear AS SELECT 1; `)],
+    ["a table named by a setting may be the one", reading("orders_claen", `${made}CREATE MATERIALIZED VIEW \${name} AS SELECT 1; `)],
+  ])("nothing said: %s", (_name, files) => {
+    expect(meant(flowOf(files, { catalog: "main", schema: "sales" }))).toEqual([]);
+  });
+
+  test("nothing said when a source isn't read", () => {
+    expect(meant(flowOf(reading("orders_claen"), {}, [{ file: "b.ipynb", reason: "notebook" }]))).toEqual([]);
+  });
+});

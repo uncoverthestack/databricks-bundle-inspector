@@ -5,6 +5,7 @@
  * Nothing here guesses: a name that may or may not be one of the pipeline's own datasets says
  * "may be", and a name that is only set at run time is shown as its code.
  */
+import { suggestName } from "./nameSuggestion.js";
 import { splitName, type NameAtRunTime, type PipelineDatasetKind, type PipelineSqlResult, type SqlNamespace } from "./pipelineSql.js";
 
 export { splitName };
@@ -28,6 +29,8 @@ export interface DataFlowNode {
   definedAgain?: { file: string; line: number };
   /** An outside name whose last part matches one of this pipeline's datasets. */
   maybeSameAs?: string;
+  /** An outside name one typing mistake away from a table this pipeline creates (#1240): that table's name. */
+  mayMean?: string;
   /** Created after a `USE`, so its catalog or schema may not be the pipeline's (issue 539). */
   afterUse?: true;
   /** Python only (#437): `name` is code, as the name is set at run time. One box may be many tables. */
@@ -91,6 +94,8 @@ const isPlaceholder = (value: string | null | undefined) => !value || /\$\{(?!(?
 const nameParts = (name: string) =>
   splitName(name.replace(/\$\{[^}]*\}/g, (placeholder) => placeholder.replaceAll(".", "\u0002"))).map((part) => key(part.replaceAll("\u0002", ".")));
 
+const lastPart = (name: string) => nameParts(name).at(-1)!;
+
 type Namespace = { catalog?: string | null; schema?: string | null } | undefined;
 
 /**
@@ -111,6 +116,48 @@ function resolveName(name: string, namespace: Namespace, defaults: { catalog?: s
     [catalogOf(), schemaOf(), ...parts];
   if (full.every((part) => part !== undefined)) return { key: `full:${full.join("\u0001")}`, last };
   return { key: `as-written:${JSON.stringify(namespace ?? null)}:${parts.join("\u0001")}`, last };
+}
+
+/**
+ * Marks an outside table whose name is one typing mistake away from one the pipeline creates in
+ * the same catalog and schema (#1240): the run fails when no table has that name, and quietly
+ * reads an older one when there is (live, CLI v1.33.0, 2026-12-24). Only when every table the
+ * pipeline creates is known, as one of the others may be the one meant.
+ */
+function addNearNames(files: DataFlowFile[], notRead: unknown[], created: Map<string, DataFlowNode>, outside: Map<string, DataFlowNode>): void {
+  const allKnown = notRead.length === 0 &&
+    files.every(({ python, result }) => (python ? !result.mayCreateMore : result.unread.length === 0)) &&
+    [...created.values()].every((node) => !node.nameAtRunTime);
+  if (!allKnown) return;
+  /** A key without the table's own name: its catalog and schema, or the context it is written in. */
+  const place = (full: string, name: string) => full.slice(0, full.length - lastPart(name).length);
+  const createdIn = new Map<string, Map<string, string>>();
+  for (const [at, { name }] of created) {
+    const names = createdIn.get(place(at, name)) ?? new Map<string, string>();
+    createdIn.set(place(at, name), names.set(lastPart(name), name));
+  }
+  for (const [at, node] of outside) {
+    const names = node.nameAtRunTime || node.maybeSameAs ? undefined : createdIn.get(place(at, node.name));
+    const meant = names && suggestName(lastPart(node.name), [...names.keys()]);
+    if (meant !== undefined) node.mayMean = names!.get(meant)!;
+  }
+}
+
+/** The names of the tables and views a data flow creates, without their catalog and schema. */
+export const createdNames = (flow: PipelineDataFlow): string[] =>
+  flow.nodes.filter((node) => node.kind !== "outside" && node.kind !== "files").map((node) => lastPart(node.name));
+
+/** The data flow without the near names that are tables another pipeline creates, or without any. */
+export function withoutNearNames(flow: PipelineDataFlow, only?: ReadonlySet<string>): PipelineDataFlow {
+  if (!flow.nodes.some((node) => node.mayMean && (!only || only.has(lastPart(node.name))))) return flow;
+  return {
+    ...flow,
+    nodes: flow.nodes.map((node) => {
+      if (!node.mayMean || (only && !only.has(lastPart(node.name)))) return node;
+      const { mayMean: _, ...rest } = node;
+      return rest;
+    }),
+  };
 }
 
 /**
@@ -264,6 +311,8 @@ export function buildPipelineDataFlow(
       unread.push({ file, line: item.line, reason: item.reason, ...(target ? { target } : {}) });
     }
   }
+
+  addNearNames(files, notRead, byKey, outsideByKey);
 
   const pythonFiles = files.filter((each) => each.python).length;
   return {
