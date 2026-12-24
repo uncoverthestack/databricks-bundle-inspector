@@ -1274,6 +1274,10 @@ function buildInspectorIssuesIndexed(
 
   issues.push(...settingVariableIssues(graph, parsedBundle, bundleRoot, unresolvedVariables));
 
+  // With a target the CLI has already replaced ${bundle.name}, so the preview gives the written root_path.
+  const writtenBundle = targetName ? preview : parsedBundle;
+  const emptyNameIssues = writtenBundle ? emptyBundleNameInRootPathIssues(writtenBundle, bundleRoot, targetName ?? undefined) : [];
+
   for (const [issueIndex, issue] of validationIssues.entries()) {
     for (const [diagnosticIndex, diagnostic] of (
       issue.diagnostics ?? []
@@ -1294,6 +1298,8 @@ function buildInspectorIssuesIndexed(
       // The CLI stops at the first unresolved variable and names no line; unresolved_variable has it (#229).
       const rejected = rejectedVariable(diagnostic.message ?? "");
       if (rejected !== undefined && unresolvedVariables.has(rejected)) continue;
+      // It only says the name is not set; empty_bundle_name_in_root_path says what that does, and where (#1210).
+      if (emptyNameIssues.length > 0 && diagnostic.yamlPath === "bundle" && diagnostic.message === 'required field "name" is not set') continue;
       const normalized = validationDiagnosticIssue(issue, diagnostic);
       const resourceId = resourceIdFromYamlPath(diagnostic.yamlPath);
       issues.push({
@@ -1352,8 +1358,7 @@ function buildInspectorIssuesIndexed(
   }
   // With a target the CLI reports it itself.
   if (!targetName) issues.push(...missingBundleNameIssues(parsedBundle, bundleRoot));
-  // With a target the CLI has already replaced ${bundle.name}.
-  if (!targetName) issues.push(...emptyBundleNameInRootPathIssues(parsedBundle, bundleRoot));
+  issues.push(...emptyNameIssues);
   // With a target the CLI reports its own "cycle detected" error.
   if (!targetName) issues.push(...variableLoopIssues(parsedBundle, graph.variableSources ?? {}));
   // With a target the CLI has renamed the schemas, so the preview gives the written names.
@@ -1852,15 +1857,20 @@ export function variableLoopIssues(
  * The CLI makes that part empty, `.bundle//dev`, which the workspace stores as `.bundle/dev`,
  * so every nameless bundle with the same root_path deploys to one folder. A second deploy
  * there deleted the first bundle's job and exited 0. With `name: ""` the CLI prints nothing.
+ *
+ * @param parsedBundle The structural preview's output: names and paths as written.
+ * @param pickedTarget Only this target, when one is picked.
  */
 export function emptyBundleNameInRootPathIssues(
   parsedBundle: ParsedBundleConfig,
   bundleRoot: string,
+  pickedTarget?: string,
 ): InspectorIssue[] {
   const ownRootPath = (parsedBundle.workspace as { root_path?: unknown } | undefined)?.root_path;
   const targets = Object.entries(parsedBundle.targets ?? {});
   const folders = new Map<string, string>();
   for (const [targetName, target] of targets.length ? targets : [["default", {}] as const]) {
+    if (pickedTarget !== undefined && targetName !== pickedTarget) continue;
     const bundle = (target as { bundle?: { name?: unknown } } | null)?.bundle;
     const workspace = (target as { workspace?: { root_path?: unknown } } | null)?.workspace;
     const rootPath = workspace?.root_path ?? ownRootPath;

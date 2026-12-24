@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BundleGraph, ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { buildInspectorIssues, emptyBundleNameInRootPathIssues } from "../../../bundle/issues.js";
+import type { ValidationIssue } from "../../../bundle/validateBundle.js";
 
 const roots: string[] = [];
 
@@ -97,14 +98,27 @@ describe("empty bundle name in root_path", () => {
     expect(emptyBundleNameInRootPathIssues(config as ParsedBundleConfig, root)).toEqual([]);
   });
 
-  test("is checked in the structural preview only, and never with missing_bundle_name", () => {
-    const root = makeBundle("");
+  describe("with and without a target picked (#1210)", () => {
     const graph: BundleGraph = { nodes: [], edges: [] };
-    const config = { bundle: {}, workspace: { root_path: ROOT_PATH }, targets: { dev: {} } } as ParsedBundleConfig;
-    const kinds = (target?: string) =>
-      buildInspectorIssues(graph, config, [], root, target).map((issue) => issue.kind);
-    expect(kinds()).toContain("empty_bundle_name_in_root_path");
-    expect(kinds()).not.toContain("missing_bundle_name");
-    expect(kinds("dev")).not.toContain("empty_bundle_name_in_root_path");
+    /** As written. With a target the CLI fills ${bundle.name} in, so only the preview still says this. */
+    const written = { bundle: {}, workspace: { root_path: ROOT_PATH }, targets: { dev: {}, prod: { bundle: { name: "orders" } } } } as ParsedBundleConfig;
+    const kinds = (target?: string, preview?: ParsedBundleConfig, cli: ValidationIssue[] = []) =>
+      buildInspectorIssues(graph, written, cli, makeBundle(""), target, preview).map((issue) => issue.kind);
+
+    test("is checked for the picked target only, and never with missing_bundle_name", () => {
+      expect(kinds()).toEqual(["empty_bundle_name_in_root_path"]);
+      expect(kinds("dev", written)).toEqual(["empty_bundle_name_in_root_path"]);
+      expect(kinds("prod", written)).toEqual([]);
+      // Without the preview there is no written path to read.
+      expect(kinds("dev")).toEqual([]);
+    });
+
+    test("the CLI's own line about the missing name isn't listed beside it", () => {
+      const cliSays = (yamlPath: string): ValidationIssue[] => [{ code: "VALIDATION_WARNING", message: "", diagnostics: [{ severity: "warning", message: 'required field "name" is not set', yamlPath }] }];
+      expect(kinds("dev", written, cliSays("bundle"))).toEqual(["empty_bundle_name_in_root_path"]);
+      // Kept when it is about something else, or when there is no finding of our own to say it.
+      expect(kinds("dev", written, cliSays("resources.apps.a"))).toHaveLength(2);
+      expect(kinds("prod", written, cliSays("bundle"))).toHaveLength(1);
+    });
   });
 });
