@@ -1,0 +1,13 @@
+bundle:
+  name: alert_file_in_job
+include:
+  - resources/*.yml
+variables:
+  warehouse:
+    default: abc123
+  alert_file:
+    default: ../src/by_variable.dbalert.json
+targets:
+  dev:
+    mode: development
+    default: true

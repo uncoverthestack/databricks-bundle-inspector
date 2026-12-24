@@ -1,0 +1,58 @@
+# Every way an alert step can name its alert (#1175).
+resources:
+  jobs:
+    nightly:
+      name: nightly
+      tasks:
+        - task_key: file_only
+          alert_task:
+            workspace_path: ../src/sales.dbalert.json
+            warehouse_id: ${var.warehouse}
+        - task_key: also_defined
+          alert_task:
+            workspace_path: ../src/stock.dbalert.json
+            warehouse_id: ${var.warehouse}
+        - task_key: loop
+          for_each_task:
+            inputs: "[1, 2]"
+            task:
+              task_key: in_loop
+              alert_task:
+                workspace_path: ../src/in_loop.dbalert.json
+                warehouse_id: ${var.warehouse}
+        - task_key: by_variable
+          alert_task:
+            workspace_path: ${var.alert_file}
+            warehouse_id: ${var.warehouse}
+        - task_key: by_upload_path
+          alert_task:
+            workspace_path: ${workspace.file_path}/src/by_upload.dbalert.json
+            warehouse_id: ${var.warehouse}
+        # The job is called nightly too, and the CLI wants each key used once.
+        - task_key: same_name_as_the_job
+          alert_task:
+            workspace_path: ../src/nightly.dbalert.json
+            warehouse_id: ${var.warehouse}
+        - task_key: missing
+          alert_task:
+            workspace_path: ../src/gone.dbalert.json
+            warehouse_id: ${var.warehouse}
+        - task_key: by_id
+          alert_task:
+            alert_id: ${resources.alerts.stock.id}
+            warehouse_id: ${var.warehouse}
+        - task_key: elsewhere
+          alert_task:
+            workspace_path: /Workspace/Shared/low.dbalert.json
+            warehouse_id: ${var.warehouse}
+    from_git:
+      name: from_git
+      git_source:
+        git_url: https://github.com/acme/demo
+        git_provider: gitHub
+        git_branch: main
+      tasks:
+        - task_key: git_step
+          alert_task:
+            workspace_path: ../src/sales.dbalert.json
+            warehouse_id: ${var.warehouse}

@@ -1,0 +1,10 @@
+resources:
+  alerts:
+    stock:
+      display_name: Stock
+      warehouse_id: ${var.warehouse}
+      file_path: ../src/stock.dbalert.json
+    sales:
+      display_name: Another alert called sales
+      warehouse_id: ${var.warehouse}
+      file_path: ../src/other.dbalert.json

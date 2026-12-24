@@ -113,6 +113,7 @@ export const CHECKS = {
   continuous_pipeline_in_job: { family: "jobs", stops: "run" },
   job_only_in_target: { family: "jobs", stops: "coverage" },
   alert_column_not_found: { family: "jobs", stops: "run" },
+  alert_file_in_job: { family: "jobs", stops: "run" },
   // Compute
   runtime_end_of_support: { family: "compute", stops: "advice" },
   // Code in notebooks and files

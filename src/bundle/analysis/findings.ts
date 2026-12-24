@@ -82,6 +82,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "continuous_pipeline_in_job",
   "job_only_in_target",
   "alert_column_not_found",
+  "alert_file_in_job",
   "runtime_end_of_support",
   "widget_not_set",
   "unused_parameter",

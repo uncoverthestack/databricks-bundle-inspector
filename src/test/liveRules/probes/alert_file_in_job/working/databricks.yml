@@ -1,0 +1,24 @@
+bundle:
+  name: __NAME__
+variables:
+  warehouse:
+    lookup:
+      warehouse: Serverless Starter Warehouse
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  alerts:
+    sales:
+      display_name: __NAME__
+      warehouse_id: ${var.warehouse}
+      file_path: ./sales.dbalert.json
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: check
+          alert_task:
+            alert_id: ${resources.alerts.sales.id}
+            warehouse_id: ${var.warehouse}
