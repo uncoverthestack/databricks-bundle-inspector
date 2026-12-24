@@ -1,0 +1,119 @@
+{
+  "bundle": {
+    "deployment": {
+      "lock": {
+        "enabled": false
+      }
+    },
+    "environment": "dev",
+    "mode": "development",
+    "name": "target_file_paths",
+    "target": "dev"
+  },
+  "include": [
+    "resources/all.yml"
+  ],
+  "presets": {
+    "jobs_max_concurrent_runs": 4,
+    "name_prefix": "[dev me] ",
+    "pipelines_development": true,
+    "tags": {
+      "dev": "me"
+    },
+    "trigger_pause_status": "PAUSED"
+  },
+  "resources": {
+    "alerts": {
+      "stock": {
+        "display_name": "[dev me] Stock",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "file_path": "src/stock.dbalert.json",
+        "parent_path": "/Workspace/Users/me@example.com/.bundle/target_file_paths/dev/resources",
+        "query_text": "SELECT 2 AS total\n",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "abc123"
+      }
+    },
+    "apps": {
+      "front": {
+        "description": "",
+        "name": "front",
+        "source_code_path": "/Workspace/Users/me@example.com/.bundle/target_file_paths/dev/files/src/app"
+      }
+    },
+    "dashboards": {
+      "sales": {
+        "display_name": "[dev me] Sales",
+        "embed_credentials": false,
+        "file_path": "src/sales.lvdash.json",
+        "parent_path": "/Workspace/Users/me@example.com/.bundle/target_file_paths/dev/resources",
+        "serialized_dashboard": "{\"pages\":[{\"name\":\"p\",\"displayName\":\"P\",\"layout\":[]}]}\n",
+        "warehouse_id": "abc123"
+      }
+    },
+    "jobs": {
+      "nightly": {
+        "deployment": {
+          "kind": "BUNDLE",
+          "metadata_file_path": "/Workspace/Users/me@example.com/.bundle/target_file_paths/dev/state/metadata.json"
+        },
+        "edit_mode": "UI_LOCKED",
+        "format": "MULTI_TASK",
+        "max_concurrent_runs": 4,
+        "name": "[dev me] nightly",
+        "queue": {
+          "enabled": true
+        },
+        "tags": {
+          "dev": "me"
+        },
+        "tasks": [
+          {
+            "alert_task": {
+              "warehouse_id": "abc123",
+              "workspace_path": "/Workspace/Users/me@example.com/.bundle/target_file_paths/dev/files/src/stock.dbalert.json"
+            },
+            "task_key": "check"
+          }
+        ]
+      }
+    }
+  },
+  "sync": {
+    "paths": [
+      "."
+    ]
+  },
+  "variables": {
+    "name": {
+      "default": "sales",
+      "value": "sales"
+    }
+  },
+  "workspace": {
+    "artifact_path": "/Workspace/Users/me@example.com/.bundle/target_file_paths/dev/artifacts",
+    "current_user": {
+      "domain_friendly_name": "me",
+      "short_name": "me",
+      "userName": "me@example.com"
+    },
+    "file_path": "/Workspace/Users/me@example.com/.bundle/target_file_paths/dev/files",
+    "resource_path": "/Workspace/Users/me@example.com/.bundle/target_file_paths/dev/resources",
+    "root_path": "/Workspace/Users/me@example.com/.bundle/target_file_paths/dev",
+    "state_path": "/Workspace/Users/me@example.com/.bundle/target_file_paths/dev/state"
+  }
+}

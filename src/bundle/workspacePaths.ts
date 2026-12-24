@@ -186,7 +186,7 @@ function writtenSlots(sources: SourceDocument[], target: unknown): Array<{ file:
  * in from the CLI output, which has their final values. Undefined if anything is left
  * unresolved, such as `${workspace.file_path}`.
  */
-function substituted(value: string, output: Record<string, unknown> | undefined): string | undefined {
+export function substituted(value: string, output: Record<string, unknown> | undefined): string | undefined {
   const filled = value.replace(/\$\{(var|bundle)\.([A-Za-z0-9_-]+)\}/g, (match, scope: string, name: string) => {
     const resolved =
       scope === "var" ? record(own(record(output?.variables), name))?.value : own(record(output?.bundle), name);

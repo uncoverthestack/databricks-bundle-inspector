@@ -17,14 +17,24 @@ const FIELDS: ReadonlyArray<{ group: string; field: string; folder: boolean; wha
   { group: "apps", field: "source_code_path", folder: true, what: "app" },
 ];
 
-/** The local file or folder a dashboard, alert or app names, whether or not it is there. */
+/** The setting that holds a resource type's local path: `file_path` for a dashboard. */
+export function resourcePathField(group: string): string | undefined {
+  return FIELDS.find((entry) => entry.group === group)?.field;
+}
+
+/**
+ * The local file or folder a dashboard, alert or app names, whether or not it is there. The path is
+ * counted from the YAML file it is written in. The preview prints it as written. With a target the
+ * CLI prints it counted from the bundle folder, or from the sync root for a dashboard (live, CLI
+ * v1.33.0, #1184), so there the YAML's own value is used, and none when it isn't known.
+ */
 export function resourcePath(node: BundleGraphNode) {
   const spec = FIELDS.find((entry) => entry.group === node.resourceGroup);
-  if (!spec) return undefined;
-  const written = (node.data as Record<string, unknown> | undefined)?.[spec.field];
+  if (!spec || node.writtenPath === null) return undefined;
+  const written = node.writtenPath?.value ?? (node.data as Record<string, unknown> | undefined)?.[spec.field];
   // A path from `/` is a workspace path, and `${...}` can't be filled in here.
   if (typeof written !== "string" || !written || written.includes("${") || written.startsWith("/") || path.isAbsolute(written)) return undefined;
-  const yamlFile = node.fieldFiles?.[spec.field] ?? node.sourceFile;
+  const yamlFile = node.writtenPath?.file ?? node.fieldFiles?.[spec.field] ?? node.sourceFile;
   return yamlFile ? { spec, written, yamlFile, resolvedPath: path.resolve(path.dirname(yamlFile), written) } : undefined;
 }
 

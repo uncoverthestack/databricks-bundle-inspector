@@ -61,7 +61,8 @@ import {
   type SyncPatternOrigin,
   type UploadSyncLimitation,
 } from "../syncRules.js";
-import { localizeBundleRootPaths, localizeWorkspacePaths, type SourceDocument } from "../workspacePaths.js";
+import { resourcePathField } from "../resourcePathChecks.js";
+import { localizeBundleRootPaths, localizeWorkspacePaths, substituted, type SourceDocument } from "../workspacePaths.js";
 import {
   findClusterSecretReferences,
   matchSecretScope,
@@ -402,6 +403,11 @@ export interface BundleGraphNode {
   fieldLines?: Record<string, number>;
   /** The file of each `fieldLines` entry that a picked target sets in another file than `sourceFile` (#777). */
   fieldFiles?: Record<string, string>;
+  /**
+   * With a target: a dashboard's, alert's or app's local path as the YAML has it, and the file it is
+   * written in. Null when that isn't known. The CLI's own value is counted from another folder (#1184).
+   */
+  writtenPath?: { value: string; file: string } | null;
   subtitle?: string;
   status?: string;
   trigger?: string;
@@ -1535,6 +1541,19 @@ async function buildBundleGraph(
       ...(Object.keys(fieldFiles).length > 0 ? { fieldFiles } : {}),
     };
   };
+  const writtenPathFor = ({ resourceGroup, resourceKey }: ResourceNode): Pick<BundleGraphNode, "writtenPath"> => {
+    const field = resourcePathField(resourceGroup);
+    if (!field || options.target === undefined) return {};
+    const { base, baseFile } = sidesOf(resourceGroup, resourceKey);
+    const inTarget = sourceIndex.sourceDocuments
+      .map(({ file, doc }) => ({ file, value: toRecord(toRecord(toRecord(toRecord(toRecord(toRecord(doc).targets)[options.target!]).resources)[resourceGroup])[resourceKey])[field] }))
+      .filter(({ value }) => value !== undefined);
+    // Two files that both set it for this target: which one counts isn't known here.
+    if (inTarget.length > 1) return { writtenPath: null };
+    const { file, value } = inTarget[0] ?? { file: baseFile, value: toRecord(base)[field] };
+    const filled = typeof value === "string" ? substituted(value, toRecord(cliOutput)) : undefined;
+    return { writtenPath: file && filled ? { value: filled, file } : null };
+  };
   resourceNodes.forEach((resourceNode) => {
     const isJobGroup = resourceNode.resourceGroup === "jobs" || resourceNode.resourceGroup === "job";
     if (!isJobGroup) {
@@ -1565,6 +1584,7 @@ async function buildBundleGraph(
         ...(sourceFilePath ? { sourceFile: sourceFilePath } : {}),
         ...(definedAtLine ? { sourceLine: definedAtLine } : {}),
         ...fieldLinesFor(resourceNode),
+        ...writtenPathFor(resourceNode),
       });
       return;
     }
