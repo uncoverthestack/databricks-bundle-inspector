@@ -347,16 +347,25 @@ export function issueCodesSuite() {
         await vscode.workspace.applyEdit(edit);
         await document.save();
       }
+      // An earlier test closes every tab, and the graph's list is only kept while the graph is open.
+      await inspect();
       const inGraph = async () => (await vscode.commands.executeCommand<{ ignoredIssues?: Array<{ kind: string }> }>(
         "databricksBundleInspector.test.graphData",
       ))?.ignoredIssues?.map((issue) => issue.kind) ?? [];
+      async function listedInGraph(kind: string): Promise<void> {
+        const deadline = Date.now() + 20_000;
+        while ((await inGraph()).join() !== kind && Date.now() < deadline) await sleep(100);
+        assert.deepEqual(await inGraph(), [kind], "ignored in the graph");
+      }
       async function ignoreFinding(uri: vscode.Uri, kind: string): Promise<string> {
         await idle();
         const { range } = finding(uri, kind)!;
         const actions = await quickFixesWith("Ignore warnings on this line", uri, range);
-        // Below any fix: hiding is never the first choice.
-        assert.equal(actions.at(-1)?.title, "Ignore warnings on this line");
-        await vscode.workspace.applyEdit(actions.at(-1)!.edit!);
+        const titles = actions.map((action) => action.title);
+        const ignore = titles.indexOf("Ignore warnings on this line");
+        // Below any fix of ours: hiding is never the first choice. VS Code adds entries of its own after it.
+        assert.ok(titles.every((title, index) => !title.startsWith("Change to ") || index < ignore), titles.join(", "));
+        await vscode.workspace.applyEdit(actions[ignore]!.edit!);
         const { document } = files.find((file) => file.uri === uri)!;
         await document.save();
         await waitFor(() => !finding(uri, kind), `${kind} leaves the Problems panel`);
@@ -366,13 +375,13 @@ export function issueCodesSuite() {
       }
       try {
         assert.equal(await ignoreFinding(resource, "notebook_missing_extension"), "            # dabi-ignore");
-        await waitFor(async () => (await inGraph()).join() === "notebook_missing_extension", "the graph to list it as ignored");
+        await listedInGraph("notebook_missing_extension");
 
         await write(resource, files[0]!.original.replace("../src/etl", "../src/etl.py"));
         await write(code, '# Databricks notebook source\nregion = dbutils.widgets.get("region")\n');
         await waitFor(() => Boolean(finding(code, "widget_not_set")), "the widget finding");
         assert.equal(await ignoreFinding(code, "widget_not_set"), "# dabi-ignore");
-        await waitFor(async () => (await inGraph()).join() === "widget_not_set", "the graph to list the widget as ignored");
+        await listedInGraph("widget_not_set");
       } finally {
         for (const { uri, original } of files) await write(uri, original);
         await waitFor(() => Boolean(finding(resource, "notebook_missing_extension")), "original fixture restored");
