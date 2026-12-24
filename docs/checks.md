@@ -1414,7 +1414,7 @@ Checks on code (secrets, widgets, task values) read **Python and SQL**:
 - a `%run` the widget check couldn't follow;
 - widgets read by names set at run time.
 
-A path set by a variable and a file that couldn't be read are findings already (`path_not_checked`, `file_scan_failed`), so they aren't listed again. A pipeline's copied review also lists the sources and statements its data flow doesn't read.
+A path set by a variable and a file that couldn't be read are findings already (`path_not_checked`, `file_scan_failed`), so they aren't listed again. A pipeline's copied review also lists the sources and code its data flow doesn't read, and says when it was read from Python, which is only the best the code shows.
 
 ## Inspection coverage notes
 

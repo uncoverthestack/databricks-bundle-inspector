@@ -82,7 +82,7 @@ function LinkChangeWords({ change }) {
 
 /**
  * A job of this bundle has its own graph to open; a pipeline only its data flow, and only
- * when it has SQL sources to draw it from (issue 436).
+ * when it has SQL or Python sources to draw it from (issue 436).
  * @param {OverviewItem} item
  * @param {Pipelines | undefined} pipelines
  * @param {OverviewChanges | undefined} changes only a job that is still here has a graph to show them on

@@ -1,12 +1,16 @@
 /**
  * One pipeline's data flow, joined from what readPipelineSql found in each of its SQL files
- * (issue 398): the datasets it creates, what each one reads, and what could not be read.
- * Shared by the panel and, later, the CLI (issue 392). Nothing here guesses: a name that may
- * or may not be one of the pipeline's own datasets says "may be".
+ * (issue 398) and readPipelinePython in its Python (#437): the datasets it creates, what each
+ * one reads, and what could not be read. Shared by the panel and, later, the CLI (issue 392).
+ * Nothing here guesses: a name that may or may not be one of the pipeline's own datasets says
+ * "may be", and a name that is only set at run time is shown as its code.
  */
-import { splitName, type PipelineDatasetKind, type PipelineSqlResult, type SqlNamespace } from "./pipelineSql.js";
+import { splitName, type NameAtRunTime, type PipelineDatasetKind, type PipelineSqlResult, type SqlNamespace } from "./pipelineSql.js";
 
 export { splitName };
+
+/** Starts the reason a table may read more, when it is only a name that isn't known (#437). */
+export const READS_AT_RUN_TIME = "reads a name set at run time:";
 
 export type DataFlowNodeKind = PipelineDatasetKind | "flow_target" | "outside" | "files";
 
@@ -26,6 +30,10 @@ export interface DataFlowNode {
   maybeSameAs?: string;
   /** Created after a `USE`, so its catalog or schema may not be the pipeline's (issue 539). */
   afterUse?: true;
+  /** Python only (#437): `name` is code, as the name is set at run time. One box may be many tables. */
+  nameAtRunTime?: NameAtRunTime;
+  /** Python only: why its code may read more than the lines into it. */
+  mayReadMore?: string;
 }
 
 export interface DataFlowEdge {
@@ -50,9 +58,15 @@ export interface PipelineDataFlow {
   nodes: DataFlowNode[];
   edges: DataFlowEdge[];
   unread: DataFlowUnread[];
-  /** Source files the data flow does not read yet (Python, notebooks), with why. */
+  /** Source files the data flow does not read yet (notebooks in other languages), with why. */
   notRead: { file: string; reason: string }[];
   sqlFiles: number;
+  /** Python files read, with the local modules they import (#437). Their view is the best the code shows. */
+  pythonFiles?: number;
+  /** Python only: some code may create tables that can't be named or seen. */
+  mayCreateMore?: true;
+  /** Local modules the Python sources import, at any depth: a change in one changes this. */
+  modules?: string[];
   /** Named flows, including ones with no source read and therefore no edge (#607). */
   flows?: Array<{ name: string; namespace?: SqlNamespace }>;
   /**
@@ -65,10 +79,17 @@ export interface PipelineDataFlow {
 export interface DataFlowFile {
   file: string;
   result: PipelineSqlResult;
+  python?: true;
 }
 
 const key = (name: string) => name.toLowerCase();
-const isPlaceholder = (value: string | null | undefined) => !value || value.includes("${");
+/** The last part of a name that is partly code: `orders` in `{env.catalog}.sales.orders`. */
+const lastOfCode = (name: string) => key(/(?:\{[^}]*\}|[^.{}])+$/.exec(name)?.[0] ?? name);
+/** Set by the pipeline or at run time. The bundle's own `${var.catalog}` has one value, so its text will do. */
+const isPlaceholder = (value: string | null | undefined) => !value || /\$\{(?!(?:var|bundle)\.)/.test(value);
+/** {@link splitName}, but not at the dot in `${var.catalog}`. */
+const nameParts = (name: string) =>
+  splitName(name.replace(/\$\{[^}]*\}/g, (placeholder) => placeholder.replaceAll(".", "\u0002"))).map((part) => key(part.replaceAll("\u0002", ".")));
 
 type Namespace = { catalog?: string | null; schema?: string | null } | undefined;
 
@@ -79,7 +100,7 @@ type Namespace = { catalog?: string | null; schema?: string | null } | undefined
  * nothing else.
  */
 function resolveName(name: string, namespace: Namespace, defaults: { catalog?: string; schema?: string }): { key: string; last: string } {
-  const parts = splitName(name).map(key);
+  const parts = nameParts(name);
   const last = parts[parts.length - 1]!;
   const known = (value: string | null | undefined) => (value === null || isPlaceholder(value) ? undefined : key(value!));
   const catalogOf = () => (namespace && "catalog" in namespace ? known(namespace.catalog) : known(defaults.catalog));
@@ -112,6 +133,11 @@ export function buildPipelineDataFlow(
   const byKey = new Map<string, DataFlowNode>();
   const byLast = new Map<string, DataFlowNode>();
   const outsideByKey = new Map<string, DataFlowNode>();
+  /** Datasets by what Python's flows and reads point at them with, as their names may be unknown. */
+  const byRef = new Map<string, DataFlowNode>();
+  const noFlowYet = new Set<DataFlowNode>();
+  const find = (ref: string | undefined, name: string, namespace: Namespace, nameAtRunTime?: NameAtRunTime) =>
+    (ref !== undefined ? byRef.get(ref) : undefined) ?? (nameAtRunTime ? undefined : datasetFor(name, namespace));
   const datasetFor = (name: string, namespace: Namespace) => byKey.get(resolveName(name, namespace, known).key);
   const nodeId = (prefix: string, name: string) => {
     // The id is the name as written; two different tables written alike get distinct ids.
@@ -123,9 +149,13 @@ export function buildPipelineDataFlow(
   // The datasets first, from every file: a read in one file may name a table made in another.
   for (const { file, result } of files) {
     for (const dataset of result.datasets) {
-      const resolved = resolveName(dataset.name, dataset.namespace, known);
+      const resolved = dataset.nameAtRunTime
+        ? { key: `run-time:${dataset.refs?.at(-1) ?? nodes.size}`, last: lastOfCode(dataset.name) }
+        : resolveName(dataset.name, dataset.namespace, known);
       const existing = byKey.get(resolved.key);
+      for (const ref of dataset.refs ?? []) if (existing) byRef.set(ref, existing);
       if (existing) {
+        if (dataset.mayReadMore) existing.mayReadMore ??= dataset.mayReadMore;
         if (existing.kind === "flow_target") Object.assign(existing, { kind: dataset.kind, file, line: dataset.line });
         else existing.definedAgain ??= { file, line: dataset.line };
         continue;
@@ -138,39 +168,65 @@ export function buildPipelineDataFlow(
         line: dataset.line,
         ...(dataset.pipelineOnly ? { pipelineOnly: true as const } : {}),
         ...(dataset.namespace ? { afterUse: true as const } : {}),
+        ...(dataset.nameAtRunTime ? { nameAtRunTime: dataset.nameAtRunTime } : {}),
+        ...(dataset.mayReadMore ? { mayReadMore: dataset.mayReadMore } : {}),
       };
       nodes.set(node.id, node);
       byKey.set(resolved.key, node);
-      if (!byLast.has(resolved.last)) byLast.set(resolved.last, node);
+      for (const ref of dataset.refs ?? []) byRef.set(ref, node);
+      if (dataset.filledByFlows) noFlowYet.add(node);
+      if (dataset.nameAtRunTime !== "all" && !byLast.has(resolved.last)) byLast.set(resolved.last, node);
     }
   }
   for (const { file, result } of files) {
     for (const target of result.flowTargets) {
       if (target.flow) flows.push({ name: target.flow, ...(target.namespace ? { namespace: target.namespace } : {}) });
-      const resolved = resolveName(target.name, target.namespace, known);
-      if (byKey.has(resolved.key)) continue;
-      const line = result.reads.find((read) => key(read.target) === key(target.name))?.line ?? 0;
-      const node: DataFlowNode = { id: nodeId("dataset", target.name), name: target.name, kind: "flow_target", file, line };
+      const existing = find(target.ref, target.name, target.namespace, target.nameAtRunTime);
+      if (existing) {
+        noFlowYet.delete(existing);
+        if (target.mayReadMore) existing.mayReadMore ??= target.mayReadMore;
+        continue;
+      }
+      const resolved = target.nameAtRunTime
+        ? { key: `run-time:${target.ref}`, last: lastOfCode(target.name) }
+        : resolveName(target.name, target.namespace, known);
+      const line = target.line ?? result.reads.find((read) => key(read.target) === key(target.name))?.line ?? 0;
+      const node: DataFlowNode = {
+        id: nodeId("dataset", target.name), name: target.name, kind: "flow_target", file, line,
+        ...(target.nameAtRunTime ? { nameAtRunTime: target.nameAtRunTime } : {}),
+        ...(target.mayReadMore ? { mayReadMore: target.mayReadMore } : {}),
+      };
       nodes.set(node.id, node);
       byKey.set(resolved.key, node);
-      if (!byLast.has(resolved.last)) byLast.set(resolved.last, node);
+      if (target.ref !== undefined) byRef.set(target.ref, node);
+      if (target.nameAtRunTime !== "all" && !byLast.has(resolved.last)) byLast.set(resolved.last, node);
     }
   }
 
+  for (const node of noFlowYet) node.mayReadMore ??= "no flow into it was found";
+
   for (const { file, result } of files) {
     for (const read of result.reads) {
-      const target = datasetFor(read.target, read.namespace);
+      const target = find(read.targetRef, read.target, read.namespace);
       if (!target) continue;
+      const at = { file: read.file ?? file, line: read.line };
       let source: DataFlowNode | undefined;
       if (read.source.startsWith("files:")) {
         const path = read.source.slice("files:".length);
         const id = `files:${path}`;
-        source = nodes.get(id) ?? { id, name: path, kind: "files", file, line: read.line };
+        source = nodes.get(id) ?? { id, name: path, kind: "files", ...at, ...(read.nameAtRunTime ? { nameAtRunTime: read.nameAtRunTime } : {}) };
         nodes.set(id, source);
       } else {
-        source = datasetFor(read.source, read.namespace);
+        source = find(read.sourceRef, read.source, read.namespace, read.nameAtRunTime);
+        // A name with no known part, and not a table made by the same code: the box it goes into says so.
+        if (!source && read.nameAtRunTime === "all") {
+          target.mayReadMore ??= `${READS_AT_RUN_TIME} ${read.source}`;
+          continue;
+        }
         if (!source) {
-          const resolved = resolveName(read.source, read.namespace, known);
+          const resolved = read.nameAtRunTime
+            ? { key: `run-time:${read.source}`, last: lastOfCode(read.source) }
+            : resolveName(read.source, read.namespace, known);
           source = outsideByKey.get(resolved.key);
           if (!source) {
             const maybe = byLast.get(resolved.last);
@@ -178,8 +234,8 @@ export function buildPipelineDataFlow(
               id: nodeId("outside", read.source),
               name: read.source,
               kind: "outside",
-              file,
-              line: read.line,
+              ...at,
+              ...(read.nameAtRunTime ? { nameAtRunTime: read.nameAtRunTime } : {}),
               ...(maybe ? { maybeSameAs: maybe.name } : {}),
             };
             nodes.set(source.id, source);
@@ -198,8 +254,7 @@ export function buildPipelineDataFlow(
         to: target.id,
         streaming: read.streaming,
         ...(read.flow ? { flow: read.flow } : {}),
-        file,
-        line: read.line,
+        ...at,
       });
     }
     for (const item of result.unread) {
@@ -210,7 +265,14 @@ export function buildPipelineDataFlow(
     }
   }
 
-  return { nodes: [...nodes.values()], edges: [...edgeByKey.values()], unread, notRead, sqlFiles: files.length, ...(flows.length ? { flows } : {}) };
+  const pythonFiles = files.filter((each) => each.python).length;
+  return {
+    nodes: [...nodes.values()], edges: [...edgeByKey.values()], unread, notRead,
+    sqlFiles: files.length - pythonFiles,
+    ...(pythonFiles > 0 ? { pythonFiles } : {}),
+    ...(files.some(({ result }) => result.mayCreateMore) ? { mayCreateMore: true as const } : {}),
+    ...(flows.length ? { flows } : {}),
+  };
 }
 
 /**
@@ -295,16 +357,35 @@ export function dataFlowColumnHeadings(columns: DataFlowNode[][]): string[] {
   return columns.map((nodes) => (nodes.every(isOutside) ? "Outside sources" : `Step ${++step}`));
 }
 
+/** Said wherever a data flow from Python is shown (#437): Python can name its tables while it runs. */
+export const BEST_VIEW = ["This is the best we can see from the code.", "Some tables or links may be missing."] as const;
+
+/** What the data flow was read from: "SQL", "Python" or "SQL and Python". */
+export function dataFlowLanguages(flow: PipelineDataFlow): string {
+  return [flow.sqlFiles > 0 || !flow.pythonFiles ? "SQL" : "", flow.pythonFiles ? "Python" : ""].filter(Boolean).join(" and ");
+}
+
+/**
+ * The tables and views the pipeline creates that have a name: not its sinks and routers, nor a
+ * box named at run time, which may be any number of tables.
+ */
+export function createdCount(flow: PipelineDataFlow): number {
+  return flow.nodes.filter((node) => !isOutside(node) && node.kind !== "sink" && node.kind !== "router" && !node.nameAtRunTime).length;
+}
+
 /** The one line above the data flow (issue 883): `4 tables and views · 2 outside sources · 3 SQL files · 3 steps`. */
 export function dataFlowSummary(flow: PipelineDataFlow, columns: DataFlowNode[][]): string {
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   const outside = flow.nodes.filter(isOutside).length;
-  const datasets = flow.nodes.length - outside;
+  const created = createdCount(flow);
   const steps = dataFlowColumnHeadings(columns).filter((heading) => heading !== "Outside sources").length;
   return [
-    count(datasets, "table or view", "tables and views"),
+    created === 0 && flow.mayCreateMore
+      ? "tables and views named at run time"
+      : `${count(created, "table or view", "tables and views")}${flow.mayCreateMore ? ", may create more" : ""}`,
     outside > 0 ? count(outside, "outside source", "outside sources") : "",
-    count(flow.sqlFiles, "SQL file", "SQL files"),
+    flow.sqlFiles > 0 || !flow.pythonFiles ? count(flow.sqlFiles, "SQL file", "SQL files") : "",
+    flow.pythonFiles ? count(flow.pythonFiles, "Python file", "Python files") : "",
     steps > 1 ? `${steps} steps` : "",
   ]
     .filter(Boolean)

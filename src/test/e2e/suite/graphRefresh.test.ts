@@ -215,10 +215,11 @@ export function graphRefreshSuite() {
           openDataFlow: Boolean(document.querySelector('[data-pipeline-open-data-flow], [data-overview-open="resources.pipelines.alpha_pipeline"]')),
           usedBy: [...document.querySelectorAll('[data-overview-details] div')].some(d => d.textContent === 'Used by'),
         })`);
-        // A Python-only pipeline has no data flow page, so the picker lists none.
+        // A Python-only pipeline has a data flow page too (#437).
         assert.deepEqual(shown.groups, [
           // alpha also includes the sales team's resource file.
           ["Jobs", ["jobs:alpha_first", "jobs:alpha_second", "jobs:sales_first", "jobs:sales_second"]],
+          ["Pipelines", ["pipelines:alpha_pipeline"]],
         ]);
         assert.match(shown.runBy, /alpha_second\s+task refresh\n[\s\S]*alpha_second\s+task refresh_each/);
         assert.equal(shown.usedBy, false, "Run by says what runs it, once");
@@ -228,8 +229,8 @@ export function graphRefreshSuite() {
         // A found source shows no status; the notebook listed as a file has its problem under it.
         assert.match(shown.sources[0], /^\.\.\/src\/task\.py jobs\.yml:\d+$/);
         assert.match(shown.sources[1], /^\.\.\/src\/task\.py jobs\.yml:\d+ "\.\.\/src\/task\.py" may be a notebook, not a file\.$/);
-        assert.match(shown.dataFlow, /From SQL sources only\. This pipeline's are Python\./);
-        assert.equal(shown.openDataFlow, false, "no data flow link for a Python-only pipeline");
+        assert.match(shown.dataFlow, /No tables or views found in this pipeline's Python\.\s+The best we can see from the code\./);
+        assert.equal(shown.openDataFlow, true, "a data flow link for a Python-only pipeline");
 
         // A narrow editor keeps the source paths readable. Resizing the webview itself leaves
         // it 0px wide, so narrow the VS Code window by what it keeps beside the graph.
@@ -459,9 +460,9 @@ export function graphRefreshSuite() {
         const back = await read();
         assert.deepEqual({ pressed: back.pressed, taskGraph: back.taskGraph, back: back.back }, { pressed: [JOB], taskGraph: false, back: false });
 
-        // A pipeline opens nothing: its details are in the side panel (issue 436), and this
-        // Python-only one has no data flow page, so its box has no link.
-        assert.equal(await evaluate(`Boolean(document.querySelector('[data-overview-open="${PIPELINE}"]'))`), false);
+        // Selecting a pipeline opens nothing: its details are in the side panel (issue 436).
+        // Its box links to its data flow, also for this Python-only one (#437).
+        assert.equal(await evaluate(`document.querySelector('[data-overview-open="${PIPELINE}"]')?.textContent`), "Data flow ›");
         await evaluate(`document.querySelector('[data-overview-item="${PIPELINE}"]').click()`);
         await waitFor(async () => (await read()).pipelineDetails, "the pipeline's details");
         assert.equal((await read()).place, "overview");

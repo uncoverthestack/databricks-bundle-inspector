@@ -1,12 +1,12 @@
 /**
  * What the pipeline view shows: from the bundle's YAML, the pipeline's settings, its
- * `libraries`, the jobs in this bundle that run it and its problems; from its SQL sources,
- * its data flow (issue 398), read without running anything and never guessed.
+ * `libraries`, the jobs in this bundle that run it and its problems; from its SQL and Python
+ * sources, its data flow (issue 398, #437), read without running anything and never guessed.
  */
 
 import { ignoredLine } from "../../bundle/bundleReviewSummary.js";
 import { dataFlowNotChecked, notCheckedMarkdown } from "../../bundle/notChecked.js";
-import type { PipelineDataFlow } from "../../bundle/pipelineDataFlow.js";
+import { createdCount, dataFlowLanguages, type PipelineDataFlow } from "../../bundle/pipelineDataFlow.js";
 import { orderBySeverity, severityMeta } from "./issueSeverity.js";
 import { escapeMarkdown, withoutDevUser } from "../../bundle/markdownText.js";
 import { issueMessage } from "../../bundle/issueMessage.js";
@@ -105,7 +105,7 @@ export interface PipelineViewModel {
   secrets: PipelineSecret[];
   runtimeSecrets?: Array<{ file: string; line: number }>;
   issues: Issue[];
-  /** From the pipeline's SQL sources (issue 398); absent when it has no local sources. */
+  /** From the pipeline's SQL and Python sources (issue 398, #437); absent when it has no local sources. */
   dataFlow?: PipelineDataFlow;
 }
 
@@ -289,9 +289,9 @@ export function pipelineReviewSummary(
   return lines.join("\n");
 }
 
-/** A pipeline has a data flow page when it has SQL sources to read (issue 436). */
+/** A pipeline has a data flow page when it has SQL or Python sources to read (issue 436, #437). */
 export function hasDataFlowPage(view: Pick<PipelineViewModel, "dataFlow"> | undefined): boolean {
-  return (view?.dataFlow?.sqlFiles ?? 0) > 0;
+  return (view?.dataFlow?.sqlFiles ?? 0) + (view?.dataFlow?.pythonFiles ?? 0) > 0;
 }
 
 export interface PipelineSourceRow extends PipelineSource {
@@ -311,25 +311,26 @@ export interface PipelinePanel {
   /** The pipeline's problems that are not on one of its sources' lines. */
   otherIssues: Issue[];
   /**
-   * The data flow line: a summary and a link when it has SQL sources, else why there is none.
-   * Absent when the pipeline lists no local sources at all.
+   * The data flow line: a summary and a link when it has SQL or Python sources, else why there
+   * is none. Absent when the pipeline lists no local sources at all. From Python, `note` says it
+   * is the best the code shows (#437).
    */
-  dataFlow?: { summary: string; opens: boolean };
+  dataFlow?: { summary: string; note?: string; opens: boolean };
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 function dataFlowLine(flow: PipelineDataFlow): PipelinePanel["dataFlow"] {
-  if (flow.sqlFiles === 0) {
-    const allPython = flow.notRead.length > 0 && flow.notRead.every((file) => file.reason === "Python");
-    return { summary: allPython ? "From SQL sources only. This pipeline's are Python." : "From SQL sources only. This pipeline has none.", opens: false };
-  }
-  const created = flow.nodes.filter((node) => node.kind !== "outside" && node.kind !== "files").length;
-  const outside = flow.nodes.length - created;
-  if (created === 0 && outside === 0) return { summary: "No tables or views found in this pipeline's SQL.", opens: true };
-  const parts = [`Creates ${plural(created, "table or view", "tables and views")}`];
+  if (flow.sqlFiles === 0 && !flow.pythonFiles) return { summary: "From SQL and Python sources only. This pipeline has none.", opens: false };
+  const note = flow.pythonFiles ? { note: "The best we can see from the code." } : {};
+  if (flow.nodes.length === 0) return { summary: `No tables or views found in this pipeline's ${dataFlowLanguages(flow)}.`, ...note, opens: true };
+  const created = createdCount(flow);
+  const outside = flow.nodes.filter((node) => node.kind === "outside" || node.kind === "files").length;
+  const parts = [created === 0 && flow.mayCreateMore
+    ? "Creates tables and views named at run time"
+    : `Creates ${plural(created, "table or view", "tables and views")}${flow.mayCreateMore ? " and may create more" : ""}`];
   if (outside > 0) parts.push(`reads ${outside} from outside`);
-  return { summary: `${parts.join(", ")}.`, opens: true };
+  return { summary: `${parts.join(", ")}.`, ...note, opens: true };
 }
 
 /**

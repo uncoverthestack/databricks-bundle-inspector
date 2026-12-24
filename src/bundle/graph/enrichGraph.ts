@@ -2,12 +2,13 @@ import { collectFileFacts, type CollectedFileScan, type FileScanTarget } from ".
 import { readdirSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
-import { detectSecretInNotebook } from "../taskFileDetections.js";
+import { detectSecretInNotebook, viewsFor } from "../taskFileDetections.js";
 import { matchSecretScope } from "../resources/secretScope.js";
 import { bundleSecretScopes, type BundleGraph, type BundleGraphNode } from "./bundleGraph.js";
 import { buildPipelineDataFlow, type DataFlowFile } from "../pipelineDataFlow.js";
 import { findLocalImports } from "../localImports.js";
 import { pipelineSettingUse } from "../pipelineSettings.js";
+import { readPipelinePython } from "../pipelinePython.js";
 import { readPipelineSql } from "../pipelineSql.js";
 import type { BundleEdge } from "./edges.js";
 import { createSyncExclusion, type SyncExclusion } from "../syncRules.js";
@@ -203,12 +204,12 @@ export async function enrichGraphWithFileContent(
       ),
   );
 
-  // Each pipeline's data flow from its SQL sources, read without running anything (issue 398).
+  // Each pipeline's data flow from its SQL (issue 398) and Python (#437), read without running anything.
   await Promise.all(
     [...nodeMap.values()]
       .filter((node) => node.pipelineLibraries?.length)
       .map(async (pipeline) => {
-        const flow = await pipelineDataFlowOf(pipeline, pipelineSources.get(pipeline.id)!, (file) => failed(pipeline.id, file, "SQL data flow"));
+        const flow = await pipelineDataFlowOf(pipeline, pipelineSources.get(pipeline.id)!, graph.sourceUpload?.root, (file) => failed(pipeline.id, file, "data flow"));
         const settings = await settingUseOf(pipeline, pipelineSources.get(pipeline.id)!, graph.sourceUpload?.root, (file) => failed(pipeline.id, file, "pipeline settings"));
         const imports = await localImportsOf(pipeline, pipelineSources.get(pipeline.id)!, (file) => failed(pipeline.id, file, "imports"));
         if (flow || settings || imports.length > 0) {
@@ -243,12 +244,7 @@ async function settingUseOf(pipeline: BundleGraphNode, sources: PipelineSources,
   const everyLibraryRead = written.length === refs.length && refs.every((ref) =>
     ref.checked && ref.exists && ref.resolvedPath && (/\/\*\*?$/.test(ref.path) || !isDirectory(ref.resolvedPath)));
   if (truncated || failures.length > 0 || files.length === 0 || !everyLibraryRead) return undefined;
-  const rootPath = pipeline.data.root_path;
-  const roots = [
-    ...(typeof rootPath === "string" && !rootPath.includes("${") && pipeline.sourceFile ? [resolve(dirname(pipeline.sourceFile), rootPath)] : []),
-    ...(bundleRoot ? [bundleRoot, join(bundleRoot, "src")] : []),
-  ];
-  return pipelineSettingUse(files, roots, failed);
+  return pipelineSettingUse(files, moduleRoots(pipeline, bundleRoot), failed);
 }
 
 /** The local modules a pipeline's Python sources import (#480). */
@@ -271,33 +267,55 @@ function pipelineConfiguration(pipeline: BundleGraphNode): Record<string, string
   );
 }
 
-async function pipelineDataFlowOf(pipeline: BundleGraphNode, sourceSet: PipelineSources, failed: (file: string) => void) {
+/** Folders a pipeline's modules may be in, besides beside the file: its `root_path`, then the bundle's own. */
+function moduleRoots(pipeline: BundleGraphNode, bundleRoot: string | undefined): string[] {
+  const rootPath = pipeline.data.root_path;
+  return [
+    ...(typeof rootPath === "string" && !rootPath.includes("${") && pipeline.sourceFile ? [resolve(dirname(pipeline.sourceFile), rootPath)] : []),
+    ...(bundleRoot ? [bundleRoot, join(bundleRoot, "src")] : []),
+  ];
+}
+
+async function pipelineDataFlowOf(pipeline: BundleGraphNode, sourceSet: PipelineSources, bundleRoot: string | undefined, failed: (file: string) => void) {
   const { files: sources, truncated, failures } = sourceSet;
   if (sources.length === 0 && failures.length === 0) return undefined;
   let incomplete = truncated || failures.length > 0;
+  const couldNotRead = (file: string) => { failed(file); incomplete = true; };
   const config = pipelineConfiguration(pipeline);
   const files: DataFlowFile[] = [];
   const notRead: { file: string; reason: string }[] = [];
+  const pythonSources: string[] = [];
   for (const file of sources) {
-    if (extname(file).toLowerCase() !== ".sql") {
-      notRead.push({ file, reason: extname(file).toLowerCase() === ".py" ? "Python" : "notebook" });
-      continue;
-    }
-    const sql = await readFile(file, "utf8").catch(() => undefined);
-    if (sql === undefined) {
-      failed(file);
-      incomplete = true;
-      continue;
-    }
-    files.push({ file, result: readPipelineSql(sql, config) });
+    const kind = extname(file).toLowerCase();
+    if (kind === ".py") { pythonSources.push(file); continue; }
+    const content = await readFile(file, "utf8").catch(() => undefined);
+    if (content === undefined) { couldNotRead(file); continue; }
+    if (kind === ".sql") files.push({ file, result: readPipelineSql(content, config) });
+    else if (hasPython(file, content)) pythonSources.push(file);
+    else notRead.push({ file, reason: "notebook" });
   }
+  const python = await readPipelinePython(pythonSources, config, moduleRoots(pipeline, bundleRoot), couldNotRead);
+  files.push(...python.files.map((each) => ({ ...each, python: true as const })));
   const text = (value: unknown) => (typeof value === "string" ? value : undefined);
   const flow = buildPipelineDataFlow(files, notRead, {
     catalog: text(pipeline.data.catalog),
     // `target` is the older name for the schema.
     schema: text(pipeline.data.schema) ?? text(pipeline.data.target),
   });
-  return incomplete ? { ...flow, incomplete: true as const } : flow;
+  return {
+    ...flow,
+    ...(python.modules.length > 0 ? { modules: python.modules } : {}),
+    ...(incomplete ? { incomplete: true as const } : {}),
+  };
+}
+
+/** Whether a Jupyter notebook has Python cells; one that can't be read as a notebook has none. */
+function hasPython(file: string, content: string): boolean {
+  try {
+    return viewsFor(file, content).python.trim() !== "";
+  } catch {
+    return false;
+  }
 }
 
 /**

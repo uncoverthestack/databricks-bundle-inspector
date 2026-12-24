@@ -136,6 +136,8 @@ export function collectWatchSpec(
     }
     // Modules a pipeline's sources import may set the settings they read (#1125).
     for (const file of node.pipelineSettingUse?.modules ?? []) files.add(file);
+    // And they may create its tables or read their inputs (#437).
+    for (const file of node.pipelineDataFlow?.modules ?? []) files.add(file);
     for (const imports of node.pipelineLocalImports ?? []) for (const file of imports.modules) files.add(file);
     for (const ref of node.pipelineLibraries ?? []) {
       if (!ref.checked || !ref.resolvedPath) continue;

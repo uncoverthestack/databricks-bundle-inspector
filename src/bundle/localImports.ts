@@ -37,7 +37,7 @@ export interface LocalImports {
 }
 
 /** Python's own modules (3.10 to 3.15): `import secrets` doesn't need the `secrets.py` next to it. */
-const STANDARD_LIBRARY = new Set((
+export const STANDARD_LIBRARY = new Set((
   "abc aifc annotationlib antigravity argparse array ast asynchat asyncio asyncore atexit audioop base64 bdb binascii bisect builtins bz2 " +
   "cProfile calendar cgi cgitb chunk cmath cmd code codecs codeop collections colorsys compileall compression concurrent configparser " +
   "contextlib contextvars copy copyreg crypt csv ctypes curses dataclasses datetime dbm decimal difflib dis distutils doctest email " +
