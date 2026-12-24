@@ -353,6 +353,29 @@ export function bundleChangesSuite() {
       await says("Compared with where your branch left trunk.");
     });
 
+    it("a change to the bundle's own settings opens its line and what uses it, and says when a deploy may create a second copy", async () => {
+      const setting = (name: string) => `[data-bundle-setting="${name}"]`;
+      const variable = setting("variable node_type");
+      assert.match(await text(variable), /i3\.xlarge → i4i\.xlarge[^]*Used by 1 resource/);
+      await click(`${variable} [data-change-line]`);
+      await cursorOn(/default: i4i\.xlarge/, "the variable's value in the editor");
+      await backToTab();
+      await click('[data-change-kind="settings"]');
+      assert.equal(await evaluate('document.querySelectorAll("[data-changes-panel] [data-changed-resource]").length'), 0, "no change of another kind is listed");
+      await screenshot("settings-kind");
+      await click(`${variable} [data-used-by] button`);
+      await says("From the variable node_type", "[data-change-section]");
+      await click("[data-overview-back-to-bundle]");
+      await click('[data-change-kind="all"]');
+      const [before, after] = ["bundle:\n  name: shop\n", "bundle:\n  name: shop\n\nworkspace:\n  root_path: /Shared/shop\n"];
+      await edit("databricks.yml", before, after);
+      await says("A deploy may create a second copy.", setting("workspace.root_path"));
+      await evaluate(`document.querySelector('${setting("workspace.root_path")}').scrollIntoView({ block: "center" })`);
+      await screenshot("second-copy");
+      await edit("databricks.yml", after, before);
+      await until(async () => (await evaluate(`document.querySelector('${setting("workspace.root_path")}') === null`)) as boolean, "the setting to be as it was");
+    });
+
     it("with more than ten resources, each is one line that opens its box, and the list stays open", async () => {
       const schemas = Array.from({ length: 14 }, (_, index) => `    extra_${index}:\n      catalog_name: shop\n      name: extra_${index}\n`).join("");
       const code = Array.from({ length: 9 }, (_, index) => file(`src/more_${index}.py`));

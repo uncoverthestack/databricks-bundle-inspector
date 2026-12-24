@@ -2,18 +2,19 @@ import { posix } from "node:path";
 import type { ParsedBundleConfig } from "../graph/bundleGraph.js";
 import type { BundleDiagnostic } from "../parseBundleDiagnostics.js";
 import { own } from "../ownKeys.js";
-import { splitVariableReference, writtenVariable } from "../targetResolution.js";
-import type { BundleChange, ChangedFile, DiffLocation, DiffResource, DiffVersion, FileReason, JobPart, NotAnalyzed, PathPart, Wire } from "./bundleDiff.js";
+import type { BundleChange, BundleSettingChange, ChangedFile, DiffResource, DiffVersion, Edit, FileReason, JobPart, NotAnalyzed, PathPart, Wire } from "./bundleDiff.js";
+import { bundleSettingChanges, editedName, isSensitive } from "./bundleSettingChanges.js";
 import { isCliDefault, withNewServingNames, withOldServingNames } from "./cliRewrites.js";
 import { compareValues, sameValue, type SameValue, type ValueChange } from "./compareValues.js";
 import { includeSelects } from "../goGlob.js";
 import { withoutWheelExtras } from "../localLibraries.js";
+import { editOf, withLocation } from "./edits.js";
 import { mayBeDeleted, mayBeRecreated, orderCanRecreate } from "./deployWarnings.js";
 import { layerOf } from "./layers.js";
 import { pathKind } from "./pathSettings.js";
 import { isOnlyReordered } from "./unorderedLists.js";
 import { RESOURCE_NAMES } from "../resources/resourceNames.js";
-import { isRecord, resolveResources, VariableFiller, withOverride, writtenOut, type Body, type BundleVersion, type ResolvedResources } from "./resolvedResources.js";
+import { isRecord, resolveResources, writtenOut, type Body, type BundleVersion, type ResolvedResources } from "./resolvedResources.js";
 import { SecretNames, secretTexts } from "./secretNames.js";
 import { joinWires, lostItsName, stillOnOldName, wiringOf, type Wiring } from "./wiring.js";
 
@@ -31,39 +32,6 @@ export interface VersionsToCompare {
   leftOut?: readonly { file: string; reason: FileReason }[];
   /** Every file of the bundle folder that changed, bundle files too. */
   changedFiles?: readonly ChangedFile[];
-}
-
-/** Sections compared as resources, or listed on their own. Every other section is named when it changed (#1136). */
-const HANDLED_SECTIONS = new Set(["resources", "variables", "targets", "environments", "include", "python"]);
-
-const REFERENCED_VARIABLE = /(?<!\$)\$\{var\.([^}]+)\}/g;
-
-function variablesIn(written: unknown): string[] {
-  const text = typeof written === "string" ? written : JSON.stringify(written ?? null);
-  return [...new Set([...text.matchAll(REFERENCED_VARIABLE)].map(([, reference]) => splitVariableReference(reference!).name))];
-}
-
-/** The variables a written setting uses, directly or through each other, that are set to something else now. */
-function changedVariables(written: unknown, { old, new: now }: VersionsToCompare, target: string | undefined): string[] {
-  const seen = new Set<string>();
-  const changed: string[] = [];
-  const visit = (names: string[]) => {
-    for (const name of names) {
-      if (seen.has(name)) continue;
-      seen.add(name);
-      const [before, after] = [old, now].map(({ config }) => writtenVariable(config, name, target));
-      if (JSON.stringify(before) !== JSON.stringify(after)) changed.push(name);
-      visit(variablesIn(after?.value));
-    }
-  };
-  visit(variablesIn(written));
-  return changed;
-}
-
-/** Where a variable was edited: in the target when it sets the variable, or did before, and else at its default. */
-function variableEdit(name: string, { old, new: now }: VersionsToCompare, target: string | undefined): DiffLocation | undefined {
-  const isGoneFromTarget = old.written.setsVariable(name, target) && !now.written.setsVariable(name, target);
-  return (isGoneFromTarget ? undefined : now.written.variableLocation(name, target)) ?? old.written.variableLocation(name, target);
 }
 
 /** The part of a job a setting belongs to. */
@@ -139,7 +107,7 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
       const resource = { type, key };
       const leftBehind = stillOnOldName(resource, old.wiring, now.wiring).map(({ of, ...place }) => ({
         of,
-        place: { ...place, ...withLocation(versions.new.written.setting(place.resource.type, place.resource.key, place.path, target)?.location) },
+        place: { ...place, ...withLocation(versions.new.written.setting(place.resource, place.path, target)?.location) },
       }));
       /** What is still behind on one setting of the name, or on any of them. */
       const oldNameIn = (setting?: PathPart) => {
@@ -152,7 +120,7 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
         add(resource, {
           change: oldBody ? "removed" : "added",
           path: [],
-          ...withLocation(written.setting(type, key, [], target)?.location),
+          ...withLocation(written.setting(resource, [], target)?.location),
           ...(oldBody && mayBeDeleted(type) ? { warning: "mayBeDeleted" as const } : {}),
           ...(twins.has(key) ? { sameSettingsAs: twins.get(key)! } : {}),
           ...oldNameIn(),
@@ -192,59 +160,26 @@ function isPartOfName(type: string, before: Body, after: Body, [setting, ...insi
   return nameOf(before) !== nameOf({ ...before, [setting]: after[setting] });
 }
 
-function withLocation(location: DiffLocation | undefined): { location?: DiffLocation } {
-  return location ? { location } : {};
-}
-
 function settingChange(
   versions: VersionsToCompare,
   target: string | undefined,
-  { type, key }: DiffResource,
+  resource: DiffResource,
   value: ValueChange,
   newBody: Body,
   same: SameValue,
   oldNamesIn: DiffVersion | undefined,
 ): Omit<BundleChange, "targets" | "resource" | "layer"> {
-  const { change, path, before, after, item } = value;
-  const pathIn = (version: DiffVersion) => (version === oldNamesIn ? withOldServingNames(path) : path);
-  /** How often an item is in a version's list, in these words. */
-  const timesIn = (version: DiffVersion, written: unknown) => versions[version].written.timesListed(type, key, pathIn(version), target, written);
-  const isEdited = (written: unknown) => timesIn("old", written) !== timesIn("new", written);
-  const placeIn = (version: DiffVersion) => {
-    const other = version === "old" ? "new" : "old";
-    const given = after ?? before;
-    const isStill = (written: unknown) => versions[other].written.hasItem(type, key, pathIn(other), target, written, given);
-    return versions[version].written.setting(type, key, pathIn(version), target, item ? { value: given, isEdited, isStill } : undefined);
-  };
-  const version = change === "removed" ? "old" : "new";
-  const place = placeIn(version);
-  const other = placeIn(version === "old" ? "new" : "old");
-  // The target had a value of its own and lost it: what was edited is the line that is gone, not the one that counts now.
-  const lostInTarget = change === "changed" && place && !place.inTarget && other?.inTarget;
-  const variables = changedVariables(place?.written, versions, target).map((name) => ({
-    name,
-    ...withLocation(variableEdit(name, versions, target)),
-  }));
-  // Written as it was, so only its variables were edited. An item of a list: as often as before.
-  const isWrittenAlike = item && timesIn(version, place?.written) > 0 ? !isEdited(place?.written) : JSON.stringify(place?.written) === JSON.stringify(other?.written);
-  const onlyVariables = variables.length > 0 && isWrittenAlike;
+  const { path, before, after } = value;
   return {
-    change,
-    path,
-    ...(before !== undefined ? { before: before as BundleChange["before"] } : {}),
-    ...(after !== undefined ? { after: after as BundleChange["after"] } : {}),
-    ...(item ? { listItem: true as const } : {}),
-    ...(type === "jobs" ? { jobPart: jobPart(path, after ?? before) } : {}),
-    ...withLocation(lostInTarget ? other?.location : place?.location),
-    ...(variables.length > 0 ? { variables } : {}),
-    ...(onlyVariables ? { onlyVariables } : {}),
-    ...(mayBeRecreated(type, value, newBody, versions.cliVersion, same) ? { warning: "mayBeRecreated" as const } : {}),
+    ...editOf(versions, target, resource, value, (version) => (version === oldNamesIn ? withOldServingNames(path) : path)),
+    ...(resource.type === "jobs" ? { jobPart: jobPart(path, after ?? before) } : {}),
+    ...(mayBeRecreated(resource.type, value, newBody, versions.cliVersion, same) ? { warning: "mayBeRecreated" as const } : {}),
   };
 }
 
 /** Where one target writes a change that another target has too. */
-function addPlace(earlier: BundleChange, { location, variables, onlyVariables }: Omit<BundleChange, "targets">, target: string): void {
-  const placeOf = (place: Pick<BundleChange, "location" | "variables" | "onlyVariables">) => JSON.stringify([place.location, place.variables, place.onlyVariables]);
+function addPlace(earlier: Edit, { location, variables, onlyVariables }: Omit<Edit, "targets">, target: string): void {
+  const placeOf = (place: Pick<Edit, "location" | "variables" | "onlyVariables">) => JSON.stringify([place.location, place.variables, place.onlyVariables]);
   const place = { ...(location ? { location } : {}), ...(variables ? { variables } : {}), ...(onlyVariables ? { onlyVariables } : {}) };
   if (placeOf(earlier) === placeOf(place)) return;
   const known = earlier.writtenAt?.find((other) => placeOf(other) === placeOf(place));
@@ -252,15 +187,17 @@ function addPlace(earlier: BundleChange, { location, variables, onlyVariables }:
   else (earlier.writtenAt ??= []).push({ targets: [target], ...place });
 }
 
-/** One entry for the same change in several targets. */
-function joinTargets(perTarget: readonly { target: string | undefined; changes: Omit<BundleChange, "targets">[] }[]): BundleChange[] {
-  const joined = new Map<string, BundleChange>();
+/** One entry for the same change in several targets. `whatOf` is what makes two of them the same. */
+function joinTargets<Change extends Edit & Pick<BundleChange, "sameSettingsAs">>(
+  perTarget: readonly { target: string | undefined; changes: Omit<Change, "targets">[] }[],
+  whatOf: (change: Omit<Change, "targets">) => unknown[],
+): Change[] {
+  const joined = new Map<string, Change>();
   for (const { target, changes } of perTarget) {
     // The same item twice in one list stays two entries.
     const repeats = new Map<string, number>();
     for (const change of changes) {
-      const { resource, change: kind, path, before, after, warning, oldNameIn } = change;
-      const what = JSON.stringify([resource.type, resource.key, kind, path, before, after, warning, oldNameIn]);
+      const what = JSON.stringify(whatOf(change));
       const repeat = repeats.get(what) ?? 0;
       repeats.set(what, repeat + 1);
       const id = `${what}${repeat}`;
@@ -270,7 +207,7 @@ function joinTargets(perTarget: readonly { target: string | undefined; changes: 
         addPlace(earlier, change, target!);
         // The same settings in one target and others in another: they are not the same.
         if (earlier.sameSettingsAs !== change.sameSettingsAs) delete earlier.sameSettingsAs;
-      } else joined.set(id, { ...change, targets: target === undefined ? [] : [target] });
+      } else joined.set(id, { ...change, targets: target === undefined ? [] : [target] } as Change);
     }
   }
   return [...joined.values()];
@@ -301,6 +238,16 @@ function withoutSecrets(given: BundleChange, secrets: readonly string[], names: 
   return { ...rest, valueHidden: true };
 }
 
+/** Names of variables, targets, scripts and the like stay as they are: only the YAML's author can write one. */
+function settingWithoutSecrets(versions: VersionsToCompare, change: BundleSettingChange, secrets: readonly string[], names: SecretNames): BundleSettingChange {
+  const [section, name] = change.path;
+  const path = section === "variables" ? change.path : names.hidePath(change.path);
+  const isSecret = section === "variables" && editedName(change.path) !== undefined && isSensitive(versions, name as string);
+  if (!isSecret && !holdsSecret(change.before, secrets) && !holdsSecret(change.after, secrets)) return { ...change, path };
+  const { before: _before, after: _after, ...rest } = change;
+  return { ...rest, path, valueHidden: true };
+}
+
 function droppedByCli(versions: VersionsToCompare, secrets: readonly string[]): NotAnalyzed[] {
   const found = new Map<string, Extract<NotAnalyzed, { code: "cliWarning" }>>();
   for (const version of ["old", "new"] as const) {
@@ -323,42 +270,6 @@ function droppedByCli(versions: VersionsToCompare, secrets: readonly string[]): 
 function experimentalSection(config: ParsedBundleConfig): Record<string, unknown> {
   const { experimental } = config as { experimental?: unknown };
   return isRecord(experimental) ? experimental : {};
-}
-
-/** The bundle's settings outside `resources` as one target has them, variables filled in. */
-function sections({ config }: VersionToCompare, target: string | undefined): Record<string, unknown> {
-  const inTarget = (target === undefined ? undefined : own(config.targets, target)) ?? {};
-  const { python: _python, ...experimental } = experimentalSection(config);
-  const filler = new VariableFiller(config, target);
-  const fill = (value: unknown): unknown => {
-    if (typeof value === "string") {
-      const block = filler.block(value);
-      return block ? block.value : filler.text(value);
-    }
-    if (Array.isArray(value)) return value.map(fill);
-    return isRecord(value) ? Object.fromEntries(Object.entries(value).filter(([, item]) => item !== null).map(([key, item]) => [key, fill(item)])) : value;
-  };
-  const merged = withOverride({ ...config, experimental }, inTarget) as Record<string, unknown>;
-  return Object.fromEntries(Object.entries(merged).filter(([name]) => !HANDLED_SECTIONS.has(name)).map(([name, value]) => [name, fill(value)]));
-}
-
-function changedSections(versions: VersionsToCompare, targets: readonly (string | undefined)[]): NotAnalyzed[] {
-  const found = new Map<string, string[]>();
-  for (const target of targets) {
-    const [before, after] = [sections(versions.old, target), sections(versions.new, target)];
-    for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
-      if (sameValue(before[name] ?? {}, after[name] ?? {}, name, () => false)) continue;
-      found.set(name, [...(found.get(name) ?? []), ...(target === undefined ? [] : [target])]);
-    }
-  }
-  return [...found].map(([section, inTargets]) => ({
-    code: "bundleSettings",
-    section,
-    targets: inTargets,
-    ...withLocation(
-      versions.new.written.sectionLocation(section, inTargets[0]) ?? versions.old.written.sectionLocation(section, inTargets[0]),
-    ),
-  }));
 }
 
 function pythonSection(config: ParsedBundleConfig): unknown {
@@ -428,12 +339,13 @@ const ORDER: readonly DiffVersion[] = ["old", "new"];
 /** The changes and wires of some targets, or of the structural preview. */
 export interface ComparedScope {
   changes: BundleChange[];
+  settings: BundleSettingChange[];
   wires: Wire[];
 }
 
 /**
- * Compares two versions of a bundle: every resource of every type, for each target both have, and
- * on its own the structural preview, which has no target applied. Pure: the versions are already
+ * Compares two versions of a bundle: every resource of every type and the bundle's own settings,
+ * for each target both have, and on its own the structural preview, which has no target applied. Pure: the versions are already
  * read. What it can't compare is listed, never left out.
  */
 export function compareVersions(versions: VersionsToCompare): { targets: string[]; preview: ComparedScope; notAnalyzed: NotAnalyzed[] } & ComparedScope {
@@ -446,9 +358,14 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
   const secrets = secretTexts(versions);
   const names = new SecretNames(secrets);
   const scopeOf = (compared: readonly (typeof previewSides)[]): ComparedScope => ({
-    changes: joinTargets(compared.map((side) => ({ target: side.target, changes: resourceChanges(versions, side.target, side.old, side.new) }))).map((change) =>
-      withoutSecrets(change, secrets, names),
-    ),
+    changes: joinTargets<BundleChange>(
+      compared.map((side) => ({ target: side.target, changes: resourceChanges(versions, side.target, side.old, side.new) })),
+      ({ resource, change, path, before, after, warning, oldNameIn }) => [resource.type, resource.key, change, path, before, after, warning, oldNameIn],
+    ).map((change) => withoutSecrets(change, secrets, names)),
+    settings: joinTargets<BundleSettingChange>(
+      compared.map(({ target }) => ({ target, changes: bundleSettingChanges(versions, target) })),
+      ({ change, path, before, after, usedBy, movesRecord }) => [change, path, before, after, usedBy, movesRecord],
+    ).map((change) => settingWithoutSecrets(versions, change, secrets, names)),
     wires: joinWires(compared.map((side) => ({ target: side.target, old: side.old.wiring, new: side.new.wiring }))).map((wire) => hideInWire(wire, names)),
   });
   // What isn't compared is about what is deployed. With no target in common, only the preview is left.
@@ -478,10 +395,6 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
   const bundleFiles = ORDER.flatMap((version) => versions[version].written.files.map(({ file }) => file));
   const codeFiles = changedCode(changed, sides.flatMap((side) => [side.old, side.new]), new Set([...pythonFiles, ...bundleFiles]));
   const pythonIn = ORDER.filter((version) => pythonSection(versions[version].config) !== undefined);
-  const onlyIn = (names: string[], others: string[], version: DiffVersion): NotAnalyzed[] =>
-    names
-      .filter((target) => !others.includes(target))
-      .map((target) => ({ code: "target", target, version, ...withLocation(versions[version].written.targetLocation(target)) }));
 
   return {
     targets,
@@ -495,9 +408,6 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
         : []),
       ...(codeFiles.length > 0 ? [{ code: "codeFiles" as const, files: codeFiles }] : []),
       ...(lostNames.size > 0 ? [{ code: "oldNameInCode" as const, resources: [...lostNames.values()] }] : []),
-      ...onlyIn(oldTargets, newTargets, "old"),
-      ...onlyIn(newTargets, oldTargets, "new"),
-      ...changedSections(versions, sides.map((side) => side.target)),
       ...[...unknownSecrets].map((key): NotAnalyzed => ({ code: "secretValue", resource: { type: "secrets", key } })),
       ...[...signIn].map(([reference, uses]): NotAnalyzed => ({ code: "needsSignIn", reference, resources: [...uses.values()] })),
     ],

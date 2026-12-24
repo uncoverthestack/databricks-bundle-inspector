@@ -76,13 +76,41 @@ ${many(7, (index) => `  t${index}: { resources: { jobs: { own_${index}: { name: 
     const all = html.match(/and \d+ more/g)!.length;
     const buttons = [...html.matchAll(/<button[^>]*data-more="true"[^>]*>(?:(?!<\/button>).)*<\/button>/gs)].map(([button]) => button);
     const words = buttons.map((button) => [...button.matchAll(/>([^<]+)/g)].map(([, text]) => text).join("").trim());
-    expect(words).toEqual(["and 4 more targets", "and 9 more", "and 2 more", "and 11 more", "and 3 more", "and 4 more"]);
+    // The targets, the files, the schemas to check, what uses each variable, the single resources and the code files.
+    expect(words).toEqual(["and 4 more targets", "and 9 more", "and 2 more", "and 9 more", "and 11 more", "and 3 more", "and 4 more"]);
     // Once shown and, for all but the targets, once more with what they are, for a screen reader.
-    expect(all).toBe(words.length + 5);
+    expect(all).toBe(words.length + 6);
     for (const button of buttons) {
       expect(button).toContain('aria-expanded="false"');
       expect(button).toContain("<svg");
     }
+  });
+
+  test("keeps every box in view when only the bundle's own settings changed, and never calls it a warning", async () => {
+    const text = (folder: string) => `workspace: { root_path: /Shared/${folder} }\n${bundle()}`;
+    const { boxes, words, html } = await opened(text("a"), text("b"));
+    expect(boxes).toEqual(expect.arrayContaining(["schemas.raw", "jobs.job_1", "jobs.job_40"]));
+    expect(words).toContain("1 change. Compared with");
+    expect(words).toContain("All changes Bundle settings workspace.root_path changed /Shared/a → /Shared/b A deploy may create a second copy. databricks.yml:1");
+    expect(words).toContain("Only the bundle&#x27;s own settings changed.");
+    expect(html).not.toContain("data-check-before-deploy");
+    expect(html).not.toContain("data-change-badge");
+  });
+
+  test("a changed variable is one row, with a kind of its own and links to what uses it", async () => {
+    const { words, html } = await opened(bundle(), bundle({ node: "big" }));
+    expect(words).toContain("Bundle settings variable node changed small → big databricks.yml:3 Used by 40 resources job_1 job_2 job_3 and 37 more");
+    expect(words).toContain("Changes All kinds 1 Compute and packages 1 Bundle settings 1");
+    expect(html.match(/data-bundle-setting="/g)).toHaveLength(1);
+    expect(html).not.toContain("data-change-fold");
+  });
+
+  test("lists ten of the bundle's settings, and the rest behind a click", async () => {
+    const text = (value: string) => `variables:\n${many(14, (index) => `  v${index}: { default: ${value} }`)}\n${bundle().replace(/^variables:\n/, "")}`;
+    const { words, html } = await opened(text("a"), text("b"));
+    expect(html.match(/data-bundle-setting="/g)).toHaveLength(10);
+    expect(words).toContain("14 changes.");
+    expect(html).toContain('data-more-settings="true"');
   });
 
   test("never says a resource it leaves out has no changes when a variable changed it", async () => {

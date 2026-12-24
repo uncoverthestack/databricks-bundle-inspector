@@ -1,6 +1,7 @@
 import { describe, expect, test } from "@jest/globals";
 import { boxMark, changeAsText, changedFiles, changesOn, checksOf, countEdits, editedFirst, foldAlike, joinedWords, markOf, onlyWords, reachOf, resourceLines, scopeOf, tasksFirst, type PlacedChange } from "../../../webview/lib/bundleChanges.js";
 import { changesAsText } from "../../../webview/lib/changesAsText.js";
+import { settingAsText } from "../../../webview/lib/bundleSettings.js";
 import { listed, plural, shortened, valueText } from "../../../webview/lib/changeWords.js";
 import { goneSentence, resourceGroupWords } from "../../../webview/lib/overviewView.js";
 import { RECREATE_SETTINGS } from "../../../bundle/diff/recreateSettings.js";
@@ -207,18 +208,17 @@ ${TARGETS}`;
 });
 
 describe("one edit in many places", () => {
-  test("alike changes in three resources, or from one variable, are one row", async () => {
+  test("alike changes in three resources are one row, and those that came with a variable have the variable's own", async () => {
     const jobs = (retries: number, size: number) => `variables: { size: { default: ${size} } }
 resources: { jobs: { ${["a", "b", "c"].map((key) => `${key}: { max_concurrent_runs: ${retries}, tasks: [{ task_key: t, new_cluster: { num_workers: "\${var.size}" } }] }`).join(", ")} } }
 targets: { dev: {} }
 `;
-    const { changes } = await changedBundle(jobs(1, 1), jobs(2, 5), { target: "dev" });
+    const { changes, settings } = await changedBundle(jobs(1, 1), jobs(2, 5), { target: "dev" });
     const { folds, rest } = foldAlike(changes);
+    expect(changes).toHaveLength(6);
     expect(rest).toEqual([]);
-    expect(folds.map(({ list, boxes, variables }) => [variables?.[0]?.name, boxes.length, changeAsText(list[0]!, 1)])).toEqual([
-      [undefined, 3, "max_concurrent_runs changed: ~~1~~ → 2"],
-      ["size", 3, "num_workers changed: ~~1~~ → 5"],
-    ]);
+    expect(folds.map(({ list, boxes }) => [boxes.length, changeAsText(list[0]!, 1)])).toEqual([[3, "max_concurrent_runs changed: ~~1~~ → 2"]]);
+    expect(settings.map((setting) => settingAsText(setting, 1))).toEqual(["variable size changed: ~~1~~ → 5, used by 3 resources"]);
   });
 
   test("new resources are never one row", async () => {
@@ -353,11 +353,11 @@ targets: { dev: {} }
     const text = (env: string) => `variables: { env: { default: ${env} } }
 resources: { jobs: { ${KEYS.map((key) => `${key}: { name: "${key}-\${var.env}" }`).join(", ")} } }
 ${TARGETS}`;
-    const { changes } = await changedBundle(text("one"), text("two"));
-    const { folds, rest } = foldAlike(changes);
-    expect(rest).toEqual([]);
-    expect(folds).toMatchObject([{ boxes: { length: 4 }, variables: [{ name: "env" }], isAlike: { words: true, values: false, targets: true } }]);
-    expect(changesAsText({ bundleName: "b", comparedWith: "main", target: null, allTargets: 2, changes, more: [], notes: [], noChanges: "" })).toContain("- variable env: changed, in 4 settings of 4 resources");
+    const { changes, settings } = await changedBundle(text("one"), text("two"));
+    expect(changes).toHaveLength(4);
+    expect(foldAlike(changes)).toEqual({ folds: [], rest: [] });
+    const copied = changesAsText({ bundleName: "b", comparedWith: "main", target: null, allTargets: 2, changes, settings, more: [], notes: [], noChanges: "" });
+    expect(copied.split("\n").slice(2)).toEqual(["- variable env changed: ~~one~~ → two, used by 4 resources"]);
   });
 
   test("never takes a fixed item in the same list with it", async () => {
@@ -467,7 +467,7 @@ ${TARGETS}`;
 
   test("the copied text has the same warnings, with every name", async () => {
     const { changes } = await changedBundle(bundle("shop"), bundle("store"));
-    const text = changesAsText({ bundleName: "b", comparedWith: "main", target: null, allTargets: 2, changes, more: [], notes: [], noChanges: "" });
+    const text = changesAsText({ bundleName: "b", comparedWith: "main", target: null, allTargets: 2, changes, settings: [], more: [], notes: [], noChanges: "" });
     expect(text.split("\n").slice(2)).toEqual(["- variable c: catalog_name changed: ~~shop~~ → store. The next deploy may delete and recreate 2 schemas (raw, clean) and 1 volume (files)."]);
   });
 
@@ -527,16 +527,16 @@ resources:
   jobs: { ${["a", "b", "c"].map((key) => `${key}: { max_concurrent_runs: ${retries}, tasks: [{ task_key: q, sql_task: { warehouse_id: "\${var.w}" } }] }`).join(", ")} }
 targets: { dev: {}, prod: { resources: { jobs: { a: { timeout_seconds: ${retries} } } } } }
 `;
-  const { changes, more, diff } = await changedBundle(bundle("raw", 1, "one"), bundle("landing", 2, "two"), { target: "dev", changedFiles: [{ file: "src/a.py", change: "changed" }, { file: "src/b.py", change: "removed" }] });
+  const { changes, settings, more, diff } = await changedBundle(bundle("raw", 1, "one"), bundle("landing", 2, "two"), { target: "dev", changedFiles: [{ file: "src/a.py", change: "changed" }, { file: "src/b.py", change: "removed" }] });
   const text = changesAsText({
-    bundleName: "shop", comparedWith: "where your branch left main", target: "dev", allTargets: 2, changes,
-    more, notes: notComparedNotes(diff.notAnalyzed, "dev", diff.targets), noChanges: "No settings changed",
+    bundleName: "shop", comparedWith: "where your branch left main", target: "dev", allTargets: 2, changes, settings,
+    more, notes: notComparedNotes(diff.notAnalyzed), noChanges: "No settings changed",
   });
   expect(text).toBe(`**Changes in shop**, target dev, compared with where your branch left main:
 
 - schema raw: name changed: ~~raw~~ → landing. clean still uses the old name. To follow the rename, write: \`schema: \${resources.schemas.raw.name}\`
+- variable w changed: ~~one~~ → two, used by 3 resources
 - 3 jobs (a, b, c): max_concurrent_runs changed: ~~1~~ → 2
-- variable w: warehouse_id changed: ~~one~~ → two, in 3 settings of 3 resources
 - Target prod has 1 more change
 
 Not compared:
@@ -549,7 +549,7 @@ test("a text with several lines stays in its bullet", async () => {
   const text = (description: string) => job(`description: ${JSON.stringify(description)}`);
   const { changes } = await changedBundle(text("Loads sales\n# Owner\nme\n"), text("Loads sales\r\n\r\n- daily\n"));
   const message = "a: b\n# c";
-  const copied = changesAsText({ bundleName: "b", comparedWith: "main", target: null, allTargets: 2, changes, more: [], notes: [{ text: message, files: [] }], noChanges: "" });
+  const copied = changesAsText({ bundleName: "b", comparedWith: "main", target: null, allTargets: 2, changes, settings: [], more: [], notes: [{ text: message, files: [] }], noChanges: "" });
   expect(copied.split("\n").slice(2)).toEqual(["- job nightly: description changed: ~~Loads sales # Owner me~~ → Loads sales - daily", "", "Not compared:", "", "- a: b # c"]);
   expect(said((await changedBundle(text("\n"), text("x"))).changes, 2)).toEqual(['job nightly: description changed: ~~"\\n"~~ → x']);
 });
@@ -659,7 +659,7 @@ resources:
     other: { tasks: [{ task_key: "t-\${var.key}", notebook_task: { notebook_path: n } }, { task_key: c, depends_on: [{ task_key: "t-\${var.key}" }], notebook_task: { notebook_path: n } }] }
 ${TARGETS}`;
   const { diff, drawn, changes, graph, overview } = await changedBundle(bundle("sentinel-old"), bundle("sentinel-new"), { target });
-  const text = changesAsText({ bundleName: "b", comparedWith: "main", target, allTargets: 2, changes, more: [], notes: [], noChanges: "" });
+  const text = changesAsText({ bundleName: "b", comparedWith: "main", target, allTargets: 2, changes, settings: [], more: [], notes: [], noChanges: "" });
   expect(JSON.stringify([diff, drawn, changes, graph, text, [...overview.links], overview.overview])).not.toMatch(/sentinel/);
   const tasks = changes.filter(({ whole, taskId }) => whole && taskId?.startsWith("resources.jobs.nightly."));
   expect(tasks.map(({ change }) => change)).toEqual(["removed", "added"]);

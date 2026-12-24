@@ -6,6 +6,7 @@ import { resolveExpressionForPreview } from "../../bundle/targetResolution.js";
 import type { ChangesMessage } from "../../shared/changesMessages.js";
 import { needsBranch } from "../../shared/comparedWith.js";
 import { moreIn, placeChanges, scopeOf, type MoreInTarget, type PlacedChange } from "./bundleChanges.js";
+import { placeSettings, type PlacedSetting } from "./bundleSettings.js";
 import { mergeGraphs, mergeOverviews, type ChangedGraph, type ChangedOverview } from "./changedDrawing.js";
 import { displayResolvedValue } from "./headerItems.js";
 
@@ -52,6 +53,8 @@ export function nextChanges(previous: ChangesInTab | undefined, message: Changes
 
 export interface PlacedOnDrawing {
   all: PlacedChange[];
+  /** The changes to the bundle's own settings, which have no box. */
+  settings: PlacedSetting[];
   /** What the other targets have on top of that. */
   more: MoreInTarget[];
   wires: readonly Wire[];
@@ -66,17 +69,20 @@ export function placeOnDrawing({ diff, target, drawn: { now, settingsOnly, old }
   const resolveIn = (config: ParsedBundleConfig) => (value: string) => displayResolvedValue(value, config, target);
   const overviewOf = (graph: BundleGraph, config: ParsedBundleConfig): BundleOverview =>
     buildBundleOverview(graph, [], resolveIn(config), (value) => resolveExpressionForPreview(value, config, target));
-  const settings = { now: overviewOf(settingsOnly.now, now.config), old: overviewOf(settingsOnly.old, old) };
+  const drawnFrom = { now: overviewOf(settingsOnly.now, now.config), old: overviewOf(settingsOnly.old, old) };
   const today = overviewOf(now.graph, now.config);
-  const boxes = new Set([today, settings.old].flatMap(({ groups }) => groups.flatMap(({ items }) => items.map(({ id }) => id))));
-  const place = (name: string | null) => placeChanges(scopeOf(diff, name), (id) => boxes.has(id), now.config);
-  const all = place(target);
+  const boxes = new Set([today, drawnFrom.old].flatMap(({ groups }) => groups.flatMap(({ items }) => items.map(({ id }) => id))));
+  const hasBox = (id: string) => boxes.has(id);
+  const place = (name: string | null) => ({ changes: placeChanges(scopeOf(diff, name), hasBox, now.config), settings: placeSettings(diff, name, hasBox) });
+  const here = place(target);
+  const all = here.changes;
   const others = diff.targets.filter((name) => name !== target);
   return {
     all,
-    more: moreIn(all, others.map((name) => ({ target: name, changes: place(name) }))),
+    settings: here.settings,
+    more: moreIn(here, others.map((name) => ({ target: name, ...place(name) }))),
     wires: scopeOf(diff, target).wires,
-    changed: mergeOverviews(today, settings, all),
+    changed: mergeOverviews(today, drawnFrom, all),
     merged: mergeGraphs(now.graph, settingsOnly),
     resolveName: resolveIn(now.config),
   };

@@ -93,6 +93,11 @@ function shown(diff: BundleDiff): Shown {
     rows[`${{ added: "+", removed: "-", changed: "~" }[change]} ${setting}`] = targets.length === diff.targets.length ? "all" : targets;
     if (warning) warnings[setting] = warning;
   }
+  for (const { path: parts, change, targets, location } of diff.targets.length > 0 ? diff.settings : diff.preview.settings) {
+    const setting = parts.map((part) => (typeof part === "string" ? part : `[${part.value}]`)).join(".");
+    if (!location) throw new Error(`${setting} has no location`);
+    rows[`${{ added: "+", removed: "-", changed: "~" }[change]} ${setting}`] = targets.length === diff.targets.length ? "all" : targets;
+  }
   const notLookedAt = diff.notAnalyzed.map(inWords).sort();
   return { rows, ...(Object.keys(warnings).length > 0 ? { warnings } : {}), ...(notLookedAt.length > 0 ? { notLookedAt } : {}) };
 }
@@ -102,10 +107,6 @@ function inWords(item: NotAnalyzed): string {
       return `cliWarning ${/max_retires/.exec(item.message)?.[0] ?? item.message.replace(/ \(experimental\.scripts\) were not run\..*/, " were not run")}`;
     case "file":
       return `${item.file}: ${item.reason}`;
-    case "target":
-      return `target ${item.target}: ${item.version} only`;
-    case "bundleSettings":
-      return `bundleSettings ${item.section}`;
     case "pythonCode":
       return `pythonCode ${item.changedFiles.join(", ")}`;
     case "codeFiles":
@@ -464,15 +465,15 @@ const whatChanged: Case[] = [
     { "resources/b.yml": null, "resources/deep/b.yml": notebookJob("../src/n.py") },
   )],
   ["another notebook", { rows: { [NOTEBOOK_PATH]: "all" } }, edit({ "databricks.yml": NESTED, "resources/b.yml": notebookJob("../src/n.py") }, { "resources/b.yml": notebookJob("../src/other.py") })],
-  ["a block variable used as a cluster, and a variable that uses it", { rows: { "~ jobs.a.name": "all", "~ jobs.a.job_clusters.[k].new_cluster.spark_version": "all" } }, edit(root(CLUSTER_VARIABLE("15")), root(CLUSTER_VARIABLE("16")))],
-  ["a variable's value for dev", { rows: { "~ jobs.a.name": ["dev"] } }, edit(root(FOR_DEV("d1")), root(FOR_DEV("d2")))],
+  ["a block variable used as a cluster, and a variable that uses it", { rows: { "~ jobs.a.name": "all", "~ jobs.a.job_clusters.[k].new_cluster.spark_version": "all", "~ variables.c.default.spark_version": "all" } }, edit(root(CLUSTER_VARIABLE("15")), root(CLUSTER_VARIABLE("16")))],
+  ["a variable's value for dev", { rows: { "~ jobs.a.name": ["dev"], "~ variables.v.default": ["dev"] } }, edit(root(FOR_DEV("d1")), root(FOR_DEV("d2")))],
   ["two jobs that swap their names", { rows: { "~ jobs.a.name": "all", "~ jobs.b.name": "all" } }, edit(root(bundle(TWO)), root(bundle({ a: "two", b: "one" })))],
   ["a job moved into prod", { rows: { "- jobs.b": ["dev"] }, warnings: { "jobs.b": "mayBeDeleted" } }, edit(root(bundle(TWO)), root(bundle({ a: "one" }, { targets: inProd("        b:\n          name: two\n") })))],
   ["an empty value in a target", { rows: {}, notLookedAt: ["cliWarning expected a string value, found null"] }, edit(root(bundle(TWO)), root(bundle(TWO, { targets: inProd("        b:\n          name:\n") })))],
   ["no targets at all", RENAMED, edit(root(bundle(TWO, { targets: "" })), root(bundle(MINE, { targets: "" })))],
-  ["a target renamed", { rows: {}, notLookedAt: ["target prod: old only", "target production: new only"] }, edit(root(bundle(TWO)), root(bundle(TWO).replace("prod:", "production:")))],
+  ["a target renamed", { rows: { "- targets.prod": "all", "+ targets.production": "all" } }, edit(root(bundle(TWO)), root(bundle(TWO).replace("prod:", "production:")))],
   // The CLI calls the target of a bundle without any `default`.
-  ["the first targets in a bundle", { rows: {}, notLookedAt: ["target default: old only", "target dev: new only", "target prod: new only"] }, edit(root(bundle(TWO, { targets: "" })), root(bundle(TWO)))],
+  ["the first targets in a bundle", { rows: { "+ targets.dev": "all", "+ targets.prod": "all" } }, edit(root(bundle(TWO, { targets: "" })), root(bundle(TWO)))],
 ];
 
 /** The edits deployed to a real workspace on CLI 1.33.0, with what the deployment did as the expected answer. */
@@ -528,11 +529,11 @@ const notLookedAt: Case[] = [
     { ...withResources(job("one"), { python: { resources: ["resources:load_resources"] } }), "resources/__init__.py": "x = 1\n" },
     { "resources/__init__.py": "x = 2\n" },
   )],
-  ["a script, in a bundle of one file", { ...RENAMED, notLookedAt: ["bundleSettings experimental", "cliWarning This bundle's scripts were not run"] }, edit(
+  ["a script, in a bundle of one file", { rows: { ...RENAMED.rows, "+ experimental.scripts": "all" }, notLookedAt: ["cliWarning This bundle's scripts were not run"] }, edit(
     withResources(job("one")),
     withResources(job("mine"), { experimental: { scripts: { preinit: "echo hi" } } }),
   )],
-  ["a section outside resources", { rows: {}, notLookedAt: ["bundleSettings run_as"] }, edit(withResources(job("one")), withResources(job("one"), { run_as: { user_name: "a@example.com" } }))],
+  ["a section outside resources", { rows: { "+ run_as.user_name": "all" } }, edit(withResources(job("one")), withResources(job("one"), { run_as: { user_name: "a@example.com" } }))],
 ];
 
 const cannotCompare: Case[] = [
@@ -608,7 +609,7 @@ const cannotCompare: Case[] = [
   const sensitive = (value: unknown) => withResources(job("job ${var.pw}"), { variables: { pw: { default: value, sensitive: true } } });
   test.each<[string, Files, Files, Shown]>([
     ["a secret's value", withResources(secret("hunter2-old")), withResources(secret("hunter2-new")), { rows: { "~ secrets.s.value": "all" } }],
-    ["a sensitive variable's value", sensitive("hunter2-old"), sensitive("hunter2-new"), RENAMED],
+    ["a sensitive variable's value", sensitive("hunter2-old"), sensitive("hunter2-new"), { rows: { ...RENAMED.rows, "~ variables.pw.default": "all" } }],
     ["a secret written in one target", withResources(secret("same")), withResources(secret("same"), { targets: { dev: {}, prod: { resources: secret("hunter2") } } }), { rows: { "~ secrets.s.value": ["prod"] } }],
   ])("%s that changed is found, and never in the answer", async (_, before, after, expected) => {
     const compared = await edit(before, after)();
@@ -642,15 +643,15 @@ const cannotCompare: Case[] = [
     workspace: [{ root_path: "/Workspace/one" }, { root_path: "/Workspace/two" }],
   };
 
-  test("every section of databricks.yml is compared, or listed when it changed", async () => {
+  test("every section of databricks.yml is compared", async () => {
     const sections = (await BundleSchema.read()).sections();
     expect(sections.filter((section) => !Object.hasOwn(SECTIONS, section))).toEqual([]);
-    const listed = await inParallel(sections.filter((section) => SECTIONS[section] !== "compared"), async (section) => {
+    const found = await inParallel(sections.filter((section) => SECTIONS[section] !== "compared"), async (section) => {
       const [before, after] = SECTIONS[section] as [unknown, unknown];
-      const { notLookedAt: found } = shown(await edit(withResources(job("one"), { [section]: before }), withResources(job("one"), { [section]: after }))());
-      return [section, found?.some((line) => line === (section === "python" ? "pythonCode " : `bundleSettings ${section}`))];
+      const { rows = {} } = shown(await edit(withResources(job("one"), { [section]: before }), withResources(job("one"), { [section]: after }))());
+      return [section, Object.keys(rows).some((row) => row.slice(2).split(".")[0] === section)];
     });
-    expect(listed.filter(([, found]) => !found)).toEqual([]);
+    expect(found.filter(([, isThere]) => !isThere)).toEqual([]);
   });
 
   test("nothing in the repository changes, and no copy is left behind", async () => {

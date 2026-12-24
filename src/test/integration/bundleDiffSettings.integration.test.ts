@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, jest, test } from "@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { BundleChange } from "../../bundle/diff/bundleDiff.js";
+import type { BundleChange, BundleSettingChange } from "../../bundle/diff/bundleDiff.js";
 import { compareVersions, type VersionToCompare } from "../../bundle/diff/compareVersions.js";
 import { loadVersion } from "../../bundle/diff/loadVersion.js";
 import { RECREATE_SETTINGS } from "../../bundle/diff/recreateSettings.js";
@@ -28,10 +28,13 @@ afterAll(() => rm(folder, { recursive: true, force: true }));
 
 type Resources = Record<string, Record<string, unknown>>;
 
-async function read(version: "old" | "new", type: string, resources: Record<string, unknown>): Promise<VersionToCompare | undefined> {
+const read = (version: "old" | "new", type: string, resources: Record<string, unknown>) =>
+  readBundle(version, { bundle: { name: "t" }, resources: { [type]: resources } satisfies Resources });
+
+async function readBundle(version: "old" | "new", bundle: object): Promise<VersionToCompare | undefined> {
   const root = path.join(folder, String(made++));
   await mkdir(root);
-  await writeFile(path.join(root, "databricks.yml"), JSON.stringify({ bundle: { name: "t" }, resources: { [type]: resources } satisfies Resources }));
+  await writeFile(path.join(root, "databricks.yml"), JSON.stringify(bundle));
   const loaded = await loadVersion(version, root, { ok: true, candidate: databricksCli, versionOutput: undefined }, folder);
   return loaded.ok ? loaded.version : undefined;
 }
@@ -157,6 +160,62 @@ describeDiff(`the bundle diff on every setting in the schema (${databricksCli})`
       open = open.filter(({ key }) => failed.has(key));
     }
     expect([...failed.values()]).toEqual([]);
+  }, 180_000);
+
+  test("one change for each of the bundle's own settings, at the top level and in a target, and none for one left alone", async () => {
+    // Left out of the comparison on purpose, or told by the target's own row.
+    const isCompared = ({ path: [section] }: SchemaSetting) => section !== "include";
+    const settings = (["top", "target"] as const).flatMap((where) => schema.bundleSettings(where).filter(isCompared).map((setting) => ({ where, setting })));
+    const sections = (where: "top" | "target") => [...new Set(settings.filter((one) => one.where === where).map(({ setting }) => setting.path[0]!))].sort();
+    // A section a later CLI adds is compared without new code. It is named here so that someone looks at how it reads.
+    expect(sections("top")).toEqual(["artifacts", "bundle", "experimental", "permissions", "presets", "python", "run_as", "scripts", "sync", "variables", "workspace"]);
+    expect(sections("target")).toEqual(["artifacts", "bundle", "cluster_id", "compute_id", "default", "git", "mode", "permissions", "presets", "run_as", "sync", "variables", "workspace"]);
+
+    /** Whether the line to open is the setting's own, and not only a block around it. */
+    const opensOn = ({ path: parts, listItem, location }: BundleSettingChange, bundles: Record<"old" | "new", object>): boolean => {
+      if (!location) return false;
+      const text = JSON.stringify(bundles[location.version]).slice(location.column - 1);
+      const names = [parts.at(-1), ...(parts.at(-1) === "cluster_id" ? ["compute_id"] : []), ...(parts[0] === "variables" ? ["lookup"] : [])];
+      // A target gives a variable its value straight after the name.
+      if (parts[0] === "variables" && parts.length === 3) names.push(parts[1]);
+      return listItem === true || names.some((name) => text.startsWith(`${JSON.stringify(name)}:`));
+    };
+    const pairsFor = (setting: SchemaSetting): [unknown, unknown][] =>
+      setting.path.at(-1) === "databricks_cli_version" ? [[">= 0.200.0", ">= 1.0.0"]] : valuePairs(setting);
+
+    const wrong = await inParallel(settings, async ({ where, setting }) => {
+      const name = `${where}: ${setting.path.join(".")}`;
+      const bundleWith = (value?: { value: unknown }) => {
+        const block = schema.bundleWith(where, setting, value);
+        const isVariable = setting.path[0] === "variables";
+        return where === "top"
+          ? { targets: { dev: {}, prod: {} }, ...block, bundle: { name: "t", ...(block.bundle as object) } }
+          : { bundle: { name: "t" }, ...(isVariable ? { variables: { k: { description: "x" } } } : {}), targets: { dev: {}, prod: block } };
+      };
+      const problems: string[] = [];
+      for (const [first, second] of pairsFor(setting)) {
+        problems.length = 0;
+        const [old, now, none] = [bundleWith({ value: first }), bundleWith({ value: second }), bundleWith()];
+        const [one, again, two, without] = await Promise.all([readBundle("old", old), readBundle("new", old), readBundle("new", now), readBundle("new", none)]);
+        if (!one || !again || !two || !without) {
+          problems.push("not read");
+          continue;
+        }
+        const settingsOf = (now: VersionToCompare) => compareVersions({ old: one, new: now }).settings;
+        if (settingsOf(again).length > 0) problems.push("a change where nothing changed");
+        for (const [how, bundle, found] of [["changed", now, settingsOf(two)], ["removed", none, settingsOf(without)]] as const) {
+          // An item of a list has no name, so another one shows as the item before and after.
+          const asItem = found.length === 2 && found.every(({ listItem }) => listItem);
+          const section = setting.path[0] === "compute_id" ? "cluster_id" : setting.path[0];
+          const isRight = found.every((change) => change.path[0] === section && opensOn(change, { old, new: bundle }) && change.targets.join() === (where === "top" ? "dev,prod" : "prod"));
+          if ((found.length !== 1 && !asItem) || !isRight) problems.push(`${how}: ${JSON.stringify(found)}`);
+        }
+        if (problems.length === 0) return [];
+      }
+      return pairsFor(setting).length === 0 ? [] : [`${name}: ${problems.join("; ")}`];
+    }, 6);
+    expect(wrong.flat()).toEqual([]);
+    expect(settings.length).toBeGreaterThan(80);
   }, 180_000);
 
   test("resource keys of every type: added, removed, renamed, in another order or in capitals", async () => {

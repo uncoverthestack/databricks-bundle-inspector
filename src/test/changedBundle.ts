@@ -32,8 +32,8 @@ export async function changedBundle(old: BundleText, now: BundleText, { target =
       await writeFile(path.join(root, file), text);
     }
     const drawn = await drawChanges({ versions, cliVersion: "v1.33.0" }, root, target ?? undefined);
-    const { all, more, changed, merged } = placeOnDrawing({ diff, target, drawn });
-    return { diff, drawn, changes: all, more, overview: changed, graph: merged };
+    const { all, settings, more, changed, merged } = placeOnDrawing({ diff, target, drawn });
+    return { diff, drawn, changes: all, settings, more, overview: changed, graph: merged };
   } finally {
     await rm(root, { recursive: true, force: true });
   }

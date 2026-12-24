@@ -164,6 +164,8 @@ export class VariableFiller {
     private readonly config: ParsedBundleConfig,
     private readonly target: string | undefined,
     private readonly onSignIn: (reference: string) => void = () => {},
+    /** `false` leaves `${bundle.name}` as written, for a setting that is told apart from the bundle's own name. */
+    private readonly fillsBundleName = true,
   ) {
     const inTarget = target === undefined ? undefined : own(config.targets, target)?.bundle;
     this.bundleName = (isRecord(inTarget) ? inTarget.name : undefined) ?? config.bundle?.name;
@@ -210,7 +212,7 @@ export class VariableFiller {
     const only = ONE_VARIABLE.exec(text)?.[1];
     if (only !== undefined) return valueOf(only) ?? text;
     return text.replace(FILLED_REFERENCE, (match, reference: string | undefined) => {
-      const value = reference === undefined ? this.bundleName : valueOf(reference);
+      const value = reference !== undefined ? valueOf(reference) : this.fillsBundleName ? this.bundleName : undefined;
       if (value === undefined || value === null) return match;
       return typeof value === "object" ? JSON.stringify(value) : String(value);
     });
@@ -279,8 +281,9 @@ function dependencyFrom(place: Place, text: string, folder: string): string {
  * The resources one target deploys. The signed-out CLI merges the files, but neither applies a
  * target's overrides nor fills in variables, so both are done here by the CLI's own rules. Paths
  * are from the bundle folder, or from the file each resource is written in, as the graph reads them.
+ * With `"asWritten"`, only the target's overrides are applied: variables and paths stay as they are.
  */
-export function resolveResources(version: BundleVersion, target: string | undefined, pathsFrom: "bundle" | "file" = "bundle"): ResolvedResources {
+export function resolveResources(version: BundleVersion, target: string | undefined, how: "bundle" | "file" | "asWritten" = "bundle"): ResolvedResources {
   const { config, written } = version;
   const signIn = new Map<string, DiffResource[]>();
   let current: DiffResource = { type: "", key: "" };
@@ -302,6 +305,7 @@ export function resolveResources(version: BundleVersion, target: string | undefi
       return out;
     }
     if (typeof value !== "string") return asIdentity(value, setting);
+    if (how === "asWritten") return value;
     const block = depth < 11 ? filler.block(value) : undefined;
     // The CLI counts paths inside a block variable from the file that sets the variable.
     if (block) return resolve(block.value, type, setting, () => written.variableFolder(block.name, target), pathsAreLocal, depth + 1);
@@ -324,7 +328,7 @@ export function resolveResources(version: BundleVersion, target: string | undefi
     const group = new Map<string, Body>();
     for (const key of new Set([...Object.keys(base), ...Object.keys(override)])) {
       current = { type, key };
-      if (pathsFrom === "file") place = fromFileIn(written.resourceFolder(type, key, undefined));
+      if (how === "file") place = fromFileIn(written.resourceFolder(type, key, undefined));
       const own1 = own(base, key);
       const own2 = own(override, key);
       // A job that runs code from a Git repository has paths in that repository, not in the bundle.

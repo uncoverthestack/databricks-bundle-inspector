@@ -2,7 +2,7 @@ import { posix } from "node:path";
 import { isAlias, isMap, isScalar, isSeq, LineCounter, parseDocument } from "yaml";
 import type { Node } from "yaml";
 import { anchorsOf, entries } from "../variableSources.js";
-import type { DiffLocation, DiffVersion, PathPart } from "./bundleDiff.js";
+import type { DiffLocation, DiffResource, DiffVersion, PathPart } from "./bundleDiff.js";
 import { emptyRecord } from "../ownKeys.js";
 
 /** One of the bundle's YAML files, its path from the bundle folder with `/`. */
@@ -31,6 +31,9 @@ export interface WrittenSetting {
   written: unknown;
   inTarget: boolean;
 }
+
+/** What a setting belongs to: a resource, or the bundle itself, whose settings start at its sections (`workspace`). */
+export type SettingOwner = DiffResource | "bundle";
 
 /** An item of a list, as it is written and with its variables filled in. */
 interface ListedItem {
@@ -68,7 +71,7 @@ function canBe(written: unknown, value: unknown): boolean {
  */
 export class WrittenBundle {
   private parsed: ParsedFile[] | undefined;
-  private readonly resources = new Map<string, Place[]>();
+  private readonly owners = new Map<string, Place[]>();
   private readonly lists = new Map<string, Listed>();
 
   constructor(
@@ -131,14 +134,14 @@ export class WrittenBundle {
     return places.length > 0 ? places : this.at(["environments", target, ...names]);
   }
 
-  /** Where a resource is written: at the top level, or inside one target. */
-  private resource(type: string, key: string, target: string | undefined): Place[] {
-    const id = JSON.stringify([type, key, target]);
-    let places = this.resources.get(id);
+  /** Where a resource or the bundle itself is written: at the top level, or inside one target. */
+  private owner(owner: SettingOwner, target: string | undefined): Place[] {
+    const id = JSON.stringify([owner, target]);
+    let places = this.owners.get(id);
     if (!places) {
-      const names = ["resources", type, key];
+      const names = owner === "bundle" ? [] : ["resources", owner.type, owner.key];
       places = target === undefined ? this.at(names) : this.inTarget(target, names);
-      this.resources.set(id, places);
+      this.owners.set(id, places);
     }
     return places;
   }
@@ -152,7 +155,7 @@ export class WrittenBundle {
 
   /** The folder of the file a resource is written in, which its relative paths count from. */
   resourceFolder(type: string, key: string, target: string | undefined): string {
-    return this.folder(() => this.resource(type, key, target));
+    return this.folder(() => this.owner({ type, key }, target));
   }
 
   /** The folder of the file that sets a variable for a target, which paths inside a block value count from. */
@@ -174,7 +177,8 @@ export class WrittenBundle {
   }
 
   private step(place: Place, part: PathPart, target: string | undefined): Place | undefined {
-    if (typeof part === "string") return this.child(place, part);
+    // The CLI gives `compute_id` the name that replaced it.
+    if (typeof part === "string") return this.child(place, part) ?? (part === "cluster_id" ? this.child(place, "compute_id") : undefined);
     return this.items(place).find((item) => {
       const written = entries(item.source.anchors, item.value).get(part.key)?.value;
       const name = written ? this.plain({ source: item.source, value: written }) : undefined;
@@ -189,11 +193,11 @@ export class WrittenBundle {
    * level. When neither writes the whole path (a block that comes from a variable), the nearest
    * part of it that is written.
    */
-  private find(type: string, key: string, path: readonly PathPart[], target: string | undefined): { place: Place; depth: number; inTarget: boolean } | undefined {
+  private find(owner: SettingOwner, path: readonly PathPart[], target: string | undefined): { place: Place; depth: number; inTarget: boolean } | undefined {
     const scopes = path.length === 0 ? [undefined, target] : [target, undefined];
     let best: { place: Place; depth: number; inTarget: boolean } | undefined;
     for (const scope of new Set(scopes)) {
-      for (const start of this.resource(type, key, scope)) {
+      for (const start of this.owner(owner, scope)) {
         let place = start;
         let depth = 0;
         for (; depth < path.length; depth++) {
@@ -204,7 +208,8 @@ export class WrittenBundle {
         if (!best || depth > best.depth) best = { place, depth, inTarget: scope !== undefined };
       }
     }
-    return best;
+    // The bundle has no line of its own to fall back on: its files start with any section.
+    return owner === "bundle" && best?.depth === 0 ? undefined : best;
   }
 
   /**
@@ -212,12 +217,12 @@ export class WrittenBundle {
    *
    * @param item With a list whose items have no name: the item to find in it. Of several with one value, first one that `isEdited`, then one that isn't `isStill` there.
    */
-  setting(type: string, key: string, path: readonly PathPart[], target: string | undefined, item?: { value: unknown; isEdited: (written: unknown) => boolean; isStill: (written: unknown) => boolean }): WrittenSetting | undefined {
-    const found = this.find(type, key, path, target);
+  setting(owner: SettingOwner, path: readonly PathPart[], target: string | undefined, item?: { value: unknown; isEdited: (written: unknown) => boolean; isStill: (written: unknown) => boolean }): WrittenSetting | undefined {
+    const found = this.find(owner, path, target);
     if (!found) return undefined;
     const { inTarget } = found;
     if (item && found.depth === path.length) {
-      const { items } = this.listed(type, key, path, target);
+      const { items } = this.listed(owner, path, target);
       const isFound = ({ list }: ListedItem) => list.value === found.place.value;
       const ordered = [...items.filter(isFound), ...items.filter((one) => !isFound(one))];
       // One written with a variable can be any value: first the one that is this value once it is filled in.
@@ -229,21 +234,21 @@ export class WrittenBundle {
   }
 
   /** How often a list has an item written like this, at the top level and in the target together. */
-  timesListed(type: string, key: string, path: readonly PathPart[], target: string | undefined, written: unknown): number {
-    return this.listed(type, key, path, target).times.get(JSON.stringify(written)) ?? 0;
+  timesListed(owner: SettingOwner, path: readonly PathPart[], target: string | undefined, written: unknown): number {
+    return this.listed(owner, path, target).times.get(JSON.stringify(written)) ?? 0;
   }
 
   /** Whether a list has an item written like this, and it is this value once it is filled in. */
-  hasItem(type: string, key: string, path: readonly PathPart[], target: string | undefined, written: unknown, value: unknown): boolean {
-    return this.timesListed(type, key, path, target, written) > 0 && canBe(this.filled(written, target), value);
+  hasItem(owner: SettingOwner, path: readonly PathPart[], target: string | undefined, written: unknown, value: unknown): boolean {
+    return this.timesListed(owner, path, target, written) > 0 && canBe(this.filled(written, target), value);
   }
 
   /** The items of a list. Read once: each changed item of a long list looks through all of them. */
-  private listed(type: string, key: string, path: readonly PathPart[], target: string | undefined): Listed {
-    const id = JSON.stringify([type, key, path, target]);
+  private listed(owner: SettingOwner, path: readonly PathPart[], target: string | undefined): Listed {
+    const id = JSON.stringify([owner, path, target]);
     let listed = this.lists.get(id);
     if (!listed) {
-      const items = this.listsAt(type, key, path, target).flatMap((list) =>
+      const items = this.listsAt(owner, path, target).flatMap((list) =>
         this.items(list).map((place): ListedItem => {
           const written = this.plain(place);
           return { list, place, written, filled: this.filled(written, target) };
@@ -266,8 +271,8 @@ export class WrittenBundle {
     return out;
   }
 
-  private listsAt(type: string, key: string, path: readonly PathPart[], target: string | undefined): Place[] {
-    return [...new Set([undefined, target])].flatMap((scope) => this.resource(type, key, scope)).flatMap((start) => {
+  private listsAt(owner: SettingOwner, path: readonly PathPart[], target: string | undefined): Place[] {
+    return [...new Set([undefined, target])].flatMap((scope) => this.owner(owner, scope)).flatMap((start) => {
       let place: Place | undefined = start;
       for (const part of path) place = place && this.step(place, part, target);
       return place ? [place] : [];
@@ -290,15 +295,17 @@ export class WrittenBundle {
   setsVariable(name: string, target: string | undefined): boolean {
     return target !== undefined && this.inTarget(target, ["variables", name]).length > 0;
   }
-  variableLocation(name: string, target: string | undefined): DiffLocation | undefined {
-    const place = this.variable(name, target)[0];
+  /** Where a variable gets its value, or the nearest part that is written of a setting inside that value. */
+  variableLocation(name: string, target: string | undefined, inside: readonly PathPart[] = []): DiffLocation | undefined {
+    const places = this.variable(name, target);
     // The value's own line, when it isn't written straight after the name.
-    return place && this.location(this.child(place, "default") ?? this.child(place, "lookup") ?? place);
-  }
-
-  sectionLocation(section: string, target: string | undefined): DiffLocation | undefined {
-    const place = (target === undefined ? [] : this.inTarget(target, [section]))[0] ?? this.at([section])[0];
-    return place && this.location(place);
+    let value = places.map((place) => this.child(place, "default") ?? this.child(place, "lookup")).find((place) => place) ?? places[0];
+    for (const part of inside) {
+      const next = value && this.step(value, part, target);
+      if (!next) break;
+      value = next;
+    }
+    return value && this.location(value);
   }
 
   targetLocation(target: string): DiffLocation | undefined {

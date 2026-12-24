@@ -210,11 +210,12 @@ describe("a target's own settings", () => {
   });
 
   test("no target in common: only the preview is compared, and each target is listed", () => {
-    const { targets, changes, preview, notAnalyzed } = compare(job("name: one", "targets: { dev: {} }\n"), job("name: two", "targets: { test: {} }\n"));
+    const { targets, changes, preview, notAnalyzed, settings } = compare(job("name: one", "targets: { dev: {} }\n"), job("name: two", "targets: { test: {} }\n"));
     expect(targets).toEqual([]);
     expect(changes).toEqual([]);
     expect(preview.changes).toMatchObject([{ change: "changed", targets: [] }]);
-    expect(notAnalyzed).toMatchObject([{ code: "target", target: "dev", version: "old" }, { code: "target", target: "test", version: "new" }]);
+    expect([notAnalyzed, settings]).toEqual([[], []]);
+    expect(preview.settings).toMatchObject([{ change: "removed", path: ["targets", "dev"] }, { change: "added", path: ["targets", "test"] }]);
   });
 });
 
@@ -404,14 +405,6 @@ describe("what is not compared is listed", () => {
     expect(compare(TARGETS, TARGETS, { old: old!, new: now! }).notAnalyzed).toEqual([
       { code: "cliWarning", message: "unknown field: nme", versions: ["old", "new"], location: { version: "new", file: "resources/a.yml", line: 3, column: 5 } },
     ]);
-  });
-
-  test("a changed section, for the targets it changed in", () => {
-    const text = (user: string) => `run_as: { user_name: me }\ntargets:\n  dev: {}\n  prod:\n    run_as: { user_name: ${user} }\n`;
-    expect(compare(text("one"), text("two")).notAnalyzed).toEqual([
-      { code: "bundleSettings", section: "run_as", targets: ["prod"], location: { version: "new", file: "databricks.yml", line: 5, column: 5 } },
-    ]);
-    expect(compare(text("one"), text("one")).notAnalyzed).toEqual([]);
   });
 
   test("the bundle's Python code, in either section it can be written in", () => {
