@@ -140,8 +140,9 @@ export function alwaysOnSuite() {
         if (PAUSE_MS > 0) await sleep(PAUSE_MS);
 
         assert.deepEqual(inspectorProblems(root), [], "fixing the include clears the warning");
-        const shown = await statusBarText("$(pass) 2 bundles: no problems · 1 task");
-        assert.equal(shown.view?.text, "$(pass) 2 bundles: no problems · 1 task");
+        // The fixed include brings in the sales job, which has no tasks, beside marketing's.
+        const shown = await statusBarText("$(pass) 2 bundles: no problems · 2 resources");
+        assert.equal(shown.view?.text, "$(pass) 2 bundles: no problems · 2 resources");
         assert.equal(shown.folderCount.problems, 0);
       } finally {
         await vscode.workspace.fs.writeFile(bundleUri, original);
@@ -156,13 +157,13 @@ export function alwaysOnSuite() {
       const original = await vscode.workspace.fs.readFile(bundleUri);
       try {
         await vscode.workspace.fs.delete(bundleUri);
-        const shown = await statusBarText("$(pass) Bundle: no problems · 1 task");
+        const shown = await statusBarText("$(pass) Bundle: no problems · 1 resource");
         if (PAUSE_MS > 0) await sleep(PAUSE_MS);
 
-        assert.equal(shown.view?.text, "$(pass) Bundle: no problems · 1 task");
+        assert.equal(shown.view?.text, "$(pass) Bundle: no problems · 1 resource");
         assert.equal(
           shown.view?.tooltip,
-          "Checked 1 job, 1 task and 1 file.",
+          "Checked 1 resource: 1 job (1 task). 1 local file.",
         );
         assert.equal(shown.view?.tooltipList, undefined);
       } finally {
