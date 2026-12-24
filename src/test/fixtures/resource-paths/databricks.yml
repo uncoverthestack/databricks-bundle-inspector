@@ -7,6 +7,8 @@ include:
 variables:
   dash_file:
     default: ./src/sales.lvdash.json
+  alert_file:
+    default: ./src/nope.dbalert.json
 
 resources:
   dashboards:

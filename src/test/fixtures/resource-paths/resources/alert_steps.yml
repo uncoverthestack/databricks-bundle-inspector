@@ -1,0 +1,54 @@
+# Alert steps that name a file in the bundle (#573).
+resources:
+  jobs:
+    alert_steps:
+      name: alert_steps
+      tasks:
+        - task_key: missing_step
+          alert_task:
+            workspace_path: ../src/no_step.dbalert.json
+            warehouse_id: abc
+        - task_key: moved_step
+          alert_task:
+            workspace_path: ./stock.dbalert.json
+            warehouse_id: abc
+        - task_key: loop
+          for_each_task:
+            inputs: "[1, 2]"
+            task:
+              task_key: missing_in_loop
+              alert_task:
+                workspace_path: ../src/no_loop.dbalert.json
+                warehouse_id: abc
+        - task_key: present_step
+          alert_task:
+            workspace_path: ../src/stock.dbalert.json
+            warehouse_id: abc
+        - task_key: id_step
+          alert_task:
+            alert_id: "123"
+            warehouse_id: abc
+        - task_key: workspace_step
+          alert_task:
+            workspace_path: /Workspace/Shared/low.dbalert.json
+            warehouse_id: abc
+        - task_key: variable_step
+          alert_task:
+            workspace_path: ${var.alert_file}
+            warehouse_id: abc
+        - task_key: uploaded_step
+          alert_task:
+            workspace_path: ${workspace.file_path}/src/nope.dbalert.json
+            warehouse_id: abc
+    # The CLI leaves the paths of a job with a git_source as written.
+    git_alert_step:
+      name: git_alert_step
+      git_source:
+        git_url: https://github.com/acme/demo
+        git_provider: gitHub
+        git_branch: main
+      tasks:
+        - task_key: git_step
+          alert_task:
+            workspace_path: ../src/no_git.dbalert.json
+            warehouse_id: abc
