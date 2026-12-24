@@ -313,8 +313,11 @@ const TASK_REFERENCE = /\{\{\s*tasks\.(?:`([\w-]+)`|([\w-]+))\.((?:`[^`]*`|[\w-]
 /** `{{input}}` and `{{input.<key>}}`, a for-each iteration's value (live, CLI v1.31.0, #928). */
 const INPUT_REFERENCE = /\{\{\s*input(?:\.[^{}]*?)?\s*\}\}/;
 
-/** The fields about how a task ran that deploy only allows downstream of it (live, #927). Task values have their own check. */
-const RUN_STATE_FIELDS = new Set(["result_state", "error_code", "run_id"]);
+/**
+ * The fields of a task that deploy only allows downstream of it: how it ran (live, #927), and the
+ * table an AI Function task wrote (live, #1214). Task values have their own check.
+ */
+const DOWNSTREAM_ONLY_FIELDS = new Set(["result_state", "error_code", "run_id", "output.table_name"]);
 
 /** Every task `taskKey` runs after, or undefined when a dependency's key can't be told offline. */
 function upstreamTasks(taskKey: string, keyed: Map<string, Record<string, unknown>>, options: JobStructureOptions): Set<string> | undefined {
@@ -493,6 +496,12 @@ function referenceFields(task: Record<string, unknown>): { path: (string | numbe
   mapOf(["sql_task", "parameters"]);
   listOf(["dbt_task", "commands"]);
   add(["for_each_task", "inputs"], record(task.for_each_task).inputs);
+  // The only settings of an AI Function task deploy reads references in. In its instructions, labels,
+  // schema and output they are plain text (live, CLI v1.33.0, 2026-12-24, #1214).
+  const table = record(record(task.ai_function_task).delta_table);
+  add(["ai_function_task", "delta_table", "table_name"], table.table_name);
+  add(["ai_function_task", "delta_table", "input_column"], table.input_column);
+  list(table.merge_key_columns).forEach((value, index) => add(["ai_function_task", "delta_table", "merge_key_columns", index], value));
   return fields;
 }
 
@@ -502,7 +511,7 @@ function referenceFields(task: Record<string, unknown>): { path: (string | numbe
  * as deploy fails on it, so `task_value_unknown_task` leaves it alone (#926).
  */
 export function isReferenceFieldPath(path: string): boolean {
-  return /^(?:for_each_task\.task\.)?(?:notebook_task\.base_parameters\.[^.]+|condition_task\.(?:left|right)|(?:spark_python_task|python_wheel_task)\.parameters\[\d+\]|python_wheel_task\.named_parameters\.[^.]+|sql_task\.parameters\.[^.]+|dbt_task\.commands\[\d+\])$|^for_each_task\.inputs$/.test(path);
+  return /^(?:for_each_task\.task\.)?(?:notebook_task\.base_parameters\.[^.]+|condition_task\.(?:left|right)|(?:spark_python_task|python_wheel_task)\.parameters\[\d+\]|python_wheel_task\.named_parameters\.[^.]+|sql_task\.parameters\.[^.]+|dbt_task\.commands\[\d+\]|ai_function_task\.delta_table\.(?:table_name|input_column|merge_key_columns\[\d+\]))$|^for_each_task\.inputs$/.test(path);
 }
 
 /** A cluster that sets a worker count and autoscaling, of which Databricks keeps autoscale (#752). */
@@ -1143,7 +1152,7 @@ export function findJobSettingProblems(
         // A job parameter of the same name replaces the task's value, so its text is never used:
         // seen in a notebook, SQL and Run Job task; named_parameters weren't tested.
         const name = path.at(-1);
-        if (typeof name === "string" && known.includes(name)) return;
+        if (typeof name === "string" && known.includes(name) && path[0] !== "ai_function_task") return;
         for (const { written, corrected } of unquotedReferences(text)) {
           // Outside a loop `{{input.x}}` has its own check.
           if (written.startsWith("input.") && prefix.length === 0) continue;
@@ -1428,13 +1437,15 @@ export function findJobSettingProblems(
             }
           }
 
-          // How a task ran is only readable after it: deploy rejects the rest (#927).
+          // How a task ran, and what it wrote, is only readable after it: deploy rejects the rest (#927, #1214).
           if (upstream !== undefined) {
             for (const match of text.matchAll(TASK_REFERENCE)) {
               const referenced = match[1] ?? match[2]!;
               const field = match[3]!;
               // A for-each inner task as the one read wasn't tested; an unquoted hyphen has its own finding.
-              if (!RUN_STATE_FIELDS.has(field) || !keyed.has(referenced) || upstream.has(referenced)) continue;
+              if (!DOWNSTREAM_ONLY_FIELDS.has(field) || !keyed.has(referenced) || upstream.has(referenced)) continue;
+              // On another type of task, deploy refuses the field itself.
+              if (field === "output.table_name" && !isMap(keyed.get(referenced)!.ai_function_task)) continue;
               if (match[2]?.includes("-") === true) continue;
               if (reported.has(`task_reference_not_upstream:${referenced}:${prefix.length}`)) continue;
               reported.add(`task_reference_not_upstream:${referenced}:${prefix.length}`);

@@ -380,7 +380,7 @@ A task refers to a task that isn't in its job, such as `{{tasks.injest.run_id}}`
 - **Severity:** error.
 - **Example:** `{{tasks.injest.result_state}}` when the job has only `ingest`. Validate passes; deploy fails with `Invalid reference: 'tasks.injest.result_state'. Task 'injest' does not exist.` The finding suggests a close match.
 - **Fix:** use a task key from this job.
-- **Checked:** `result_state` and `error_code` in a condition on CLI v1.30.0, 2026-12-06; `run_id` in a condition and in a notebook's `base_parameters` on CLI v1.31.0, 2026-12-11 (#926). Twice each, with controls using the existing task that deploy and run. The same fields as `unknown_job_parameter` are read, and any task field counts (`run_id`, `execution_count`, `notebook_path`, `output...`): #926 saw each of these fail deploy.
+- **Checked:** `result_state` and `error_code` in a condition on CLI v1.30.0, 2026-12-06; `run_id` in a condition and in a notebook's `base_parameters` on CLI v1.31.0, 2026-12-11 (#926). Twice each, with controls using the existing task that deploy and run. In an AI Function task on CLI v1.33.0, 2026-12-24, twice (#1214). The same fields as `unknown_job_parameter` are read, and any task field counts (`run_id`, `execution_count`, `notebook_path`, `output...`): #926 saw each of these fail deploy.
 - **Task values:** `{{tasks.injest.values.ready}}` fails deploy the same way, plain and with the key in backticks (live, CLI v1.31.0, 2026-12-11, twice each, #926), also in a job with `git_source` (#926 on CLI v1.30.0). In code, a read of a missing task is `task_value_unknown_task`'s.
 - **Limits:** a key with an unquoted hyphen is `reference_needs_backticks` or `task_reference_needs_quotes` instead. A task's `description` is not read.
 
@@ -402,10 +402,10 @@ A `{{...}}` reference has a name with a hyphen and no backticks around it, so Da
 - **Severity:** warning. The run can finish as a success, with the wrong value.
 - **Example:** `rows: "{{tasks.my-load.values.rows}}"`. The notebook receives `{{tasks.my-load.values.rows}}`. Nothing reports it: not validate, deploy or the run.
 - **Fix:** put backticks around the name, as the finding shows: ``{{tasks.`my-load`.values.rows}}``. Databricks documents this under [dynamic value references](https://docs.databricks.com/aws/en/jobs/dynamic-value-references).
-- **Scope:** task keys in `tasks.<key>.values.<key>`, `result_state`, `error_code`, `run_id` and `output.rows`; task value keys; `job.parameters.<name>`; and `input.<key>` inside a loop. Fields: `notebook_task.base_parameters`, `spark_python_task.parameters`, `python_wheel_task.parameters` and `named_parameters`, `sql_task.parameters`, `dbt_task.commands` and `run_job_task.job_parameters`, also in a for-each task's inner task. Each reference is reported once per task.
+- **Scope:** task keys in `tasks.<key>.values.<key>`, `result_state`, `error_code`, `run_id`, `output.rows` and `output.table_name`; task value keys; `job.parameters.<name>`; and `input.<key>` inside a loop. Fields: `notebook_task.base_parameters`, `spark_python_task.parameters`, `python_wheel_task.parameters` and `named_parameters`, `sql_task.parameters`, `dbt_task.commands` and `run_job_task.job_parameters`, and `table_name`, `input_column` and `merge_key_columns` in an `ai_function_task`'s `delta_table`, also in a for-each task's inner task. Each reference is reported once per task.
 - **Not reported:** a notebook, SQL or Run Job parameter with the same name as one of the job's parameters, because the job's value replaces it (live, two runs each). A wheel's named parameter is left alone in the same case, which wasn't tested.
 - **Limits:** yes or no: a hyphen, and no backticks. Whether the name exists is not judged here; once it has backticks, the other checks read it. Other fields of a task (`output.first_row.<column>`) were not tested and are not reported. In a condition or a loop's inputs deploy fails: `task_reference_needs_quotes`.
-- **Checked:** Free Edition, CLI v1.32.0, 2026-12-22, two runs each, next to the same references with backticks, which passed the value on (#1124).
+- **Checked:** Free Edition, CLI v1.32.0, 2026-12-22, two runs each, next to the same references with backticks, which passed the value on (#1124). `output.table_name` on CLI v1.33.0, 2026-12-24, two runs each (#1214): a notebook gets the text and succeeds, and an AI Function task fails with "GetTable invalid full_name_arg".
 
 ### `environment_on_legacy_compute`
 
@@ -486,13 +486,14 @@ A task has no task type: none of `notebook_task`, `sql_task`, `spark_python_task
 
 ### `task_reference_not_upstream`
 
-A task reads how another task ran, such as `{{tasks.ingest.result_state}}`, without running after it.
+A task reads how another task ran, such as `{{tasks.ingest.result_state}}`, or the table an AI Function task wrote, `{{tasks.classify.output.table_name}}`, without running after it.
 
 - **Severity:** error.
 - **Example:** `load` reads `{{tasks.ingest.result_state}}` and has no `depends_on`. Validate passes; deploy fails with `Task 'ingest' must be a dependency of task 'load'.` A task reading its own state fails with `Reference can only be used in a task that depends on task 'load'.`
 - **Fix:** add the task to `depends_on`. An indirect dependency is enough.
 - **Checked:** CLI v1.31.0, 2026-12-11, twice each: `result_state` in `base_parameters`, a condition, loop inputs, Spark Python parameters and a loop's inner task; `error_code` and `run_id` in `base_parameters`. Direct and indirect dependencies, and an inner task whose loop depends on the task, deploy.
-- **Limits:** only `result_state`, `error_code` and `run_id`; task values are `task_value_not_upstream`'s. The same task fields as `unknown_job_parameter` are read. A reference to a loop's inner task, and an unquoted hyphenated key, get no finding. In the structural preview, a job whose targets set `depends_on` is left alone.
+- **AI Function tasks (#1214):** `output.table_name` in an AI Function task's `delta_table` and in a notebook's `base_parameters`, and a task's own table, fail deploy with the same messages; a direct and an indirect dependency deploy (CLI v1.33.0, 2026-12-24, twice each).
+- **Limits:** only `result_state`, `error_code`, `run_id`, and `output.table_name` of an AI Function task; task values are `task_value_not_upstream`'s. The same task fields as `unknown_job_parameter` are read. A reference to a loop's inner task, and an unquoted hyphenated key, get no finding. In the structural preview, a job whose targets set `depends_on` is left alone.
 
 ### `input_outside_for_each`
 
@@ -645,7 +646,7 @@ A task refers to `{{job.parameters.<name>}}`, and its job has no parameter with 
 - **Severity:** error.
 - **Example:** `base_parameters: {env: "{{job.parameters.evn}}"}` in a job whose parameter is `env`. Deploy fails with `Reference 'job.parameters.evn' in task 'load' refers to an undefined job parameter 'evn'. Please add this parameter to your job before referencing it in your tasks.` Letter case counts: `{{job.parameters.Env}}` fails the same way. A job with no parameters at all fails too.
 - **Fix:** use the name of one of the job's parameters, or add the parameter. The finding suggests a close match.
-- **Checked fields:** `notebook_task.base_parameters`, `condition_task.left` and `right`, `spark_python_task.parameters`, `python_wheel_task.parameters` and `named_parameters`, `sql_task.parameters`, `dbt_task.commands` and `for_each_task.inputs`, also in a for-each task's inner task. Each was deployed with an unknown name on Databricks CLI v1.28.0 on 2026-11-25 and failed. Spaces inside the braces (`{{ job.parameters.x }}`), brackets (`{{job.parameters.[x]}}`), backticks (``{{job.parameters.`x`}}``, live on CLI v1.31.0, #926) and a reference inside other text count. A dotted name in backticks wasn't tested and gets no finding.
+- **Checked fields:** `notebook_task.base_parameters`, `condition_task.left` and `right`, `spark_python_task.parameters`, `python_wheel_task.parameters` and `named_parameters`, `sql_task.parameters`, `dbt_task.commands` and `for_each_task.inputs`, also in a for-each task's inner task. Each was deployed with an unknown name on Databricks CLI v1.28.0 on 2026-11-25 and failed. Also `table_name`, `input_column` and `merge_key_columns` in an `ai_function_task`'s `delta_table` (CLI v1.33.0, 2026-12-24, twice each, #1214). Its other settings, such as `instructions`, labels, `schema` and `output`, deploy with any name. Spaces inside the braces (`{{ job.parameters.x }}`), brackets (`{{job.parameters.[x]}}`), backticks (``{{job.parameters.`x`}}``, live on CLI v1.31.0, #926) and a reference inside other text count. A dotted name in backticks wasn't tested and gets no finding.
 - **Limits:** a task's `description` deploys with any name, so it is not checked; nor are fields not tested. The job is checked as the CLI resolved it, so a parameter a target adds counts. When a parameter name can't be resolved offline, the job's references aren't judged. The older `${job.parameters.<name>}` form is not this check.
 - **Run Job tasks:** source references in `run_job_task.job_parameters` are informational instead: see `run_job_parameter_not_declared`. Callers can supply undeclared names at runtime.
 

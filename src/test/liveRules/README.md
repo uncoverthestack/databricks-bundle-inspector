@@ -11,7 +11,7 @@ npm run live-rules -- --profile <profile> --variant broken --show-output   # why
 ```
 
 - It deploys real jobs and runs serverless variants, so it needs a sign-in and is never run in GitHub Actions.
-- Each run uses its own bundle name, written as `__NAME__` in the probe's files. `__ID__` is the short random part of it, for a name with a length limit, such as an app's. After each run it calls `bundle destroy`, deletes the run's `.bundle/<name>` folder and checks it is gone. Tables listed in `rule.json`'s `tables` (a pipeline's, which deleting the pipeline leaves behind) are dropped too. Anything it couldn't remove is listed and fails the run.
+- Each run uses its own bundle name, written as `__NAME__` in the probe's files. `__ID__` is the short random part of it, for a name with a length limit, such as an app's, or one that can't have hyphens, such as a table's. After each run it calls `bundle destroy`, deletes the run's `.bundle/<name>` folder and checks it is gone. Tables listed in `rule.json`'s `tables` (such as a pipeline's, which deleting the pipeline leaves behind) are dropped too. Anything it couldn't remove is listed and fails the run.
 - `__WORKSPACE_ID__` becomes the ID of the profile's workspace, for a setting that must name it, such as `job_completion`. Never write a real one in a probe.
 - `--record <directory>` saves full step output, deployed job settings and task run errors locally. These records can contain workspace identities and paths; keep them out of git.
 - Silent-change probes may set `jobSettingsPresent` and `jobSettingsAbsent` to paths such as `trigger.periodic`. The runner reads the deployed job back and checks these even without `--record`; a successful manual run alone cannot confirm a scheduling change.
