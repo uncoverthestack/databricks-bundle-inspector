@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
  * Runs the e2e suite inside a real VS Code with this extension loaded.
  * Build first with `npm run test:e2e`, which bundles this file to out/e2e.
  */
-import { cp, mkdtemp, readdir, rm, utimes } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import net from "node:net";
@@ -98,7 +98,12 @@ async function main() {
     await cp(folder, copy, { recursive: true });
     folder = copy;
   }
-  if (suite === "bundleChanges") folder = await branchWithChanges(folder);
+  if (suite === "bundleChanges") {
+    folder = await branchWithChanges(folder);
+    // Right-click menus drawn by VS Code itself: a test can't see one the system draws, as macOS does.
+    await mkdir(path.join(userData, "User"), { recursive: true });
+    await writeFile(path.join(userData, "User", "settings.json"), JSON.stringify({ "window.menuStyle": "custom" }));
+  }
   await runTests({
     // The version in .github/vscode-version, so a new VS Code release can't fail the merge
     // queue (#966, #968). --vscode-version or E2E_VSCODE_VERSION picks another, such as

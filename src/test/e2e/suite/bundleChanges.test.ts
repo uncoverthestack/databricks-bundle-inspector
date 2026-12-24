@@ -93,6 +93,22 @@ export function bundleChangesSuite() {
         await sleep(300);
         return (await inPage(`[...(${row}?.querySelectorAll(".actions .action-label") ?? [])].filter((button) => button.getBoundingClientRect().width > 0).map((button) => button.getAttribute("aria-label"))`)) as string[];
       });
+    /** What a right-click on the Changes row lists. The pointer is on the row after `buttonsOnRow`. */
+    const menuOnRow = () =>
+      inWindow(async (sessionId) => {
+        const inPage = async (expression: string) => (await browser.call("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result.value;
+        const at = await inPage(`(() => { const box = [...document.querySelectorAll(".monaco-list-row")].find((item) => item.querySelector(".label-name")?.textContent === "Changes").getBoundingClientRect(); return { x: box.x + 60, y: box.y + box.height / 2 }; })()`);
+        for (const type of ["mousePressed", "mouseReleased"]) await browser.call("Input.dispatchMouseEvent", { type, ...at, button: "right", clickCount: 1 }, sessionId);
+        // VS Code keeps its menu in a shadow root, and has others in the page that aren't on screen.
+        const entries = `[document, ...[...document.querySelectorAll("*")].flatMap((item) => item.shadowRoot ?? [])].flatMap((part) => [...part.querySelectorAll(".monaco-menu .action-item:not(.disabled) .action-label:not(.separator)")]).filter((item) => item.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && item.getBoundingClientRect().width > 0).map((item) => item.textContent.trim())`;
+        let listed: string[] = [];
+        for (const end = Date.now() + 5_000; listed.length === 0 && Date.now() < end; await sleep(100)) listed = await inPage(entries);
+        const { data } = await browser.call("Page.captureScreenshot", { format: "png" }, sessionId);
+        mkdirSync(shots, { recursive: true });
+        writeFileSync(path.join(shots, "row-menu.png"), Buffer.from(data, "base64"));
+        for (const type of ["keyDown", "keyUp"]) await browser.call("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, sessionId);
+        return listed;
+      });
     const activeTab = () => vscode.window.tabGroups.activeTabGroup.activeTab;
     /** Back to the tab, with no box picked: opening a file leaves an editor over it, and VS Code may rebuild a page it shows again. */
     const backToTab = async () => {
@@ -164,6 +180,9 @@ export function bundleChangesSuite() {
       await vscode.commands.executeCommand("workbench.view.extension.databricksBundleInspector");
       await sleep(800);
       await screenshot("sidebar");
+      // Even with only the branch it is compared with to pick.
+      assert.deepEqual(await buttonsOnRow(), ["Compare with Another Branch"]);
+      assert.deepEqual(await menuOnRow(), ["Compare with Another Branch"]);
     });
 
     it("the row opens the tab, which draws what changed on the bundle", async () => {

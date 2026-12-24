@@ -396,6 +396,11 @@
           "group": "inline"
         },
         {
+          "command": "databricksBundleInspector.sidebar.compareWith",
+          "when": "view == databricksBundleInspector.bundles && viewItem == changes.pick",
+          "group": "navigation"
+        },
+        {
           "command": "databricksBundleInspector.chooseCli",
           "when": "view == databricksBundleInspector.settings && viewItem == cli",
           "group": "inline"
