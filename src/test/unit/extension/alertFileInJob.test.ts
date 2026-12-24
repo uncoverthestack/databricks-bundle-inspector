@@ -34,9 +34,9 @@ describe("a job step that names an alert file", () => {
     expect(new Set(found.map((issue) => issue.severity))).toEqual(new Set(["info"]));
   });
 
-  test("the note gives the lines to write", async () => {
+  test("the note says what goes wrong first, then gives the lines to write", async () => {
     const note = about(await notes(), "loop")!;
-    expect(note.title).toBe('Define "in_loop.dbalert.json" under resources.alerts and use its ID: the job may not find the file.');
+    expect(note.title).toBe('This task may fail: the job may not find "in_loop.dbalert.json".');
     expect(note.fixHint).toBe(
       'Add an alert "in_loop" under resources.alerts in this file, with display_name, warehouse_id and file_path: ../src/in_loop.dbalert.json. ' +
         "Then set alert_id: ${resources.alerts.in_loop.id} on this task, in place of workspace_path.",
@@ -45,7 +45,7 @@ describe("a job step that names an alert file", () => {
 
   test("an alert the bundle already makes from that file only needs its ID", async () => {
     const note = about(await notes(), "also_defined")!;
-    expect(note.title).toBe('Use the ID of alert "stock" here: the job may not find the file.');
+    expect(note.title).toBe('This task may fail: the job may not find "stock.dbalert.json".');
     expect(note.fixHint).toBe("Set alert_id: ${resources.alerts.stock.id} on this task, in place of workspace_path.");
   });
 
@@ -71,7 +71,7 @@ describe("a job step that names an alert file", () => {
     expect(lines(found)).toEqual(
       [...NAMED_AS_FILES, "by_variable | workspace_path: ${var.alert_file}", "by_upload_path | workspace_path: ${workspace.file_path}/src/by_upload.dbalert.json"].sort(),
     );
-    expect(about(found, "also_defined")!.title).toBe('Use the ID of alert "stock" here: the job may not find the file.');
+    expect(about(found, "also_defined")!.fixHint).toBe("Set alert_id: ${resources.alerts.stock.id} on this task, in place of workspace_path.");
     expect(about(found, "file_only")!.fixHint).toContain("file_path: ../src/sales.dbalert.json.");
   });
 });
