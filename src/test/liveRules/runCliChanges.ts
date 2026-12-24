@@ -7,13 +7,13 @@
  * Exits 0 whether or not something changed; the report file is written only when something did.
  */
 import { execFile, execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { startFakeWorkspace } from "../integration/fakeWorkspace.js";
 import { changesReport, cliChanges, messagesOf, type CliChange, type Validated } from "./cliChanges.js";
-import { loadProbes, probeProblems } from "./probes.js";
+import { loadProbes, probeProblems, writeVariant, type Probe } from "./probes.js";
 
 const { values } = parseArgs({
   options: {
@@ -24,13 +24,6 @@ const { values } = parseArgs({
     probes: { type: "string", default: path.resolve(__dirname, "../../src/test/liveRules/probes") },
   },
 });
-
-function textFiles(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const file = path.join(dir, name);
-    return statSync(file).isDirectory() ? textFiles(file) : /\.(ya?ml|py|sql|toml|json)$/.test(name) ? [file] : [];
-  });
-}
 
 async function main(): Promise<void> {
   const { before, after } = values;
@@ -57,10 +50,10 @@ async function main(): Promise<void> {
   };
   writeFileSync(path.join(root, "no-config"), "");
 
-  const validate = (cli: string, from: string, copy: string, name: string): Promise<Validated> => {
+  const validate = (cli: string, probe: Probe, variant: string, when: "before" | "after"): Promise<Validated> => {
+    const copy = `${when}/${probe.id}/${variant}`;
     const dir = path.join(root, copy);
-    cpSync(from, dir, { recursive: true });
-    for (const file of textFiles(dir)) writeFileSync(file, readFileSync(file, "utf8").replaceAll("__NAME__", name).replaceAll("__ID__", "abc123"));
+    writeVariant(probe, variant, dir, { name: `dbi-probe-${probe.id}-${variant}`.replace(/_/g, "-").toLowerCase(), id: "abc123" });
     return new Promise((resolve, reject) => {
       execFile(cli, ["bundle", "validate", "-t", "probe"], { cwd: dir, env, timeout: 60_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
         // A number is the CLI's own exit code; anything else means it never finished.
@@ -77,11 +70,9 @@ async function main(): Promise<void> {
     const next = bundles.values();
     await Promise.all(Array.from({ length: Math.min(8, availableParallelism()) }, async () => {
       for (const { probe, variant, expected } of next) {
-        const from = path.join(probe.folder, variant);
-        const name = `dbi-probe-${probe.id}-${variant}`.replace(/_/g, "-").toLowerCase();
         const id = `${probe.id}/${variant}`;
-        const old = await validate(before, from, `before/${id}`, name);
-        const now = await validate(after, from, `after/${id}`, name);
+        const old = await validate(before, probe, variant, "before");
+        const now = await validate(after, probe, variant, "after");
         results.push({ check: probe.check, bundle: id, before: old, after: now });
         const recorded = expected.validate === "fail";
         if (expected.validate !== "unknown" && old.stops !== recorded && now.stops !== recorded) unexpected.push(`${id}: ${old.messages[0] ?? "passes"}`);
