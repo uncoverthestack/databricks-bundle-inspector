@@ -1,0 +1,25 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    child:
+      name: __NAME__-child
+      parameters:
+        - name: color
+          default: blue
+      tasks:
+        - task_key: paint
+          notebook_task:
+            notebook_path: ./paint.py
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: call
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              Color: red

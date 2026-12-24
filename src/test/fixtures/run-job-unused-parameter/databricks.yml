@@ -1,0 +1,192 @@
+bundle:
+  name: run_job_unused_parameter
+
+resources:
+  jobs:
+    child:
+      name: child
+      parameters:
+        - name: color
+          default: blue
+      tasks:
+        - task_key: paint
+          notebook_task:
+            notebook_path: ./src/reads.py
+    child_default:
+      name: child_default
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ./src/default.py
+    child_helper:
+      name: child_helper
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ./src/uses_helper.py
+    child_run:
+      name: child_run
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ./src/uses_run.py
+
+    # What these read can't be known, so nothing is said about the keys passed to them.
+    child_dynamic:
+      name: child_dynamic
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ./src/dynamic.py
+    child_unfollowed:
+      name: child_unfollowed
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ./src/unfollowed.py
+    child_script:
+      name: child_script
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ./src/nothing.py
+        - task_key: b
+          spark_python_task:
+            python_file: ./src/script.py
+    child_loop:
+      name: child_loop
+      tasks:
+        - task_key: each
+          for_each_task:
+            inputs: "[1]"
+            task:
+              task_key: inner
+              notebook_task:
+                notebook_path: ./src/nothing.py
+    child_git:
+      name: child_git
+      git_source:
+        git_url: https://github.com/acme/demo
+        git_provider: gitHub
+        git_branch: main
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: src/nothing
+    child_in_target:
+      name: child_in_target
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ./src/nothing.py
+    child_reference:
+      name: child_reference
+      tasks:
+        - task_key: a
+          notebook_task:
+            notebook_path: ./src/nothing.py
+            base_parameters:
+              copy: "{{job.parameters.label}}"
+
+    caller:
+      name: caller
+      tasks:
+        - task_key: typo
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              colour: red
+        - task_key: letter_case
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              Color: red
+        - task_key: leftover
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              color: red
+              owner: data
+        - task_key: in_loop
+          for_each_task:
+            inputs: "[1]"
+            task:
+              task_key: inner
+              run_job_task:
+                job_id: ${resources.jobs.child_default.id}
+                job_parameters:
+                  modes: fast
+        - task_key: declared
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              color: red
+        - task_key: read_not_declared
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters:
+              size: xl
+        - task_key: has_default
+          run_job_task:
+            job_id: ${resources.jobs.child_default.id}
+            job_parameters:
+              mode: fast
+        - task_key: read_in_helper
+          run_job_task:
+            job_id: ${resources.jobs.child_helper.id}
+            job_parameters:
+              region: eu
+        - task_key: read_in_run
+          run_job_task:
+            job_id: ${resources.jobs.child_run.id}
+            job_parameters:
+              zone: us
+        - task_key: dynamic
+          run_job_task:
+            job_id: ${resources.jobs.child_dynamic.id}
+            job_parameters:
+              extra: x
+        - task_key: unfollowed
+          run_job_task:
+            job_id: ${resources.jobs.child_unfollowed.id}
+            job_parameters:
+              extra: x
+        - task_key: script
+          run_job_task:
+            job_id: ${resources.jobs.child_script.id}
+            job_parameters:
+              extra: x
+        - task_key: loop
+          run_job_task:
+            job_id: ${resources.jobs.child_loop.id}
+            job_parameters:
+              extra: x
+        - task_key: git
+          run_job_task:
+            job_id: ${resources.jobs.child_git.id}
+            job_parameters:
+              extra: x
+        - task_key: in_target
+          run_job_task:
+            job_id: ${resources.jobs.child_in_target.id}
+            job_parameters:
+              extra: x
+        - task_key: reference
+          run_job_task:
+            job_id: ${resources.jobs.child_reference.id}
+            job_parameters:
+              label: x
+        - task_key: outside
+          run_job_task:
+            job_id: "123"
+            job_parameters:
+              extra: x
+
+targets:
+  prod:
+    resources:
+      jobs:
+        child_in_target:
+          parameters:
+            - name: extra
+              default: y

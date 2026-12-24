@@ -1,0 +1,27 @@
+{
+  "check": "unused_parameter",
+  "issue": 640,
+  "note": "docs/checks.md#unused_parameter: a key in a Run Job task's job_parameters that the called job neither declares nor reads is ignored without an error. The broken cases pass colour and Color, and their child succeeds only if color kept its default. A key the child reads without declaring it arrives. Live, Databricks CLI v1.33.0, serverless, 2026-12-24, 2 runs each.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "broken_letter_case": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_read_not_declared": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}
