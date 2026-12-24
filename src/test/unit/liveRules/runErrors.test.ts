@@ -46,7 +46,9 @@ describe("a run that got no compute", () => {
 
   test("is not known, for the working bundle and for the broken one", () => {
     for (const expected of [passes, fails]) {
-      expect(judge(expected, ran(EXHAUSTED))).toMatchObject({ matches: false, notKnown: expect.stringContaining("no compute left") as string });
+      const verdict = judge(expected, ran(EXHAUSTED));
+      expect(verdict.matches).toBe(false);
+      expect(verdict.notKnown).toContain("no compute left");
     }
   });
 

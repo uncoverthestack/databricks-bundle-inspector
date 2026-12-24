@@ -60,7 +60,8 @@ export function testedRulesPage(probes: readonly Probe[], newestCli: string): st
 
   const row = (probe: Probe) => {
     const folder = `../src/test/liveRules/probes/${probe.id}`;
-    return `| [${probe.mistake}](checks.md#${probe.check}) | ${probe.happens} | v${probe.tested.cli}<br>${probe.tested.date} | [broken](${folder}/broken), [working](${folder}/working) |`;
+    const classic = probe.variants.classic_control ? `, [working on classic](${folder}/classic_control)` : "";
+    return `| [${probe.mistake}](checks.md#${probe.check}) | ${probe.happens} | v${probe.tested.cli}<br>${probe.tested.date} | [broken](${folder}/broken), [working](${folder}/working)${classic} |`;
   };
 
   return [
