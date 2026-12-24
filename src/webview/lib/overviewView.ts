@@ -188,6 +188,18 @@ export function sourceSentence(item: OverviewItem): string {
   }
 }
 
+/**
+ * The same line for a box only the old version has. A cluster defined inside a job is a setting of
+ * that job, so a deploy has no cluster to delete, unlike one of the bundle's own (#1145). Its box
+ * also goes when the job keeps the cluster and no task uses it, so this never says it was removed.
+ */
+export function goneSentence(item: OverviewItem, gone: ReadonlySet<string>): string {
+  const inJob = item.source === "job_cluster" || item.source === "task_cluster";
+  if (!inJob || !item.definedIn) return "Only in the old version.";
+  const job = item.definedIn.replace(/^resources\.jobs\./, "");
+  return gone.has(item.definedIn) ? `Part of ${job}, which was removed. Not a separate cluster.` : `No longer used by ${job}. Part of the job, not a separate cluster.`;
+}
+
 function problemRank(item: OverviewItem): number {
   if (item.problems.errors > 0) return 0;
   if (item.problems.warnings > 0) return 1;
