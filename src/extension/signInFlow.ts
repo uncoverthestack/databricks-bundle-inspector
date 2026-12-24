@@ -188,9 +188,13 @@ export class SignInFlow implements vscode.Disposable {
     return planning;
   }
 
-  /** Done when the banner shown has its plan. */
+  /** Done when the banner shown has its plan, also when a newer plan replaces the one awaited. */
   async planned(): Promise<void> {
-    await this.flow?.planning;
+    let awaited: Promise<void> | undefined;
+    while (this.flow?.planning !== awaited) {
+      awaited = this.flow?.planning;
+      await awaited;
+    }
   }
 
   /** The current banner of a bundle, for the sidebar. */
