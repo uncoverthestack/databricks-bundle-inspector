@@ -118,24 +118,38 @@ type WrittenTarget = {
 } | null;
 
 /**
- * The targets that deploy this pipeline as continuous, by name; `undefined` stands for a bundle
- * with no targets. A target's own `continuous` replaces the pipeline's. The CLI sets it to false
- * wherever `trigger_pause_status` is PAUSED, which development mode makes the default
+ * The targets that deploy this pipeline as continuous, and those that don't, by name; `undefined`
+ * stands for a bundle with no targets. A target the files don't settle is in neither. A target's
+ * own `continuous` replaces the pipeline's. The CLI sets it to false wherever
+ * `trigger_pause_status` is PAUSED, which development mode makes the default
  * (apply_presets.go, apply_target_mode.go, v1.33.0).
  */
-function targetsRunningContinuously(bundle: ParsedBundleConfig, key: string, own: unknown): Array<string | undefined> {
+function targetsRunningContinuously(bundle: ParsedBundleConfig, key: string, own: unknown): { on: Array<string | undefined>; off: Array<string | undefined> } {
   const root = bundle as unknown as { bundle?: { mode?: unknown }; presets?: { trigger_pause_status?: unknown } | null; targets?: Record<string, WrittenTarget> | null };
   const targets = Object.entries(root.targets ?? {});
-  return (targets.length > 0 ? targets : [[undefined, null] as [undefined, WrittenTarget]]).flatMap(([name, target]) => {
+  const on: Array<string | undefined> = [];
+  const off: Array<string | undefined> = [];
+  for (const [name, target] of targets.length > 0 ? targets : [[undefined, null] as [undefined, WrittenTarget]]) {
     const pause = target?.presets?.trigger_pause_status ?? root.presets?.trigger_pause_status ??
       ((target?.mode ?? root.bundle?.mode) === "development" ? "PAUSED" : undefined);
     // A value the files don't settle, such as a variable with no default, is not judged.
     const paused = typeof pause === "string" ? resolveExpressionForTarget(pause, bundle, name).value : undefined;
-    if (paused === "PAUSED" || paused?.includes("${")) return [];
+    if (paused?.includes("${")) continue;
     const written = target?.resources?.pipelines?.[key]?.continuous ?? own;
-    const continuous = typeof written === "string" ? resolveExpressionForTarget(written, bundle, name).value === "true" : written === true;
-    return continuous ? [name] : [];
-  });
+    const continuous = typeof written === "string" ? resolveExpressionForTarget(written, bundle, name).value : String(written === true);
+    if (paused === "PAUSED" || continuous === "false") off.push(name);
+    else if (continuous === "true") on.push(name);
+  }
+  return { on, off };
+}
+
+/** Which targets a finding affects, the shorter way round; nothing when it is all of them. */
+function affectedTargets(on: Array<string | undefined>, off: Array<string | undefined>, total: number): string {
+  if (on.length >= total) return "";
+  const list = (names: Array<string | undefined>) => names.map((name) => `"${name}"`).join(", ");
+  // A target that wasn't judged may be affected too, so it can't be left out of "all except".
+  if (on.length + off.length === total && off.length < on.length) return ` Affects all targets except ${list(off)}.`;
+  return ` Affects ${on.length === 1 ? "target" : "targets"} ${list(on)}.`;
 }
 
 /**
@@ -161,24 +175,22 @@ export function continuousPipelineTaskIssues(graph: BundleGraph, parsedBundle: P
       const pipeline = key ? nodeById.get(`resources.pipelines.${key}`) : undefined;
       if (!data || !key || !pipeline) continue;
       // With a target the CLI has already applied its settings and mode.
-      const running = targetName
-        ? pipeline.data.continuous === true ? [targetName] : []
+      const { on, off } = targetName
+        ? { on: pipeline.data.continuous === true ? [targetName] : [], off: [] }
         : targetsRunningContinuously(parsedBundle, key, pipeline.data.continuous);
-      if (running.length === 0) continue;
-      const every = targetName || running.length === Math.max(1, Object.keys(parsedBundle.targets ?? {}).length);
-      const where = every ? "" : ` on ${running.length === 1 ? "target" : "targets"} ${running.map((name) => `"${name}"`).join(", ")}`;
+      if (on.length === 0) continue;
+      const total = targetName ? 1 : Math.max(1, Object.keys(parsedBundle.targets ?? {}).length);
       const written = data.resourceReferences.find((ref) => ref.resourceType === "pipelines" && ref.resourceName === key && ref.yamlPath.endsWith("pipeline_task.pipeline_id"));
       issues.push({
         id: `continuous-pipeline-task:${task.id}:${key}`,
         severity: "warning",
         kind: "continuous_pipeline_in_job",
-        title: `Pipeline "${key}" is continuous${where}, so this task may fail when the job runs.`,
+        title: `This task may fail: pipeline "${key}" is always running (continuous: true), so the job can't start it again.${affectedTargets(on, off, total)}`,
         taskId: task.id,
         taskName: task.displayName,
         ...(written ? { yamlPath: written.yamlPath } : {}),
         fixHint:
-          `Deploy starts a continuous pipeline, so the task fails with "Pipeline update already in progress". ` +
-          `Remove continuous: true from pipeline "${key}" and let the job start it. To keep it running all the time, also make the job continuous, or keep the pipeline continuous and remove this task.`,
+          `Remove continuous: true from pipeline "${key}" so the job can start it. Or, to keep the pipeline always running, remove this task.`,
         ...issueLocation(written?.sourceFile || task.taskData.sourceFile || undefined, written?.sourceLine || undefined, written?.sourceColumn),
       });
     }

@@ -25,14 +25,14 @@ describe("a job task that runs a continuous pipeline", () => {
   test("is a warning at the task's pipeline_id, with the targets it holds for", async () => {
     const issues = await findings();
     expect(issues.map((issue) => `${issue.taskName}:${issue.line} ${issue.title}`)).toEqual([
-      'live:95 Pipeline "live" is continuous on targets "prod", "staging", so this task may fail when the job runs.',
-      'only_in_prod:104 Pipeline "only_in_prod" is continuous on target "prod", so this task may fail when the job runs.',
-      'off_outside_staging:107 Pipeline "off_outside_staging" is continuous on target "staging", so this task may fail when the job runs.',
-      'from_variable:110 Pipeline "from_variable" is continuous on targets "prod", "staging", so this task may fail when the job runs.',
-      'loop:120 Pipeline "live" is continuous on targets "prod", "staging", so this task may fail when the job runs.',
+      'live:95 This task may fail: pipeline "live" is always running (continuous: true), so the job can\'t start it again. Affects all targets except "dev".',
+      'only_in_prod:104 This task may fail: pipeline "only_in_prod" is always running (continuous: true), so the job can\'t start it again. Affects target "prod".',
+      'off_outside_staging:107 This task may fail: pipeline "off_outside_staging" is always running (continuous: true), so the job can\'t start it again. Affects target "staging".',
+      'from_variable:110 This task may fail: pipeline "from_variable" is always running (continuous: true), so the job can\'t start it again. Affects all targets except "dev".',
+      'loop:120 This task may fail: pipeline "live" is always running (continuous: true), so the job can\'t start it again. Affects all targets except "dev".',
     ]);
     expect(new Set(issues.map((issue) => issue.severity))).toEqual(new Set(["warning"]));
-    expect(issues[0]!.fixHint).toContain('Remove continuous: true from pipeline "live" and let the job start it.');
+    expect(issues[0]!.fixHint).toContain('Remove continuous: true from pipeline "live" so the job can start it.');
   });
 
   test("near miss (continuous_pipeline_in_job): a triggered pipeline, one with no setting, one outside the bundle and an unknown value get no warning", async () => {
@@ -59,8 +59,19 @@ describe("a job task that runs a continuous pipeline", () => {
   test("a bundle with no targets, or where every target agrees, names none", async () => {
     for (const targets of [{}, { a: {}, b: { mode: "production" } }]) {
       const [first] = await findings(withTargets(targets));
-      expect(first!.title).toBe('Pipeline "live" is continuous, so this task may fail when the job runs.');
+      expect(first!.title).toBe('This task may fail: pipeline "live" is always running (continuous: true), so the job can\'t start it again.');
     }
+  });
+
+  test("the shorter list of targets is named, and a target the files don't settle is never called an exception", async () => {
+    const affects = async (targets: Record<string, unknown>) => (await findings(withTargets(targets)))[0]!.title.split("again.")[1];
+    const dev = { mode: "development" };
+    const unknown = { presets: { trigger_pause_status: "${var.sometimes_on}" } };
+    expect(await affects({ a: {}, b: {}, c: {}, dev })).toBe(' Affects all targets except "dev".');
+    expect(await affects({ a: {}, dev })).toBe(' Affects target "a".');
+    expect(await affects({ a: {}, b: {}, dev, me: dev })).toBe(' Affects targets "a", "b".');
+    expect(await affects({ a: {}, b: {}, c: {}, unknown })).toBe(' Affects targets "a", "b", "c".');
+    expect(await affects({ a: {}, b: {}, c: {}, dev, unknown })).toBe(' Affects targets "a", "b", "c".');
   });
 
   test("with a target, only what the CLI resolved for it counts", async () => {
@@ -70,6 +81,6 @@ describe("a job task that runs a continuous pipeline", () => {
     };
     expect(await findings(resolved(false), "dev")).toEqual([]);
     const [first] = await findings(resolved(true), "prod");
-    expect(first!.title).toBe('Pipeline "live" is continuous, so this task may fail when the job runs.');
+    expect(first!.title).toBe('This task may fail: pipeline "live" is always running (continuous: true), so the job can\'t start it again.');
   });
 });
