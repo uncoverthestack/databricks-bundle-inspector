@@ -1,0 +1,22 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  apps:
+    a:
+      name: "1dbi-probe-app-of-30-ch-__ID__"
+      source_code_path: ./app
+  jobs:
+    probe:
+      name: __NAME__
+      performance_target: PERFORMANCE_OPTIMIZED
+      timeout_seconds: 900
+      tasks:
+        - task_key: look
+          notebook_task:
+            notebook_path: ./look.py
+            base_parameters:
+              name: ${resources.apps.a.name}

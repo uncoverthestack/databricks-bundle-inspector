@@ -21,7 +21,7 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 - [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `triggers_with_legacy_trigger`, `continuous_trigger_combined`, `too_many_triggers`, `unknown_task_reference`, `task_reference_needs_quotes`, `reference_needs_backticks`, `environment_on_legacy_compute`, `environment_on_run_job_task`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `task_without_type`, `task_reference_not_upstream`, `input_outside_for_each`, `input_key_not_in_loop_items`, `condition_task_in_for_each`, `run_job_unknown_job`, `condition_operand_not_number`, `condition_default_not_number`, `condition_op_invalid`, `condition_operand_missing`, `outcome_without_condition`, `invalid_outcome`, `outcome_missing`, `depends_on_both_outcomes`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `for_each_run_job_concurrency`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `run_job_parameter_singular`, `run_job_parameter_reference_with_dot`, `run_job_notebook_params_reference`, `run_job_notebook_params_rejected`, `run_job_reference_singular_plural`, `reference_singular_plural`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `continuous_pipeline_in_job`, `job_only_in_target`, `alert_column_not_found`
 - [Compute](#compute): `runtime_end_of_support`
 - [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameters_not_checked`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_from_other_branch`, `task_value_from_condition_task`, `task_value_from_disabled_task`, `task_value_key_not_set`, `task_value_not_primitive`, `secret_scope_name_mismatch`, `run_target_not_found`, `run_shares_cell`, `warehouse_notebook_not_sql`, `pipeline_setting_not_set`
-- [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `wheel_artifact_without_build`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `inspector_check_failed`
+- [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `wheel_artifact_without_build`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `invalid_app_name`, `invalid_schema_name`, `invalid_volume_name`, `pipeline_schema_and_target`, `serverless_pipeline_clusters`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `inspector_check_failed`
 
 ## Files and paths
 
@@ -1117,7 +1117,7 @@ The bundle sets a resource group the Databricks CLI only writes for itself, such
 - **Severity:** error.
 - **Example:** `resources: internal_immutable_snapshots: { immutable: { bundle_id: 123 } }`.
 - **Fix:** remove the group.
-- **Limits:** Databricks CLI v1.16.0 and later. An older CLI doesn't know these groups: it warns "unknown field" and drops them. Like every check from here to `secret_variable_has_default`, it comes from a check the CLI only runs once it has picked a target, so the structural preview, which validates with no real target, never sees the CLI's own message. With a target picked, the CLI's message shows instead.
+- **Limits:** Databricks CLI v1.16.0 and later. An older CLI doesn't know these groups: it warns "unknown field" and drops them. Like every check from here to `script_env_reference_not_resolved`, and the two on secrets after them, it comes from a check the CLI only runs once it has picked a target, so the structural preview, which validates with no real target, never sees the CLI's own message. With a target picked, the CLI's message shows instead.
 
 ### `resource_not_defined`
 
@@ -1196,6 +1196,64 @@ A script's `env:` uses a value the CLI hasn't worked out when scripts run, such 
 - **Example:** `env: { JOB_ID: ${resources.jobs.nightly.id} }`.
 - **Fix:** use a `bundle`, `workspace` or `var` value, or read the ID in the script itself.
 - **Limits:** Databricks CLI v1.8.0 and later. An older CLI doesn't know `env:` in a script: it warns "unknown field" and drops it.
+
+### `invalid_app_name`
+
+An app's `name` that Databricks doesn't accept. `bundle validate` passes, and `bundle deploy` fails with "App name must contain only lowercase letters, numbers, and dashes", "App name must be between 2 and 30 characters" or "App name must not start or end with a dash".
+
+- **Severity:** error.
+- **Example:** `name: my_app`, or a name longer than 30 characters.
+- **Fix:** use 2 to 30 lowercase letters, numbers and dashes, with no dash at the start or end.
+- **Quick fix:** yes, when the file writes the whole name: `my_app` becomes `my-app`. A name that is too long gets none, as cutting it would pick a name for you.
+- **Targets:** the finding names the targets it holds for when that isn't all of them. When a variable gives each target a different wrong name, the finding lists them.
+- **Checked:** by deploying with Databricks CLI v1.33.0, two runs each: `My_App`, 31 characters, one character and a dash at the end all fail. A 30-character name that starts with a digit deploys.
+- **Limits:** with a reference the files don't fill, such as `my_app-${workspace.current_user.short_name}`, only the text around it is checked, so a name that gets too long once it is filled in isn't reported until a target is picked. Whether the name is already taken isn't checked.
+
+### `invalid_schema_name`
+
+A schema's `name` with a space, a dot, a slash or a control character. `bundle validate` passes, and `bundle deploy` fails with "Valid names cannot contain spaces, periods, forward slashes, or control characters".
+
+- **Severity:** error.
+- **Example:** `name: main.sales`. The catalog goes in `catalog_name`, and `name` is only `sales`.
+- **Fix:** write the schema's own name, with `_` for a space.
+- **Quick fix:** yes, when the file writes the whole name: `main.sales` becomes `sales`.
+- **Targets:** as for [`invalid_app_name`](#invalid_app_name).
+- **Checked:** by deploying with Databricks CLI v1.33.0, two runs each: a space, a dot and a slash fail. Capitals and dashes deploy.
+- **Limits:** only the characters the error names are checked. The catalog's name isn't. With a development target picked, the name shown starts with the prefix the CLI adds, such as `dev_ana_`.
+
+### `invalid_volume_name`
+
+A volume's `name` with a space, a dot, a slash or a control character. `bundle validate` passes, and `bundle deploy` fails with the same words as for a schema.
+
+- **Severity:** error.
+- **Example:** `name: raw files`.
+- **Fix:** write the volume's own name, with `_` for a space. The catalog and schema go in `catalog_name` and `schema_name`.
+- **Quick fix:** yes, when the file writes the whole name: `raw files` becomes `raw_files`.
+- **Targets:** as for [`invalid_app_name`](#invalid_app_name).
+- **Checked:** by deploying with Databricks CLI v1.33.0, two runs each: a space, a dot and a slash fail. Capitals, dashes, `@` and accents deploy.
+- **Limits:** only the characters the error names are checked.
+
+### `pipeline_schema_and_target`
+
+A pipeline sets both `schema` and `target`. They are the new and the old name for the same setting, and Databricks takes only one, even when both have the same value. `bundle validate` passes, and `bundle deploy` fails with "only one of target or schema can be specified".
+
+- **Severity:** error.
+- **Example:** `schema: sales` and `target: sales` in one pipeline.
+- **Fix:** keep `schema` and remove `target`.
+- **Targets:** a bundle target that adds the second one is found too, and named.
+- **Checked:** by deploying with Databricks CLI v1.33.0, two runs each: different values and the same value both fail. `schema` alone, and `schema` with `target: ""`, deploy.
+- **Limits:** not reported when either value comes from a variable the files give no value.
+
+### `serverless_pipeline_clusters`
+
+A pipeline has `serverless: true` and also sets `clusters`. `bundle validate` passes, and `bundle deploy` fails with "You cannot provide cluster settings when using serverless compute".
+
+- **Severity:** error.
+- **Example:** `clusters` in the pipeline, and `serverless: true` in one target.
+- **Fix:** remove `clusters`: Databricks manages a serverless pipeline's compute. To use your own clusters, remove `serverless: true`.
+- **Targets:** a target's `clusters` are added to the pipeline's own, so `clusters: []` in a target doesn't take them away. The finding names the targets it holds for.
+- **Checked:** by deploying with Databricks CLI v1.33.0, two runs each: a cluster with a size, a cluster with only a label, and `serverless: true` set in the target all fail. An empty `clusters: []`, and no `clusters`, deploy.
+- **Limits:** not reported when `serverless` comes from a variable the files give no value.
 
 ### `secret_value_not_variable`
 

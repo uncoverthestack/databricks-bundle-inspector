@@ -92,10 +92,11 @@ for (const probe of probes) {
   for (const [variant, expected] of Object.entries(probe.variants)) {
     if (values.variant && !values.variant.includes(variant)) continue;
     for (let run = 1; run <= runs; run++) {
-      const name = `dbi-probe-${probe.id}-${variant}-${run}-${Math.random().toString(36).slice(2, 8)}`.replace(/_/g, "-").toLowerCase();
+      const id = Math.random().toString(36).slice(2, 8);
+      const name = `dbi-probe-${probe.id}-${variant}-${run}-${id}`.replace(/_/g, "-").toLowerCase();
       const dir = mkdtempSync(path.join(tmpdir(), "dbi-probe-"));
       cpSync(path.join(probe.folder, variant), dir, { recursive: true });
-      for (const file of textFiles(dir)) writeFileSync(file, readFileSync(file, "utf8").replaceAll("__NAME__", name));
+      for (const file of textFiles(dir)) writeFileSync(file, readFileSync(file, "utf8").replaceAll("__NAME__", name).replaceAll("__ID__", id));
       const results: StepResult[] = [];
       const readbackProblems: string[] = [];
       const evidence: Record<string, unknown> = { name, profile, cliVersion, probe: probe.id, variant, run, results };

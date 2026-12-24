@@ -1,0 +1,112 @@
+# Names and settings deploy rejects though validate passes (#238), next to ones it accepts.
+bundle:
+  name: rejected_settings
+
+variables:
+  app:
+    default: shop-app
+  volume:
+    description: No default, so its value isn't known here.
+
+targets:
+  dev:
+    default: true
+  prod:
+    variables:
+      app: Shop_App
+    resources:
+      volumes:
+        renamed_in_prod:
+          name: landing zone
+      pipelines:
+        serverless_in_prod:
+          serverless: true
+
+resources:
+  apps:
+    underscore:
+      name: my_app
+      source_code_path: ./app
+    too_long:
+      name: orders-dashboard-for-the-finance-team
+      source_code_path: ./app
+    one_letter:
+      name: a
+      source_code_path: ./app
+    dash_at_end:
+      name: orders-
+      source_code_path: ./app
+    around_a_reference:
+      name: my_app-${workspace.current_user.short_name}
+      source_code_path: ./app
+    bad_in_prod:
+      name: ${var.app}
+      source_code_path: ./app
+    # Accepted.
+    thirty:
+      name: 1-orders-for-the-finance-team1
+      source_code_path: ./app
+    two:
+      name: ab
+      source_code_path: ./app
+    reference:
+      name: app-${workspace.current_user.short_name}
+      source_code_path: ./app
+  schemas:
+    full_name:
+      catalog_name: main
+      name: main.sales
+    # Accepted.
+    capitals:
+      catalog_name: main
+      name: Sales-2026
+  volumes:
+    space:
+      catalog_name: main
+      schema_name: default
+      name: raw files
+    slash:
+      catalog_name: main
+      schema_name: default
+      name: raw/files
+    renamed_in_prod:
+      catalog_name: main
+      schema_name: default
+      name: landing
+    # Accepted.
+    symbols:
+      catalog_name: main
+      schema_name: default
+      name: Raw-Files@é
+    unknown:
+      catalog_name: main
+      schema_name: default
+      name: ${var.volume}
+  pipelines:
+    both:
+      catalog: main
+      schema: sales
+      target: sales
+    clusters:
+      serverless: true
+      clusters:
+        - label: default
+          num_workers: 1
+    serverless_in_prod:
+      clusters:
+        - label: default
+          num_workers: 1
+    # Accepted.
+    schema_only:
+      catalog: main
+      schema: sales
+    target_only:
+      target: sales
+    empty_list:
+      serverless: true
+      clusters: []
+    own_clusters:
+      serverless: false
+      clusters:
+        - label: default
+          num_workers: 1

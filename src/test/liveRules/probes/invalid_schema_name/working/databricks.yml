@@ -1,0 +1,22 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  schemas:
+    s:
+      catalog_name: workspace
+      name: "__NAME__-X"
+  jobs:
+    probe:
+      name: __NAME__
+      performance_target: PERFORMANCE_OPTIMIZED
+      timeout_seconds: 900
+      tasks:
+        - task_key: look
+          notebook_task:
+            notebook_path: ./look.py
+            base_parameters:
+              name: ${resources.schemas.s.name}

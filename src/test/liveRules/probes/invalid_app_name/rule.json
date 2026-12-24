@@ -1,0 +1,32 @@
+{
+  "check": "invalid_app_name",
+  "issue": 238,
+  "note": "docs/checks.md#invalid_app_name: confirmed by the probe, Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "App name must contain only lowercase letters, numbers, and dashes"
+    },
+    "broken_too_long": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "App name must be between 2 and 30 characters"
+    },
+    "broken_one_character": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "App name must be between 2 and 30 characters"
+    },
+    "broken_dash_at_end": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "App name must not start or end with a dash"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

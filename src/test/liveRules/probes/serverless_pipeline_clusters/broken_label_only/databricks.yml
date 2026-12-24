@@ -1,0 +1,16 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  pipelines:
+    p:
+      name: __NAME__
+      catalog: workspace
+      schema: default
+      serverless: true
+      clusters: [{ label: default }]
+      libraries:
+        - file: { path: ./p.sql }

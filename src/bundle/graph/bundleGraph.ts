@@ -47,6 +47,7 @@ import { BUNDLE_PROBE_TARGET } from "../validateBundle.js";
 import type { NotebookHeaderRule } from "../notebookFiles.js";
 import { findTargetCheckProblems, type TargetCheckFinding } from "../targetChecks.js";
 import { findUnresolvedSettingVariables, type UnresolvedSettingVariable } from "../settingVariables.js";
+import { findRejectedSettings, type RejectedSetting } from "../rejectedSettings.js";
 import { findResourceKeyProblems, type ResourceKeyFinding } from "../resourceKeys.js";
 import { findTargetOnlyJobs, type TargetOnlyJob } from "../targetOnlyJobs.js";
 import {
@@ -444,6 +445,8 @@ export interface BundleGraph {
   targetCheckFindings?: TargetCheckFinding[];
   /** Resource keys deploy doesn't accept (#511), for the issue list. */
   resourceKeyFindings?: ResourceKeyFinding[];
+  /** Names and settings deploy rejects though validate passes (#238), for the issue list. */
+  rejectedSettings?: RejectedSetting[];
   /** Variable references outside tasks that name no declared variable (#229), for the issue list. */
   unresolvedSettingVariables?: UnresolvedSettingVariable[];
   /** Jobs only a target writes, which the structural preview doesn't check: a note in the panel's Issues list only. */
@@ -1902,6 +1905,7 @@ async function buildBundleGraph(
     // The CLI's own output, before the paths are mapped back to local files.
     targetCheckFindings: findTargetCheckProblems(cliOutput, sourceFiles, options.cliVersion),
     resourceKeyFindings: findResourceKeyProblems(cliOutput, sourceFiles, options.cliVersion),
+    rejectedSettings: findRejectedSettings(cliOutput, sourceFiles, activeTarget),
     unresolvedSettingVariables: findUnresolvedSettingVariables(cliOutput, sourceFiles, activeTarget, options.cliVersion),
     targetOnlyJobs: findTargetOnlyJobs(cliOutput, sourceIndex.keyLocationMaps),
   };
