@@ -1,0 +1,150 @@
+{
+  "bundle": {
+    "name": "setting-variables"
+  },
+  "include": [
+    "resources/settings.yml"
+  ],
+  "permissions": [
+    {
+      "level": "CAN_VIEW",
+      "user_name": "${var.viewr}"
+    }
+  ],
+  "resources": {
+    "jobs": {
+      "settings": {
+        "description": "Owned by ${var.ownr}",
+        "email_notifications": {
+          "on_failure": [
+            "team@example.com",
+            "${var.mail}"
+          ]
+        },
+        "job_clusters": [
+          {
+            "job_cluster_key": "main",
+            "new_cluster": {
+              "node_type_id": "${var.cluster.node_type}",
+              "num_workers": 1,
+              "spark_version": "16.4.x-scala2.12"
+            }
+          }
+        ],
+        "name": "settings",
+        "tags": {
+          "${var.key_is_text}": "a key is never filled in",
+          "chained": "${var.passes_it_on}",
+          "declared": "${var.owner}",
+          "escaped": "$${var.kept_as_text}",
+          "unset": "${var.no_default}"
+        },
+        "tasks": [
+          {
+            "job_cluster_key": "main",
+            "notebook_task": {
+              "base_parameters": {
+                "region": "${var.regon}"
+              },
+              "notebook_path": "../src/notebook.py"
+            },
+            "task_key": "checked_with_the_task"
+          }
+        ]
+      }
+    },
+    "pipelines": {
+      "orders": {
+        "catalog": "${var.clustr.node_type_id}",
+        "configuration": {
+          "pipelines.region": "${var.regions[3]}"
+        },
+        "libraries": [
+          {
+            "file": {
+              "path": "../src/orders.sql"
+            }
+          }
+        ],
+        "name": "orders",
+        "schema": "default",
+        "serverless": true
+      }
+    },
+    "volumes": {
+      "files": {
+        "catalog_name": "main",
+        "comment": "Written by ${var} in the export script",
+        "name": "files",
+        "schema_name": "default"
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "resources": {
+        "jobs": {
+          "shared_job": {
+            "name": "shared ${var.typo_in_anchor}"
+          }
+        }
+      }
+    },
+    "prod": {
+      "resources": {
+        "jobs": {
+          "settings": {
+            "description": "Replaced in prod",
+            "tags": {
+              "only_prod": "${var.typo_in_prod_tag}"
+            }
+          }
+        }
+      },
+      "variables": {
+        "owner": {
+          "default": "${var.typo_in_prod}"
+        }
+      }
+    },
+    "staging": {
+      "resources": {
+        "jobs": {
+          "shared_job": {
+            "name": "shared ${var.typo_in_anchor}"
+          }
+        }
+      }
+    }
+  },
+  "variables": {
+    "cluster": {
+      "default": {
+        "node_type_id": "i3.xlarge"
+      },
+      "type": "complex"
+    },
+    "no_default": {
+      "description": "Declared, with no value. The CLI asks for one, so it isn't listed here."
+    },
+    "owner": {
+      "default": "data-platform"
+    },
+    "passes_it_on": {
+      "default": "${var.only_here}"
+    },
+    "regions": {
+      "default": [
+        "eu-west-1"
+      ],
+      "type": "complex"
+    },
+    "unused": {
+      "default": "${var.typo_in_default}"
+    }
+  },
+  "workspace": {
+    "profile": "${var.typo_in_profile}"
+  }
+}

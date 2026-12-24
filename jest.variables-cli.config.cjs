@@ -9,6 +9,8 @@ module.exports = {
     "<rootDir>/src/test/integration/variablesCli.integration.test.ts",
     // Variable loops (#228), each case against the CLI itself.
     "<rootDir>/src/test/integration/variableLoopsCli.integration.test.ts",
+    // Misspelled variables outside tasks (#229), each case against the CLI itself.
+    "<rootDir>/src/test/integration/settingVariablesCli.integration.test.ts",
   ],
   testTimeout: 120_000,
 };

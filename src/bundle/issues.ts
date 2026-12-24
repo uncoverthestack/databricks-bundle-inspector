@@ -14,6 +14,7 @@ import type { ValidationIssue } from "./validateBundle.js";
 import type { FileReference, TaskNodeData } from "./resources/task.js";
 import { FILE_EXTENSIONS, type RunTarget, type TaskValueUsage } from "./taskFileDetections.js";
 import { unresolvedVariableForTarget } from "./targetResolution.js";
+import { rejectedVariable, suggestReference } from "./settingVariables.js";
 import { notebookHeaderFor, NOTEBOOK_MARKER_RULE_CLI_VERSION, type NotebookHeaderRule, type NotebookPathProblem } from "./notebookFiles.js";
 import { createSyncExclusion, ignoreFileLabel, syncsFromBundleRoot, type SyncExclusion, type UploadSyncLimitation } from "./syncRules.js";
 import { globSync, hasGlobCharacters } from "./goGlob.js";
@@ -877,6 +878,8 @@ function buildInspectorIssuesIndexed(
         (graph.effectiveSync?.paths?.length ? true : syncsFromBundleRoot(bundleRoot, parsedBundle.sync))));
   // The paths missing_file reports, as written and resolved, to drop the CLI's own line for them.
   const missingFileKeys = new Set<string>();
+  /** The variables an unresolved_variable finding names, so the CLI's own line for one isn't listed too. */
+  const unresolvedVariables = new Set<string>();
   const syncExclusionOf = syncRulesApply
     ? createSyncExclusion(bundleRoot, effectiveSync, graph.syncExcludeOrigins, {
         ...(graph.syncPathFolders ? { syncPathFolders: graph.syncPathFolders } : {}),
@@ -1121,18 +1124,16 @@ function buildInspectorIssuesIndexed(
       // A defined variable whose value uses one that has no value: name that one.
       const missing = unresolved.cause?.kind === "missing" && unresolved.cause.variable !== ref.variableName
         ? unresolved.cause.variable : undefined;
+      unresolvedVariables.add(missing ?? ref.variableName);
       issues.push({
         id: `unresolved-var:${task.id}:${ref.yamlPath}:${ref.variableName}`,
         severity: "error",
         kind: "unresolved_variable",
         title: "Unresolved variable",
-        detail: missing ? `${ref.variableName} (its value uses ${missing}, which has no value)` : ref.variableName,
+        ...unresolvedVariableText(parsedBundle, ref.variableName, missing),
         taskId: task.id,
         taskName: task.displayName,
         yamlPath: ref.yamlPath,
-        fixHint: missing
-          ? `Give the variable ${missing} a value in the bundle, or change the value of ${ref.variableName} so it doesn't use it.`
-          : "Define the variable in the bundle or replace the reference.",
         ...issueLocation(
           ref.sourceFile || sourceFileForTask(task),
           ref.sourceLine || undefined,
@@ -1246,6 +1247,8 @@ function buildInspectorIssuesIndexed(
     }
   }
 
+  issues.push(...settingVariableIssues(graph, parsedBundle, bundleRoot, unresolvedVariables));
+
   for (const [issueIndex, issue] of validationIssues.entries()) {
     for (const [diagnosticIndex, diagnostic] of (
       issue.diagnostics ?? []
@@ -1263,6 +1266,9 @@ function buildInspectorIssuesIndexed(
       // From CLI v1.33.0 it names a key resource_key_has_dot already names, with a new name for it (#577).
       const rejectedKey = rejectedResourceKey(diagnostic.message ?? "");
       if (rejectedKey !== undefined && graph.resourceKeyFindings?.some((finding) => finding.key === rejectedKey)) continue;
+      // The CLI stops at the first unresolved variable and names no line; unresolved_variable has it (#229).
+      const rejected = rejectedVariable(diagnostic.message ?? "");
+      if (rejected !== undefined && unresolvedVariables.has(rejected)) continue;
       const normalized = validationDiagnosticIssue(issue, diagnostic);
       const resourceId = resourceIdFromYamlPath(diagnostic.yamlPath);
       issues.push({
@@ -1456,6 +1462,76 @@ function targetCheckIssues(graph: BundleGraph, bundleRoot: string): InspectorIss
       fixHint: finding.fixHint,
       yamlPath: finding.yamlPath,
       ...(finding.resourceId ? { resourceId: finding.resourceId } : {}),
+      ...issueLocation(file, line, column),
+    };
+  });
+}
+
+/** What an unresolved variable's finding says, in a task or in any other setting. */
+function unresolvedVariableText(
+  parsedBundle: ParsedBundleConfig,
+  variable: string,
+  missing: string | undefined,
+): { detail: string; fixHint: string } {
+  if (missing) {
+    return {
+      detail: `${variable} (its value uses ${missing}, which has no value)`,
+      fixHint: `Give the variable ${missing} a value in the bundle, or change the value of ${variable} so it doesn't use it.`,
+    };
+  }
+  const suggestion = suggestReference(parsedBundle, variable);
+  return {
+    detail: variable,
+    fixHint: suggestion
+      ? `Did you mean \${var.${suggestion}}? Otherwise define the variable in the bundle.`
+      : "Define the variable in the bundle or replace the reference.",
+  };
+}
+
+/**
+ * Variable references outside tasks that name no declared variable (#229), and a reference
+ * with no name at all (#1163).
+ *
+ * @param reported The variables a task's finding already names. The ones listed here are added.
+ */
+function settingVariableIssues(
+  graph: BundleGraph,
+  parsedBundle: ParsedBundleConfig,
+  bundleRoot: string,
+  reported: Set<string>,
+): InspectorIssue[] {
+  const all = graph.unresolvedSettingVariables ?? [];
+  const used = all.filter((found) => !found.inVariable || found.variable === "");
+  for (const { variable, missing } of used) reported.add(missing ?? variable);
+  // A variable's own value or description is listed only when nothing that uses it is, so one
+  // mistake is listed once. One that only passes another variable's mistake on is left out.
+  const definitions = all.filter((found) => found.inVariable && found.variable !== "" && !found.missing && !reported.has(found.variable));
+  for (const { variable } of definitions) reported.add(variable);
+  const findings = [...used, ...definitions];
+  // A setting reached through an alias has no line: the finding goes on databricks.yml.
+  const bundleFile = findings.some((finding) => !finding.location)
+    ? path.join(bundleRoot, readIncludeEntries(bundleRoot).file ?? "databricks.yml")
+    : undefined;
+  return findings.map(({ variable, missing, yamlPath, resourceId, targets, location }) => {
+    const { file = bundleFile, line, column } = location ?? {};
+    const { detail, fixHint } = variable
+      ? unresolvedVariableText(parsedBundle, variable, missing)
+      : {
+          detail: "${var} names no variable",
+          fixHint: "Add the variable's name, as in ${var.catalog}. To keep the text as written, use $${var} (Databricks CLI v1.15.0 or later).",
+        };
+    const where = targets.length > 0
+      ? ` (${targets.length === 1 ? "target" : "targets"} ${targets.map((target) => `"${target}"`).join(", ")})`
+      : "";
+    return {
+      id: `unresolved-var:${yamlPath}:${variable}`,
+      severity: "error",
+      kind: "unresolved_variable",
+      title: "Unresolved variable",
+      detail: `${detail}${where}`,
+      ...(resourceId ? { resourceId } : {}),
+      yamlPath,
+      fixHint,
       ...issueLocation(file, line, column),
     };
   });
