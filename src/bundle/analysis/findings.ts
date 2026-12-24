@@ -43,6 +43,8 @@ export const INSPECTOR_ISSUE_KINDS = [
   "unknown_task_reference",
   "task_reference_needs_quotes",
   "reference_needs_backticks",
+  "invalid_date_arithmetic",
+  "date_arithmetic_passed_as_text",
   "environment_on_legacy_compute",
   "environment_on_run_job_task",
   "multiple_task_types",

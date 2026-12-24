@@ -1483,6 +1483,77 @@ describe("a job_completion trigger beside another type (#1215)", () => {
   });
 });
 
+// Every field was deployed live on CLI v1.33.0, 2026-12-24, and what a task got was read back.
+describe("date arithmetic a job can't work out (#1216)", () => {
+  const TEXT = "{{job.start_time - 1.day.iso_date}}";
+  const REFUSED = "{{(job.start_time - 1day).iso_date}}";
+  const RIGHT = "{{(job.start_time - 1.day).iso_date}}";
+  const job = (task: string, parameters = "") => check(`resources:\n  jobs:\n    j:\n${parameters}      tasks:\n        - task_key: t\n          ${task}\n`);
+  const FIELDS = (value: string): [string, string][] => [
+    ["a notebook parameter", `notebook_task: { notebook_path: ./a, base_parameters: { d: "${value}" } }`],
+    ["a Python script's parameter", `spark_python_task: { python_file: ./a.py, parameters: ["${value}"] }`],
+    ["a SQL parameter", `sql_task: { warehouse_id: w, file: { path: ./a.sql }, parameters: { d: "${value}" } }`],
+    ["a wheel's parameter", `python_wheel_task: { package_name: a, entry_point: b, parameters: ["${value}"] }`],
+    ["a wheel's named parameter", `python_wheel_task: { package_name: a, entry_point: b, named_parameters: { d: "${value}" } }`],
+    ["a dbt command", `dbt_task: { commands: ["dbt run --vars ${value}"] }`],
+    ["a loop's inner task", `for_each_task: { inputs: "[1]", task: { task_key: i, notebook_task: { notebook_path: ./a, base_parameters: { d: "${value}" } } } }`],
+  ];
+
+  test.each(FIELDS(TEXT))("%s gets the text", (_field, task) => {
+    expect(summary(job(task))).toEqual([`date_arithmetic_passed_as_text @6: ${TEXT} may be passed on as plain text, not as a date. Did you mean ${RIGHT}?`]);
+  });
+
+  test.each(FIELDS(REFUSED))("deploy refuses %s", (_field, task) => {
+    expect(summary(job(task))).toEqual([`invalid_date_arithmetic @6: ${REFUSED} may make deploy fail: Databricks can't work out this date. Did you mean ${RIGHT}?`]);
+  });
+
+  test.each(FIELDS(RIGHT))("near miss (invalid_date_arithmetic, date_arithmetic_passed_as_text): the right form in %s", (_field, task) => {
+    expect(job(task)).toEqual([]);
+  });
+
+  test.each(["left", "right"])("a condition's %s side refuses the text too", (side) => {
+    const findings = job(`condition_task: { op: EQUAL_TO, ${side}: "${TEXT}", ${side === "left" ? "right" : "left"}: x }`);
+    expect(kinds(findings)).toEqual(["invalid_date_arithmetic"]);
+    expect(findings[0]!.fixHint).toBe(`Write ${RIGHT}. Deploy fails with "'${TEXT}' is unknown."`);
+  });
+
+  test("a Run Job parameter deploys: the other job gets the text, or the run fails", () => {
+    const call = (value: string) => job(`run_job_task: { job_id: 1, job_parameters: { d: "${value}" } }`)[0]!;
+    expect([call(TEXT).kind, call(REFUSED).kind]).toEqual(["date_arithmetic_passed_as_text", "invalid_date_arithmetic"]);
+    expect(call(REFUSED).title).toContain("may make the run fail");
+    expect(call(REFUSED).fixHint).toContain('Deploy passes, then task "t" fails with "Unexpected error while resolving references".');
+    expect(job(`run_job_task: { job_id: 1, job_parameters: { d: "${RIGHT}" } }`)).toEqual([]);
+  });
+
+  test("a job parameter's default is read too, on its own line", () => {
+    const defaults = (value: string) => job("notebook_task: { notebook_path: ./a }", `      parameters:\n        - name: day\n          default: "${value}"\n`);
+    expect(defaults(TEXT).map(({ kind, taskKey, location }) => [kind, taskKey, location?.line])).toEqual([["date_arithmetic_passed_as_text", undefined, 6]]);
+    expect(kinds(defaults(REFUSED))).toEqual(["invalid_date_arithmetic"]);
+    expect(defaults(RIGHT)).toEqual([]);
+  });
+
+  test("near miss (date_arithmetic_passed_as_text): a job parameter of the same name replaces the text; deploy still refuses a refused form", () => {
+    const named = (value: string) => job(`notebook_task: { notebook_path: ./a, base_parameters: { d: "${value}" } }`, "      parameters: [{ name: d, default: x }]\n");
+    expect(named(TEXT)).toEqual([]);
+    expect(kinds(named(REFUSED))).toEqual(["invalid_date_arithmetic"]);
+  });
+
+  test("the same mistake in two parameters of a task is told once, and the fix fits the mistake", () => {
+    const hint = (value: string) => job(`notebook_task: { notebook_path: ./a, base_parameters: { d: "${value}", e: "${value}" } }`).map(({ fixHint }) => fixHint);
+    expect(hint("{{job.parameters.x - 1.day}}")).toEqual([expect.stringMatching(/^Read the job parameter in the task's code and shift the date there/)]);
+    expect(hint("{{(job.start_time - {{job.id}}.days).iso_date}}")).toEqual([expect.stringMatching(/^Write the number itself/)]);
+    expect(hint("{{(job.start_time - 1.day - 1.hour).iso_date}}")).toEqual([expect.stringMatching(/^Write it like \{\{\(job\.start_time - 1\.day\)\.iso_date\}\}/)]);
+  });
+
+  test("near miss: a reference inside a loop's list is told once, by the loop's own finding", () => {
+    for (const value of [TEXT, REFUSED]) expect(kinds(job(`for_each_task: { inputs: '["${value}"]', task: { task_key: i, notebook_task: { notebook_path: ./a } } }`))).toEqual(["for_each_inputs_not_array"]);
+  });
+
+  test("near miss: a task's description is only text", () => {
+    expect(job(`description: "${REFUSED}"\n          notebook_task: { notebook_path: ./a }`)).toEqual([]);
+  });
+});
+
 describe("the triggers list (#261)", () => {
   const PERIODIC = "- periodic: { interval: 1, unit: DAYS }";
   const job = (lines: string[]) => check(`resources:\n  jobs:\n    j:\n${lines.map((l) => `      ${l}\n`).join("")}`);
