@@ -512,7 +512,7 @@ const whatADeployDoes: Case[] = [
   ["the same value through a variable", NOTHING, deployed("volumes", "v", { catalog_name: "${var.c}" })],
   ["a volume renamed", lost(row("~ volumes.v.name")), deployed("volumes", "v", { name: "v2" })],
   ["a volume's comment", row("+ volumes.v.comment"), deployed("volumes", "v", { comment: "x" })],
-  ["a volume that prevent_destroy keeps", lost({ rows: { "~ volumes.v.schema_name": "all", "+ volumes.v.lifecycle": "all" } }), deployed("volumes", "v", { schema_name: "hr", lifecycle: { prevent_destroy: true } })],
+  ["a volume that prevent_destroy protects", lost({ rows: { "~ volumes.v.schema_name": "all", "+ volumes.v.lifecycle": "all" }, warnings: { "volumes.v.schema_name": "mayStopDeploy" } }), deployed("volumes", "v", { schema_name: "hr", lifecycle: { prevent_destroy: true } })],
   ["a volume taken out", lost(row("- volumes.v", "mayBeDeleted")), edit(
     { ...SPLIT, "resources/v.yml": JSON.stringify({ resources: { volumes: { v: { catalog_name: "c", schema_name: "s", name: "v" } } } }) },
     { "resources/v.yml": null },

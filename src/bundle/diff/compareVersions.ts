@@ -6,7 +6,7 @@ import { bundleSettingChanges, editedName, isSensitive } from "./bundleSettingCh
 import { isCliDefault, withNewServingNames, withOldServingNames } from "./cliRewrites.js";
 import { compareValues, sameValue, type SameValue, type ValueChange } from "./compareValues.js";
 import { editOf, withLocation } from "./edits.js";
-import { mayBeDeleted, mayBeRecreated, orderCanRecreate } from "./deployWarnings.js";
+import { mayBeDeleted, orderCanRecreate, recreateWarning } from "./deployWarnings.js";
 import { layerOf } from "./layers.js";
 import { ChangedFiles, changeBehind, fileUses, listedFiles, useKey, type FileUse, type Links, type NotUploaded } from "./fileChanges.js";
 import { isOnlyReordered } from "./unorderedLists.js";
@@ -191,10 +191,11 @@ function settingChange(
   oldNamesIn: DiffVersion | undefined,
 ): Omit<BundleChange, "targets" | "resource" | "layer"> {
   const { path, before, after } = value;
+  const warning = recreateWarning(resource.type, value, newBody, versions.cliVersion, same);
   return {
     ...editOf(versions, target, resource, value, (version) => (version === oldNamesIn ? withOldServingNames(path) : path)),
     ...(resource.type === "jobs" ? { jobPart: jobPart(path, after ?? before) } : {}),
-    ...(mayBeRecreated(resource.type, value, newBody, versions.cliVersion, same) ? { warning: "mayBeRecreated" as const } : {}),
+    ...(warning ? { warning } : {}),
   };
 }
 
