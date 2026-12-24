@@ -89,7 +89,7 @@ describe("BundlesTreeProvider", () => {
     const asked: string[] = [];
     const tree = new BundlesTreeProvider(() => ["/w/a", "/w/b", "/w/plain"].map(bundle), { light: {} as never, dark: {} as never }, (root) => {
       asked.push(root);
-      return root === "/w/plain" ? undefined : { start: { branch: "main", leftIt: true, others: [] } };
+      return root === "/w/plain" ? undefined : { start: { branch: "main", ref: "refs/heads/main", leftIt: true, others: [] } };
     });
     const [a, , plain] = tree.getChildren();
     for (const element of tree.getChildren()) tree.getTreeItem(element);
@@ -101,7 +101,7 @@ describe("BundlesTreeProvider", () => {
     expect(row).toMatchObject({
       label: "Changes",
       description: "vs main",
-      contextValue: "changes",
+      contextValue: "changes.pick",
       tooltip: "Compares this bundle with where your branch left main. Click to see what changed.",
       command: { command: "databricksBundleInspector.sidebar.openChanges", arguments: [{ kind: "changes", root: "/w/a" }] },
     });
@@ -109,7 +109,7 @@ describe("BundlesTreeProvider", () => {
 
   const develop = { name: "develop", ref: "refs/heads/develop", isOnServer: false };
   test.each<[string, RowStart, string, boolean]>([
-    ["vs trunk", { start: { branch: "trunk", ref: "refs/remotes/azure/trunk", leftIt: true, others: [] } }, "Compares this bundle with where your branch left trunk. Click to see what changed.", false],
+    ["vs trunk", { start: { branch: "trunk", ref: "refs/remotes/azure/trunk", leftIt: true, others: [] } }, "Compares this bundle with where your branch left trunk. Click to see what changed.", true],
     ["vs develop", { start: { branch: "main", leftIt: true, others: [] }, picked: develop }, "Compares this bundle with the last commit shared with develop. Click to see what changed.", true],
     ["vs last commit", { start: { leftIt: false, isLastCommit: true, others: [] } }, "Compares this bundle with your last commit. Click to see what changed.", false],
     ["pick a branch", { start: { leftIt: false, others: [develop] } }, "This repository has no main or master branch. Click to pick the branch to compare this bundle with.", true],
