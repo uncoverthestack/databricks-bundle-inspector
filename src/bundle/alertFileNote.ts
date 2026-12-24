@@ -3,24 +3,15 @@
  * and the file is uploaded, but the run fails with "Alert with id or folder node internal name
  * '<id>' not found" until something has read that alert once. Defining the same file under
  * `resources.alerts` changes nothing while the step still names the file; using the ID of the
- * defined alert works (live, CLI v1.33.0, serverless, 2026-12-24, 4 fresh deploys of each). The
+ * defined alert works (live, CLI v1.33.0, serverless, 2026-12-24, 8 fresh deploys of each). The
  * bundle doesn't say whether the alert has been read before, so this is a note, not a warning.
  */
 import path from "node:path";
 import type { InspectorIssue } from "./analysis/findings.js";
 import type { BundleGraph, BundleGraphNode, ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { issueLocation } from "./issueParts.js";
+import { resourcePath } from "./resourcePathChecks.js";
 import { relativeFrom, type AlertFile } from "./resources/task.js";
-
-/** The bundle's own alert made from this file. The CLI counts `file_path` from the bundle folder once a target is picked. */
-function definedFrom(graph: BundleGraph, file: string, bundleRoot: string): BundleGraphNode | undefined {
-  return graph.nodes.find((node) => {
-    const written = node.resourceGroup === "alerts" ? (node.data as { file_path?: unknown } | undefined)?.file_path : undefined;
-    if (typeof written !== "string" || !written) return false;
-    const yamlFile = node.fieldFiles?.file_path ?? node.sourceFile;
-    return [bundleRoot, ...(yamlFile ? [path.dirname(yamlFile)] : [])].some((folder) => path.resolve(folder, written) === file);
-  });
-}
 
 /** A key for the alert from its file's name. The CLI wants a key used once across all resource types. */
 function freeKey(graph: BundleGraph, parsedBundle: ParsedBundleConfig, file: string): string {
@@ -42,9 +33,8 @@ export function alertFileNote(
   parsedBundle: ParsedBundleConfig,
   task: BundleGraphNode,
   file: AlertFile,
-  bundleRoot: string,
 ): InspectorIssue {
-  const defined = definedFrom(graph, file.resolvedPath, bundleRoot);
+  const defined = graph.nodes.find((node) => node.resourceGroup === "alerts" && resourcePath(node)?.resolvedPath === file.resolvedPath);
   const key = defined ? defined.id.split(".").pop()! : freeKey(graph, parsedBundle, file.resolvedPath);
   const use = `alert_id: \${resources.alerts.${key}.id} on this task, in place of workspace_path.`;
   return {
@@ -59,8 +49,8 @@ export function alertFileNote(
     yamlPath: file.yamlPath,
     fixHint: defined
       ? `Set ${use}`
-      : `Add an alert "${key}" under resources.alerts in this file, with display_name, warehouse_id and file_path: ` +
-        `${relativeFrom(path.dirname(file.sourceFile), file.resolvedPath)}. Then set ${use}`,
+      : `Add an alert "${key}" under resources.alerts${file.sourceFile ? " in this file" : ""}, with display_name, warehouse_id and file_path: ` +
+        `${file.sourceFile ? relativeFrom(path.dirname(file.sourceFile), file.resolvedPath) : file.path}. Then set ${use}`,
     ...issueLocation(file.sourceFile, file.sourceLine || undefined, file.sourceColumn),
   };
 }

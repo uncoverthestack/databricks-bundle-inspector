@@ -1,0 +1,215 @@
+{
+  "bundle": {
+    "deployment": {
+      "lock": {
+        "enabled": false
+      }
+    },
+    "environment": "dev",
+    "mode": "development",
+    "name": "alert_file_in_job",
+    "target": "dev"
+  },
+  "include": [
+    "resources/alerts.yml",
+    "resources/job.yml"
+  ],
+  "presets": {
+    "jobs_max_concurrent_runs": 4,
+    "name_prefix": "[dev me] ",
+    "pipelines_development": true,
+    "tags": {
+      "dev": "me"
+    },
+    "trigger_pause_status": "PAUSED"
+  },
+  "resources": {
+    "alerts": {
+      "sales": {
+        "display_name": "[dev me] Another alert called sales",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "file_path": "src/other.dbalert.json",
+        "parent_path": "/Workspace/Users/me@example.com/.bundle/alert_file_in_job/dev/resources",
+        "query_text": "SELECT 2 AS total\n",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "abc123"
+      },
+      "stock": {
+        "display_name": "[dev me] Stock",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "file_path": "src/stock.dbalert.json",
+        "parent_path": "/Workspace/Users/me@example.com/.bundle/alert_file_in_job/dev/resources",
+        "query_text": "SELECT 2 AS total\n",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "abc123"
+      }
+    },
+    "jobs": {
+      "from_git": {
+        "deployment": {
+          "kind": "BUNDLE",
+          "metadata_file_path": "/Workspace/Users/me@example.com/.bundle/alert_file_in_job/dev/state/metadata.json"
+        },
+        "edit_mode": "UI_LOCKED",
+        "format": "MULTI_TASK",
+        "git_source": {
+          "git_branch": "main",
+          "git_provider": "gitHub",
+          "git_url": "https://github.com/acme/demo"
+        },
+        "max_concurrent_runs": 4,
+        "name": "[dev me] from_git",
+        "queue": {
+          "enabled": true
+        },
+        "tags": {
+          "dev": "me"
+        },
+        "tasks": [
+          {
+            "alert_task": {
+              "warehouse_id": "abc123",
+              "workspace_path": "../src/sales.dbalert.json"
+            },
+            "task_key": "git_step"
+          }
+        ]
+      },
+      "nightly": {
+        "deployment": {
+          "kind": "BUNDLE",
+          "metadata_file_path": "/Workspace/Users/me@example.com/.bundle/alert_file_in_job/dev/state/metadata.json"
+        },
+        "edit_mode": "UI_LOCKED",
+        "format": "MULTI_TASK",
+        "max_concurrent_runs": 4,
+        "name": "[dev me] nightly",
+        "queue": {
+          "enabled": true
+        },
+        "tags": {
+          "dev": "me"
+        },
+        "tasks": [
+          {
+            "alert_task": {
+              "warehouse_id": "abc123",
+              "workspace_path": "/Workspace/Users/me@example.com/.bundle/alert_file_in_job/dev/files/src/stock.dbalert.json"
+            },
+            "task_key": "also_defined"
+          },
+          {
+            "alert_task": {
+              "alert_id": "${resources.alerts.stock.id}",
+              "warehouse_id": "abc123"
+            },
+            "task_key": "by_id"
+          },
+          {
+            "alert_task": {
+              "warehouse_id": "abc123",
+              "workspace_path": "/Workspace/Users/me@example.com/.bundle/alert_file_in_job/dev/files/src/by_upload.dbalert.json"
+            },
+            "task_key": "by_upload_path"
+          },
+          {
+            "alert_task": {
+              "warehouse_id": "abc123",
+              "workspace_path": "/Workspace/Users/me@example.com/.bundle/alert_file_in_job/dev/files/src/by_variable.dbalert.json"
+            },
+            "task_key": "by_variable"
+          },
+          {
+            "alert_task": {
+              "warehouse_id": "abc123",
+              "workspace_path": "/Workspace/Shared/low.dbalert.json"
+            },
+            "task_key": "elsewhere"
+          },
+          {
+            "alert_task": {
+              "warehouse_id": "abc123",
+              "workspace_path": "/Workspace/Users/me@example.com/.bundle/alert_file_in_job/dev/files/src/sales.dbalert.json"
+            },
+            "task_key": "file_only"
+          },
+          {
+            "for_each_task": {
+              "inputs": "[1, 2]",
+              "task": {
+                "alert_task": {
+                  "warehouse_id": "abc123",
+                  "workspace_path": "/Workspace/Users/me@example.com/.bundle/alert_file_in_job/dev/files/src/in_loop.dbalert.json"
+                },
+                "task_key": "in_loop"
+              }
+            },
+            "task_key": "loop"
+          },
+          {
+            "alert_task": {
+              "warehouse_id": "abc123",
+              "workspace_path": "/Workspace/Users/me@example.com/.bundle/alert_file_in_job/dev/files/src/nightly.dbalert.json"
+            },
+            "task_key": "same_name_as_the_job"
+          }
+        ]
+      }
+    }
+  },
+  "sync": {
+    "paths": [
+      "."
+    ]
+  },
+  "variables": {
+    "alert_file": {
+      "default": "../src/by_variable.dbalert.json",
+      "value": "../src/by_variable.dbalert.json"
+    },
+    "warehouse": {
+      "default": "abc123",
+      "value": "abc123"
+    }
+  },
+  "workspace": {
+    "artifact_path": "/Workspace/Users/me@example.com/.bundle/alert_file_in_job/dev/artifacts",
+    "current_user": {
+      "domain_friendly_name": "me",
+      "short_name": "me",
+      "userName": "me@example.com"
+    },
+    "file_path": "/Workspace/Users/me@example.com/.bundle/alert_file_in_job/dev/files",
+    "resource_path": "/Workspace/Users/me@example.com/.bundle/alert_file_in_job/dev/resources",
+    "root_path": "/Workspace/Users/me@example.com/.bundle/alert_file_in_job/dev",
+    "state_path": "/Workspace/Users/me@example.com/.bundle/alert_file_in_job/dev/state"
+  }
+}

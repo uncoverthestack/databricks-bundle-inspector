@@ -18,7 +18,7 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 
 - [Files and paths](#files-and-paths): `missing_file`, `notebook_missing_extension`, `missing_pipeline_source`, `unsupported_pipeline_file`, `missing_library`, `not_a_notebook`, `file_is_a_notebook`, `notebook_byte_order_mark`, `path_is_a_folder`, `excluded_from_sync`, `path_not_checked`, `same_workspace_path`, `file_scan_failed`, `check_incomplete`
 - [`include`](#include): `include_matches_nothing`, `resource_not_included`
-- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `triggers_with_legacy_trigger`, `continuous_trigger_combined`, `too_many_triggers`, `unknown_task_reference`, `task_reference_needs_quotes`, `reference_needs_backticks`, `environment_on_legacy_compute`, `environment_on_run_job_task`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `task_without_type`, `task_reference_not_upstream`, `input_outside_for_each`, `input_key_not_in_loop_items`, `condition_task_in_for_each`, `run_job_unknown_job`, `condition_operand_not_number`, `condition_default_not_number`, `condition_op_invalid`, `condition_operand_missing`, `outcome_without_condition`, `invalid_outcome`, `outcome_missing`, `depends_on_both_outcomes`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `for_each_run_job_concurrency`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `run_job_parameter_singular`, `run_job_parameter_reference_with_dot`, `run_job_notebook_params_reference`, `run_job_notebook_params_rejected`, `run_job_reference_singular_plural`, `reference_singular_plural`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `continuous_pipeline_in_job`, `job_only_in_target`, `alert_column_not_found`
+- [Jobs](#jobs): `unknown_task_dependency`, `task_dependency_loop`, `duplicate_task_key`, `task_key_case_mismatch`, `duplicate_job_parameter`, `environment_version_missing`, `unknown_environment_key`, `environments_not_checked`, `project_environment_version_missing`, `project_environment_version_unsupported`, `project_environment_conflict`, `multiple_job_triggers`, `multiple_trigger_types`, `triggers_with_legacy_trigger`, `continuous_trigger_combined`, `too_many_triggers`, `unknown_task_reference`, `task_reference_needs_quotes`, `reference_needs_backticks`, `environment_on_legacy_compute`, `environment_on_run_job_task`, `multiple_task_types`, `serverless_task_libraries`, `cluster_setting_dropped`, `invalid_job_parameter_name`, `invalid_task_key`, `task_without_type`, `task_reference_not_upstream`, `input_outside_for_each`, `input_key_not_in_loop_items`, `condition_task_in_for_each`, `run_job_unknown_job`, `condition_operand_not_number`, `condition_default_not_number`, `condition_op_invalid`, `condition_operand_missing`, `outcome_without_condition`, `invalid_outcome`, `outcome_missing`, `depends_on_both_outcomes`, `for_each_inputs_not_array`, `for_each_inputs_too_long`, `for_each_run_job_concurrency`, `unknown_job_parameter`, `run_job_parameter_not_declared`, `run_job_parameter_singular`, `run_job_parameter_reference_with_dot`, `run_job_notebook_params_reference`, `run_job_notebook_params_rejected`, `run_job_reference_singular_plural`, `reference_singular_plural`, `job_parameter_reference_with_dot`, `job_parameter_in_default`, `dollar_job_parameter_reference`, `pipeline_selection_not_found`, `continuous_pipeline_in_job`, `job_only_in_target`, `alert_column_not_found`, `alert_file_in_job`
 - [Compute](#compute): `runtime_end_of_support`
 - [Code in notebooks and files](#code-in-notebooks-and-files): `widget_not_set`, `unused_parameter`, `parameters_not_checked`, `parameter_name_case`, `sql_parameter_not_set`, `sql_parameter_quoted`, `sql_parameter_as_name`, `schema_renamed_in_target`, `task_value_unknown_task`, `task_value_not_upstream`, `task_value_from_other_branch`, `task_value_from_condition_task`, `task_value_from_disabled_task`, `task_value_key_not_set`, `task_value_not_primitive`, `secret_scope_name_mismatch`, `run_target_not_found`, `run_shares_cell`, `warehouse_notebook_not_sql`, `pipeline_setting_not_set`
 - [Bundle configuration](#bundle-configuration): `missing_bundle_name`, `empty_bundle_name_in_root_path`, `wheel_artifact_without_build`, `unresolved_variable`, `variable_reference_loop`, `resource_key_has_dot`, `internal_resource_set`, `resource_not_defined`, `variable_in_auth_field`, `variable_in_bundle_name`, `invalid_engine`, `terraform_engine_removed`, `terraform_setting_has_no_effect`, `script_no_content`, `variable_in_script_content`, `script_env_reference_not_resolved`, `invalid_app_name`, `invalid_schema_name`, `invalid_volume_name`, `pipeline_schema_and_target`, `serverless_pipeline_clusters`, `secret_value_not_variable`, `secret_variable_has_default`, `cli_diagnostic`, `unknown_or_deprecated_field`, `unknown_task_type`, `git_source_not_recommended`, `unused_ignore_comment`, `inspector_check_failed`
@@ -805,6 +805,36 @@ An alert's condition names a column its query doesn't return.
 - **Fix:** use the name of a column the query returns, as it is written there. The finding suggests one when it can.
 - **Checked fields:** `evaluation.source.name`, and `evaluation.threshold.column.name` when the threshold is another column.
 - **Limits:** judged only when every column the query returns has a name the inspector reads. Not judged: `*`, a column left unnamed such as `count(*)` (Databricks names it `count(1)`), `UNION` and other set operations, pipe syntax, more than one statement, a query or name written with a variable, and alerts set by `file_path` (`.dbalert.json`).
+
+### `alert_file_in_job`
+
+A job's alert step names an alert file in the bundle, so the job may not find it.
+
+- **Severity:** note.
+- **When it fails:** the job run. `bundle validate` and `bundle deploy` pass, and the workspace shows the uploaded file as an alert. But the run fails with "Alert with id or folder node internal name '...' not found" until something has read that alert once. After that it runs, also when the file is changed and deployed again.
+- **Example:** `alert_task.workspace_path: ./sales.dbalert.json`.
+- **Fix:** define the alert in the bundle and use its ID. Both parts are needed: a step that still names the file fails even when the alert is defined.
+
+  ```yaml
+  resources:
+    alerts:
+      sales:
+        display_name: Sales
+        warehouse_id: ${var.warehouse}
+        file_path: ./sales.dbalert.json
+    jobs:
+      nightly:
+        tasks:
+          - task_key: check_sales
+            alert_task:
+              alert_id: ${resources.alerts.sales.id}
+              warehouse_id: ${var.warehouse}
+  ```
+
+- **Why a note:** the bundle doesn't say whether someone has already opened the alert in the workspace, and then the job runs.
+- **Suggested name:** from the file's name. When another resource of the bundle already uses it, `_alert` is added, because the Databricks CLI wants each key used once.
+- **Checked:** by deploying and running, Databricks CLI v1.33.0, serverless SQL warehouse, 2026-12-24, in two workspaces. Naming the file failed in 8 of 8 new deploys, and in 8 of 8 with the alert defined too. Using the ID ran in 8 of 8. Reading the alert with `databricks alerts-v2 get-alert` made the job run in 7 of 7. Not tested: whether opening it in the browser does the same.
+- **Limits:** only a file in the bundle, and not in a job with a `git_source`. In the structural preview, a path from a variable isn't judged; with a target picked it is.
 
 ## Compute
 

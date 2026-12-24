@@ -1,0 +1,130 @@
+{
+  "bundle": {
+    "name": "alert_file_in_job"
+  },
+  "include": [
+    "resources/alerts.yml",
+    "resources/job.yml"
+  ],
+  "resources": {
+    "alerts": {
+      "sales": {
+        "display_name": "Another alert called sales",
+        "file_path": "../src/other.dbalert.json",
+        "warehouse_id": "${var.warehouse}"
+      },
+      "stock": {
+        "display_name": "Stock",
+        "file_path": "../src/stock.dbalert.json",
+        "warehouse_id": "${var.warehouse}"
+      }
+    },
+    "jobs": {
+      "from_git": {
+        "git_source": {
+          "git_branch": "main",
+          "git_provider": "gitHub",
+          "git_url": "https://github.com/acme/demo"
+        },
+        "name": "from_git",
+        "tasks": [
+          {
+            "alert_task": {
+              "warehouse_id": "${var.warehouse}",
+              "workspace_path": "../src/sales.dbalert.json"
+            },
+            "task_key": "git_step"
+          }
+        ]
+      },
+      "nightly": {
+        "name": "nightly",
+        "tasks": [
+          {
+            "alert_task": {
+              "warehouse_id": "${var.warehouse}",
+              "workspace_path": "../src/sales.dbalert.json"
+            },
+            "task_key": "file_only"
+          },
+          {
+            "alert_task": {
+              "warehouse_id": "${var.warehouse}",
+              "workspace_path": "../src/stock.dbalert.json"
+            },
+            "task_key": "also_defined"
+          },
+          {
+            "for_each_task": {
+              "inputs": "[1, 2]",
+              "task": {
+                "alert_task": {
+                  "warehouse_id": "${var.warehouse}",
+                  "workspace_path": "../src/in_loop.dbalert.json"
+                },
+                "task_key": "in_loop"
+              }
+            },
+            "task_key": "loop"
+          },
+          {
+            "alert_task": {
+              "warehouse_id": "${var.warehouse}",
+              "workspace_path": "${var.alert_file}"
+            },
+            "task_key": "by_variable"
+          },
+          {
+            "alert_task": {
+              "warehouse_id": "${var.warehouse}",
+              "workspace_path": "${workspace.file_path}/src/by_upload.dbalert.json"
+            },
+            "task_key": "by_upload_path"
+          },
+          {
+            "alert_task": {
+              "warehouse_id": "${var.warehouse}",
+              "workspace_path": "../src/nightly.dbalert.json"
+            },
+            "task_key": "same_name_as_the_job"
+          },
+          {
+            "alert_task": {
+              "warehouse_id": "${var.warehouse}",
+              "workspace_path": "../src/gone.dbalert.json"
+            },
+            "task_key": "missing"
+          },
+          {
+            "alert_task": {
+              "alert_id": "${resources.alerts.stock.id}",
+              "warehouse_id": "${var.warehouse}"
+            },
+            "task_key": "by_id"
+          },
+          {
+            "alert_task": {
+              "warehouse_id": "${var.warehouse}",
+              "workspace_path": "/Workspace/Shared/low.dbalert.json"
+            },
+            "task_key": "elsewhere"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "mode": "development"
+    }
+  },
+  "variables": {
+    "alert_file": {
+      "default": "../src/by_variable.dbalert.json"
+    },
+    "warehouse": {
+      "default": "abc123"
+    }
+  }
+}

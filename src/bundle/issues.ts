@@ -1111,7 +1111,7 @@ function buildInspectorIssuesIndexed(
     }
     for (const { alertFile } of checkedTaskData) {
       if (alertFile && !alertFile.exists) addMissingFile(alertFile, "file");
-      else if (alertFile) issues.push(alertFileNote(graph, parsedBundle, task, alertFile, bundleRoot));
+      else if (alertFile) issues.push(alertFileNote(graph, parsedBundle, task, alertFile));
     }
 
     for (const ref of checkedTaskData.flatMap((data) => data.libraryReferences)) {
