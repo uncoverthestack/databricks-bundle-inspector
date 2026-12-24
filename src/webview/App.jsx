@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import ProfileChoiceBanner from "./components/ProfileChoiceBanner";
+import SignInBanner from "./components/SignInBanner";
 import AppHeader from "./components/AppHeader";
 import BundleOverview from "./components/BundleOverview";
 import JobGraph from "./components/JobGraph";
@@ -21,7 +22,6 @@ import {
   pipelineReviewSummary,
 } from "./lib/pipelineView";
 import { splitNotes } from "./lib/issueSeverity";
-import { signsInAsLine } from "./lib/signsInAs";
 import { targetOnlyJobNotes } from "./lib/targetOnlyJobNotes";
 import { isNotChecked } from "../bundle/notCheckedFindings";
 import { buildNotCheckedItems, taskNotChecked } from "./lib/notCheckedItems";
@@ -39,107 +39,9 @@ import { missingJobsReason } from "./lib/missingJobsReason";
 import { problemTone } from "./lib/taskProblems";
 import { waitingTargetLabel } from "./lib/waitingTarget";
 import { UI_COLOR } from "./lib/vscodeTheme";
+import { usePanelView } from "./hooks/usePanelView";
 
 // ── App ───────────────────────────────────────────────────────
-
-const BANNER_BUTTON =
-  "rounded-md border border-accent/60 px-2 py-0.5 font-medium text-fg hover:bg-accent/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
-const BANNER_LINK =
-  "underline decoration-dotted underline-offset-2 text-fg-soft hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
-
-/** The name the sign-in will use, and why, on its own line under the banner's first state. */
-function SignsInAs({ target, signsInAs, onChooseProfile }) {
-  const { lead, profile, rest, change } = signsInAsLine(target, signsInAs);
-  return (
-    <span data-signs-in-as={signsInAs.source} className="basis-full text-fg-soft">
-      {lead} <code className="text-fg">{profile}</code>
-      {rest}
-      {change && onChooseProfile && (
-        <>
-          {" "}
-          <button type="button" onClick={onChooseProfile} className={BANNER_LINK}>
-            Change
-          </button>
-        </>
-      )}
-    </span>
-  );
-}
-
-/**
- * The banner for a target that fell back for want of a sign-in. One state at a time, each
- * replacing the one before: needs sign-in, press Enter in the terminal, sign-in saved,
- * checking. The graph below stays usable throughout: it shows the structural preview.
- */
-function SignInBanner({ signIn, fallbackMessage, onOpenTerminal, onCheckAgain, onOpenGuide, onChooseProfile }) {
-  const { target, stage, blockedReason, signsInAs } = signIn;
-  const warning = stage === "needed";
-  const guide = (
-    <button type="button" onClick={onOpenGuide} className={BANNER_LINK}>
-      What does this do?
-    </button>
-  );
-  let content;
-  if (blockedReason) {
-    // Once the reason is fixed (a profile or the config file), checking again plans again.
-    content = (
-      <>
-        <span>Couldn't check {target}: you need to sign in, and {blockedReason}.</span>
-        <button type="button" onClick={onCheckAgain} className={BANNER_BUTTON}>
-          Check {target} again
-        </button>
-        {guide}
-      </>
-    );
-  } else if (stage === "needed") {
-    content = (
-      <>
-        <span>Couldn't check {target}. Sign in to try again.</span>
-        <button type="button" onClick={onOpenTerminal} className={BANNER_BUTTON}>
-          Open Sign-in Terminal
-        </button>
-        <button type="button" onClick={onCheckAgain} className={BANNER_BUTTON}>
-          Check {target} again
-        </button>
-        {guide}
-        {signsInAs && <SignsInAs target={target} signsInAs={signsInAs} onChooseProfile={onChooseProfile} />}
-      </>
-    );
-  } else if (stage === "terminal") {
-    content = (
-      <>
-        <span>Press Enter in the terminal to start sign-in.</span>
-        <button type="button" onClick={onCheckAgain} className={BANNER_BUTTON}>
-          Check {target} again
-        </button>
-        {guide}
-      </>
-    );
-  } else if (stage === "updated") {
-    content = (
-      <>
-        <span>The Databricks CLI saved a sign-in.</span>
-        <button type="button" onClick={onCheckAgain} className={BANNER_BUTTON}>
-          Check {target} again
-        </button>
-      </>
-    );
-  } else {
-    content = <span>Checking {target}…</span>;
-  }
-  return (
-    <div
-      role="status"
-      data-sign-in-stage={blockedReason ? "blocked" : stage}
-      title={fallbackMessage ? `Databricks CLI: ${fallbackMessage}` : undefined}
-      className={`flex shrink-0 flex-wrap items-center gap-3 border-b px-4 py-2 text-xs text-fg ${
-        warning || blockedReason ? "border-warning/40 bg-warning/10" : "border-accent/40 bg-accent/10"
-      }`}
-    >
-      {content}
-    </div>
-  );
-}
 
 /**
  * The whole panel. Props come from Bootstrap.jsx, which checks each message field first.
@@ -205,38 +107,17 @@ export default function App({
   // Set while the year-end thank-you card shows (issue 1132).
   onCloseThanks,
 }) {
-  const [selectedNodeId, setSelectedNodeId] = useState(null);
-  const [userSelection, setUserSelection] = useState(undefined);
-  const [searchValue, setSearchValue] = useState("");
-  const [focusRequest, setFocusRequest] = useState(null);
+  // Where the panel is, its Issues mode, open list and search.
+  const [view, actions] = usePanelView(focusIssuesNonce, focusList);
+  const { selectedTaskId: selectedNodeId, mode: graphMode, list: activeHeaderPanel, search: searchValue } = view;
+  const { selectTask, clearTask } = actions;
   // What the inspector couldn't check is not a problem in the bundle (issue 979): every count,
   // box and list below reads `inspectorIssues`, which leaves it out.
   const inspectorIssues = useMemo(() => allFindings.filter((issue) => !isNotChecked(issue)), [allFindings]);
-  const [activeHeaderPanel, setActiveHeaderPanel] = useState(() =>
-    focusIssuesNonce ? (focusList === "notChecked" ? "notChecked" : "issues") : null,
-  );
-  const [graphMode, setGraphMode] = useState(() =>
-    focusIssuesNonce && focusList !== "notChecked" ? "issues" : "all",
-  );
-
-  // Stable across renders: the graph hands its click handler to every task box, and a new
-  // function would redraw them all (issue 500).
-  const selectTaskNode = useCallback((nodeId) => {
-    // The Issues list sits above the task details, so picking a task closes it.
-    setActiveHeaderPanel(null);
-    setSelectedNodeId(nodeId);
-    setFocusRequest({ nodeId, nonce: Date.now() });
-  }, []);
-
-  const clearSelectedTask = useCallback(() => {
-    setSelectedNodeId(null);
-    setFocusRequest(null);
-  }, []);
-
   // The clicked box's own `selected`, which is what the graph shows, decides select or clear.
   const handleNodeClick = useCallback(
-    (_, node) => (node.selected ? clearSelectedTask() : selectTaskNode(node.id)),
-    [clearSelectedTask, selectTaskNode],
+    (_, node) => (node.selected ? clearTask() : selectTask(node.id)),
+    [clearTask, selectTask],
   );
 
   const jobsByKey = useMemo(
@@ -283,19 +164,18 @@ export default function App({
     return projects;
   }, [graph, resolveLakebase]);
   const projectKeys = useMemo(() => [...lakebaseProjects.keys()], [lakebaseProjects]);
-  const [selectedBranchId, setSelectedBranchId] = useState(null);
 
   const selection = useMemo(
     () =>
       resolveSelection(
         jobKeys,
         dataFlowKeys,
-        userSelection,
+        view.place,
         // A cursor in a pipeline selects its box on the overview instead (issue 436).
         initialResource?.group === "jobs" ? initialResource : undefined,
         projectKeys,
       ),
-    [jobKeys, dataFlowKeys, userSelection, initialResource, projectKeys],
+    [jobKeys, dataFlowKeys, view.place, initialResource, projectKeys],
   );
   // Empty while a pipeline is shown, so everything about tasks stands aside.
   const selectedJobKey = selection?.group === "jobs" ? selection.key : "";
@@ -491,14 +371,7 @@ export default function App({
         ? "No problems found in this job."
         : "No problems found in this bundle."
       : undefined;
-  // Adjusted while rendering, as React advises for state that follows other state: the
-  // guard makes it run once, and the panel never shows a frame in the empty Issues view.
-  if (nothingToFilterNote && (graphMode === "issues" || activeHeaderPanel === "issues")) {
-    if (graphMode === "issues") setGraphMode("all");
-    if (activeHeaderPanel === "issues") setActiveHeaderPanel(null);
-  }
-  // The Not checked list closes when the job in view has nothing unchecked.
-  if (graph && activeHeaderPanel === "notChecked" && notCheckedItems.length === 0) setActiveHeaderPanel(null);
+  actions.leaveEmptyLists(view, { issues: Boolean(nothingToFilterNote), notChecked: Boolean(graph) && notCheckedItems.length === 0 });
   const parameterFlowsForJob = useMemo(
     () => buildParameterFlowsForJob(graph, jobNode),
     [graph, jobNode],
@@ -651,23 +524,22 @@ export default function App({
       // From the overview, a task's problem opens the task's job first.
       const jobId = graph.nodes.find((node) => node.id === item.taskId)?.parentId;
       const job = graph.nodes.find((node) => node.id === jobId);
-      if (!selectedJobKey && job?.resourceKey) setUserSelection({ group: "jobs", key: job.resourceKey });
-      selectTaskNode(item.taskId);
+      selectTask(item.taskId, selectedJobKey ? undefined : job?.resourceKey);
     }
     if (item.file && onOpenFile) {
       onOpenFile(item.file, item.line, item.column);
     }
-    setActiveHeaderPanel(null);
+    actions.closeList();
   }
 
   function handleSearchSelect(item) {
     onTelemetry?.("search_result_selected");
-    setSearchValue(item.label);
+    actions.setSearch(item.label);
     if (item.overviewId) {
       handleOverviewSelect(item.overviewId);
       return;
     }
-    selectTaskNode(item.taskId);
+    selectTask(item.taskId);
   }
 
   function handleOverviewSelect(id) {
@@ -681,28 +553,14 @@ export default function App({
     if (!next) return;
     // The branches page has no event of its own yet, so it sends none.
     if (next.group !== "postgres_projects") onTelemetry?.(next.group === "pipelines" ? "pipeline_selected" : "job_selected");
-    setUserSelection(next);
-    setSelectedBranchId(null);
-    setSelectedNodeId(null);
-    setSearchValue("");
-    setActiveHeaderPanel(null);
-    setGraphMode("all");
+    actions.openPage(next);
   }
 
   /** A pipeline's details live on the overview: show it there, selected (issue 436). */
   function showPipelineOnOverview(key) {
     onTelemetry?.("pipeline_selected");
     handleOverviewSelect(`resources.pipelines.${key}`);
-    showOverview();
-  }
-
-  function showOverview() {
-    setUserSelection({ group: "overview" });
-    setSelectedNodeId(null);
-    setFocusRequest(null);
-    setSearchValue("");
-    setActiveHeaderPanel(null);
-    setGraphMode("all");
+    actions.openOverview();
   }
 
   /** Opens a job, a pipeline's data flow or a Lakebase project's branches from its box on the overview. */
@@ -730,14 +588,7 @@ export default function App({
 
   function handleGraphModeChange(value) {
     if (value !== graphMode) onTelemetry?.("graph_mode_changed", { mode: value });
-    setGraphMode(value);
-    // Issues pressed again while on Issues: open or close its list, as the list's x does.
-    // The view stays on Issues either way.
-    if (value === "issues" && graphMode === "issues") {
-      setActiveHeaderPanel((panel) => (panel === "issues" ? null : "issues"));
-      return;
-    }
-    setActiveHeaderPanel(value === "issues" ? "issues" : null);
+    actions.changeMode(value);
   }
 
   function handleCopyReviewSummary() {
@@ -793,15 +644,15 @@ export default function App({
         pickerGroups={pickerGroups}
         selectedValue={selection ? selectionValue(selection) : atOverview ? OVERVIEW_VALUE : ""}
         onPickerChange={(value) =>
-          value === OVERVIEW_VALUE ? showOverview() : handleSelectionChange(parseSelectionValue(value))
+          value === OVERVIEW_VALUE ? actions.openOverview() : handleSelectionChange(parseSelectionValue(value))
         }
         overviewValue={bundleOverview ? OVERVIEW_VALUE : undefined}
-        onBack={selection && bundleOverview ? showOverview : undefined}
+        onBack={selection && bundleOverview ? actions.openOverview : undefined}
         showTaskTools={!pipelineView && !lakebaseProject}
         searchPlaceholder={atOverview ? "Find a resource" : undefined}
         searchValue={searchValue}
         searchItems={atOverview ? overviewSearchItems : searchItems}
-        onSearchChange={setSearchValue}
+        onSearchChange={actions.setSearch}
         onSearchSelect={handleSearchSelect}
         graphMode={graphMode}
         onGraphModeChange={handleGraphModeChange}
@@ -810,7 +661,7 @@ export default function App({
         nothingToFilterNote={nothingToFilterNote}
         notCheckedCount={notCheckedItems.length}
         notCheckedOpen={activeHeaderPanel === "notChecked"}
-        onToggleNotChecked={() => setActiveHeaderPanel((panel) => (panel === "notChecked" ? null : "notChecked"))}
+        onToggleNotChecked={() => actions.toggleList("notChecked")}
         onCopyReviewSummary={
           onCopyReviewSummary && !lakebaseProject ? handleCopyReviewSummary : undefined
         }
@@ -864,7 +715,7 @@ export default function App({
         <HeaderChipPanel
           title={activeHeaderPanelTitle}
           items={activeHeaderPanelItems}
-          onClose={() => setActiveHeaderPanel(null)}
+          onClose={actions.closeList}
           onSelectItem={selectPanelItem}
         />
       )}
@@ -877,8 +728,8 @@ export default function App({
             <div className="h-full" style={rfStyle}>
               <LakebaseBranches
                 project={lakebaseProject}
-                selectedBranchId={selectedBranchId}
-                onSelectBranch={setSelectedBranchId}
+                selectedBranchId={view.selectedBranchId}
+                onSelectBranch={actions.selectBranch}
                 onOpenFile={onOpenFile}
                 resolveName={resolveName}
               />
@@ -939,9 +790,9 @@ export default function App({
               edges={displayFlowEdges}
               flowNodes={flowNodes}
               hasSelection={Boolean(selectedNodeId)}
-              focusRequest={focusRequest}
+              focusRequest={view.focusRequest}
               onNodeClick={handleNodeClick}
-              onPaneClick={clearSelectedTask}
+              onPaneClick={clearTask}
               background={rfStyle}
             />
           )}
@@ -955,10 +806,10 @@ export default function App({
             targetName={effectiveTargetName}
             inspectorIssues={inspectorIssues}
             notChecked={taskNotChecked(selectedNodeId, notCheckedFindings, targetPicked)}
-            onSelectTask={selectTaskNode}
+            onSelectTask={selectTask}
             pipelineKeys={pipelineKeys}
             onSelectPipeline={bundleOverview ? showPipelineOnOverview : undefined}
-            onClose={clearSelectedTask}
+            onClose={clearTask}
             onOpenFile={onOpenFile}
           />
         )}
