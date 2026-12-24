@@ -21,9 +21,10 @@ import MoreToggle from "./MoreToggle";
  *   items: ChipItem[],
  *   onClose: () => void,
  *   onSelectItem: (item: ChipItem) => void,
- * }} props
+ *   ignored?: boolean,
+ * }} props `ignored`: findings a comment hides (issue 760), all in grey and in one list.
  */
-export default function HeaderChipPanel({ title, items, onClose, onSelectItem }) {
+export default function HeaderChipPanel({ title, items, onClose, onSelectItem, ignored = false }) {
   // Which folded runs are open, by the id of the run's first row.
   const [openRuns, setOpenRuns] = useState(/** @type {ReadonlySet<string>} */ (new Set()));
   /** @param {string} id */
@@ -35,7 +36,7 @@ export default function HeaderChipPanel({ title, items, onClose, onSelectItem })
     });
   // A list of findings puts errors and warnings first and notes under their own heading: a
   // note is not an issue (issue 1008). Other lists (tasks, files, not checked) have no severity.
-  const findings = items.some((item) => item.severity);
+  const findings = !ignored && items.some((item) => item.severity);
   const split = findings ? splitNotes(items) : { issues: items, notes: [] };
   /** @param {ChipItem[]} list */
   const groupsOf = (list) => {
@@ -84,7 +85,7 @@ export default function HeaderChipPanel({ title, items, onClose, onSelectItem })
           <SeverityIcon
             severity={item.severity}
             aria-label={severityMeta(item.severity).label}
-            className={`mt-0.5 shrink-0 ${severityMeta(item.severity).colorClass}`}
+            className={`mt-0.5 shrink-0 ${ignored ? "text-muted" : severityMeta(item.severity).colorClass}`}
           />
         ) : (
           <span
@@ -93,7 +94,7 @@ export default function HeaderChipPanel({ title, items, onClose, onSelectItem })
           />
         )}
         <span className="min-w-0">
-          <span title={item.title} className="block line-clamp-2 text-xs text-fg">
+          <span title={item.title} className={`block line-clamp-2 text-xs ${ignored ? "text-muted" : "text-fg"}`}>
             {item.title}
           </span>
           {item.subtitle && (
@@ -101,7 +102,7 @@ export default function HeaderChipPanel({ title, items, onClose, onSelectItem })
               {item.subtitle}
             </span>
           )}
-          {item.fixHint && (
+          {item.fixHint && !ignored && (
             <span className="mt-1 block whitespace-pre-line text-[11px] leading-snug text-fg-soft">
               {item.fixHint}
             </span>

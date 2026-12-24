@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { jobTriggerWords, scopeBackendWords } from "../../../bundle/jobTrigger.js";
+import { jobTriggerWords, schemaSecretWords, scopeBackendWords } from "../../../bundle/jobTrigger.js";
 
 const short = (job: Parameters<typeof jobTriggerWords>[0]) => jobTriggerWords(job)?.short;
 
@@ -226,6 +226,36 @@ describe("scopeBackendWords (#571)", () => {
     // Names that every object has are shown as written, not looked up (a crash for __proto__).
     for (const value of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
       expect(scopeBackendWords({ backend_type: value })).toEqual({ label: "Stored in", short: `"${value}"`, full: `"${value}"` });
+    }
+  });
+});
+
+describe("schemaSecretWords (#1097)", () => {
+  const words = (secret_storage: unknown) => schemaSecretWords({ secret_storage });
+
+  test("an outside store says so, with the connection when its name is known", () => {
+    const outside = { label: "Secrets", short: "outside secret store", full: "Kept in an outside secret store" };
+    expect(words({ storage_type: "STORAGE_TYPE_EXTERNAL", connection_name: "prod_secrets" })).toEqual({ ...outside, detail: ["Connection: prod_secrets"] });
+    expect(words({ storage_type: "STORAGE_TYPE_EXTERNAL" })).toEqual(outside);
+    expect(words({ storage_type: "STORAGE_TYPE_EXTERNAL", connection_name: "${var.connection}" })).toEqual(outside);
+  });
+
+  test("near miss: Databricks' own storage, no setting, a variable, or a value the CLI doesn't have says nothing", () => {
+    expect(schemaSecretWords({})).toBeUndefined();
+    for (const storage of [
+      undefined,
+      null,
+      "${var.storage}",
+      [],
+      {},
+      { connection_name: "prod_secrets" },
+      { storage_type: "STORAGE_TYPE_MANAGED" },
+      { storage_type: "${var.type}" },
+      { storage_type: "storage_type_external" },
+      { storage_type: "EXTERNAL" },
+      { storage_type: 1 },
+    ]) {
+      expect(words(storage)).toBeUndefined();
     }
   });
 });

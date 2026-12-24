@@ -1,0 +1,30 @@
+resources:
+  jobs:
+    orders:
+      name: orders
+      tasks:
+        - task_key: ingest
+          notebook_task:
+            # dabi-ignore  made at run time by the setup task
+            notebook_path: ../src/generated.py
+        - task_key: load
+          notebook_task:
+            notebook_path: ../src/loaded_later.py  # bundle-inspector-ignore
+        - task_key: still_shown
+          notebook_task:
+            notebook_path: ../src/really_missing.py
+        - task_key: read_widgets
+          notebook_task:
+            notebook_path: ../src/read_widgets.py
+        - task_key: totals
+          sql_task:
+            warehouse_id: abc123
+            file:
+              path: ../src/totals.sql
+        - task_key: read_jupyter
+          notebook_task:
+            notebook_path: ../src/read_jupyter.ipynb
+        # dabi-ignore
+        - task_key: healthy
+          notebook_task:
+            notebook_path: ../src/healthy.py

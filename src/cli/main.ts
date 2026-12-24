@@ -50,7 +50,7 @@ async function check(options: CheckOptions, io: CliIo): Promise<number> {
     io.stderr(`${outcome.message}\n`);
     return outcome.kind === "usage" ? EXIT.usage : EXIT.setup;
   }
-  const text = formatReport(outcome.report, options.format, options.failOn, options.color && !options.output && io.isTty);
+  const text = formatReport(outcome.report, options.format, options.failOn, options.color && !options.output && io.isTty, options.showIgnored);
   if (options.output) writeFileSync(path.resolve(io.cwd, options.output), text);
   else io.stdout(text);
   // In GitHub Actions, the markdown report also goes on the run's summary page.

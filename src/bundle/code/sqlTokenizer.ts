@@ -13,6 +13,7 @@
  * as `CREATE WIDGET TEXT name` or `: name`.
  */
 
+import type { CommentSpan } from "./pythonTokenizer.js";
 import { textMemo } from "./textMemo.js";
 
 export type SqlTokenKind =
@@ -90,7 +91,14 @@ export function tokenizeSql(text: string): readonly SqlToken[] {
 }
 const tokenMemo = textMemo<readonly SqlToken[]>(64);
 
-function tokenizeSqlUncached(text: string): SqlToken[] {
+/** Every `--` comment in SQL, never one inside a string or a block comment. */
+export function sqlLineComments(text: string): CommentSpan[] {
+  const comments: CommentSpan[] = [];
+  tokenizeSqlUncached(text, comments);
+  return comments;
+}
+
+function tokenizeSqlUncached(text: string, comments?: CommentSpan[]): SqlToken[] {
   const tokens: SqlToken[] = [];
   let i = 0;
   while (i < text.length) {
@@ -101,7 +109,9 @@ function tokenizeSqlUncached(text: string): SqlToken[] {
       continue;
     }
     if (text.startsWith("--", i)) {
+      const start = i;
       while (i < text.length && text[i] !== "\n") i += 1;
+      comments?.push({ start, end: i });
       continue;
     }
     if (text.startsWith("/*", i)) {

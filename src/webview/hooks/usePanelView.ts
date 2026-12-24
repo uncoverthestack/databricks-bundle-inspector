@@ -9,6 +9,7 @@ import {
   selectTask,
   startView,
   toggleList,
+  type EmptyLists,
   type GraphMode,
   type HeaderList,
   type PanelView,
@@ -26,7 +27,7 @@ export interface PanelViewActions {
   toggleList: (list: HeaderList) => void;
   closeList: () => void;
   /** Adjusts while rendering, as React advises for state that follows other state: the panel never shows a frame of an empty list. */
-  leaveEmptyLists: (view: PanelView, empty: { issues: boolean; notChecked: boolean }) => void;
+  leaveEmptyLists: (view: PanelView, empty: EmptyLists) => void;
 }
 
 /** Where the panel is, its Issues mode, open list and search, in one state (issue 392). */

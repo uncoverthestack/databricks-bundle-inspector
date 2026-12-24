@@ -165,6 +165,7 @@ export const CHECKS = {
   unknown_or_deprecated_field: { family: "configuration", stops: "cli" },
   unknown_task_type: { family: "configuration", stops: "coverage" },
   git_source_not_recommended: { family: "configuration", stops: "deploy" },
+  unused_ignore_comment: { family: "configuration", stops: "advice" },
   inspector_check_failed: { family: "configuration", stops: "coverage" },
 } as const satisfies Record<InspectorIssueKind, CheckInfo>;
 

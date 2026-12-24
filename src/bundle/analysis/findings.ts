@@ -131,6 +131,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "unknown_or_deprecated_field",
   "unknown_task_type",
   "git_source_not_recommended",
+  "unused_ignore_comment",
   "inspector_check_failed",
 ] as const;
 

@@ -30,6 +30,13 @@ export interface ReviewReportContext {
   cliVersion?: string;
   extensionVersion: string;
   checkedAt: Date;
+  /** What `# dabi-ignore` comments hide (#760): only counted here. */
+  ignored?: readonly InspectorIssue[];
+}
+
+/** ` 2 ignored by a comment.`, or nothing: a report never leaves findings out in silence. */
+export function ignoredText(count: number): string {
+  return count > 0 ? ` ${count} ignored by a comment.` : "";
 }
 
 interface ReportTask {
@@ -80,7 +87,7 @@ export function jobReviewReport(
     `| Databricks Bundle Inspector | ${cell(context.extensionVersion)} |`,
     `| Checked | ${cell(checkedAtText(context.checkedAt))} |`,
     "",
-    `${countsText(errors.length, warnings.length)} in ${plural(tasks.length, "task")} and ${plural(files.length, "file")}.`,
+    `${countsText(errors.length, warnings.length)} in ${plural(tasks.length, "task")} and ${plural(files.length, "file")}.${ignoredText((context.ignored ?? []).filter((issue) => issueBelongsToJob(issue, jobNode.id, taskIds)).length)}`,
   ].join("\n");
   const notChecked = notCheckedSection(context, parsedBundle, jobKey, notCheckedForTasks(notCheckedIn(graph), taskIds));
 

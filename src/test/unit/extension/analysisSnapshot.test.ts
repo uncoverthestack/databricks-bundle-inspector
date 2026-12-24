@@ -87,9 +87,9 @@ describe("legacy inspection compatibility", () => {
     expect(inspected.analysis.findings).toBe(inspected.issues);
     expect(inspected.analysis.sqlParameters.flatMap(task => task.parts.flatMap(part => part.findings)))
       .toEqual(inspected.issues.filter(issue => issue.kind.startsWith("sql_parameter_")));
-    expect(await inspectorFindings(validated, root)).toEqual({ graph: inspected.graph, issues: inspected.issues });
+    expect(await inspectorFindings(validated, root)).toEqual({ graph: inspected.graph, issues: inspected.issues, ignored: [] });
     const selected = await inspectBundleAnalysis(validated, root, { resolutionBundle: config, target: "prod", preview: config });
-    expect(await inspectorFindingsAt(validated, root, config, "prod", config)).toEqual({ graph: selected.graph, issues: selected.issues });
+    expect(await inspectorFindingsAt(validated, root, config, "prod", config)).toEqual({ graph: selected.graph, issues: selected.issues, ignored: [] });
     expect(selected.analysis.context).toEqual({ bundleRoot: root, target: "prod", cliVersion: "v1.30.0" });
   });
 

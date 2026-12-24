@@ -48,6 +48,8 @@ export interface BundleData {
   graph: BundleGraph;
   validationIssues: ValidationIssue[];
   inspectorIssues: InspectorIssue[];
+  /** What `# dabi-ignore` comments hide (#760): in no count, but listed on request. */
+  ignoredIssues?: InspectorIssue[];
   targetOptions: string[];
   inspectedTarget: string | undefined;
   inspectedTargetMode: "probe" | "target" | undefined;

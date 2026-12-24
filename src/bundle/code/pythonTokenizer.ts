@@ -108,8 +108,14 @@ function matchingBrace(text: string, open: number, limit: number): number {
   return limit;
 }
 
+/** Where a comment is, from its `#` or `--` to the end of its line. */
+export interface CommentSpan {
+  start: number;
+  end: number;
+}
+
 /** Tokenizes `text[from, to)`. Offsets in the result are offsets into `text`. */
-function tokenizeRange(text: string, from: number, to: number, tokens: PythonToken[]): void {
+function tokenizeRange(text: string, from: number, to: number, tokens: PythonToken[], comments?: CommentSpan[]): void {
   let i = from;
   while (i < to) {
     const ch = text[i]!;
@@ -119,7 +125,9 @@ function tokenizeRange(text: string, from: number, to: number, tokens: PythonTok
       continue;
     }
     if (ch === "#") {
+      const start = i;
       while (i < to && text[i] !== "\n") i += 1;
+      comments?.push({ start, end: i });
       continue;
     }
     if (ch === "\\" && (text[i + 1] === "\n" || text[i + 1] === "\r")) {
@@ -267,6 +275,13 @@ export function tokenizePython(text: string): PythonToken[] {
   const tokens: PythonToken[] = [];
   tokenizeRange(text, 0, text.length, tokens);
   return tokens;
+}
+
+/** Every comment in Python code, never a `#` inside a string. */
+export function pythonComments(text: string): CommentSpan[] {
+  const comments: CommentSpan[] = [];
+  tokenizeRange(text, 0, text.length, [], comments);
+  return comments;
 }
 
 /** A call's argument: `name=value` or a positional value, as tokens. */

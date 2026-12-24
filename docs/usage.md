@@ -144,7 +144,7 @@ Under each bundle (open already when the folder has only one):
 
 - **Open Graph** shows what the last check covered (`3 jobs · 11 tasks`), or the target picked in the graph. Click it to open the graph; a graph already open on that bundle comes to the front as it is, with its target. A target the CLI couldn't check shows as `<target> couldn't be checked`, and the graph shows the structural preview.
 - **Changes**, for a bundle in a Git repository, opens the [Bundle Changes](#bundle-changes) tab. Beside it is what the bundle is compared with, such as `vs main` or `vs last commit`, or `pick a branch` when that isn't known. Hover it for a button that lists your branches.
-- **Problems** shows how many problems the last check found, and that they come from the structural preview: your bundle with no target applied, checked without signing in (`2 · structural preview`). When it found none, it says what was checked (`none found · 21 tasks, 19 files`). When the check found only notes, it says how many (`1 note · structural preview`) and lists those. Click it to open the problem where it is, in your YAML or notebook, with its explanation below the line, as F8 does. With several, often in several files, it first lists them all under their file names, each with its task (`fanout_b · File not found: …`) and line: move through the list to see each one in the editor, and pick one to open it. The icons show the most severe problem: red when there is an error. Problems with no line in a file are listed too, and open the graph. A target can still have its own problems: pick it in the graph to check it.
+- **Problems** shows how many problems the last check found, and that they come from the structural preview: your bundle with no target applied, checked without signing in (`2 · structural preview`). When it found none, it says what was checked (`none found · 21 tasks, 19 files`). When the check found only notes, it says how many (`1 note · structural preview`) and lists those. Findings hidden by a [`# dabi-ignore` comment](#ignoring-a-warning) are added as a number (`none found, 2 ignored`). Click it to open the problem where it is, in your YAML or notebook, with its explanation below the line, as F8 does. With several, often in several files, it first lists them all under their file names, each with its task (`fanout_b · File not found: …`) and line: move through the list to see each one in the editor, and pick one to open it. The icons show the most severe problem: red when there is an error. Problems with no line in a file are listed too, and open the graph. A target can still have its own problems: pick it in the graph to check it.
 - **Not checked** is shown only when the last check couldn't look at something, such as a path set by a variable. It is not a problem in the bundle, so it has no warning colour and is in no count. It says `Pick a target to check 2 more` when picking a target would check them, or `1 can't be checked here` when nothing can be done in the editor. Click it to see the list in the graph. See [Not checked](checks.md).
 - **Target definitions** lists the targets the bundle's last check found, by name. Click one to open where it is defined, in the bundle file or a file its `include` loads. The one the graph uses says `graph in use`.
 
@@ -159,6 +159,34 @@ The `...` menu of the Bundles section opens this guide or a new issue on GitHub.
 Click a finding's code in the **Problems** panel to open its explanation in [the checks guide](checks.md). Each code has its own example, severity, fix and limits. The graph's task details also list problems as **Error**, **Warning** or **Note**.
 
 For a notebook path missing its extension, or a mistyped include pattern with a suggested replacement, open the affected YAML line and use the light bulb's **Quick Fix** menu. The fix edits that value; saving the file runs the checks again. It is only offered while the value still matches what was checked.
+
+### Ignoring a warning
+
+To hide a warning you have checked and accept, put `# dabi-ignore` on its line, or alone on the line above:
+
+```yaml
+- task_key: ingest
+  notebook_task:
+    # dabi-ignore  made at run time by the setup task
+    notebook_path: ../src/generated.py
+- task_key: report
+  notebook_task:
+    notebook_path: ../src/report.py  # bundle-inspector-ignore
+```
+
+```sql
+-- dabi-ignore
+SELECT * FROM sales WHERE region = :region
+```
+
+The light bulb writes it for you: **Ignore warnings on this line**. `# bundle-inspector-ignore` means the same. Text after it is a note for whoever reads the file next.
+
+- **Where:** a bundle's YAML, Python files, SQL files (`--`) and notebooks, including `%sql` cells. In a Jupyter notebook, write it in the cell by hand.
+- **What it covers:** every warning and error on that one line, and nothing else. Comment lines may sit between it and the line, a blank line may not.
+- **Ignored is still counted:** **Ignored** in the graph lists them, the sidebar says `none found, 2 ignored`, and the command-line tool ends with `2 ignored`.
+- **What it can't hide:** the Databricks CLI's own messages (`cli_diagnostic`), a file or check that couldn't be read (`file_scan_failed`, `inspector_check_failed`), what is listed under **Not checked**, and findings about no line in particular.
+- **`%run` lines:** a comment above `%run` in its cell changes what the notebook does, so one there isn't used.
+- **When it hides nothing** you get a warning, [`unused_ignore_comment`](checks.md#unused_ignore_comment), so old comments don't pile up.
 
 ## Targets
 

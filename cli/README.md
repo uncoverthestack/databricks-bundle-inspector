@@ -90,9 +90,14 @@ A target that can't be checked is never replaced by the preview: no sign-in, a p
 | `--databricks-cli <path>` | `databricks` on `PATH` | The Databricks CLI to run. A path given here is used or refused, never swapped for another |
 | `-t, --target <name>` | the structural preview | Check this target as the Databricks CLI resolves it. Needs a sign-in |
 | `-p, --profile <name>` | the CLI's default | The `~/.databrickscfg` profile for `--target` |
+| `--show-ignored` | | List what a `# dabi-ignore` comment hides, not only how many |
 | `--no-color` | | Plain text. Also when `NO_COLOR` is set or the output isn't a terminal |
 
-`--format json` has a `schemaVersion`, so scripts can rely on its shape. New fields can be added under the same version; a field that is removed or changes meaning raises it. Each bundle lists its findings in `findings` (with `fix`, how to fix it, when the check has advice, and `tasks` in place of `task` when several tasks run the notebook with the mistake) and what the checks couldn't look at in `notChecked` (`reason`, `message`, and `file`, `line`, `task` when known).
+`--format json` has a `schemaVersion`, so scripts can rely on its shape. New fields can be added under the same version; a field that is removed or changes meaning raises it. Each bundle lists its findings in `findings` (with `fix`, how to fix it, when the check has advice, and `tasks` in place of `task` when several tasks run the notebook with the mistake) and what the checks couldn't look at in `notChecked` (`reason`, `message`, and `file`, `line`, `task` when known). Findings hidden by a comment are in `ignored`, never in `findings`.
+
+## Ignoring a finding
+
+Put `# dabi-ignore` (`-- dabi-ignore` in SQL) on the line of a finding you accept, or alone on the line above. It leaves the report and never makes `check` fail, but the summary still counts it: `0 errors, 0 warnings and 0 notes in 1 bundle (the structural preview), 2 ignored`. `--show-ignored` lists them; the JSON and Markdown reports always do. [What it covers and what it can't hide](https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/docs/usage.md#ignoring-a-warning).
 
 ## Exit codes
 

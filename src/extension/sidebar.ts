@@ -217,7 +217,12 @@ export interface ProblemsRow extends ChildRow {
  * it comes from the structural preview. One problem opens where it is; several are listed to pick from.
  */
 export function problemsRow(bundle: SidebarBundle): ProblemsRow {
-  const scope = "The Problems panel and the status bar count the structural preview: your bundle with no target applied, checked without signing in.";
+  // Hidden is never silent (#760): the row says how many a comment hides, whatever else it found.
+  const ignored = bundle.count.ignored ?? 0;
+  const ignoredWords = ignored > 0 ? `, ${ignored} ignored` : "";
+  const scope = `The Problems panel and the status bar count the structural preview: your bundle with no target applied, checked without signing in.${
+    ignored > 0 ? ` ${ignored} more ${ignored === 1 ? "is" : "are"} hidden by a dabi-ignore comment: open the graph to list ${ignored === 1 ? "it" : "them"}.` : ""
+  }`;
   if (bundle.state === "cli_missing") {
     const slow = bundle.cliIssue?.problem === "no_answer";
     return {
@@ -239,7 +244,7 @@ export function problemsRow(bundle: SidebarBundle): ProblemsRow {
   }
   if (bundle.count.problems > 0) {
     return {
-      description: `${bundle.count.problems} · structural preview`,
+      description: `${bundle.count.problems}${ignoredWords} · structural preview`,
       tooltip: `${capitalize(plural(bundle.count.problems, "problem"))}. ${
         bundle.count.problems === 1
           ? "Click to open it where it is."
@@ -260,7 +265,7 @@ export function problemsRow(bundle: SidebarBundle): ProblemsRow {
   if (bundle.count.notes > 0) {
     // Nothing worse than notes: say so, as the status bar does, in place of "none found" (#957).
     return {
-      description: `${plural(bundle.count.notes, "note")} · structural preview`,
+      description: `${plural(bundle.count.notes, "note")}${ignoredWords} · structural preview`,
       tooltip: `${capitalize(plural(bundle.count.notes, "note"))}, and no problems. ${
         bundle.count.notes === 1
           ? "Click to open it where it is."
@@ -273,7 +278,7 @@ export function problemsRow(bundle: SidebarBundle): ProblemsRow {
   // A clean result says what was checked, so it can't read as "nothing was checked" (#981).
   const covered = shortContents(bundle.contents);
   return {
-    description: `none found · ${covered || "structural preview"}`,
+    description: `none found${ignoredWords} · ${covered || "structural preview"}`,
     tooltip: `No problems found in the structural preview. A target can still have its own: pick it in the graph to check it. ${scope}`,
     status: "none",
     canOpen: false,

@@ -5,8 +5,8 @@ import { describeCronExpression } from "./graph/cronDescription.js";
  * table name, a path or a raw cron. `full` and `detail` are for the job's details.
  */
 export interface JobTriggerWords {
-  /** "Schedule" for `schedule`, else "Trigger"; "Stored in" for a secret scope's backend (issue 571). */
-  label: "Schedule" | "Trigger" | "Sync" | "Stored in";
+  /** "Schedule" for `schedule`, else "Trigger"; "Stored in" for a secret scope's backend (issue 571), "Secrets" for a schema's (issue 1097). */
+  label: "Schedule" | "Trigger" | "Sync" | "Stored in" | "Secrets";
   short: string;
   full: string;
   /** The raw cron, tables, wait settings, or one description per trigger in a list. */
@@ -272,6 +272,23 @@ export function scopeBackendWords(scope: { backend_type?: unknown; keyvault_meta
   const name = SCOPE_BACKENDS.get(written) ?? JSON.stringify(written);
   const dns = isObject(scope.keyvault_metadata) ? text(scope.keyvault_metadata.dns_name) : undefined;
   return { label: "Stored in", short: name, full: name, ...(dns && !dns.includes("${") ? { detail: [dns] } : {}) };
+}
+
+/**
+ * A schema that keeps its secrets in an outside secret store (issue 1097). Which store it is, the
+ * bundle can't say: it only names a connection, and connections aren't a bundle resource. Only the
+ * CLI schema's exact value counts; any other one, or a variable, says nothing.
+ */
+export function schemaSecretWords(schema: { secret_storage?: unknown }): JobTriggerWords | undefined {
+  const storage = schema.secret_storage;
+  if (!isObject(storage) || storage.storage_type !== "STORAGE_TYPE_EXTERNAL") return undefined;
+  const connection = text(storage.connection_name);
+  return {
+    label: "Secrets",
+    short: "outside secret store",
+    full: "Kept in an outside secret store",
+    ...(connection && !connection.includes("${") ? { detail: [`Connection: ${connection}`] } : {}),
+  };
 }
 
 /** A synced table's sync mode (issue 737), from the CLI schema's description of scheduling_policy. */

@@ -64,6 +64,13 @@ describe("jobReviewReport", () => {
     expect(markdown).toContain("**extract**: File not found: ./src/extract.py");
   });
 
+  test("findings a comment hides are counted, for this job only (#760)", async () => {
+    const hidden = (jobId: string) => issue(jobId, "extract", "error", "x");
+    const ignored = [hidden("resources.jobs.nightly"), hidden("resources.jobs.another")];
+    expect(await report(bundle(SALES_JOB), () => [], { ...context, ignored })).toContain(" 1 ignored by a comment.");
+    expect(await report(bundle(SALES_JOB))).not.toContain("ignored");
+  });
+
   test("long YAML metadata cannot exceed the report's hard character budget", async () => {
     const markdown = await report(bundle({ name: "name".repeat(20_000), tasks: [] }));
     expect(markdown.length).toBeLessThanOrEqual(REVIEW_REPORT_MAX_CHARACTERS);
