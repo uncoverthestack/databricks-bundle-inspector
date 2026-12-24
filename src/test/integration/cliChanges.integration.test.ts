@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, jest, test } from "@jest/globals";
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { runCli, type CliIo } from "../../cli/main.js";
@@ -185,6 +188,8 @@ const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name
     expect(parts.c).toContain("This bundle can't be loaded.");
     expect(parts.d).toContain("The old version can't be loaded.");
     expect(parts.d).toContain("No settings changed in `e`.");
+    // No path of the machine it ran on, also not in what the Databricks CLI says.
+    for (const place of [folder, os.tmpdir(), os.homedir()]) expect(stdout).not.toContain(place);
     // One that doesn't load now has no report, so the run fails. One that didn't load before is no reason to.
     expect(code).toBe(1);
     await me.write({ "c/databricks.yml": same });
@@ -204,7 +209,7 @@ const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name
   });
 
   test.concurrent("runs nothing from the bundle and leaves the repository as it was", async () => {
-    const scripts = (when: string) => `experimental:\n  scripts:\n    ${when}: "echo ran > RAN.txt"\n`;
+    const scripts = (when: string) => `experimental:\n  scripts:\n    ${when}: "echo ran > RAN.txt"\nartifacts:\n  wheel:\n    type: whl\n    build: "echo ran > BUILT.txt"\n`;
     const [after, before] = await Promise.all(["postinit", "preinit"].map((when) => branch({ "databricks.yml": bundle(START, scripts(when)) }, { "databricks.yml": bundle({ ...START, load: "renamed" }, scripts(when)) })));
     const state = (me: GitRepository) => Promise.all([readdir(me.root), me.git("status", "--porcelain", "--ignored"), me.git("for-each-ref"), me.git("reflog")]);
     const saved = await Promise.all([after!, before!].map(state));
@@ -213,6 +218,46 @@ const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name
     expect((await changes(before!.root)).stdout).toContain("preinit script");
     expect(await Promise.all([after!, before!].map(state))).toEqual(saved);
   });
+});
+
+(hasDiff ? describe : describe.skip)(`the report and the network (${databricksCli})`, () => {
+  test("contacts no workspace and nothing else, also when there is a sign-in", async () => {
+    const workspace = "targets:\n  dev:\n    default: true\n    workspace: { host: https://dbi-test.cloud.databricks.com }\n";
+    const origin = await server({ "databricks.yml": bundle(START, workspace) });
+    await origin.write({ "databricks.yml": bundle({ ...START, load: "renamed" }, workspace) });
+    // Everything the Databricks CLI sends to another machine goes through this proxy, which refuses it.
+    const asked: string[] = [];
+    const proxy = http.createServer((request, response) => {
+      asked.push(String(request.url));
+      response.writeHead(403).end();
+    });
+    proxy.on("connect", (request, socket) => {
+      asked.push(String(request.url));
+      socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const saved = { ...process.env };
+    const address = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+    Object.assign(process.env, { HTTPS_PROXY: address, HTTP_PROXY: address, NO_PROXY: "", DATABRICKS_HOST: "https://dbi-test.cloud.databricks.com", DATABRICKS_TOKEN: "not-a-token" });
+    try {
+      const { code, stdout } = await changes(origin.root, ["--base", "main"]);
+      expect(stdout).toMatch(ITS_CHANGE);
+      expect(code).toBe(0);
+      expect(asked).toEqual([]);
+      // The proof that the proxy would have seen it: the same bundle, validated with the sign-in.
+      await new Promise((resolve) => execFile(databricksCli, ["bundle", "validate", "-t", "dev"], { cwd: origin.root, env: process.env, timeout: 20_000 }, resolve));
+      expect(asked).toContain("dbi-test.cloud.databricks.com:443");
+    } finally {
+      process.env = saved;
+      proxy.close();
+    }
+  });
+});
+
+test("no Databricks CLI at the path given: a setup problem", async () => {
+  const origin = await server({ "databricks.yml": bundle(START) });
+  const missing = path.join(folder, "no-databricks");
+  expect(await changes(origin.root, ["--databricks-cli", missing])).toMatchObject({ code: 3, stdout: "", stderr: expect.stringContaining("is not a working Databricks CLI") });
 });
 
 (hasDiff ? describe.skip : describe)(`the report on an older CLI (${databricksCli})`, () => {

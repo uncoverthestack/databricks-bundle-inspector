@@ -102,7 +102,7 @@ v1.30.0 (December 5, 2026), the working variant passed and the other failed at r
 | Notebook detection | `npm run test:notebook-rule:cli` |
 | Panel, graph or overview (`src/webview/`) | The matching E2E suite, see [Running end-to-end tests](e2e-tests.md) |
 | A check | Follow [Adding a check](adding-a-check.md): live probe with `npm run live-rules`, near-miss test, corpus check |
-| The command-line tool (`src/cli/`) | `npm run build:cli`, then `node cli/dist/cli.cjs check <folder>` |
+| The command-line tool (`src/cli/`) | `npm run build:cli`, then `node cli/dist/cli.cjs check <folder>`, or `changes <folder>` |
 | A recorded fixture's bundle | `npm run fixtures:update:validated-bundle -- --fixture <folder>` |
 
 ## What a deploy does with every setting

@@ -76,13 +76,13 @@ flowchart LR
     expect(linesWith(text, "| ")).toEqual(["| Resource | Changes |", "| --- | --- |", "| schema a | comment changed: ~~one~~ → two |", expect.stringMatching(/^\| dashboard d \| warehouse.*~~w~~ → x \|$/)]);
   });
 
-  test("one shared cluster of many tasks is one line, and says how many use it", async () => {
-    const tasks = Array.from({ length: 200 }, (_, index) => task(`t${index}`, "job_cluster_key: main", index > 0 ? `t${index - 1}` : ""));
+  test("one shared cluster of a thousand tasks is one line, and says how many use it", async () => {
+    const tasks = Array.from({ length: 1000 }, (_, index) => task(`t${index}`, "job_cluster_key: main", index > 0 ? `t${index - 1}` : ""));
     const at = (workers: number) => bundle(job(tasks, `job_clusters: [{ job_cluster_key: main, new_cluster: { num_workers: ${workers} } }], `));
     const text = await report(at(2), at(8));
-    expect(linesWith(text, "num")).toEqual(["| job nightly | cluster main: num\\_workers changed: ~~2~~ → 8, used by 200 tasks |"]);
+    expect(linesWith(text, "num")).toEqual(["| job nightly | cluster main: num\\_workers changed: ~~2~~ → 8, used by 1000 tasks |"]);
     expect([graphsIn(text), text.length < 1000]).toEqual([[], true]);
-  });
+  }, 30_000);
 
   test("a commit that touches every task says the same change once, and leaves the graph out with the reason", async () => {
     const all = (more: (index: number) => string) => bundle(job(Array.from({ length: 200 }, (_, index) => task(`t${index}`, more(index), index > 0 ? `t${index - 1}` : ""))));
