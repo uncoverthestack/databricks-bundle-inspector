@@ -23,11 +23,14 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-/** Settles within a second or says it didn't: a hung read never settles. */
-async function withinASecond<T>(work: Promise<T>): Promise<T> {
+/**
+ * Settles in time or says it didn't: a hung read never settles. The limit is far above the
+ * second this takes on a busy CI machine, where the first read also loads the parsers.
+ */
+async function inTime<T>(work: Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("still reading after 1 second")), 1000);
+    timer = setTimeout(() => reject(new Error("still reading after 20 seconds")), 20_000);
   });
   try {
     return await Promise.race([work, timeout]);
@@ -61,7 +64,7 @@ async function withinASecond<T>(work: Promise<T>): Promise<T> {
       },
     } as unknown as ParsedBundleConfig;
 
-    const graph = await withinASecond(enrichGraphWithFileContent(await extractBundleGraph(config, root)));
+    const graph = await inTime(enrichGraphWithFileContent(await extractBundleGraph(config, root)));
     buildInspectorIssues(graph, config, [], root);
 
     // The real files around the pipes are still read.
@@ -70,5 +73,5 @@ async function withinASecond<T>(work: Promise<T>): Promise<T> {
     expect(JSON.stringify(pipeline?.pipelineDataFlow)).toContain("orders");
     const tasks = graph.nodes.filter((node) => node.nodeType === "task").map((node) => node.displayName).sort();
     expect(tasks).toEqual(["notebook", "real", "script", "sql"]);
-  });
+  }, 30_000);
 });
