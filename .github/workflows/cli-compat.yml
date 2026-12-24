@@ -100,6 +100,14 @@ jobs:
         if: matrix.cli == 'latest'
         run: npm run test:recorded-fixtures:cli
 
+      # What a deploy does with every setting, against a fake workspace on 127.0.0.1. The Bundle
+      # Changes tab warns from these answers. When a new release differs, the weekly run fails
+      # with the lines that changed: `npm run cli-facts:update` writes them. A pull request only
+      # compares with the release the record was made from.
+      - name: What a deploy does with every setting
+        if: matrix.cli == 'latest'
+        run: npm run test:cli-facts
+
       # The random task-graph test with 20,000 jobs instead of the 400 every push runs
       # (about 2 minutes). It doesn't use the CLI, so once per run, not per CLI version.
       # Weekly and by hand only, not for each pull request in the merge queue.

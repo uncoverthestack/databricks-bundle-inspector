@@ -453,6 +453,8 @@
     "test:variations": "node scripts/variation-sweep.mjs",
     "test:notebook-rule:cli": "jest --config jest.notebook-rule.config.cjs",
     "test:recorded-fixtures:cli": "jest --config jest.recorded-fixtures.config.cjs",
+    "test:cli-facts": "jest --config jest.cli-facts.config.cjs",
+    "cli-facts:update": "node scripts/update-cli-facts.mjs",
     "test:sync-rules": "node scripts/stress-sync-rules.mjs",
     "verify": "npm run test:unit && npm run test:semantic && npm run typecheck && npm run lint && npm run changelog:check",
     "changelog:check": "node scripts/changelog.mjs check",

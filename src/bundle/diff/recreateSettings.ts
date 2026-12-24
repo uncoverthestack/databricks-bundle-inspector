@@ -5,15 +5,18 @@ export type SettingChange = "changed" | "added" | "removed";
  * The settings that make a deploy delete a resource and create it again, by resource type. A list
  * item is `[]`, a free name `{k}`.
  *
- * A block on the list has its own answer for when all of it comes or goes. A block without
- * settings, such as `snapshot: {}`, can only come or go.
+ * A block on the list has its own answer for when all of it comes or goes: a serving endpoint
+ * that loses its `config` is recreated, whatever was in it. A block without settings, such as
+ * `external_trigger: {}`, can only come or go.
  *
- * Tested, not read from documentation: each setting was changed, added and removed in a bundle
- * whose deployment is known, and `bundle plan` was asked what it would do (a pretend workspace, on
- * all 15 CLI releases from v1.20.0 to v1.33.0; 23 of them on a real workspace too). From v1.26.0 on,
- * the oldest one the diff supports, each was also tested beside a setting that stays. A setting on
- * the list was recreated in every release that has it, unless `deployWarnings.ts` names the release.
- * #1137 keeps the list up to date.
+ * Tested, not read from documentation: each setting was changed, added and removed, beside one that
+ * stays, in a bundle whose deployment is known, and each block as a whole. `bundle plan` said what
+ * it would do (a pretend workspace, on every CLI release from v1.26.0, the oldest one the diff
+ * supports, to v1.33.0; 23 settings on a real workspace too). A setting on the list was recreated
+ * in every release that has it, unless `deployWarnings.ts` names the release.
+ *
+ * `docs/databricks-cli-facts.txt` is the record for the latest release (#1137). The weekly CLI
+ * workflow fails when a new release differs from it, and `cliFacts.test.ts` when this list does.
  */
 export const RECREATE_SETTINGS: Readonly<Record<string, Readonly<Record<string, readonly SettingChange[]>>>> = {
   apps: {
@@ -30,8 +33,8 @@ export const RECREATE_SETTINGS: Readonly<Record<string, Readonly<Record<string, 
     parent_path: ["changed", "added", "removed"],
   },
   data_quality_monitors: {
+    data_profiling_config: ["added", "removed"],
     "data_profiling_config.assets_dir": ["changed", "added", "removed"],
-    "data_profiling_config.snapshot": ["added", "removed"],
     object_id: ["changed", "added", "removed"],
     object_type: ["changed", "added", "removed"],
   },
@@ -127,6 +130,7 @@ export const RECREATE_SETTINGS: Readonly<Record<string, Readonly<Record<string, 
     "function.aggregation_function.time_window.rolling.window_duration": ["changed", "added", "removed"],
     "function.aggregation_function.time_window.sawtooth.delay": ["changed", "added", "removed"],
     "function.aggregation_function.time_window.sawtooth.step_duration": ["changed", "added", "removed"],
+    "function.aggregation_function.time_window.sawtooth.step_policy": ["added", "removed"],
     "function.aggregation_function.time_window.sawtooth.window_duration": ["changed", "added", "removed"],
     "function.aggregation_function.time_window.sliding.delay": ["changed", "added", "removed"],
     "function.aggregation_function.time_window.sliding.offset": ["changed", "added", "removed"],
@@ -198,6 +202,7 @@ export const RECREATE_SETTINGS: Readonly<Record<string, Readonly<Record<string, 
     "time_window.rolling.window_duration": ["changed", "added", "removed"],
     "time_window.sawtooth.delay": ["changed", "added", "removed"],
     "time_window.sawtooth.step_duration": ["changed", "added", "removed"],
+    "time_window.sawtooth.step_policy": ["added", "removed"],
     "time_window.sawtooth.window_duration": ["changed", "added", "removed"],
     "time_window.sliding.delay": ["changed", "added", "removed"],
     "time_window.sliding.offset": ["changed", "added", "removed"],
@@ -270,7 +275,7 @@ export const RECREATE_SETTINGS: Readonly<Record<string, Readonly<Record<string, 
     parent: ["changed", "added", "removed"],
   },
   model_provider_services: {
-    "config.anthropic.relayed": ["added", "removed"],
+    config: ["added", "removed"],
     "config.provider_type": ["changed", "added", "removed"],
     model_provider_service_id: ["changed", "added", "removed"],
     parent: ["changed", "added", "removed"],
@@ -280,6 +285,8 @@ export const RECREATE_SETTINGS: Readonly<Record<string, Readonly<Record<string, 
     parent: ["changed", "added", "removed"],
   },
   model_serving_endpoints: {
+    config: ["added", "removed"],
+    "config.auto_capture_config": ["added", "removed"],
     "config.auto_capture_config.catalog_name": ["changed", "added", "removed"],
     "config.auto_capture_config.schema_name": ["changed", "added", "removed"],
     "config.auto_capture_config.table_name_prefix": ["changed", "added", "removed"],
@@ -291,6 +298,8 @@ export const RECREATE_SETTINGS: Readonly<Record<string, Readonly<Record<string, 
     name: ["changed", "added", "removed"],
   },
   pipelines: {
+    gateway_definition: ["added", "removed"],
+    ingestion_definition: ["added", "removed"],
     "gateway_definition.connection_id": ["changed", "added", "removed"],
     "gateway_definition.connection_name": ["changed", "added", "removed"],
     "gateway_definition.gateway_storage_catalog": ["changed", "added", "removed"],
@@ -301,8 +310,8 @@ export const RECREATE_SETTINGS: Readonly<Record<string, Readonly<Record<string, 
     storage: ["changed", "added", "removed"],
   },
   postgres_branches: {
-    branch_id: ["changed", "added"],
-    parent: ["changed", "added"],
+    branch_id: ["changed", "added", "removed"],
+    parent: ["changed", "added", "removed"],
     source_branch: ["changed", "added", "removed"],
     source_branch_lsn: ["changed", "added", "removed"],
     source_branch_time: ["changed", "added", "removed"],
@@ -318,24 +327,24 @@ export const RECREATE_SETTINGS: Readonly<Record<string, Readonly<Record<string, 
     parent: ["changed", "added", "removed"],
   },
   postgres_databases: {
-    database_id: ["changed", "added"],
-    parent: ["changed", "added"],
+    database_id: ["changed", "added", "removed"],
+    parent: ["changed", "added", "removed"],
   },
   postgres_endpoints: {
-    endpoint_id: ["changed", "added"],
+    endpoint_id: ["changed", "added", "removed"],
     endpoint_type: ["changed", "added", "removed"],
-    parent: ["changed", "added"],
+    parent: ["changed", "added", "removed"],
   },
   postgres_projects: {
     pg_version: ["changed", "added", "removed"],
-    project_id: ["changed", "added"],
+    project_id: ["changed", "added", "removed"],
   },
   postgres_roles: {
     auth_method: ["changed", "added", "removed"],
     identity_type: ["changed", "added", "removed"],
-    parent: ["changed", "added"],
+    parent: ["changed", "added", "removed"],
     postgres_role: ["changed", "added", "removed"],
-    role_id: ["changed", "added"],
+    role_id: ["changed", "added", "removed"],
   },
   postgres_synced_tables: {
     accelerated_sync: ["changed", "added", "removed"],
@@ -345,6 +354,7 @@ export const RECREATE_SETTINGS: Readonly<Record<string, Readonly<Record<string, 
     "extra_columns.[].column_name": ["changed", "added", "removed"],
     "extra_columns.[].column_type": ["changed", "added", "removed"],
     "extra_columns.[].compute": ["changed", "added", "removed"],
+    "extra_columns.[].maintenance": ["added", "removed"],
     "new_pipeline_spec.budget_policy_id": ["changed", "added", "removed"],
     "new_pipeline_spec.pipeline_channel": ["changed", "added", "removed"],
     "new_pipeline_spec.storage_catalog": ["changed", "added", "removed"],
@@ -373,10 +383,10 @@ export const RECREATE_SETTINGS: Readonly<Record<string, Readonly<Record<string, 
     storage_root: ["changed", "added", "removed"],
   },
   secret_scopes: {
-    backend_type: ["changed", "added"],
-    "keyvault_metadata.dns_name": ["changed", "added"],
-    "keyvault_metadata.resource_id": ["changed", "added"],
-    name: ["changed"],
+    backend_type: ["changed", "added", "removed"],
+    "keyvault_metadata.dns_name": ["changed", "added", "removed"],
+    "keyvault_metadata.resource_id": ["changed", "added", "removed"],
+    name: ["changed", "added", "removed"],
   },
   secrets: {
     catalog_name: ["changed", "added", "removed"],
