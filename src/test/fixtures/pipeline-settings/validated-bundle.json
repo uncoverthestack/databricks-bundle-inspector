@@ -1,0 +1,187 @@
+{
+  "bundle": {
+    "name": "pipeline_settings"
+  },
+  "resources": {
+    "pipelines": {
+      "all_set": {
+        "configuration": {
+          "region": "eu",
+          "source_schema": "raw",
+          "source_table": "orders"
+        },
+        "libraries": [
+          {
+            "file": {
+              "path": "src/orders.py"
+            }
+          },
+          {
+            "file": {
+              "path": "src/regions.sql"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "bundle_variable": {
+        "libraries": [
+          {
+            "file": {
+              "path": "src/bundle_variable.sql"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "jupyter": {
+        "libraries": [
+          {
+            "notebook": {
+              "path": "src/reader.ipynb"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "letter_case": {
+        "configuration": {
+          "Region": "eu"
+        },
+        "libraries": [
+          {
+            "file": {
+              "path": "src/region_only.sql"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "near_misses": {
+        "libraries": [
+          {
+            "file": {
+              "path": "src/near_misses.py"
+            }
+          },
+          {
+            "file": {
+              "path": "src/near_misses.sql"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "orders": {
+        "configuration": {
+          "source_schema": "raw"
+        },
+        "libraries": [
+          {
+            "file": {
+              "path": "src/orders.py"
+            }
+          },
+          {
+            "file": {
+              "path": "src/regions.sql"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "own_clusters": {
+        "clusters": [
+          {
+            "label": "default",
+            "spark_conf": {
+              "region": "eu"
+            }
+          }
+        ],
+        "libraries": [
+          {
+            "file": {
+              "path": "src/region_only.sql"
+            }
+          }
+        ]
+      },
+      "set_by_a_module": {
+        "libraries": [
+          {
+            "file": {
+              "path": "src/uses_module.py"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "set_by_a_target": {
+        "libraries": [
+          {
+            "file": {
+              "path": "src/region_only.sql"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "set_statement": {
+        "libraries": [
+          {
+            "file": {
+              "path": "src/set_above.sql"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "set_statement_classic": {
+        "libraries": [
+          {
+            "file": {
+              "path": "src/set_above.sql"
+            }
+          }
+        ]
+      },
+      "source_not_read": {
+        "libraries": [
+          {
+            "file": {
+              "path": "src/region_only.sql"
+            }
+          },
+          {
+            "file": {
+              "path": "/Workspace/Shared/setup.py"
+            }
+          }
+        ],
+        "serverless": true
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true
+    },
+    "prod": {
+      "resources": {
+        "pipelines": {
+          "set_by_a_target": {
+            "configuration": {
+              "region": "eu"
+            }
+          }
+        }
+      }
+    }
+  },
+  "variables": {
+    "catalog": {
+      "default": "main"
+    }
+  }
+}

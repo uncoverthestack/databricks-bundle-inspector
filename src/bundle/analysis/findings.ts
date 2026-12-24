@@ -102,6 +102,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "run_target_not_found",
   "run_shares_cell",
   "warehouse_notebook_not_sql",
+  "pipeline_setting_not_set",
   "missing_bundle_name",
   "empty_bundle_name_in_root_path",
   "wheel_artifact_without_build",

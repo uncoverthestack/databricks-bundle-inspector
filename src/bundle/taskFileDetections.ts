@@ -303,7 +303,7 @@ function dbutilsCalls(
 }
 
 /** The files' code, one view per language; see {@link notebookViews}. */
-function viewsFor(
+export function viewsFor(
   filePath: string,
   content: string,
   fileTypeHint?: "sql" | "python" | "notebook",
@@ -504,7 +504,8 @@ function readsRemovedInCell(facts: PythonFacts, views: NotebookViews): Set<numbe
 }
 
 const sourceLine = (views: NotebookViews, line: number): number => views.sourceLines?.[line - 1] ?? line;
-const sourceLineAt = (views: NotebookViews, offset: number): number => {
+/** The line in the file, 1-based, of an offset in its views. */
+export const sourceLineAt = (views: NotebookViews, offset: number): number => {
   const spans = views.sourceSpans;
   if (spans) {
     let low = 0;

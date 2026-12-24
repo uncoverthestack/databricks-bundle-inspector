@@ -387,6 +387,8 @@ export interface BundleGraphNode {
   pipelineLibraries?: PipelineLibraryReference[];
   /** A pipeline's data flow from its SQL sources (pipeline nodes only, issue 398). */
   pipelineDataFlow?: import("../pipelineDataFlow.js").PipelineDataFlow;
+  /** Settings the pipeline's sources read and none of them sets (pipeline nodes only, #1125). */
+  pipelineSettingUse?: import("../pipelineSettings.js").PipelineSettingUse;
   /** Where a resource is defined: its YAML file and the line of its key (job and resource nodes, when bundleRoot is known). */
   sourceFile?: string;
   sourceLine?: number;

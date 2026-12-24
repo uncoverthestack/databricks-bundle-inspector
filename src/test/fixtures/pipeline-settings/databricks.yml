@@ -1,0 +1,83 @@
+# Settings pipeline code reads, against each pipeline's `configuration` (#1125).
+bundle:
+  name: pipeline_settings
+
+variables:
+  catalog:
+    default: main
+
+targets:
+  dev:
+    default: true
+  prod:
+    resources:
+      pipelines:
+        set_by_a_target:
+          configuration:
+            region: eu
+
+resources:
+  pipelines:
+    orders:
+      serverless: true
+      configuration:
+        source_schema: raw
+      libraries:
+        - file: { path: src/orders.py }
+        - file: { path: src/regions.sql }
+    letter_case:
+      serverless: true
+      configuration:
+        Region: eu
+      libraries:
+        - file: { path: src/region_only.sql }
+    set_statement:
+      serverless: true
+      libraries:
+        - file: { path: src/set_above.sql }
+    bundle_variable:
+      serverless: true
+      libraries:
+        - file: { path: src/bundle_variable.sql }
+    jupyter:
+      serverless: true
+      libraries:
+        - notebook: { path: src/reader.ipynb }
+
+    # Nothing to report below here.
+    all_set:
+      serverless: true
+      configuration:
+        source_schema: raw
+        source_table: orders
+        region: eu
+      libraries:
+        - file: { path: src/orders.py }
+        - file: { path: src/regions.sql }
+    near_misses:
+      serverless: true
+      libraries:
+        - file: { path: src/near_misses.py }
+        - file: { path: src/near_misses.sql }
+    set_by_a_target:
+      serverless: true
+      libraries:
+        - file: { path: src/region_only.sql }
+    own_clusters:
+      clusters:
+        - label: default
+          spark_conf: { region: eu }
+      libraries:
+        - file: { path: src/region_only.sql }
+    set_statement_classic:
+      libraries:
+        - file: { path: src/set_above.sql }
+    set_by_a_module:
+      serverless: true
+      libraries:
+        - file: { path: src/uses_module.py }
+    source_not_read:
+      serverless: true
+      libraries:
+        - file: { path: src/region_only.sql }
+        - file: { path: /Workspace/Shared/setup.py }

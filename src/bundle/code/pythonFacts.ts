@@ -14,6 +14,7 @@
  */
 import { decodedString } from "./pythonTokenizer.js";
 import { withPythonTree, type SyntaxNode } from "./pythonParser.js";
+import { sparkConfOf, type SparkConfFacts } from "./sparkConf.js";
 
 /** The parts of `dbutils` the checks read. `jobs.taskValues` is reached through `jobs`. */
 export type DbutilsModule = "widgets" | "secrets" | "notebook" | "jobs.taskValues";
@@ -90,6 +91,8 @@ export interface PythonFacts {
    * `if False:` is left out, as it never runs.
    */
   imports?: string[];
+  /** Spark settings read and set by name (#1125). */
+  sparkConf?: SparkConfFacts;
 }
 
 /** The argument called `keyword`, or else the positional one at `position`. After a `*args`, positions aren't known. */
@@ -863,12 +866,14 @@ function readFacts(root: SyntaxNode): PythonFacts {
 
   const widgetPassOffset = passesWidgetsOffset(root, resolve);
   const taskValuePassOffset = passesWidgetsOffset(root, resolve, "jobs.taskValues");
+  const sparkConf = sparkConfOf(root, { literalOf, bindings });
   return {
     calls: calls.map(({ node: _node, argNodes: _argNodes, ...fact }) => fact),
     passesWidgets: widgetPassOffset !== undefined,
     ...(taskValuePassOffset !== undefined ? { passesTaskValues: true as const } : {}),
     ...(widgetPassOffset !== undefined ? { passesWidgetsOffset: widgetPassOffset } : {}),
     ...importsOf(root),
+    ...(sparkConf ? { sparkConf } : {}),
   };
 }
 
