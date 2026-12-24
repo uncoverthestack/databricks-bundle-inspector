@@ -414,7 +414,7 @@ export async function updateBundleDiagnostics(
       const problems = oncePerNotebookLine(inspectorIssues.filter((issue) => !isNotChecked(issue)));
       // The structural preview: a job only a target writes is in no finding, as in the graph.
       const targetOnly = (graph.targetOnlyJobs ?? []).map(() => ({ kind: "job_only_in_target" }));
-      notChecked = countNotChecked([...inspectorIssues, ...targetOnly], false);
+      notChecked = countNotChecked([...oncePerNotebookLine(inspectorIssues), ...targetOnly], false);
       const inspectorDiagnostics = inspectorIssuesToVsCodeDiagnostics(
         problems,
         bundleRoot,

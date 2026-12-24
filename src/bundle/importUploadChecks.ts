@@ -2,53 +2,68 @@
  * Imports of local modules that `bundle deploy` doesn't upload (#480). `bundle validate` and
  * deploy pass, and the run then fails with "No module named 'helpers'". What an installed
  * package holds can't be told from the files, so when there is one the finding is a note that
- * says so, and not a warning: see {@link mayInstall}.
+ * says so, and not a warning: see {@link otherSources}.
  */
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { issueLocation } from "./issueParts.js";
 import type { InspectorIssue } from "./issues.js";
-import type { LocalImports } from "./localImports.js";
+import { ANOTHER_PLACE, installedName, SOMETHING_INSTALLED, type LocalImports } from "./localImports.js";
 import type { SyncExclusion } from "./syncRules.js";
-import { syncExclusionIssue } from "./uploadChecks.js";
+import { leftOutWords, syncExclusionIssue } from "./uploadChecks.js";
 
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
-/** Whether a list has anything in it. A variable that isn't filled in may. */
-const hasItems = (value: unknown): boolean => value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0);
+const CLUSTER = "the cluster";
+
+/** What a list of dependencies installs, in words. One from a variable that isn't filled in may hold anything. */
+const installedBy = (dependencies: unknown): string[] =>
+  Array.isArray(dependencies) ? dependencies.map(installedName) : dependencies === undefined || dependencies === null ? [] : [SOMETHING_INSTALLED];
 
 /**
- * Whether a task's compute may have modules the bundle's files don't show: from a package, a
- * wheel or a requirements file, an existing cluster, a cluster policy, an init script or an image.
+ * What a task's compute may have a module from, besides the bundle's own files, in words: a
+ * package, a wheel or a requirements file, or the cluster, when it is an existing one or has a
+ * policy, an init script or an image. Empty when there is nothing.
  */
-export function mayInstall(rawTask: unknown, rawJob: unknown): boolean {
+export function otherSources(rawTask: unknown, rawJob: unknown): string[] {
   const task = record(rawTask);
   const job = record(rawJob);
-  if (task.existing_cluster_id !== undefined) return true;
   const clusterKey = task.job_cluster_key;
   const cluster = clusterKey === undefined
     ? task.new_cluster
     : record(list(job.job_clusters).find((each) => record(each).job_cluster_key === clusterKey)).new_cluster;
-  if (clusterKey !== undefined && cluster === undefined) return true;
-  if (["init_scripts", "docker_image", "policy_id"].some((field) => record(cluster)[field] !== undefined)) return true;
+  const hasMore = task.existing_cluster_id !== undefined
+    || (clusterKey !== undefined && cluster === undefined)
+    || ["init_scripts", "docker_image", "policy_id"].some((field) => record(cluster)[field] !== undefined);
   // A Maven, JAR or CRAN library holds no Python modules.
-  const isForPython = (library: unknown) => !["maven", "jar", "cran"].some((kind) => record(library)[kind] !== undefined);
-  if (Array.isArray(task.libraries) ? task.libraries.some(isForPython) : hasItems(task.libraries)) return true;
-  if (task.environment_key === undefined) return false;
+  const libraries = Array.isArray(task.libraries)
+    ? task.libraries.map(record).filter((library) => !["maven", "jar", "cran"].some((kind) => library[kind] !== undefined))
+      .map((library) => record(library.pypi).package ?? library.whl ?? library.requirements)
+    : task.libraries;
+  const sources = [...installedBy(libraries), ...(hasMore ? [CLUSTER] : [])];
+  if (task.environment_key === undefined) return sources;
   const environment = list(job.environments).map(record).find((each) => each.environment_key === task.environment_key);
-  if (!environment) return true;
-  const spec = record(environment.spec);
-  return ["project_environment", "base_environment", "image_uri"].some((field) => spec[field] !== undefined) || hasItems(spec.dependencies);
+  const spec = record(environment?.spec);
+  const isElsewhere = !environment || ["project_environment", "base_environment", "image_uri"].some((field) => spec[field] !== undefined);
+  return [...sources, ...installedBy(spec.dependencies), ...(isElsewhere ? [SOMETHING_INSTALLED] : [])];
 }
 
-/** {@link mayInstall} for a pipeline: its own clusters weren't tested. */
-export function pipelineMayInstall(rawPipeline: unknown): boolean {
+/** {@link otherSources} for a pipeline: its own clusters weren't tested. */
+export function pipelineOtherSources(rawPipeline: unknown): string[] {
   const pipeline = record(rawPipeline);
-  return hasItems(pipeline.clusters)
-    || list(pipeline.libraries).some((library) => ["whl", "jar", "maven"].some((kind) => record(library)[kind] !== undefined))
-    || hasItems(record(pipeline.environment).dependencies);
+  const libraries = list(pipeline.libraries).map(record).filter((library) => ["whl", "jar", "maven"].some((kind) => library[kind] !== undefined));
+  const hasClusters = pipeline.clusters !== undefined && pipeline.clusters !== null && !(Array.isArray(pipeline.clusters) && pipeline.clusters.length === 0);
+  return [...installedBy(libraries.map(({ whl }) => whl)), ...installedBy(record(pipeline.environment).dependencies), ...(hasClusters ? [CLUSTER] : [])];
+}
+
+/** `pandas, acme-mylib or the cluster`: packages by name first. */
+function sourceWords(sources: readonly string[]): string {
+  const places = [ANOTHER_PLACE, CLUSTER, SOMETHING_INSTALLED].filter((place) => sources.includes(place));
+  const packages = [...new Set(sources)].filter((source) => !places.includes(source));
+  const all = [...packages, ...places.map((place) => (place === SOMETHING_INSTALLED && packages.length > 0 ? "something else the run installs" : place))];
+  return all.length > 1 ? `${all.slice(0, -1).join(", ")} or ${all.at(-1)!}` : all[0]!;
 }
 
 const MAX_FOLDER_FILES = 2000;
@@ -72,16 +87,16 @@ function filesIn(folder: string): string[] | undefined {
   return files;
 }
 
-/** The finding for each local module a task or pipeline imports that deploy leaves out, one per file or package. `installs`: see {@link mayInstall}. */
+/** The finding for each local module a task or pipeline imports that deploy leaves out, one per file or package. `sources`: see {@link otherSources}. */
 export function importUploadIssues(
   owner: Pick<InspectorIssue, "taskId" | "taskName" | "resourceId" | "yamlPath">,
   found: LocalImports | undefined,
-  installs: boolean,
+  sources: readonly string[],
   exclusionOf: (file: string) => SyncExclusion | undefined,
   bundleRoot: string,
 ): InspectorIssue[] {
   if (!found) return [];
-  const isKnown = !installs && !found.mayComeFromElsewhere;
+  const others = [...sources, ...found.otherSources];
   const issues = new Map<string, InspectorIssue>();
   for (const { file, line, needs } of found.imports) {
     // A module that isn't uploaded has its own finding, at the line that imports it.
@@ -95,12 +110,14 @@ export function importUploadIssues(
         const issue = syncExclusionIssue(shown, missing, bundleRoot, "file" in need ? need.file : path.join(need.folder, "**"));
         issues.set(at, {
           id: `import-not-uploaded:${owner.taskId ?? owner.resourceId}:${shown}`,
-          severity: isKnown ? "warning" : "info",
-          ...(isKnown ? issue : {
+          severity: others.length > 0 ? "info" : "warning",
+          ...(others.length > 0 ? {
+            ...issue,
             kind: "check_incomplete",
-            title: `Not checked: "${shown}" isn't deployed, and the run may get it another way, such as from a package.`,
-            fixHint: `If nothing else brings it, the run may fail. ${issue.fixHint}`,
-          }),
+            // The same for every task, so that a list has one line for it: what differs is in `taskHint`.
+            title: `Not checked: ${leftOutWords(shown, missing, bundleRoot)}. Unless the run gets it another way, it may fail.`,
+            taskHint: `It may come from ${sourceWords(others)}. To deploy the file:`,
+          } : issue),
           ...owner,
           ...issueLocation(file, line),
         });

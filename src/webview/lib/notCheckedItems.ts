@@ -9,6 +9,7 @@ import {
   notCheckedSubject,
   withoutPickTarget,
 } from "../../bundle/notCheckedFindings.js";
+import { sameModuleKey } from "../../bundle/repeatedFindings.js";
 import type { IssueItem } from "./issueItems.js";
 import { formatSourceLocation, getCurrentJobTaskNodes, type GraphLike, type TaskIssue } from "./taskIssues.js";
 
@@ -22,7 +23,11 @@ const stepText = (kind: string | undefined, targetPicked: boolean, id?: string):
   return step ? NOT_CHECKED_STEP_TEXT[step] : undefined;
 };
 
-/** The list for a job, or for the whole bundle when there is no job: the same rule as Issues. */
+/**
+ * The list for a job, or for the whole bundle when there is no job: the same rule as Issues. A
+ * module that a deploy leaves out has one line, however many tasks import it (#1234): it opens
+ * the first import, and each task's details have what is true for that task.
+ */
 export function buildNotCheckedItems(
   graph: GraphLike,
   jobNode: { id: string } | null | undefined,
@@ -30,16 +35,22 @@ export function buildNotCheckedItems(
   targetPicked: boolean,
 ): NotCheckedItem[] {
   const jobTaskIds = new Set(getCurrentJobTaskNodes(graph, jobNode).map((task) => task.id));
-  return findings
-    .filter((issue) =>
-      !jobNode ? true : issue.taskId ? jobTaskIds.has(issue.taskId) : !issue.resourceId || issue.resourceId === jobNode.id,
-    )
-    .map((issue) => ({
+  const listed = findings.filter((issue) =>
+    !jobNode ? true : issue.taskId ? jobTaskIds.has(issue.taskId) : !issue.resourceId || issue.resourceId === jobNode.id,
+  );
+  const groups = new Map<unknown, TaskIssue[]>();
+  for (const issue of listed) {
+    const key = sameModuleKey(issue) ?? issue;
+    groups.set(key, [...(groups.get(key) ?? []), issue]);
+  }
+  return [...groups.values()]
+    .map((alike) => ({ issue: alike[0]!, tasks: alike.filter(({ taskId }) => taskId).length, isJoined: alike.length > 1 }))
+    .map(({ issue, tasks, isJoined }) => ({
       id: issue.id,
       group: issueGroupName(issue.kind),
       title: withoutPickTarget(issue.detail ?? issue.title ?? ""),
-      subtitle: issue.taskName,
-      taskId: issue.taskId,
+      subtitle: isJoined && tasks > 1 ? `${tasks} tasks` : issue.taskName,
+      taskId: isJoined ? undefined : issue.taskId,
       severity: undefined,
       kind: "notChecked",
       file: issue.file,
@@ -74,7 +85,7 @@ export function taskNotChecked(
       id: issue.id,
       subject: notCheckedSubject(issue.kind),
       title: withoutPickTarget(issue.title ?? ""),
-      fixHint: issue.fixHint,
+      fixHint: [issue.taskHint, issue.fixHint].filter(Boolean).join(" ") || undefined,
       step: stepText(issue.kind, targetPicked, issue.id),
       file: issue.file,
       line: issue.line,

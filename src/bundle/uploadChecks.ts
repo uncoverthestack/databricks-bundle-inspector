@@ -59,6 +59,22 @@ function uncommittedNote(exclusion: Extract<SyncExclusion, { rule: "gitignore" }
   return exclusion.source ? " That file isn't committed, so a deploy from another computer may upload it." : "";
 }
 
+/** Which of the bundle's rules leaves a file out, as part of a sentence: `sync.exclude leaves "src/helpers.py" out of the deploy`. */
+export function leftOutWords(filePath: string, exclusion: SyncExclusion, bundleRoot: string): string {
+  switch (exclusion.rule) {
+    case "gitignore":
+      return `${ignoreFileLabel(exclusion, bundleRoot)}${exclusion.source ? " on this computer" : ""} leaves "${filePath}" out of the deploy`;
+    case "sync_exclude":
+      return `sync.exclude leaves "${filePath}" out of the deploy`;
+    case "sync_paths":
+      return `sync.paths leaves "${filePath}" out of the deploy`;
+    case "symlink":
+      return `the deploy leaves out "${filePath}", as it is ${exclusion.folder ? "in a folder that is a link" : "a link"}`;
+    default:
+      return `the deploy leaves out "${filePath}", as it is in .databricks or .git`;
+  }
+}
+
 /**
  * A referenced file that exists locally but that `bundle deploy` would not upload.
  * `bundle validate` passes, so the job or pipeline only fails when it runs.

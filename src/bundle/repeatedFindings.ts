@@ -19,7 +19,7 @@ const ABOUT_THE_NOTEBOOK = "run-target:";
 const ABOUT_A_MODULE = "import-not-uploaded:";
 
 /** What findings about one module that isn't uploaded share, wherever it is imported; `undefined` for any other finding. */
-export function sameModuleKey(issue: InspectorIssue): string | undefined {
+export function sameModuleKey(issue: { id: string; kind?: string; title?: string }): string | undefined {
   return issue.id.startsWith(ABOUT_A_MODULE) ? JSON.stringify([issue.kind, issue.title]) : undefined;
 }
 
@@ -45,7 +45,7 @@ export function oncePerNotebookLine(issues: readonly InspectorIssue[]): ListedFi
       listed.push(issue);
       continue;
     }
-    const { taskId: _taskId, taskName, tasks, ...first } = listed[at]!;
+    const { taskId: _taskId, taskHint: _taskHint, taskName, tasks, ...first } = listed[at]!;
     const names = tasks ?? (taskName ? [taskName] : []);
     const all = issue.taskName ? [...names, issue.taskName] : names;
     // A pipeline has no task to name.

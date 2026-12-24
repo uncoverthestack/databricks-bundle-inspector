@@ -78,6 +78,7 @@ export interface TaskIssue {
   title?: string;
   detail?: string;
   fixHint?: string;
+  taskHint?: string;
   taskId?: string;
   taskName?: string;
   resourceId?: string;
