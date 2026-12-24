@@ -131,6 +131,27 @@ flowchart LR
     expect(text).toContain("**Targets test and prod: 1 more change**\n\n- job a: max\\_concurrent\\_runs changed: ~~1~~ → 4\n");
   });
 
+  test("what a deploy to one target may delete is said there too, also when only its variable changed", async () => {
+    const at = (catalog: string, runs = 1) => `bundle: { name: shop }
+variables: { catalog: { default: dev_cat } }
+resources:
+  schemas: { raw: { name: raw, catalog_name: "\${var.catalog}" } }
+  volumes: { files: { name: f, catalog_name: "\${var.catalog}", schema_name: raw } }
+  jobs: { a: { name: a, tags: { catalog: "\${var.catalog}" } } }
+targets: { dev: {}, prod: { variables: { catalog: ${catalog} }, resources: { jobs: { a: { max_concurrent_runs: ${runs} } } } } }
+`;
+    const variable = "- variable catalog changed: ~~old~~ → new, used by 3 resources";
+    const check = "- variable catalog: catalog\\_name changed: ~~old~~ → new. The next deploy may delete and recreate 1 schema and 1 volume. (raw and files)";
+    expect(await report(at("old"), at("new"))).toContain(`**Target prod: 1 more change**\n\n${check}\n${variable}\n\n`);
+    // Beside an edit made by hand too, and that one is told once.
+    expect(await report(at("old"), at("new", 4))).toContain(`**Target prod: 2 more changes**\n\n${check}\n${variable}\n- job a: max\\_concurrent\\_runs changed: ~~1~~ → 4\n\n`);
+  });
+
+  test("a warning in one target that has no variable behind it is told once", async () => {
+    const at = (catalog: string) => `bundle: { name: shop }\nresources: { schemas: { raw: { name: raw, catalog_name: dev_cat } } }\ntargets: { dev: {}, prod: { resources: { schemas: { raw: { catalog_name: ${catalog} } } } } }\n`;
+    expect(linesWith(await report(at("old"), at("new")), "catalog")).toEqual(["- schema raw: catalog\\_name changed: ~~old~~ → new. The next deploy may delete and recreate this schema."]);
+  });
+
   test("text from a bundle stays text", async () => {
     const evil = "<img src=x onerror=alert(1)> [a](https://example.com) @someone #12 | `x` **b** https://example.com";
     const resources = (comment: string) => bundle(`schemas: { a: { name: a, catalog_name: c, comment: ${JSON.stringify(comment)}, properties: { ${JSON.stringify("</summary>")}: x${comment.length} } } }, ${job([`{ task_key: ${JSON.stringify(`</details>\n::error::${evil}`)}, max_retries: ${comment.length} }`])}`);
