@@ -123,7 +123,7 @@ export function bundleSummary(
   return "no problems";
 }
 
-/** What a check covered, counted from its graph. */
+/** What a checked bundle holds, counted from its graph. Not all of it has checks of its own. */
 export interface BundleContents {
   /** How many resources of each type the bundle defines, by resource group (`jobs`, `schemas`). */
   resources: Readonly<Record<string, number>>;
@@ -303,7 +303,8 @@ function singleBundleView(bundle: BundleStatus): StatusBarView {
   const label = count.problems > 0 || !contents ? "" : totalLabel(resourceTotal(contents));
   return {
     text: `${icon} Bundle: ${summary}${label}${pickTargetLabel(count)}`,
-    tooltip: covered ? `Checked ${covered}.` : `Checked "${name}".`,
+    // Not "Checked 5 schemas": the overview says of most types that they have no checks yet.
+    tooltip: covered ? `${covered}.` : `Checked "${name}".`,
     warning: false,
   };
 }

@@ -68,7 +68,7 @@ describe("statusBarView, one bundle", () => {
   test("says what was checked when it found nothing", () => {
     const view = one("checked", none, { contents: sales });
     expect(view).toMatchObject({ text: "$(pass) Bundle: no problems · 6 resources", warning: false });
-    expect(view?.tooltip).toBe("Checked 6 resources: 3 jobs (12 tasks), 1 pipeline, 2 schemas. 8 local files.");
+    expect(view?.tooltip).toBe("6 resources: 3 jobs (12 tasks), 1 pipeline, 2 schemas. 8 local files.");
   });
 
   test("counts every resource type, and says nothing when the bundle has none (#1192)", () => {
@@ -94,7 +94,7 @@ describe("statusBarView, one bundle", () => {
     expect(one("checked", { problems: 1, notes: 0 }, { contents: sales })?.text).toBe("$(warning) Bundle: 1 problem");
     const view = one("checked", { problems: 3, notes: 0 }, { contents: sales });
     expect(view?.text).toBe("$(warning) Bundle: 3 problems");
-    expect(view?.tooltip).toBe("Checked 6 resources: 3 jobs (12 tasks), 1 pipeline, 2 schemas. 8 local files.");
+    expect(view?.tooltip).toBe("6 resources: 3 jobs (12 tasks), 1 pipeline, 2 schemas. 8 local files.");
   });
 
   test("does not say 'no problems' when there are only notes", () => {
@@ -342,6 +342,7 @@ describe("describeContents", () => {
     [{ resources: { jobs: 2 }, tasks: 0, files: 0 }, "2 resources: 2 jobs"],
     [{ resources: { apps: 1, dashboards: 3 }, tasks: 0, files: 0 }, "4 resources: 3 dashboards, 1 app"],
     [{ resources: { sql_warehouses: 1, postgres_branches: 2 }, tasks: 0, files: 0 }, "3 resources: 2 Postgres branches, 1 SQL warehouse"],
+    [{ resources: { postgres_data_apis: 2, mcp_services: 1 }, tasks: 0, files: 0 }, "3 resources: 2 Postgres data APIs, 1 MCP service"],
     [{ resources: {}, tasks: 0, files: 2 }, "2 local files"],
     [{ resources: {}, tasks: 0, files: 0 }, ""],
   ])("%o -> %s", (contents, text) => {

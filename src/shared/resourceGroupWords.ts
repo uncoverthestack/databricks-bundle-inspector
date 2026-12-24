@@ -5,6 +5,8 @@ const WORD_CASE: Record<string, string> = {
   mcp: "MCP",
   postgres: "Postgres",
   genie: "Genie",
+  api: "API",
+  apis: "APIs",
 };
 
 const inWords = (name: string): string =>
