@@ -6,8 +6,8 @@
  * Python file, a pipeline's source, or a local module one of them loads, so it always runs and
  * nothing catches its failure. It finds a file where Python looks: beside the task's file, and
  * for a pipeline beside the source or in its `root_path` (live, serverless, CLI v1.33.0,
- * 2026-12-24; not in the bundle's folder, nor beside another source). And nothing else could
- * supply the module.
+ * 2026-12-24; not in the bundle's folder, nor beside another source). Code that may get a
+ * module from somewhere else is told apart: see {@link LocalImports.mayComeFromElsewhere}.
  */
 import { statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -20,8 +20,6 @@ export interface LocalImport {
   /** The file with the import. */
   file: string;
   line: number;
-  /** The first part of the module's name, which an installed package may also have. */
-  topName: string;
   needs: LocalImportNeed[];
 }
 
@@ -30,8 +28,8 @@ export type LocalImportNeed = { file: string } | { folder: string; init: string 
 
 export interface LocalImports {
   imports: LocalImport[];
-  /** Packages the code installs with pip, as import names. */
-  installs: string[];
+  /** The code installs something, or changes where Python looks: a module may come from there. */
+  mayComeFromElsewhere: boolean;
   /** Every local module read, to check again when one changes. */
   modules: string[];
 }
@@ -55,36 +53,9 @@ const STANDARD_LIBRARY = new Set((
 
 /** Code that changes where Python looks for modules, or adds one by hand. */
 const CHANGES_IMPORT_PATH = /\bsys\s*\.\s*(?:path|modules|meta_path|path_hooks)\b|\bfrom\s+sys\s+import\b|\badd(?:PyFile|Artifacts?|sitedir)\b|\bPYTHONPATH\b|\bchdir\b|%cd\b/;
-const PIP_INSTALL = /\bpip3?\s+install\s+(.*)$/gm;
-
-/**
- * The import names a pip requirement may supply; `undefined` when it can't be told: a local file
- * or folder, a requirements file, a URL or a value filled in later.
- */
-export function packageNames(requirement: string): string[] | undefined {
-  const names: string[] = [];
-  for (const word of requirement.replace(/(^|\s)#.*$/, "").split(/\s+/).map((part) => part.replace(/^["']+|["']+$/g, "")).filter(Boolean)) {
-    if (/[/\\${}@]|\.(?:whl|egg|zip|txt|toml|tar|gz)\b/i.test(word) || /^(?:-r|-e|--requirement|--editable|\.)/.test(word)) return undefined;
-    if (word.startsWith("-")) continue;
-    const name = /^[A-Za-z0-9][\w.-]*/.exec(word)?.[0];
-    if (name) names.push(importName(name));
-  }
-  return names;
-}
-
-export const importName = (name: string) => name.toLowerCase().replace(/[-.]+/g, "_");
-
-/** The packages code installs; `undefined` when it may install or find a module the files don't show. */
-function installsIn(document: string): string[] | undefined {
-  if (CHANGES_IMPORT_PATH.test(document) || /\binstallPyPI\b|\bdbutils\.library\.install\b/.test(document)) return undefined;
-  const names: string[] = [];
-  for (const [, requirement] of document.matchAll(PIP_INSTALL)) {
-    const found = packageNames(requirement!);
-    if (!found) return undefined;
-    names.push(...found);
-  }
-  return names;
-}
+/** Code that installs packages, with pip also as `[sys.executable, "-m", "pip", "install", name]` or `pip.main(["install", name])`. */
+const INSTALLS = /\bpip3?\s+install\b|\bpip3?\b[^#]{0,40}?["']install["']|\binstallPyPI\b|\bdbutils\.library\.install\b/;
+const bringsModules = (document: string) => CHANGES_IMPORT_PATH.test(document) || INSTALLS.test(document);
 
 const isFile = (file: string) => { try { return statSync(file).isFile(); } catch { return false; } };
 const isFolder = (folder: string) => { try { return statSync(folder).isDirectory(); } catch { return false; } };
@@ -141,8 +112,7 @@ async function findModule(base: string, parts: readonly string[], names: readonl
 }
 
 /**
- * The local modules a notebook or Python file imports, at any depth. `undefined` when the code
- * changes where Python looks, or when there are none.
+ * The local modules a notebook or Python file imports, at any depth. `undefined` when there are none.
  *
  * @param alsoRuns Notebooks it loads with `%run`, which may change that too.
  * @param rootPath A pipeline's `root_path`, where its modules may be as well.
@@ -150,12 +120,8 @@ async function findModule(base: string, parts: readonly string[], names: readonl
 export async function findLocalImports(taskFile: string, alsoRuns: readonly string[] = [], rootPath?: string): Promise<LocalImports | undefined> {
   const roots = [...new Set([path.dirname(path.resolve(taskFile)), ...(rootPath ? [path.resolve(rootPath)] : [])])];
   const imports: LocalImport[] = [];
-  const installs: string[] = [];
-  for (const file of alsoRuns) {
-    const found = installsIn(await readFile(file, "utf8"));
-    if (!found) return undefined;
-    installs.push(...found);
-  }
+  let mayComeFromElsewhere = false;
+  for (const file of alsoRuns) mayComeFromElsewhere ||= bringsModules(await readFile(file, "utf8"));
   const seen = new Set([path.resolve(taskFile)]);
   let level = [path.resolve(taskFile)];
   while (level.length > 0) {
@@ -163,9 +129,7 @@ export async function findLocalImports(taskFile: string, alsoRuns: readonly stri
     for (const file of level) {
       const text = await readFile(file, "utf8");
       const views = viewsFor(file, text);
-      const found = installsIn(views.document);
-      if (!found || (views.runsOtherNotebooks && alsoRuns.length === 0)) return undefined;
-      installs.push(...found);
+      mayComeFromElsewhere ||= bringsModules(views.document) || (views.runsOtherNotebooks && alsoRuns.length === 0);
       for (const { module, names, start } of (await pythonFacts(views.python)).topImports ?? []) {
         const dots = /^\.*/.exec(module)![0].length;
         const parts = module.slice(dots).split(".").filter(Boolean);
@@ -182,7 +146,7 @@ export async function findLocalImports(taskFile: string, alsoRuns: readonly stri
         // A file with the notebook header can't be imported, uploaded or not.
         const texts = await Promise.all(local.runs.map((run) => readFile(run, "utf8")));
         if (texts.some((run) => /^\s*# Databricks notebook source/.test(run))) continue;
-        imports.push({ file, line: sourceLineAt(views, start), topName: parts[0] ?? "", needs: local.needs });
+        imports.push({ file, line: sourceLineAt(views, start), needs: local.needs });
         for (const run of local.runs) {
           if (seen.has(run)) continue;
           seen.add(run);
@@ -193,5 +157,5 @@ export async function findLocalImports(taskFile: string, alsoRuns: readonly stri
     }
     level = next;
   }
-  return imports.length > 0 ? { imports, installs, modules: [...seen].slice(1) } : undefined;
+  return imports.length > 0 ? { imports, mayComeFromElsewhere, modules: [...seen].slice(1) } : undefined;
 }
