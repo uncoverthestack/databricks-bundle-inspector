@@ -1,35 +1,200 @@
-import { describe, expect, test } from "@jest/globals";
+import { afterEach, beforeEach, describe, expect, test } from "@jest/globals";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { BundleGraph, ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { BundleSession } from "../../../extension/bundleSession.js";
 
-describe("BundleSession (#652)", () => {
-  test("forgetBundle invalidates in-flight diagnostic requests and prevents stale check publication", () => {
-    const session = new BundleSession();
-    const root = "/workspace/demo";
-    const req = session.diagnosticRequests.begin(root);
-    const generation = session.checks.generationOf(root);
+interface Watcher {
+  bundle: string;
+  folder: string;
+  pattern: string;
+}
 
-    expect(req.isCurrent()).toBe(true);
+let top: string;
+/** The watchers running now, as the extension would have asked VS Code for them. */
+let running: Watcher[];
+/** How many were ever started, so a needless restart shows. */
+let started: number;
+let session: BundleSession;
+
+const at = (...parts: string[]) => path.join(top, ...parts);
+const below = (folder: string) => path.relative(top, folder).split(path.sep).join("/");
+const always = () => true;
+const noTasks: BundleGraph = { nodes: [], edges: [] };
+
+function write(file: string, text: string): string {
+  const full = at(...file.split("/"));
+  mkdirSync(path.dirname(full), { recursive: true });
+  writeFileSync(full, text);
+  return full;
+}
+
+function bundle(name: string, ...include: string[]): string {
+  write(`${name}/databricks.yml`, `bundle:\n  name: ${name}\ninclude: ${JSON.stringify(include)}\n`);
+  return at(name);
+}
+
+/** What a check that succeeded says the bundle loaded. */
+const loaded = (...include: string[]): ParsedBundleConfig => ({ bundle: { name: "demo" }, include });
+
+const bundlesFor = (file: string) => session.watches.changesFrom(file).map(({ bundleRoot, change }) => `${below(bundleRoot)}: ${change}`);
+
+beforeEach(() => {
+  top = mkdtempSync(path.join(os.tmpdir(), "dbi-session-"));
+  running = [];
+  started = 0;
+  session = new BundleSession((bundleRoot, folder, pattern) => {
+    const watcher = { bundle: below(bundleRoot), folder: below(folder), pattern };
+    running.push(watcher);
+    started++;
+    return { dispose: () => void running.splice(running.indexOf(watcher), 1) };
+  });
+});
+afterEach(() => rmSync(top, { recursive: true, force: true }));
+
+describe("what is watched when a check fails (#1206)", () => {
+  test("before the first check's result, a file an include entry selects already counts", async () => {
+    const root = bundle("demo", "resources/*.yml");
+    await session.watches.beforeCheck(root, always);
+    expect(running).toEqual([{ bundle: "demo", folder: "demo", pattern: "**/*" }]);
+    expect(session.watches.changeFor(root, at("demo", "resources", "job.yml"))).toBe("config");
+    expect(session.watches.changeFor(root, at("demo", "databricks.yml"))).toBe("config");
+    // Near miss: YAML the bundle doesn't include, and a file no check has named yet.
+    expect(session.watches.changeFor(root, at("demo", "other", "job.yml"))).toBeUndefined();
+    expect(session.watches.changeFor(root, at("demo", "src", "load.py"))).toBeUndefined();
+  });
+
+  test("an entry that leads out of the bundle folder is watched there, that folder alone", async () => {
+    const root = bundle("demo", "../shared/*.yml", "../one/job.yml", "../*/deep/*.yml");
+    await session.watches.beforeCheck(root, always);
+    expect(running.slice(1)).toEqual([
+      { bundle: "demo", folder: "one", pattern: "job.yml" },
+      { bundle: "demo", folder: "shared", pattern: "*" },
+      { bundle: "demo", folder: "", pattern: "**/*" },
+    ]);
+    expect(bundlesFor(at("shared", "new.yml"))).toEqual(["demo: config"]);
+    expect(bundlesFor(at("one", "job.yml"))).toEqual(["demo: config"]);
+    expect(bundlesFor(at("team", "deep", "job.yml"))).toEqual(["demo: config"]);
+    // Near misses: `*` never goes a folder deeper, and the other file isn't named.
+    expect(bundlesFor(at("shared", "deeper", "new.yml"))).toEqual([]);
+    expect(bundlesFor(at("one", "other.yml"))).toEqual([]);
+  });
+
+  test("an entry added to a bundle that was fine counts, and what the last good check found still does", async () => {
+    const root = bundle("demo", "resources/*.yml");
+    const helper = write("libs/helper.yml", "a: 1\n");
+    await session.watches.afterCheck(root, loaded("resources/job.yml", "../libs/helper.yml"), noTasks, always);
+    bundle("demo", "conf/*.yml");
+    await session.watches.beforeCheck(root, always);
+    expect(bundlesFor(at("demo", "conf", "broken.yml"))).toEqual(["demo: config"]);
+    expect(bundlesFor(helper)).toEqual(["demo: config"]);
+    expect(bundlesFor(at("demo", "resources", "job.yml"))).toEqual(["demo: config"]);
+    // Once a check succeeds, only what it found and what `include` says now count.
+    await session.watches.afterCheck(root, loaded("conf/broken.yml"), noTasks, always);
+    expect(bundlesFor(helper)).toEqual([]);
+    expect(bundlesFor(at("demo", "resources", "job.yml"))).toEqual([]);
+  });
+
+  test("a databricks.yml that can't be read keeps what the last good check found", async () => {
+    const root = bundle("demo", "resources/*.yml");
+    await session.watches.afterCheck(root, loaded("resources/job.yml"), noTasks, always);
+    write("demo/databricks.yml", "include: [\n");
+    await session.watches.beforeCheck(root, always);
+    expect(bundlesFor(at("demo", "resources", "job.yml"))).toEqual(["demo: config"]);
+    expect(bundlesFor(at("demo", "databricks.yml"))).toEqual(["demo: config"]);
+  });
+
+  test("checking again doesn't restart a watcher that is still needed", async () => {
+    const root = bundle("demo", "../shared/job.yml");
+    for (let check = 0; check < 3; check++) {
+      await session.watches.beforeCheck(root, always);
+      await session.watches.afterCheck(root, loaded("../shared/job.yml"), noTasks, always);
+    }
+    expect([running.length, started]).toEqual([2, 2]);
+    bundle("demo");
+    await session.watches.afterCheck(root, loaded(), noTasks, always);
+    expect(running.map(({ folder }) => folder)).toEqual(["demo"]);
+  });
+});
+
+describe("a bundle no check has looked at yet (#1206)", () => {
+  test("counts a file it includes, and starts no watcher for it", async () => {
+    const root = bundle("demo", "resources/*.yml", "../shared/*.yml");
+    const includes = (...file: string[]) => session.watches.uncheckedIncludes(root, at(...file));
+    expect(await includes("demo", "resources", "job.yml")).toBe(true);
+    expect(await includes("shared", "job.yml")).toBe(true);
+    // Near misses: YAML it doesn't include, a file that isn't YAML, another bundle's file.
+    expect(await includes("demo", "other", "job.yml")).toBe(false);
+    expect(await includes("demo", "resources", "load.py")).toBe(false);
+    expect(await includes("other", "resources", "job.yml")).toBe(false);
+    expect(running).toEqual([]);
+  });
+
+  test("a bundle that is watched is left to its watcher", async () => {
+    const root = bundle("demo", "resources/*.yml");
+    await session.watches.beforeCheck(root, always);
+    expect(await session.watches.uncheckedIncludes(root, at("demo", "resources", "job.yml"))).toBe(false);
+  });
+});
+
+describe("a bundle that is removed (#652)", () => {
+  test("a file several bundles load counts for each that is still open", async () => {
+    for (const name of ["alpha", "beta", "gamma"]) {
+      await session.watches.beforeCheck(bundle(name, "../shared/job.yml"), always);
+    }
+    const shared = at("shared", "job.yml");
+    expect(bundlesFor(shared)).toEqual(["alpha: config", "beta: config", "gamma: config"]);
+    session.forgetBundle(at("beta"));
+    expect(bundlesFor(shared)).toEqual(["alpha: config", "gamma: config"]);
+    expect(running.some(({ bundle }) => bundle === "beta")).toBe(false);
+  });
+
+  test.each(["beforeCheck", "afterCheck"] as const)("removed while %s reads the disk: nothing is watched", async (step) => {
+    const root = bundle("demo", "../shared/job.yml");
+    const stillOpen = session.stillOpen(root);
+    const reading = step === "beforeCheck"
+      ? session.watches.beforeCheck(root, stillOpen)
+      : session.watches.afterCheck(root, loaded("../shared/job.yml"), noTasks, stillOpen);
     session.forgetBundle(root);
-    expect(req.isCurrent()).toBe(false);
+    await reading;
+    expect(running).toEqual([]);
+    expect(bundlesFor(at("shared", "job.yml"))).toEqual([]);
+  });
 
-    const published = session.checks.record(
+  test("a check that ends after its bundle was removed records nothing, also when the folder is back", () => {
+    const root = at("demo");
+    const generation = session.checks.generationOf(root);
+    const stillOpen = session.stillOpen(root);
+    const record = (from: number) => session.checks.record(
       root,
       { ok: true, data: { bundle: { name: "demo" } }, issues: [], targetOptions: ["dev"] },
       undefined,
-      generation,
+      from,
     );
-    expect(published).toBe(false);
+    expect(stillOpen()).toBe(true);
+    session.forgetBundle(root);
+    expect(stillOpen()).toBe(false);
+    expect(record(generation)).toBe(false);
     expect(session.checks.get(root)).toBeUndefined();
+    expect(record(session.checks.generationOf(root))).toBe(true);
+    expect(stillOpen()).toBe(false);
   });
 
-  test("panel navigation and request ownership remain isolated from forgotten diagnostic bundles", () => {
-    const session = new BundleSession();
-    const navReq = session.panelRequests.begin();
+  test("what the panel shows of another bundle stays", () => {
+    const request = session.panelRequests.begin();
     session.panelNavigation.begin("/workspace/other", "dev");
     session.forgetBundle("/workspace/demo");
-
-    expect(navReq.isCurrent()).toBe(true);
+    expect(request.isCurrent()).toBe(true);
     expect(session.panelNavigation.current.bundleRoot).toBe("/workspace/other");
     expect(session.panelNavigation.current.requestedTarget).toBe("dev");
+  });
+
+  test("closing the extension stops every watcher", async () => {
+    await session.watches.beforeCheck(bundle("alpha", "../shared/job.yml"), always);
+    await session.watches.beforeCheck(bundle("beta"), always);
+    expect(running).toHaveLength(3);
+    session.watches.dispose();
+    expect(running).toEqual([]);
   });
 });

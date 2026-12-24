@@ -51,14 +51,7 @@ import {
   selectBundleRoots,
 } from "./bundle/bundleDiscovery.js";
 import type { BundleGraph, ParsedBundleConfig } from "./bundle/graph/bundleGraph.js";
-import {
-  classifyChange,
-  collectWatchSpec,
-  filesOutsideRoot,
-  foldersOutsideRoot,
-  type BundleChange,
-  type BundleWatchSpec,
-} from "./bundle/watchedFiles.js";
+import type { BundleChange } from "./bundle/watchedFiles.js";
 import { QUICK_FIX_KINDS, telemetryResourceType, type SidebarAction, type TelemetryProperties } from "./telemetry/schema.js";
 import { createTelemetry, type Telemetry } from "./telemetry/telemetry.js";
 import {
@@ -96,9 +89,7 @@ import {
   beginBundleDiagnosticCheck,
   folderProblemCount,
   forgetBundleDiagnostics,
-  readIncludePatterns,
   runBundleDiagnostics,
-  trackBundleFiles,
   updateBundleDiagnostics,
   setIssueDocsVersion,
   bundleLoadedFiles,
@@ -235,7 +226,17 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   statusBarItem.name = "Databricks Bundle Inspector";
   statusBarItem.command = STATUS_BAR_COMMAND;
   extensionContext.subscriptions.push(statusBarItem);
-  const session = new BundleSession();
+  const session = new BundleSession((bundleRoot, folder, pattern) => {
+    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, pattern));
+    const onEvent = (uri: vscode.Uri) => {
+      const change = session.watches.changeFor(bundleRoot, uri.fsPath);
+      if (change) scheduleRefresh(bundleRoot, change);
+    };
+    watcher.onDidCreate(onEvent);
+    watcher.onDidChange(onEvent);
+    watcher.onDidDelete(onEvent);
+    return watcher;
+  });
   const bundleChecks = session.checks;
   /** Each bundle's last graph, for the SQL parameter hover. */
   const sqlPreviewIndex = new SqlPreviewIndex();
@@ -304,9 +305,6 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     return lastStatusBarBundle;
   }
 
-  // Whether each bundle's folder ignores letter case, as found when it is first watched.
-  const ignoresCaseByRoot = new Map<string, boolean>();
-
   /**
    * The bundle an editor's file belongs to: the bundle file itself, or a file the bundle's
    * last check loaded through `include`, by the CLI's own list.
@@ -316,7 +314,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     if (!filePath) return undefined;
     return (
       getBundleDirFromEditor(editor) ??
-      bundleThatLoaded(filePath, bundleLoadedFiles(), (root) => ignoresCaseByRoot.get(root) ?? false)
+      bundleThatLoaded(filePath, bundleLoadedFiles(), (root) => session.watches.ignoresCase(root))
     );
   }
 
@@ -536,10 +534,6 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     refreshSidebar?.();
   }
 
-  // Maps inspected bundle-related files (databricks.yml + its includes) to their bundle root.
-  // Populated lazily for the active bundle, then kept up-to-date after each CLI run.
-  const fileToBundleRoot = new Map<string, string>();
-
   extensionContext.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("databricksBundleInspector.cliPath")) {
@@ -594,27 +588,24 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       return undefined;
     }
     const generation = bundleChecks.generationOf(bundleRoot);
+    const stillOpen = session.stillOpen(bundleRoot);
     return refreshQueue.run(bundleRoot, async () => {
       // Forgotten (its folder removed) while it waited for its turn.
-      if (bundleChecks.generationOf(bundleRoot) !== generation) return undefined;
+      if (!stillOpen()) return undefined;
       // Deleted while it waited for its turn.
       if (!hasBundleFile(bundleRoot)) {
         forgetBundle(bundleRoot);
         return undefined;
       }
+      await session.watches.beforeCheck(bundleRoot, stillOpen);
       const cliPath = currentConfiguredCliPath();
       const { result, graph, current } = await whileChecking(() =>
-        runBundleDiagnostics(
-          bundleRoot,
-          cliPath,
-          diagnosticCollection,
-          fileToBundleRoot,
-        ),
+        runBundleDiagnostics(bundleRoot, cliPath, diagnosticCollection),
       );
       if (!current) return undefined;
       if (!recordCheck(bundleRoot, result, graph, { cliPath, generation })) return undefined;
       if (result.ok && graph) {
-        await watchBundle(bundleRoot, result.data, graph);
+        await session.watches.afterCheck(bundleRoot, result.data, graph, stillOpen);
       }
       changesPanel.bundleChanged(bundleRoot);
       if (livePanel() && panelNavigation.current.bundleRoot === bundleRoot) {
@@ -631,90 +622,11 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     });
   }
 
-  interface BundleWatch {
-    spec: BundleWatchSpec;
-    rootWatcher: vscode.FileSystemWatcher;
-    outsideWatchers: vscode.FileSystemWatcher[];
-    outsideFiles: string;
-  }
-  const bundleWatches = new Map<string, BundleWatch>();
-
-  function createWatcher(
-    bundleRoot: string,
-    pattern: vscode.RelativePattern,
-  ): vscode.FileSystemWatcher {
-    const watcher = vscode.workspace.createFileSystemWatcher(pattern);
-    const onEvent = (uri: vscode.Uri) => {
-      const spec = bundleWatches.get(bundleRoot)?.spec;
-      const change = spec && classifyChange(spec, uri.fsPath);
-      if (change) scheduleRefresh(bundleRoot, change);
-    };
-    watcher.onDidCreate(onEvent);
-    watcher.onDidChange(onEvent);
-    watcher.onDidDelete(onEvent);
-    return watcher;
-  }
-
-  /**
-   * Updates what a bundle watches from its latest check: the files and folders
-   * `databricks.yml` points at. One watcher covers the bundle root; files outside
-   * it (for example through `sync.paths`) get their own.
-   */
-  async function watchBundle(
-    bundleRoot: string,
-    config: ParsedBundleConfig,
-    graph: BundleGraph,
-  ): Promise<void> {
-    let ignoresCase = ignoresCaseByRoot.get(bundleRoot);
-    if (ignoresCase === undefined) {
-      ignoresCase = await folderIgnoresCase(bundleRoot);
-      ignoresCaseByRoot.set(bundleRoot, ignoresCase);
-    }
-    const spec = collectWatchSpec(
-      graph,
-      config,
-      bundleRoot,
-      await readIncludePatterns(bundleRoot),
-      { ignoresCase },
-    );
-    const outside = filesOutsideRoot(spec).sort();
-    // Folders outside the root (a pipeline glob `../external/**`) get a watcher for all
-    // files below them (#590).
-    const outsideFolders = foldersOutsideRoot(spec).sort();
-    const outsideKey = [...outside, ...outsideFolders.map((folder) => `${folder}${path.sep}**`)].join("\n");
-    const existing = bundleWatches.get(bundleRoot);
-    if (existing && existing.outsideFiles === outsideKey) {
-      existing.spec = spec;
-      return;
-    }
-    existing?.outsideWatchers.forEach((watcher) => watcher.dispose());
-    bundleWatches.set(bundleRoot, {
-      spec,
-      rootWatcher:
-        existing?.rootWatcher ??
-        createWatcher(bundleRoot, new vscode.RelativePattern(bundleRoot, "**/*")),
-      outsideWatchers: [
-        ...outside.map((file) =>
-          createWatcher(
-            bundleRoot,
-            new vscode.RelativePattern(path.dirname(file), path.basename(file)),
-          ),
-        ),
-        ...outsideFolders.map((folder) => createWatcher(bundleRoot, new vscode.RelativePattern(folder, "**/*"))),
-      ],
-      outsideFiles: outsideKey,
-    });
-  }
-
   /** Drops a bundle that is gone: its diagnostics, its watchers, and its place in the status bar. */
   function forgetBundle(bundleRoot: string): void {
-    bundleChecks.forget(bundleRoot);
+    session.forgetBundle(bundleRoot);
     forgetBundleDiagnostics(bundleRoot, diagnosticCollection);
     sqlPreviewIndex.forget(bundleRoot);
-    const watch = bundleWatches.get(bundleRoot);
-    watch?.rootWatcher.dispose();
-    watch?.outsideWatchers.forEach((watcher) => watcher.dispose());
-    bundleWatches.delete(bundleRoot);
     refreshScheduler.forget(bundleRoot);
     foundBundles.delete(bundleRoot);
     if (lastStatusBarBundle === bundleRoot) lastStatusBarBundle = undefined;
@@ -722,36 +634,29 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     changesPanel.bundleChanged(bundleRoot);
   }
 
-  extensionContext.subscriptions.push({
-    dispose: () => {
-      for (const watch of bundleWatches.values()) {
-        watch.rootWatcher.dispose();
-        watch.outsideWatchers.forEach((watcher) => watcher.dispose());
-      }
-      bundleWatches.clear();
-      ignoresCaseByRoot.clear();
-    },
-  });
+  extensionContext.subscriptions.push(session.watches);
 
-  // On save: re-check the bundle that owns the saved file. Bundle YAML also covers
-  // bundles not checked yet, which have no watcher.
+  // On save: re-check every bundle the saved file matters to. A bundle file also covers a
+  // bundle not checked yet, which has no watcher.
   extensionContext.subscriptions.push(
     vscode.workspace.onDidSaveTextDocument((document) => {
       const filePath = document.uri.fsPath;
-      const isSavedBundleFile = isBundlePath(filePath);
-      const bundleRoot = isSavedBundleFile
-        ? path.dirname(filePath)
-        : fileToBundleRoot.get(filePath);
-      if (bundleRoot) {
-        scheduleRefresh(bundleRoot, "config", { bundleFile: isSavedBundleFile });
+      if (isBundlePath(filePath)) {
+        scheduleRefresh(path.dirname(filePath), "config", { bundleFile: true });
         return;
       }
-      // Any other file a checked bundle points at: a notebook, a Python or SQL file,
-      // a .gitignore. The watcher reports these too, but a save in the editor should
-      // not depend on it. A duplicate from the watcher joins the same debounce.
-      for (const [watchedRoot, watch] of bundleWatches) {
-        const change = classifyChange(watch.spec, filePath);
-        if (change) scheduleRefresh(watchedRoot, change);
+      // Any other file a bundle loads or points at: a resource file, a notebook, a Python
+      // or SQL file, a .gitignore. The watcher reports these too, but a save in the editor
+      // should not depend on it. A duplicate from the watcher joins the same debounce.
+      for (const { bundleRoot, change } of session.watches.changesFrom(filePath)) {
+        scheduleRefresh(bundleRoot, change, change === "config" ? { bundleFile: false } : undefined);
+      }
+      if (!/\.ya?ml$/i.test(filePath)) return;
+      // A folder with many bundles has some that were not checked on open, which nothing watches.
+      for (const bundleRoot of foundBundles) {
+        void session.watches.uncheckedIncludes(bundleRoot, filePath).then((included) => {
+          if (included && foundBundles.has(bundleRoot)) scheduleRefresh(bundleRoot, "config", { bundleFile: false });
+        });
       }
     }),
   );
@@ -1467,10 +1372,11 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     const isCurrent = () => request.isCurrent();
     try {
       panelNavigation.begin(bundleDir, requestedTarget);
-      await trackBundleFiles(bundleDir, fileToBundleRoot);
+      const generation = bundleChecks.generationOf(bundleDir);
+      const stillOpen = session.stillOpen(bundleDir);
+      await session.watches.beforeCheck(bundleDir, stillOpen);
       if (!isCurrent()) return;
       const cliPath = currentConfiguredCliPath();
-      const generation = bundleChecks.generationOf(bundleDir);
       const inspection = await whileChecking(() =>
         inspectBundleAtTarget(bundleDir, requestedTarget, true),
       );
@@ -1486,13 +1392,12 @@ export function activate(extensionContext: vscode.ExtensionContext) {
           result,
           bundleDir,
           diagnosticCollection,
-          fileToBundleRoot,
           inspection.diagnosticCheck,
         );
         if (!isCurrent()) return;
         const recorded = inspection.diagnosticCheck.isCurrent() && recordCheck(bundleDir, result, diagnosticsGraph, { inspected: true, cliPath, generation });
         if (recorded && result.ok && diagnosticsGraph) {
-          await watchBundle(bundleDir, result.data, diagnosticsGraph);
+          await session.watches.afterCheck(bundleDir, result.data, diagnosticsGraph, stillOpen);
         }
       }
 

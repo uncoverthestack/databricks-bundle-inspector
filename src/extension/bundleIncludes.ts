@@ -1,6 +1,5 @@
-import * as vscode from "vscode";
-import * as path from "node:path";
-import * as fs from "node:fs/promises";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { parse } from "yaml";
 
 /**
@@ -15,42 +14,16 @@ export function parseBundleIncludes(content: string): string[] {
   return parsed.include.filter((v): v is string => typeof v === "string");
 }
 
-/**
- * Resolves include glob patterns relative to a bundle root to absolute file paths.
- *
- * @param bundleRoot Absolute path to the directory containing `databricks.yml`.
- * @param patterns Array of glob patterns as read from the `include` key.
- * @returns Absolute paths of all files matched by the given patterns.
- */
-export async function resolveIncludes(
-  bundleRoot: string,
-  patterns: string[],
-): Promise<string[]> {
-  const results: string[] = [];
-  for (const pattern of patterns) {
-    const uris = await vscode.workspace.findFiles(
-      new vscode.RelativePattern(bundleRoot, pattern),
-    );
-    results.push(...uris.map((u) => u.fsPath));
+/** The raw `include` patterns of a bundle, read from its `databricks.yml`. */
+export async function readIncludePatterns(bundleRoot: string): Promise<string[]> {
+  for (const fileName of ["databricks.yml", "databricks.yaml"]) {
+    try {
+      return parseBundleIncludes(
+        await readFile(path.join(bundleRoot, fileName), "utf-8"),
+      );
+    } catch {
+      // Try the alternate bundle filename.
+    }
   }
-  return results;
-}
-
-/**
- * Reads a databricks.yml and returns the absolute paths of all files it includes,
- * using a cheap YAML parse + glob resolution (no CLI required).
- *
- * @param bundleYmlPath Absolute path to the `databricks.yml` or `databricks.yaml` file.
- * @returns Absolute paths of all resolved include files, or `[]` if the file
- *   cannot be read or has no `include` key.
- */
-export async function getIncludedFiles(bundleYmlPath: string): Promise<string[]> {
-  const bundleRoot = path.dirname(bundleYmlPath);
-  try {
-    const content = await fs.readFile(bundleYmlPath, "utf8");
-    const patterns = parseBundleIncludes(content);
-    return resolveIncludes(bundleRoot, patterns);
-  } catch {
-    return [];
-  }
+  return [];
 }

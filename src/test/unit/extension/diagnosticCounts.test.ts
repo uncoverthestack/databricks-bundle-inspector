@@ -38,7 +38,7 @@ const finding = (severity: issues.InspectorIssue["severity"], line: number, with
 });
 const check = async (found: issues.InspectorIssue[]) => {
   jest.spyOn(issues, "buildInspectorIssues").mockReturnValue(found);
-  await updateBundleDiagnostics(result, root, collection, new Map());
+  await updateBundleDiagnostics(result, root, collection);
 };
 
 beforeEach(() => {
@@ -144,7 +144,7 @@ describe("the status bar counts notes as the graph does (#1025)", () => {
         { severity: "warning", message: "odd" },
         { severity: "info", message: "consider this" },
       ],
-    } }, root, collection, new Map());
+    } }, root, collection);
     expect(bundleProblemCount(root)).toMatchObject({ problems: 2, errors: 1, notes: 1, graphOnly: 3 });
     expect(bundleProblems(root, "notes").graphOnly).toBe(1);
   });

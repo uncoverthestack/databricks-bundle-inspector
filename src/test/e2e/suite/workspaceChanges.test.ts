@@ -250,6 +250,92 @@ export function workspaceChangesSuite(): void {
       }
     });
 
+    it("saving a file a removed bundle loaded doesn't bring that bundle back", async () => {
+      // Checked last, so it is the last bundle known to load the shared file.
+      await vscode.commands.executeCommand("databricksBundleInspector.sidebar.checkAgain", { kind: "bundle", root: folder("beta") });
+      await idle();
+      const document = await vscode.workspace.openTextDocument(path.join(base(), "shared", "job.yml"));
+      const original = document.getText();
+      const bundlesNamed = () => /\((.*)\)$/.exec(sharedFindings()[0]?.source ?? "")?.[1]?.split(", ").sort().join(" ");
+      await removeFolder("beta");
+      try {
+        await replaceText(document, original.replace("./missing_notebook.py", "./other_notebook.py"));
+        await document.save();
+        await waitFor(() => sharedFindings().some((finding) => finding.message.includes("other_notebook")), "the bundles still open to be checked");
+        await idle();
+        assert.equal(await shown("beta"), undefined, "beta stays gone");
+        assert.equal(bundlesNamed(), "alpha gamma");
+      } finally {
+        await replaceText(document, original);
+        await document.save();
+        await addFolder("beta");
+        await waitFor(() => bundlesNamed() === "alpha beta gamma", "all three bundles again");
+        await idle();
+      }
+    });
+
+    for (const how of ["saved in the editor", "changed outside VS Code"]) {
+      it(`a first check that failed on an included file runs again once that file is fixed: ${how}`, async () => {
+        const broken = folder("broken");
+        const included = path.join(broken, "resources", "job.yml");
+        const fixed = "resources:\n  jobs:\n    nightly:\n      name: nightly\n";
+        await mkdir(path.dirname(included), { recursive: true });
+        await writeFile(bundleFile("broken"), "bundle:\n  name: broken\n\ninclude:\n  - resources/*.yml\n\ntargets:\n  dev:\n    default: true\n");
+        await writeFile(included, fixed.replace("name: nightly", "name: [nightly"));
+        const status = async () => (await shown("broken"))?.status;
+        try {
+          vscode.workspace.updateWorkspaceFolders(vscode.workspace.workspaceFolders!.length, 0, { uri: vscode.Uri.file(broken) });
+          await waitFor(async () => (await status()) === "errors", "the first check to fail");
+          await idle();
+          if (how === "saved in the editor") {
+            const document = await vscode.workspace.openTextDocument(included);
+            await replaceText(document, fixed);
+            await document.save();
+          } else {
+            await writeFile(included, fixed);
+          }
+          await waitFor(async () => (await status()) === "passed", "the fixed file to be checked again", 20_000);
+        } finally {
+          await removeFolder("broken");
+          await rm(broken, { recursive: true, force: true });
+          await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+          await idle();
+        }
+      });
+    }
+
+    it("a bundle past the ten checked on open is checked when a file it includes is saved, and no other is", async () => {
+      const names = Array.from({ length: 13 }, (_, index) => `b${String(index + 1).padStart(2, "0")}`);
+      const job = (name: string) => path.join(folder("many"), name, "resources", "job.yml");
+      for (const name of names) {
+        await mkdir(path.dirname(job(name)), { recursive: true });
+        await writeFile(path.join(folder("many"), name, "databricks.yml"), `bundle:\n  name: ${name}\n\ninclude:\n  - resources/*.yml\n\ntargets:\n  dev:\n    default: true\n`);
+        await writeFile(job(name), `resources:\n  jobs:\n    ${name}:\n      name: ${name}\n`);
+      }
+      const notChecked = async () => (await bundles())
+        .filter((bundle) => bundle.root.startsWith(folder("many")) && bundle.status === "pending")
+        .map((bundle) => path.basename(bundle.root)).sort();
+      try {
+        vscode.workspace.updateWorkspaceFolders(vscode.workspace.workspaceFolders!.length, 0, { uri: vscode.Uri.file(folder("many")) });
+        await waitFor(async () => (await notChecked()).length === 3, "all but three of the thirteen bundles to be checked");
+        await idle();
+        const [first, ...others] = await notChecked();
+        const document = await vscode.workspace.openTextDocument(job(first!));
+        await replaceText(document, `${document.getText()}      description: saved\n`);
+        await document.save();
+        await waitFor(async () => !(await notChecked()).includes(first!), "the bundle of the saved file to be checked", 20_000);
+        await idle();
+        assert.deepEqual(await notChecked(), others);
+      } finally {
+        const index = vscode.workspace.workspaceFolders!.findIndex((f) => f.uri.fsPath === folder("many"));
+        if (index >= 0) vscode.workspace.updateWorkspaceFolders(index, 1);
+        await waitFor(async () => !(await bundles()).some((bundle) => bundle.root.startsWith(folder("many"))), "the bundles to leave");
+        await rm(folder("many"), { recursive: true, force: true });
+        await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+        await idle();
+      }
+    });
+
     it("a check still running when its folder is removed doesn't bring the bundle back", async function () {
       // The CLI is held by a #!/bin/sh wrapper, which Windows can't run.
       if (process.platform === "win32") this.skip();

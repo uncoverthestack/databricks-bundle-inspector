@@ -10,9 +10,8 @@ import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js
 import {
   classifyChange,
   collectWatchSpec,
-  filesOutsideRoot,
-  foldersOutsideRoot,
   matchesGlobPattern,
+  watchersOutsideRoot,
   type BundleWatchSpec,
 } from "../../../bundle/watchedFiles.js";
 
@@ -99,7 +98,7 @@ describe("collectWatchSpec", () => {
     expect(spec.folders.map(posixRelative)).toEqual([
       "src/dlt",
     ]);
-    expect(filesOutsideRoot(spec)).toEqual([]);
+    expect(watchersOutsideRoot(spec)).toEqual([]);
   });
 });
 
@@ -367,7 +366,7 @@ describe("files the checks read that weren't watched (issue 590)", () => {
       "bundle",
     );
     const external = path.join(top, "external");
-    expect(foldersOutsideRoot(spec)).toEqual([external]);
+    expect(watchersOutsideRoot(spec)).toEqual([{ folder: external, pattern: "**/*" }]);
     expect(classifyChange(spec, path.join(external, "new.sql"))).toBe("source");
   });
 
@@ -376,7 +375,7 @@ describe("files the checks read that weren't watched (issue 590)", () => {
       { "main.py": "print(1)\n" },
       { jobs: { j: { name: "j", tasks: [pythonTask({ libraries: [{ whl: "./dist/*.whl" }] })] } } },
     );
-    expect(foldersOutsideRoot(spec)).toEqual([]);
+    expect(watchersOutsideRoot(spec)).toEqual([]);
   });
 
   test("glob patterns match one folder level at a time", () => {

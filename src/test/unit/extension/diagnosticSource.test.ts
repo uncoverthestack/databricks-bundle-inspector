@@ -57,21 +57,21 @@ describe("the source after a finding in the Problems panel (#954)", () => {
   });
 
   test("names no bundle while one bundle is checked", async () => {
-    await updateBundleDiagnostics(result("alpha"), alpha, collection, new Map());
+    await updateBundleDiagnostics(result("alpha"), alpha, collection);
     expect(sources(own)).toEqual(["Bundle Inspector"]);
     expect(sources(shared)).toEqual(["Bundle Inspector"]);
   });
 
   test("names the bundles once a second one is checked, in files checked earlier too", async () => {
-    await updateBundleDiagnostics(result("alpha"), alpha, collection, new Map());
-    await updateBundleDiagnostics(result("beta"), beta, collection, new Map());
+    await updateBundleDiagnostics(result("alpha"), alpha, collection);
+    await updateBundleDiagnostics(result("beta"), beta, collection);
     expect(sources(own)).toEqual(["Bundle Inspector (alpha)"]);
     expect(sources(shared)).toEqual(["Bundle Inspector (alpha, beta)"]);
   });
 
   test("drops the names again when one bundle is left", async () => {
-    await updateBundleDiagnostics(result("alpha"), alpha, collection, new Map());
-    await updateBundleDiagnostics(result("beta"), beta, collection, new Map());
+    await updateBundleDiagnostics(result("alpha"), alpha, collection);
+    await updateBundleDiagnostics(result("beta"), beta, collection);
     forgetBundleDiagnostics(beta, collection);
     expect(sources(own)).toEqual(["Bundle Inspector"]);
     expect(sources(shared)).toEqual(["Bundle Inspector"]);

@@ -1,5 +1,4 @@
 import * as vscode from "vscode";
-import { readFile } from "node:fs/promises";
 import path from "path";
 import { existsSync } from "node:fs";
 import { BUNDLE_FILE_NAMES } from "../bundle/includeFiles.js";
@@ -10,7 +9,6 @@ import { countNotChecked, isNotChecked, type NotCheckedCount } from "../bundle/n
 import { applyIgnoreComments, canBeIgnored } from "../bundle/ignoredFindings.js";
 import { buildInspectorIssues, issueHighlight, issueMessage, type InspectorIssue } from "../bundle/issues.js";
 import { messageWithFix } from "../bundle/issueMessage.js";
-import { getIncludedFiles, parseBundleIncludes } from "./bundleIncludes.js";
 import type { BundleGraph } from "../bundle/graph/bundleGraph.js";
 import { forgetBundleFixes, setBundleFixes, type IgnorableFinding, type StoredFix } from "./quickFixes.js";
 import { issueDocsUrl } from "../bundle/issueDocs.js";
@@ -376,17 +374,11 @@ export async function updateBundleDiagnostics(
   result: BundleValidationResult,
   bundleRoot: string,
   collection: vscode.DiagnosticCollection,
-  fileToBundleRoot: Map<string, string>,
   check: BundleDiagnosticCheck = beginBundleDiagnosticCheck(bundleRoot),
 ): Promise<BundleGraph | undefined> {
   if (!check.isCurrent()) return undefined;
-  // Collect files previously tracked for this bundle so we can clear stale ones
-  const prevFiles = new Set([
-    ...[...fileToBundleRoot.entries()]
-      .filter(([, root]) => root === bundleRoot)
-      .map(([f]) => f),
-    ...(diagnosticsByBundle.get(bundleRoot)?.keys() ?? []),
-  ]);
+  // The files this bundle has findings in now, to clear those it no longer has.
+  const prevFiles = [...(diagnosticsByBundle.get(bundleRoot)?.keys() ?? [])];
 
   const fresh = toVsCodeDiagnostics(cliDiagnosticsOf(result), bundleRoot);
   let graph: BundleGraph | undefined;
@@ -456,11 +448,9 @@ export async function updateBundleDiagnostics(
   if (notChecked) notCheckedByBundle.set(bundleRoot, notChecked);
   else if (!checkFailed) notCheckedByBundle.delete(bundleRoot);
   if (!checkFailed) ignoredByBundle.set(bundleRoot, oncePerNotebookLine(ignoredFindings).length);
-  // Update the include map with CLI-resolved paths
   if (result.ok) {
     const loaded = new Set<string>();
     for (const included of result.data.include ?? []) {
-      fileToBundleRoot.set(path.resolve(bundleRoot, included), bundleRoot);
       loaded.add(path.resolve(bundleRoot, included));
     }
     const bundleFile = BUNDLE_FILE_NAMES.map((name) => path.join(bundleRoot, name)).find((file) => existsSync(file));
@@ -558,7 +548,6 @@ export async function runBundleDiagnostics(
   bundleRoot: string,
   configuredCliPath: string | undefined,
   collection: vscode.DiagnosticCollection,
-  fileToBundleRoot: Map<string, string>,
 ): Promise<{ result: BundleValidationResult; graph: BundleGraph | undefined; current: boolean }> {
   const check = beginBundleDiagnosticCheck(bundleRoot);
   const result = await validateBundle(bundleRoot, undefined, configuredCliPath);
@@ -566,45 +555,7 @@ export async function runBundleDiagnostics(
     result,
     bundleRoot,
     collection,
-    fileToBundleRoot,
     check,
   );
   return { result, graph, current: check.isCurrent() };
-}
-
-/** The raw `include` patterns of a bundle, read from its `databricks.yml`. */
-export async function readIncludePatterns(bundleRoot: string): Promise<string[]> {
-  for (const fileName of ["databricks.yml", "databricks.yaml"]) {
-    try {
-      return parseBundleIncludes(
-        await readFile(path.join(bundleRoot, fileName), "utf-8"),
-      );
-    } catch {
-      // Try the alternate bundle filename.
-    }
-  }
-  return [];
-}
-
-/**
- * Tracks the inspected bundle file and its declared includes so saves can refresh
- * diagnostics without scanning unrelated bundle YAML files in the workspace.
- */
-export async function trackBundleFiles(
-  bundleRoot: string,
-  fileToBundleRoot: Map<string, string>,
-): Promise<void> {
-  for (const fileName of ["databricks.yml", "databricks.yaml"]) {
-    const bundlePath = path.join(bundleRoot, fileName);
-    try {
-      await readFile(bundlePath, "utf-8");
-      fileToBundleRoot.set(bundlePath, bundleRoot);
-      const included = await getIncludedFiles(bundlePath);
-      for (const f of included) {
-        fileToBundleRoot.set(f, bundleRoot);
-      }
-    } catch {
-      // Ignore the alternate bundle filename when it is not present.
-    }
-  }
 }

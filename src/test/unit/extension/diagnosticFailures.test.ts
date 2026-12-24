@@ -54,34 +54,34 @@ afterEach(() => {
 
 describe("incomplete findings do not become a clean check", () => {
   test("a thrown checker keeps earlier findings marked out of date, with one failure", async () => {
-    await updateBundleDiagnostics(result("old warning"), root, collection, new Map());
+    await updateBundleDiagnostics(result("old warning"), root, collection);
     jest.mocked(issues.buildInspectorIssues).mockImplementation(() => { throw new Error("private source contents"); });
-    await updateBundleDiagnostics(result("new"), root, collection, new Map());
+    await updateBundleDiagnostics(result("new"), root, collection);
     expect(messages()).toContain("Out of date: old warning");
     expect(messages().filter((m) => m.includes("could not finish"))).toHaveLength(1);
     expect(bundleProblemCount(root).errors).toBe(1);
     expect(completeCheckFindings(root)).toBeUndefined();
     expect(JSON.stringify(shown.get(file))).not.toContain("private source contents");
-    await updateBundleDiagnostics(result("new"), root, collection, new Map());
+    await updateBundleDiagnostics(result("new"), root, collection);
     expect(messages().filter((m) => m.includes("could not finish"))).toHaveLength(1);
     expect(messages().filter((m) => m.startsWith("Out of date: Out of date:"))).toHaveLength(0);
   });
   test("a first failed scan is visible even without any earlier findings", async () => {
     jest.mocked(inspector.checkedGraphOf).mockRejectedValue(new Error("failed"));
-    await updateBundleDiagnostics(result(), root, collection, new Map());
+    await updateBundleDiagnostics(result(), root, collection);
     expect(messages()).toHaveLength(1);
     expect(bundleProblemCount(root).errors).toBe(1);
   });
   test("near miss (inspector_check_failed): a successful retry replaces stale findings and restores complete results", async () => {
-    await updateBundleDiagnostics(result("old"), root, collection, new Map());
+    await updateBundleDiagnostics(result("old"), root, collection);
     jest.mocked(inspector.checkedGraphOf).mockRejectedValueOnce(new Error("failed"));
-    await updateBundleDiagnostics(result(), root, collection, new Map());
-    await updateBundleDiagnostics(result("fixed"), root, collection, new Map());
+    await updateBundleDiagnostics(result(), root, collection);
+    await updateBundleDiagnostics(result("fixed"), root, collection);
     expect(messages()).toEqual(["fixed"]);
     expect(completeCheckFindings(root)?.map((i) => i.title)).toEqual(["fixed"]);
   });
   test("an unexplained CLI failure has a visible diagnostic", async () => {
-    await updateBundleDiagnostics({ ok: false, error: { bundleDir: root, bundleName: "test", error: "Failed to validate Databricks bundle.", errorCode: "VALIDATION_FAILED" } }, root, collection, new Map());
+    await updateBundleDiagnostics({ ok: false, error: { bundleDir: root, bundleName: "test", error: "Failed to validate Databricks bundle.", errorCode: "VALIDATION_FAILED" } }, root, collection);
     expect(messages()).toEqual(["Failed to validate Databricks bundle."]);
     expect(bundleProblemCount(root).errors).toBe(1);
   });
@@ -91,18 +91,18 @@ describe("a Databricks CLI that can't be used is not a problem in the bundle's f
   const failure = (errorCode: string): Extract<validation.BundleResult, { ok: false }> =>
     ({ ok: false, error: { bundleDir: root, bundleName: "test", error: "Databricks CLI not found.", errorCode } });
   test.each(["CLI_NOT_FOUND", "CLI_NOT_EXECUTABLE"])("%s puts nothing on databricks.yml", async (errorCode) => {
-    await updateBundleDiagnostics(failure(errorCode), root, collection, new Map());
+    await updateBundleDiagnostics(failure(errorCode), root, collection);
     expect(messages()).toEqual([]);
     expect(bundleProblemCount(root)).toMatchObject({ problems: 0, errors: 0 });
   });
   test("findings from an earlier check are cleared, not left as if current", async () => {
-    await updateBundleDiagnostics(result("old warning"), root, collection, new Map());
+    await updateBundleDiagnostics(result("old warning"), root, collection);
     expect(messages()).toEqual(["old warning"]);
-    await updateBundleDiagnostics(failure("CLI_NOT_FOUND"), root, collection, new Map());
+    await updateBundleDiagnostics(failure("CLI_NOT_FOUND"), root, collection);
     expect(messages()).toEqual([]);
   });
   test("near miss: any other failed check still shows its error", async () => {
-    await updateBundleDiagnostics(failure("VALIDATION_FAILED"), root, collection, new Map());
+    await updateBundleDiagnostics(failure("VALIDATION_FAILED"), root, collection);
     expect(messages()).toEqual(["Databricks CLI not found."]);
   });
 });
@@ -111,8 +111,8 @@ describe("the newest requested check owns findings", () => {
   test("a slow earlier file scan cannot overwrite newer findings or loaded files", async () => {
     const slow = deferred<Awaited<ReturnType<typeof inspector.checkedGraphOf>>>();
     jest.mocked(inspector.checkedGraphOf).mockReturnValueOnce(slow.promise);
-    const old = updateBundleDiagnostics(result("old"), root, collection, new Map());
-    await updateBundleDiagnostics(result("new"), root, collection, new Map());
+    const old = updateBundleDiagnostics(result("old"), root, collection);
+    await updateBundleDiagnostics(result("new"), root, collection);
     slow.resolve({ nodes: [], edges: [] });
     await old;
     expect(messages()).toEqual(["new"]);
@@ -122,8 +122,8 @@ describe("the newest requested check owns findings", () => {
   test("a slow earlier CLI cannot get a newer revision when it finally finishes", async () => {
     const slow = deferred<validation.BundleResult>();
     jest.spyOn(validation, "validateBundle").mockReturnValueOnce(slow.promise).mockResolvedValueOnce(result("new"));
-    const old = runBundleDiagnostics(root, undefined, collection, new Map());
-    await runBundleDiagnostics(root, undefined, collection, new Map());
+    const old = runBundleDiagnostics(root, undefined, collection);
+    await runBundleDiagnostics(root, undefined, collection);
     slow.resolve(result("old"));
     expect((await old).current).toBe(false);
     expect(messages()).toEqual(["new"]);
@@ -131,8 +131,8 @@ describe("the newest requested check owns findings", () => {
   test("a late exception from an older scan does not stale newer findings", async () => {
     const slow = deferred<Awaited<ReturnType<typeof inspector.checkedGraphOf>>>();
     jest.mocked(inspector.checkedGraphOf).mockReturnValueOnce(slow.promise);
-    const old = updateBundleDiagnostics(result("old"), root, collection, new Map());
-    await updateBundleDiagnostics(result("new"), root, collection, new Map());
+    const old = updateBundleDiagnostics(result("old"), root, collection);
+    await updateBundleDiagnostics(result("new"), root, collection);
     slow.resolve({ nodes: [], edges: [] });
     jest.mocked(issues.buildInspectorIssues).mockImplementation(() => { throw new Error("old checker"); });
     await old;
@@ -142,16 +142,16 @@ describe("the newest requested check owns findings", () => {
   test("forgetting a bundle invalidates an in-flight check", async () => {
     const check = beginBundleDiagnosticCheck(root);
     forgetBundleDiagnostics(root, collection);
-    await updateBundleDiagnostics(result("forgotten"), root, collection, new Map(), check);
+    await updateBundleDiagnostics(result("forgotten"), root, collection, check);
     expect(messages()).toEqual([]);
     expect(bundleLoadedFiles().has(root)).toBe(false);
   });
   test("a forgotten scan cannot replace findings for a bundle re-added at the same path", async () => {
     const slow = deferred<Awaited<ReturnType<typeof inspector.checkedGraphOf>>>();
     jest.mocked(inspector.checkedGraphOf).mockReturnValueOnce(slow.promise);
-    const old = updateBundleDiagnostics(result("removed bundle"), root, collection, new Map());
+    const old = updateBundleDiagnostics(result("removed bundle"), root, collection);
     forgetBundleDiagnostics(root, collection);
-    await updateBundleDiagnostics(result("re-added bundle"), root, collection, new Map());
+    await updateBundleDiagnostics(result("re-added bundle"), root, collection);
     slow.resolve({ nodes: [], edges: [] });
     await old;
     expect(messages()).toEqual(["re-added bundle"]);
@@ -170,7 +170,7 @@ describe("CLI diagnostics during incomplete checks", () => {
     await updateBundleDiagnostics({ ok: false, error: {
       bundleDir: root, bundleName: "test", error: "Failed to validate Databricks bundle.", errorCode: "VALIDATION_FAILED",
       diagnostics: [{ severity: "warning", message: "unknown field: typo", path: "databricks.yml", line: 2 }],
-    } }, root, collection, new Map());
+    } }, root, collection);
     expect(messages()).toEqual(["unknown field: typo", "Failed to validate Databricks bundle."]);
     expect(bundleProblemCount(root)).toMatchObject({ errors: 1, problems: 2 });
   });
@@ -178,15 +178,15 @@ describe("CLI diagnostics during incomplete checks", () => {
     await updateBundleDiagnostics({ ok: false, error: {
       bundleDir: root, bundleName: "test", error: "Failed to validate Databricks bundle.", errorCode: "VALIDATION_FAILED",
       diagnostics: [{ severity: "error", message: "invalid configuration", path: "databricks.yml", line: 2 }],
-    } }, root, collection, new Map());
+    } }, root, collection);
     expect(messages()).toEqual(["invalid configuration"]);
     expect(bundleProblemCount(root).errors).toBe(1);
   });
   test("repeated checker failures do not accumulate copies of a current CLI warning", async () => {
-    await updateBundleDiagnostics(withCliWarning(), root, collection, new Map());
+    await updateBundleDiagnostics(withCliWarning(), root, collection);
     jest.mocked(issues.buildInspectorIssues).mockImplementation(() => { throw new Error("checker failed"); });
     for (let i = 0; i < 3; i++) {
-      await updateBundleDiagnostics(withCliWarning(), root, collection, new Map());
+      await updateBundleDiagnostics(withCliWarning(), root, collection);
       expect(messages().filter((message) => message.includes("unknown field: typo"))).toHaveLength(1);
       expect(messages()).toContain("Out of date: old");
       expect(messages().filter((message) => message.includes("could not finish"))).toHaveLength(1);
@@ -199,9 +199,9 @@ test("distinct tasks keep their old findings when they share one YAML location",
     { ...warning("shared finding"), taskName: "first" },
     { ...warning("shared finding"), id: "second", taskName: "second" },
   ]);
-  await updateBundleDiagnostics(result(), root, collection, new Map());
+  await updateBundleDiagnostics(result(), root, collection);
   jest.mocked(issues.buildInspectorIssues).mockImplementation(() => { throw new Error("checker failed"); });
-  await updateBundleDiagnostics(result(), root, collection, new Map());
+  await updateBundleDiagnostics(result(), root, collection);
   expect(messages().filter((message) => message === "Out of date: shared finding")).toHaveLength(2);
 });
 
@@ -211,8 +211,8 @@ test("current raw CLI warnings replace their formatted copies from the last comp
   jest.mocked(issues.buildInspectorIssues).mockReturnValueOnce([
     { ...warning("Unknown or deprecated field"), kind: "unknown_or_deprecated_field", detail: "typo", line: 3, column: 1 },
   ]);
-  await updateBundleDiagnostics(checked, root, collection, new Map());
+  await updateBundleDiagnostics(checked, root, collection);
   jest.mocked(issues.buildInspectorIssues).mockImplementation(() => { throw new Error("checker failed"); });
-  await updateBundleDiagnostics(checked, root, collection, new Map());
+  await updateBundleDiagnostics(checked, root, collection);
   expect(messages().filter((message) => message.includes("typo"))).toEqual(["unknown field: typo"]);
 });
