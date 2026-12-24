@@ -70,10 +70,11 @@ const plural = (count: number, word: string) => (count === 1 ? `1 ${word}` : `${
 /** What the last check covered, short enough for a row: `3 jobs · 11 tasks`. Local files stay in the tooltip. */
 export function compactContents(contents: BundleContents | undefined): string {
   if (!contents) return "";
+  const { jobs = 0, pipelines = 0 } = contents.resources;
   return [
-    contents.jobs > 0 ? plural(contents.jobs, "job") : undefined,
+    jobs > 0 ? plural(jobs, "job") : undefined,
     contents.tasks > 0 ? plural(contents.tasks, "task") : undefined,
-    contents.pipelines > 0 ? plural(contents.pipelines, "pipeline") : undefined,
+    pipelines > 0 ? plural(pipelines, "pipeline") : undefined,
   ]
     .filter((part): part is string => part !== undefined)
     .join(" · ");
@@ -105,7 +106,7 @@ export function bundleRow(bundle: SidebarBundle): BundleRow {
   const tooltip = [
     bundle.displayPath,
     bundle.checking ? "Checking now." : `${capitalize(summary)}.`,
-    contents ? `${capitalize(contents)}.` : undefined,
+    contents ? `${contents}.` : undefined,
     "Problems come from the structural preview.",
   ].filter((line): line is string => Boolean(line));
   const description = [bundle.checking ? "checking…" : summary, bundle.pathHint].filter(
@@ -148,7 +149,7 @@ export function graphRow(bundle: SidebarBundle): ChildRow {
   return {
     description: compactContents(bundle.contents) || (!bundle.state || bundle.state === "pending" ? "not checked yet" : ""),
     tooltip: [
-      contents ? `${capitalize(contents)}, from the structural preview: your bundle with no target applied, checked without signing in.` : undefined,
+      contents ? `${contents}. From the structural preview: your bundle with no target applied, checked without signing in.` : undefined,
       "Click to open the graph of jobs, tasks and their dependencies. Pick a target there to check against it.",
     ]
       .filter((line): line is string => Boolean(line))

@@ -4,6 +4,7 @@
  * Kept apart from the component so each rule has a unit test.
  */
 import type { BundleOverview, OverviewGroup, OverviewItem, OverviewLink } from "../../bundle/bundleOverview.js";
+import { resourceGroupWords } from "../../shared/resourceGroupWords.js";
 
 /** Up to this many boxes, every line shows and no group is folded. Above it, lines show on demand. */
 export const SMALL_BUNDLE_MAX_ITEMS = 15;
@@ -16,24 +17,7 @@ const KIND_WORDS: Record<string, string> = {
   secret_scope: "secret scope",
 };
 
-const WORD_CASE: Record<string, string> = {
-  sql: "SQL",
-  mcp: "MCP",
-  postgres: "Postgres",
-  genie: "Genie",
-};
-
-/** `registered_models` → `registered model`, `postgres_branches` → `Postgres branch`. */
-export function resourceGroupWords(resourceGroup: string): string {
-  const singular = resourceGroup
-    .replace(/ies$/, "y")
-    .replace(/(ch|sh|x)es$/, "$1")
-    .replace(/s$/, "");
-  return singular
-    .split("_")
-    .map((word) => WORD_CASE[word] ?? word)
-    .join(" ");
-}
+export { resourceGroupWords };
 
 /** The box's type in words, such as `SQL warehouse` or `dashboard`. */
 export function typeWords(item: OverviewItem): string {

@@ -9,9 +9,10 @@ const failure = (error: Partial<BundleError> = {}): BundleResult => ({
   ok: false, error: { bundleDir: "/bundle", bundleName: "test", error: "Validation failed", errorCode: "VALIDATION_FAILED", ...error },
 });
 const graph = { nodes: [
-  { nodeType: "job" }, { nodeType: "task" }, { nodeType: "task" },
-  { nodeType: "resource", resourceGroup: "pipelines" },
-  { nodeType: "file", location: "local" }, { nodeType: "file", location: "workspace" },
+  { id: "resources.jobs.a", nodeType: "job", resourceGroup: "jobs", resourceKey: "a" },
+  { id: "resources.jobs.a.tasks.x", nodeType: "task" }, { id: "resources.jobs.a.tasks.y", nodeType: "task" },
+  { id: "resources.pipelines.p", nodeType: "resource", resourceGroup: "pipelines", resourceKey: "p" },
+  { id: "file:a", nodeType: "file", location: "local" }, { id: "file:b", nodeType: "file", location: "workspace" },
 ] };
 
 describe("a bundle's structural check record", () => {
@@ -26,7 +27,7 @@ describe("a bundle's structural check record", () => {
     expect(checks.record("alpha", success(["dev", "prod"]), graph, checks.generationOf("alpha"))).toBe(true);
     expect(checks.get("alpha")).toEqual({
       state: "checked", targets: ["dev", "prod"],
-      contents: { jobs: 1, tasks: 2, pipelines: 1, files: 1 }, cliIssue: undefined,
+      contents: { resources: { jobs: 1, pipelines: 1 }, tasks: 2, files: 1 }, cliIssue: undefined,
     });
   });
 

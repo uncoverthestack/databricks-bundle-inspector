@@ -1,6 +1,7 @@
 import { pickTargetLine, type NotCheckedCount } from "../bundle/notCheckedFindings.js";
 import { legacyCliVersion } from "../databricksCli/parsing.js";
 import type { CliProblem } from "../databricksCli/validateDatabricksCli.js";
+import { countOfGroup } from "../shared/resourceGroupWords.js";
 
 /** Why no Databricks CLI could be used, as the last check reported it. */
 export interface CliIssue {
@@ -122,63 +123,89 @@ export function bundleSummary(
   return "no problems";
 }
 
-/** What a check covered, counted from its graph. */
+/** What a checked bundle holds, counted from its graph. Not all of it has checks of its own. */
 export interface BundleContents {
-  jobs: number;
+  /** How many resources of each type the bundle defines, by resource group (`jobs`, `schemas`). */
+  resources: Readonly<Record<string, number>>;
   /** A `for_each` task counts once: its inner task is not a task of its own. */
   tasks: number;
-  pipelines: number;
   /** Local files the tasks point at, each path once. */
   files: number;
 }
 
-/** Counts what a check covered from the graph it built. */
+/**
+ * Counts what a check covered from the graph it built. A resource counts when the bundle
+ * defines it, whatever its type; an existing cluster a job only points to does not (#1192).
+ */
 export function bundleContents(graph: {
-  nodes: ReadonlyArray<{ nodeType: string; resourceGroup?: string; location?: string }>;
+  nodes: ReadonlyArray<{ id: string; nodeType: string; resourceGroup?: string; resourceKey?: string; location?: string }>;
 }): BundleContents {
-  const contents: BundleContents = { jobs: 0, tasks: 0, pipelines: 0, files: 0 };
-  for (const node of graph.nodes) {
-    if (node.nodeType === "job") contents.jobs++;
-    else if (node.nodeType === "task") contents.tasks++;
-    else if (node.nodeType === "file" && node.location === "local") contents.files++;
-    else if (node.resourceGroup === "pipelines") contents.pipelines++;
+  const resources = new Map<string, number>();
+  let tasks = 0;
+  let files = 0;
+  for (const { id, nodeType, resourceGroup, resourceKey, location } of graph.nodes) {
+    if (nodeType === "task") tasks++;
+    else if (nodeType === "file" && location === "local") files++;
+    else if (resourceGroup && resourceKey && id === `resources.${resourceGroup}.${resourceKey}`) {
+      resources.set(resourceGroup, (resources.get(resourceGroup) ?? 0) + 1);
+    }
   }
-  return contents;
+  return { resources: Object.fromEntries(resources), tasks, files };
 }
 
-/** "3 jobs, 12 tasks, 1 pipeline and 8 files", leaving out what there is none of. */
-export function describeContents(contents: BundleContents): string {
-  const parts = [
-    contents.jobs > 0 ? plural(contents.jobs, "job") : undefined,
-    contents.tasks > 0 ? plural(contents.tasks, "task") : undefined,
-    contents.pipelines > 0 ? plural(contents.pipelines, "pipeline") : undefined,
-    contents.files > 0 ? plural(contents.files, "file") : undefined,
-  ].filter((part): part is string => part !== undefined);
-  return parts.length <= 1 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+/** How many resources the bundle defines, of every type. */
+function resourceTotal(contents: BundleContents): number {
+  return Object.values(contents.resources).reduce((sum, count) => sum + count, 0);
+}
+
+/** How many resource types the tooltip names before it says how many more resources there are. */
+export const TOOLTIP_TYPE_LIMIT = 4;
+
+/** Jobs, then pipelines, then the types there are most of. */
+function byInterest([a, countA]: [string, number], [b, countB]: [string, number]): number {
+  const rank = (group: string) => (group === "jobs" ? 0 : group === "pipelines" ? 1 : 2);
+  return rank(a) - rank(b) || countB - countA;
 }
 
 /**
- * What a clean check covered, short enough for a sidebar row: `21 tasks, 19 files`.
- * Tasks, or pipelines when there are no tasks, then files. Empty when it covered none.
+ * "19 resources: 12 jobs (188 tasks), 2 pipelines, 5 schemas. 90 local files", without its
+ * last full stop, leaving out what there is none of.
+ */
+export function describeContents(contents: BundleContents): string {
+  const files = contents.files > 0 ? plural(contents.files, "local file") : "";
+  const total = resourceTotal(contents);
+  if (total === 0) return files;
+  const types = Object.entries(contents.resources).sort(byInterest);
+  const named = types.slice(0, TOOLTIP_TYPE_LIMIT);
+  const words = named.map(([group, count]) =>
+    group === "jobs" && contents.tasks > 0
+      ? `${countOfGroup(count, group)} (${plural(contents.tasks, "task")})`
+      : countOfGroup(count, group),
+  );
+  const more = total - named.reduce((sum, [, count]) => sum + count, 0);
+  const resources = `${plural(total, "resource")}: ${words.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+  return files ? `${resources}. ${files}` : resources;
+}
+
+/**
+ * What a clean check covered, short enough for a sidebar row: `19 resources, 90 files`.
+ * Empty when it covered none.
  */
 export function shortContents(contents: BundleContents | undefined): string {
   if (!contents) return "";
+  const total = resourceTotal(contents);
   return [
-    contents.tasks > 0
-      ? plural(contents.tasks, "task")
-      : contents.pipelines > 0
-        ? plural(contents.pipelines, "pipeline")
-        : undefined,
+    total > 0 ? plural(total, "resource") : undefined,
     contents.files > 0 ? plural(contents.files, "file") : undefined,
   ].filter((part): part is string => part !== undefined).join(", ");
 }
 
-/** The one number the item shows next to a clean result: tasks, or pipelines when there are no tasks. */
-function contentsLabel(contents: BundleContents | undefined): string {
-  if (!contents) return "";
-  if (contents.tasks > 0) return ` · ${plural(contents.tasks, "task")}`;
-  if (contents.pipelines > 0) return ` · ${plural(contents.pipelines, "pipeline")}`;
-  return "";
+/**
+ * The one number the item shows next to a clean result: every resource, as naming a few
+ * types would always leave some out (#1192). The tooltip has the breakdown.
+ */
+function totalLabel(total: number): string {
+  return total > 0 ? ` · ${plural(total, "resource")}` : "";
 }
 
 /** One bundle as the status bar sees it. */
@@ -273,10 +300,11 @@ function singleBundleView(bundle: BundleStatus): StatusBarView {
 
   const covered = contents ? describeContents(contents) : "";
   const icon = count.problems > 0 ? problemIcon(count) : count.notes > 0 ? "$(info)" : "$(pass)";
-  const label = count.problems > 0 ? "" : contentsLabel(contents);
+  const label = count.problems > 0 || !contents ? "" : totalLabel(resourceTotal(contents));
   return {
     text: `${icon} Bundle: ${summary}${label}${pickTargetLabel(count)}`,
-    tooltip: covered ? `Checked ${covered}.` : `Checked "${name}".`,
+    // Not "Checked 5 schemas": the overview says of most types that they have no checks yet.
+    tooltip: covered ? `${covered}.` : `Checked "${name}".`,
     warning: false,
   };
 }
@@ -301,20 +329,15 @@ function folderView(bundles: readonly BundleStatus[], count: BundleCount): Statu
       ? [problemIcon(count), problemsAndNotes(count)]
       : count.notes > 0
         ? ["$(info)", plural(count.notes, "note")]
-        : ["$(pass)", `no problems${contentsLabel(totalContents(bundles))}`];
+        : ["$(pass)", `no problems${totalLabel(checkedResources(bundles))}`];
   return { text: `${icon} ${scope}: ${result}${pickTargetLabel(count)}`, ...tooltip, warning: false };
 }
 
-/** What the checked bundles' checks covered, added up (#981). */
-function totalContents(bundles: readonly BundleStatus[]): BundleContents | undefined {
-  const counted = bundles.filter(wasChecked).flatMap((bundle) => (bundle.contents ? [bundle.contents] : []));
-  if (counted.length === 0) return undefined;
-  return counted.reduce((sum, contents) => ({
-    jobs: sum.jobs + contents.jobs,
-    tasks: sum.tasks + contents.tasks,
-    pipelines: sum.pipelines + contents.pipelines,
-    files: sum.files + contents.files,
-  }));
+/** How many resources the checked bundles define, added up (#981). */
+function checkedResources(bundles: readonly BundleStatus[]): number {
+  return bundles
+    .filter(wasChecked)
+    .reduce((sum, bundle) => sum + (bundle.contents ? resourceTotal(bundle.contents) : 0), 0);
 }
 
 /** The first few bundles, those with problems first, then the rest in the order found. */
