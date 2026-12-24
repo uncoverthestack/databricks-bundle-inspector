@@ -118,12 +118,17 @@ function withOwner(change: PlacedChange, allTargets: number): string {
 /** Changes only some targets have. Targets with the same ones are said together. */
 function targetParts(more: ReturnType<typeof moreIn>): string[] {
   const groups = new Map<string, { targets: string[]; count: number; lines: string[] }>();
-  for (const { target, changes, settings } of more) {
-    const edits = changes.filter(({ onlyVariables }) => !onlyVariables);
+  for (const { target, changes: inTarget, settings } of more) {
     // `prod only` goes without saying below the name of the target.
+    const changes = inTarget.map((change) => ({ ...change, targets: [], differsIn: [] }));
+    const checks = checkLines(changes, 0);
+    const edits = changes.filter(({ onlyVariables, check }) => !onlyVariables && !check);
+    // What only came with a variable is in the variable's own row, when there is one.
+    const isTold = checks.length + settings.length + edits.length > 0;
     const lines = [
+      ...checks,
       ...settings.map((setting) => `- ${settingAsText({ ...setting, targets: [], differsIn: [] }, 0, clean)}`),
-      ...(edits.length > 0 || settings.length > 0 ? edits : changes).map((change) => `- ${withOwner({ ...change, targets: [], differsIn: [] }, 0)}${change.check ? `. ${clean(change.check.text)}` : ""}`),
+      ...(isTold ? edits : changes).map((change) => `- ${withOwner(change, 0)}`),
     ];
     const key = lines.join("\n");
     const group = groups.get(key) ?? { targets: [], count: countEdits(changes, settings), lines };

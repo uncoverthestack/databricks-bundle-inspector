@@ -46,7 +46,10 @@ export function changesAsText({ bundleName, comparedWith, target, allTargets, ch
     `**Changes in ${bundleName}**, ${target === null ? "structural preview" : `target ${target}`}, compared with ${comparedWith}:`,
     "",
     ...(changes.length + settings.length > 0 ? [...checks, ...settings.map((setting) => `- ${settingAsText(setting, allTargets)}`), ...folded, ...rest.map(single)].map(withPlainStars).map(onOneLine) : [`- ${noChanges}`]),
-    ...more.map((item) => `- Target ${item.target} has ${plural(countEdits(item.changes, item.settings), "more change")}`),
+    ...more.map((item) => {
+      const toCheck = checksOf(item.changes).length;
+      return `- Target ${item.target} has ${plural(countEdits(item.changes, item.settings), "more change")}${toCheck > 0 ? `, ${toCheck} to check before you deploy` : ""}`;
+    }),
     ...(notCompared.length > 0 ? ["", "Not compared:", "", ...notCompared.map(onOneLine)] : []),
   ].join("\n");
 }

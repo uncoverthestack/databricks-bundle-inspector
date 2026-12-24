@@ -623,6 +623,16 @@ Not compared:
 - Notebooks and other files may still use the old name of schema raw. Search for it there.`);
 });
 
+test("the copied text says that another target has something to check before a deploy", async () => {
+  const bundle = (catalog: string) => `variables: { c: { default: dev } }
+resources: { schemas: { raw: { name: raw, catalog_name: "\${var.c}" } } }
+targets: { dev: {}, prod: { variables: { c: ${catalog} } } }
+`;
+  const { changes, settings, more } = await changedBundle(bundle("one"), bundle("two"), { target: "dev" });
+  const text = changesAsText({ bundleName: "shop", comparedWith: "main", target: "dev", allTargets: 2, changes, settings, more, notes: [], noChanges: "No settings changed" });
+  expect(text.split("\n").at(-1)).toBe("- Target prod has 1 more change, 1 to check before you deploy");
+});
+
 test("a text with several lines stays in its bullet", async () => {
   const text = (description: string) => job(`description: ${JSON.stringify(description)}`);
   const { changes } = await changedBundle(text("Loads sales\n# Owner\nme\n"), text("Loads sales\r\n\r\n- daily\n"));
