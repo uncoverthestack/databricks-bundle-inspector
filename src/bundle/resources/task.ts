@@ -25,6 +25,8 @@ export interface TaskNodeData {
   resourceReferences: ResourceReference[];
   jobParameterReferences: JobParameterReference[];
   taskParameterReferences: TaskParameterReference[];
+  /** The bundle job a Run Job task calls and each key it passes in `job_parameters` (#640). */
+  runJobPasses?: RunJobPasses;
   /** A whole parameter list or map is unresolved in the structural preview. */
   parameterNamesUnknown?: true;
   /** `{{tasks.<task>.values.<key>}}` written in the task's settings, each where it is written. */
@@ -39,6 +41,11 @@ export interface TaskNodeData {
   nestedTask: TaskNodeData | undefined;
   /** A for-each task's `inputs`, as written, when it is text (a JSON list or a reference). */
   forEachInputs?: string;
+}
+
+export interface RunJobPasses {
+  jobKey: string;
+  parameters: Array<{ name: string; yamlPath: string; sourceFile?: string; sourceLine?: number; sourceColumn?: number }>;
 }
 
 /** A `{{tasks.<task>.values.<key>}}` in a task's settings, and where it is written. */
@@ -891,6 +898,23 @@ function getTaskBaseParameters(
   return null;
 }
 
+function getRunJobPasses(task: Record<string, unknown>, taskKey: string, resolveSourceLocation?: SourceLocationResolver): RunJobPasses | undefined {
+  const runJob = task.run_job_task as { job_id?: unknown; job_parameters?: unknown } | null | undefined;
+  const jobKey = /^\$\{resources\.jobs\.([^.}]+)\.id\}$/.exec(String(runJob?.job_id ?? "").trim())?.[1];
+  const passed = runJob?.job_parameters;
+  if (jobKey === undefined || !passed || typeof passed !== "object" || Array.isArray(passed)) return undefined;
+  const parameters = Object.keys(passed).map((name) => {
+    const yamlPath = `tasks.${taskKey}.run_job_task.job_parameters.${name}`;
+    const location = resolveSourceLocation?.(yamlPath);
+    return {
+      name,
+      yamlPath,
+      ...(location ? { ...(location.file ? { sourceFile: location.file } : {}), sourceLine: location.line, sourceColumn: location.column } : {}),
+    };
+  });
+  return parameters.length > 0 ? { jobKey, parameters } : undefined;
+}
+
 /** Each job parameter's default; `undefined` when it has none. `""` is a default (#591). */
 function getJobParamDefaults(
   rawJob: Record<string, unknown>,
@@ -1110,6 +1134,8 @@ export function buildTaskNodeData(
     }
   }
 
+  const runJobPasses = getRunJobPasses(rawTask, taskKey, resolveSourceLocation);
+
   return {
     taskKey,
     taskType,
@@ -1124,6 +1150,7 @@ export function buildTaskNodeData(
     resourceReferences,
     jobParameterReferences,
     taskParameterReferences,
+    ...(runJobPasses ? { runJobPasses } : {}),
     ...(typeof rawJob.parameters === "string" || Object.values(rawTask).some((value) => {
       if (!value || typeof value !== "object" || Array.isArray(value)) return false;
       const payload = value as Record<string, unknown>;

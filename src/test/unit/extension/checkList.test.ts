@@ -155,7 +155,9 @@ describe("the bar every check meets before it ships", () => {
       if (!info) return [`${probe.id}: no check "${probe.check}"`];
       const broken = failsAt(probe.variants.broken ?? {});
       if (broken === "unconfirmed" || info.stops === undefined || info.stops === "silent") return [];
-      return broken === info.stops ? [] : [`${probe.id}: fails at ${broken}, the check list says ${info.stops}`];
+      // Advice: the run succeeds, so the broken variant must too.
+      const expected = info.stops === "advice" ? "none" : info.stops;
+      return broken === expected ? [] : [`${probe.id}: fails at ${broken}, the check list says ${info.stops}`];
     });
     expect(wrong).toEqual([]);
   });

@@ -44,6 +44,7 @@ import { analysisFactsFromGraph } from "./graph/analysisSnapshot.js";
 import { pipelineGlobIssue, pipelineUploadCheck, syncExclusionIssue, taskUploadIssue } from "./uploadChecks.js";
 import { taskValueIssues } from "./taskValueChecks.js";
 import { alertColumnIssues, continuousPipelineTaskIssues, pipelineSelectionIssues } from "./pipelineAndAlertChecks.js";
+import { passedParameterIssues } from "./passedParameterChecks.js";
 import { resourcePathIssues } from "./resourcePathChecks.js";
 import { rejectedResourceKey } from "./resourceKeys.js";
 import { schemaRenameIssues, schemasRenamedBySomeTarget, schemasRenamedByTarget } from "./schemaRenameChecks.js";
@@ -1312,6 +1313,7 @@ function buildInspectorIssuesIndexed(
   }
   issues.push(...alertColumnIssues(graph));
   issues.push(...resourcePathIssues(graph));
+  issues.push(...passedParameterIssues(graph, parsedBundle));
   issues.push(...taskValueIssues(graph));
   issues.push(...includeIssues(parsedBundle, bundleRoot));
   issues.push(...jobStructureIssues(graph));
