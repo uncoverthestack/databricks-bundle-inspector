@@ -48,14 +48,14 @@ describe("SignInFlow", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  const flow = () => {
+  const flow = (profiles = cliProfiles) => {
     const signIn = new SignInFlow({
       bundleFiles: () => [path.join(bundle, "databricks.yml")],
       configuredProfile: () => settingProfile,
       cliFile: () => cliLookup,
       changed: (_root, banner) => banners.push(banner),
       telemetry: () => {},
-      profiles: cliProfiles,
+      profiles,
       nameEnding: () => "t3st",
     });
     signIn.bannerFor(bundle, "dev", "not_logged_in");
@@ -95,6 +95,22 @@ describe("SignInFlow", () => {
     expect(typed).toEqual([`databricks auth login --host "${HOST}" --profile "env-picked"`]);
     // Once the terminal is open, the command there says it.
     expect(signIn.bannerOf(bundle)?.signsInAs).toBeUndefined();
+    signIn.dispose();
+  });
+
+  test("waiting for the plan also waits for a newer, slower one that replaces it meanwhile", async () => {
+    settingProfile = "from-settings";
+    let listings = 0;
+    const signIn = flow(async (file) => {
+      if (++listings === 2) await new Promise((resolve) => setTimeout(resolve, 20));
+      return cliProfiles(file);
+    });
+    const planned = signIn.planned();
+    // The graph is drawn again before the first plan ends, so that one no longer counts.
+    signIn.bannerFor(bundle, "dev", "not_logged_in");
+    await planned;
+    expect(listings).toBe(2);
+    expect(signIn.bannerOf(bundle)?.signsInAs).toEqual({ profile: "from-settings", source: "setting" });
     signIn.dispose();
   });
 
