@@ -1,0 +1,26 @@
+bundle:
+  name: __NAME__
+sync:
+  exclude: ["src/utilities/**"]
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  pipelines:
+    p:
+      name: __NAME__
+      catalog: workspace
+      schema: default
+      serverless: true
+      root_path: ./src
+      configuration:
+        pipelines.numUpdateRetryAttempts: "0"
+      libraries:
+        - glob: { include: ./src/transformations/** }
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: refresh
+          pipeline_task: { pipeline_id: "${resources.pipelines.p.id}" }

@@ -1,0 +1,94 @@
+# Local modules a task imports that deploy leaves out (#480), and imports that are fine.
+bundle:
+  name: imports_not_uploaded
+
+sync:
+  exclude:
+    - src/helpers.py
+    - src/lib/dates.py
+    - pipeline/common.py
+    - etl/utilities/**
+  include:
+    - src/kept/**
+
+resources:
+  jobs:
+    not_uploaded:
+      name: not_uploaded
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+            dependencies:
+              - pandas==2.2.3
+      tasks:
+        # src/helpers.py is in sync.exclude, src/ignored/ in .gitignore, src/lib/dates.py in sync.exclude.
+        - task_key: notebook
+          notebook_task:
+            notebook_path: ./src/notebook.py
+        # The same module, imported by a Python file.
+        - task_key: python_file
+          environment_key: default
+          spark_python_task:
+            python_file: ./src/main.py
+        # src/shared.py is uploaded, and imports src/ignored/.
+        - task_key: through_a_module
+          notebook_task:
+            notebook_path: ./src/through_a_module.py
+        # A for-each task's inner task.
+        - task_key: each
+          for_each_task:
+            inputs: "[1, 2]"
+            task:
+              task_key: each_inner
+              notebook_task:
+                notebook_path: ./src/in_a_loop.py
+
+    fine:
+      name: fine
+      environments:
+        - environment_key: with_wheel
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/helpers-1.0-py3-none-any.whl
+      tasks:
+        # Brought back by sync.include, caught by try, or Python's own.
+        - task_key: imports
+          notebook_task:
+            notebook_path: ./src/fine.py
+        # The wheel may hold the module.
+        - task_key: wheel
+          environment_key: with_wheel
+          spark_python_task:
+            python_file: ./src/main.py
+
+  pipelines:
+    # Both sources import pipeline/common.py, which is in sync.exclude.
+    beside_the_source:
+      name: beside_the_source
+      serverless: true
+      catalog: main
+      schema: default
+      libraries:
+        - file: { path: ./pipeline/orders.py }
+        - file: { path: ./pipeline/returns.py }
+    # etl/utilities/ is in sync.exclude.
+    root_path:
+      name: root_path
+      serverless: true
+      catalog: main
+      schema: default
+      root_path: ./etl
+      libraries:
+        - glob: { include: ./etl/transformations/** }
+    # Its own cluster may have the module.
+    own_cluster:
+      name: own_cluster
+      catalog: main
+      schema: default
+      clusters:
+        - label: default
+          num_workers: 1
+      libraries:
+        - file: { path: ./pipeline/orders.py }

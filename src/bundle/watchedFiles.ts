@@ -115,6 +115,7 @@ export function collectWatchSpec(
     // whether they exist change what the checks find.
     for (const file of node.codeFacts?.widgetUsage?.runFiles ?? []) files.add(file);
     for (const file of node.codeFacts?.widgetUsage?.importFiles ?? []) files.add(file);
+    for (const file of node.codeFacts?.localImports?.modules ?? []) files.add(file);
     for (const run of node.codeFacts?.runTargets ?? []) {
       for (const file of run.childFiles ?? []) files.add(file);
       if (run.target === null) continue;
@@ -123,6 +124,7 @@ export function collectWatchSpec(
     }
     // Modules a pipeline's sources import may set the settings they read (#1125).
     for (const file of node.pipelineSettingUse?.modules ?? []) files.add(file);
+    for (const imports of node.pipelineLocalImports ?? []) for (const file of imports.modules) files.add(file);
     for (const ref of node.pipelineLibraries ?? []) {
       if (!ref.checked || !ref.resolvedPath) continue;
       if (ref.kind === "glob") folders.push(ref.resolvedPath);

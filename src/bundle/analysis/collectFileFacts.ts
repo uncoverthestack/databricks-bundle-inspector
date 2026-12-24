@@ -5,6 +5,7 @@
  */
 import { statSync } from "node:fs";
 import { forEachLimited } from "../forEachLimited.js";
+import { findLocalImports } from "../localImports.js";
 import type { NotebookHeaderRule } from "../notebookFiles.js";
 import type { RuntimeSecretRead } from "../runtimeSecrets.js";
 import {
@@ -139,6 +140,12 @@ export async function collectFileFacts(
       }
     }
 
+    const runsUnknown = widgetUsage?.hasUnresolvedRuns === true;
+    const localImports = (referenceType === "notebook" || referenceType === "python_script") && !runsUnknown
+      ? await findLocalImports(resolvedPath, includedSecrets.map(({ file }) => file))
+        .catch(() => { failed(resolvedPath, "imports"); return undefined; })
+      : undefined;
+
     let nonSqlCell = referenceType === "notebook"
       ? await detectNonSqlCellInFile(resolvedPath, fileTypeHint).catch(() => { failed(resolvedPath, "notebook cells"); return undefined; })
       : undefined;
@@ -157,6 +164,7 @@ export async function collectFileFacts(
     if (dynamicWidgetReadLine !== undefined) code.dynamicWidgetReadLine = dynamicWidgetReadLine;
     if (taskValueUsage) code.taskValueUsage = taskValueUsage;
     if (runTargets?.length) code.runTargets = [...runTargets, ...nestedRuns];
+    if (localImports) code.localImports = localImports;
     if (sqlParameterMarkers?.length) code.sqlParameterMarkers = sqlParameterMarkers;
     if (sqlTextParameters?.length) code.sqlTextParameters = sqlTextParameters;
     if (qualifiedNames?.length) code.qualifiedNames = qualifiedNames;

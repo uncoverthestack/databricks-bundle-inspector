@@ -1,0 +1,32 @@
+{
+  "check": "excluded_from_sync",
+  "issue": 480,
+  "note": "docs/checks.md#excluded_from_sync: Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant. The pipeline's own log says ModuleNotFoundError, No module named 'common' and 'utilities'.",
+  "tables": [
+    "workspace.default.__NAME__"
+  ],
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Workload failed"
+    },
+    "broken_root_path": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Workload failed"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_root_path": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}
