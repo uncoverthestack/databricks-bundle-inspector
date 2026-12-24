@@ -1,0 +1,56 @@
+# Misspelled variables in settings outside a job's tasks (issue 229). README.md lists what each one does.
+bundle:
+  name: setting-variables
+
+include:
+  - resources/*.yml
+
+variables:
+  owner:
+    default: data-platform
+  cluster:
+    type: complex
+    default:
+      node_type_id: i3.xlarge
+  regions:
+    type: complex
+    default: [eu-west-1]
+  no_default:
+    description: Declared, with no value. The CLI asks for one, so it isn't listed here.
+  # Its value uses a variable that doesn't exist. The setting that uses it is listed, not this line.
+  passes_it_on:
+    default: ${var.only_here}
+  # Nothing uses this one, and validate still stops on it.
+  unused:
+    default: ${var.typo_in_default}
+
+permissions:
+  - level: CAN_VIEW
+    user_name: ${var.viewr}
+
+workspace:
+  # Signing in has its own finding, so this isn't listed twice.
+  profile: ${var.typo_in_profile}
+
+# One mistake, used by two targets: listed once, with both.
+.shared: &shared
+  shared_job:
+    name: shared ${var.typo_in_anchor}
+
+targets:
+  dev:
+    default: true
+    resources:
+      jobs: *shared
+  staging:
+    resources:
+      jobs: *shared
+  prod:
+    variables:
+      owner: ${var.typo_in_prod}
+    resources:
+      jobs:
+        settings:
+          description: Replaced in prod
+          tags:
+            only_prod: ${var.typo_in_prod_tag}

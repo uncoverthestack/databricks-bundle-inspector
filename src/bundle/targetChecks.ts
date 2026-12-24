@@ -52,7 +52,7 @@ export interface TargetCheckFinding {
 export const TERRAFORM_REMOVED_CLI_VERSION = "v1.20.0";
 
 /** The workspace fields that configure sign-in, from validate/interpolation_in_auth_config.go (v1.26.0). */
-const AUTH_FIELDS = [
+export const AUTH_FIELDS = [
   "host",
   "profile",
   "auth_type",

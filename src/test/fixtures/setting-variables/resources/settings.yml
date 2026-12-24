@@ -1,0 +1,46 @@
+resources:
+  jobs:
+    settings:
+      name: settings
+      # prod replaces this one, so it fails in dev and staging only.
+      description: Owned by ${var.ownr}
+      tags:
+        declared: ${var.owner}
+        unset: ${var.no_default}
+        chained: ${var.passes_it_on}
+        escaped: $${var.kept_as_text}
+        ${var.key_is_text}: a key is never filled in
+      email_notifications:
+        on_failure:
+          - team@example.com
+          - ${var.mail}
+      job_clusters:
+        - job_cluster_key: main
+          new_cluster:
+            spark_version: 16.4.x-scala2.12
+            node_type_id: ${var.cluster.node_type}
+            num_workers: 1
+      tasks:
+        - task_key: checked_with_the_task
+          job_cluster_key: main
+          notebook_task:
+            notebook_path: ../src/notebook.py
+            base_parameters:
+              region: ${var.regon}
+  pipelines:
+    orders:
+      name: orders
+      serverless: true
+      catalog: ${var.clustr.node_type_id}
+      schema: default
+      configuration:
+        pipelines.region: ${var.regions[3]}
+      libraries:
+        - file:
+            path: ../src/orders.sql
+  volumes:
+    files:
+      catalog_name: main
+      schema_name: default
+      name: files
+      comment: Written by ${var} in the export script

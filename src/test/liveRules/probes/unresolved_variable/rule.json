@@ -1,11 +1,19 @@
 {
   "check": "unresolved_variable",
   "issue": 650,
-  "note": "Live, Databricks CLI v1.28.0, 2026-11-26, profile with serverless, 3 runs: validate stops: \"no value assigned to required variable x\". Control deployed and ran.",
+  "note": "Live, Databricks CLI v1.28.0, 2026-11-26, profile with serverless, 3 runs: validate stops: \"no value assigned to required variable x\". Control deployed and ran. Outside tasks (#229) and a reference with no name (#1163): Databricks CLI v1.33.0, 2026-12-24, 2 runs each.",
   "variants": {
     "broken": {
       "validate": "fail",
       "failsWith": "no value assigned to required variable x"
+    },
+    "broken_job_tag": {
+      "validate": "fail",
+      "failsWith": "reference does not exist: ${var.ownr}"
+    },
+    "broken_no_name": {
+      "validate": "fail",
+      "failsWith": "unexpectedly had a fatal error"
     },
     "working": {
       "validate": "pass",
