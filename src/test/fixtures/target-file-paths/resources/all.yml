@@ -1,0 +1,23 @@
+resources:
+  dashboards:
+    sales:
+      display_name: Sales
+      warehouse_id: abc123
+      file_path: ../src/sales.lvdash.json
+  alerts:
+    stock:
+      display_name: Stock
+      warehouse_id: abc123
+      file_path: ../src/stock.dbalert.json
+  apps:
+    front:
+      name: front
+      source_code_path: ../src/app
+  jobs:
+    nightly:
+      name: nightly
+      tasks:
+        - task_key: check
+          alert_task:
+            workspace_path: ../src/stock.dbalert.json
+            warehouse_id: abc123

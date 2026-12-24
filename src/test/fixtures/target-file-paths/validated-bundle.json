@@ -1,0 +1,55 @@
+{
+  "bundle": {
+    "name": "target_file_paths"
+  },
+  "include": [
+    "resources/all.yml"
+  ],
+  "resources": {
+    "alerts": {
+      "stock": {
+        "display_name": "Stock",
+        "file_path": "../src/stock.dbalert.json",
+        "warehouse_id": "abc123"
+      }
+    },
+    "apps": {
+      "front": {
+        "name": "front",
+        "source_code_path": "../src/app"
+      }
+    },
+    "dashboards": {
+      "sales": {
+        "display_name": "Sales",
+        "file_path": "../src/sales.lvdash.json",
+        "warehouse_id": "abc123"
+      }
+    },
+    "jobs": {
+      "nightly": {
+        "name": "nightly",
+        "tasks": [
+          {
+            "alert_task": {
+              "warehouse_id": "abc123",
+              "workspace_path": "../src/stock.dbalert.json"
+            },
+            "task_key": "check"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "mode": "development"
+    }
+  },
+  "variables": {
+    "name": {
+      "default": "sales"
+    }
+  }
+}

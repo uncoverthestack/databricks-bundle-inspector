@@ -1,0 +1,12 @@
+# Paths of a dashboard, an alert, an app and an alert step, written in a subfolder (#1184).
+bundle:
+  name: target_file_paths
+include:
+  - resources/*.yml
+variables:
+  name:
+    default: sales
+targets:
+  dev:
+    mode: development
+    default: true

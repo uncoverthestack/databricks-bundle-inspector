@@ -124,6 +124,7 @@ function slotsIn(resources: unknown, libraryOffset: (pipeline: string) => number
     add(`${id}.python_file`, t.spark_python_task, "python_file", "file");
     add(`${id}.sql_file`, record(t.sql_task)?.file, "path", "file");
     add(`${id}.dbt_project`, t.dbt_task, "project_directory", "directory");
+    add(`${id}.alert_file`, t.alert_task, "workspace_path", "file");
     task(id, record(t.for_each_task)?.task);
   };
   const r = record(resources) ?? {};
@@ -185,7 +186,7 @@ function writtenSlots(sources: SourceDocument[], target: unknown): Array<{ file:
  * in from the CLI output, which has their final values. Undefined if anything is left
  * unresolved, such as `${workspace.file_path}`.
  */
-function substituted(value: string, output: Record<string, unknown> | undefined): string | undefined {
+export function substituted(value: string, output: Record<string, unknown> | undefined): string | undefined {
   const filled = value.replace(/\$\{(var|bundle)\.([A-Za-z0-9_-]+)\}/g, (match, scope: string, name: string) => {
     const resolved =
       scope === "var" ? record(own(record(output?.variables), name))?.value : own(record(output?.bundle), name);
