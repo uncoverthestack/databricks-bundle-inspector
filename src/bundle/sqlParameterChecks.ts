@@ -121,6 +121,8 @@ export function sqlParameterIssues(context: SqlParameterContext): InspectorIssue
       const title = unfilledReference
         ? `Pass "{{${use.name}}}" through a task parameter: written in a SQL file it isn't filled, so ${outcome}.`
         : `Pass "${use.name}" to this task: without it, ${outcome}.`;
+      // Passed but still in quotes, the run fails: sql_parameter_quoted. Said here, so it's one fix, not two.
+      const unquote = (what: string) => (use.inQuotes ? `${what} outside the quotes: Databricks adds its own` : "");
       issues.push({
         id: `sql-text-parameter-not-passed:${context.taskId}:${ref.resolvedPath}:${use.name}:${use.inString ? "string" : "code"}`,
         severity: "warning",
@@ -130,8 +132,8 @@ export function sqlParameterIssues(context: SqlParameterContext): InspectorIssue
         taskName: context.taskName,
         yamlPath: ref.yamlPath,
         fixHint: unfilledReference
-          ? `Add a task parameter whose value is {{${use.name}}}, and write that parameter's name in the file.`
-          : `Pass "${use.name}" in the task's sql_task.parameters or the job's parameters.`,
+          ? `Add a task parameter whose value is {{${use.name}}}, and write that parameter's name in the file${unquote(",")}.`
+          : `Pass "${use.name}" in the task's sql_task.parameters or the job's parameters${unquote(`, and write {{${use.name}}}`)}.`,
         ...where,
       });
     }
