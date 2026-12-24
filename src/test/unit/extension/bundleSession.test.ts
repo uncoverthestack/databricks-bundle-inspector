@@ -226,3 +226,34 @@ describe("a bundle that is removed (#652)", () => {
     expect(running).toEqual([]);
   });
 });
+
+describe("the bundle the status bar is about (#652)", () => {
+  test("the open file's bundle, then the last one while no file is in front", () => {
+    for (const name of ["one", "two", "two/inner"]) session.found.add(at(...name.split("/")));
+    expect(session.bundleInView(undefined)).toBe(at("one"));
+    expect(session.bundleInView(at("two", "src", "load.py"))).toBe(at("two"));
+    expect(session.bundleInView(undefined)).toBe(at("two"));
+    // A bundle inside another: the deepest one holds the file.
+    expect(session.bundleInView(at("two", "inner", "databricks.yml"))).toBe(at("two", "inner"));
+    // Near miss: a folder whose name only starts the same, and a file outside every bundle.
+    expect(session.bundleInView(at("one-more", "load.py"))).toBe(at("two", "inner"));
+  });
+
+  test("opening a bundle's graph moves it there", () => {
+    session.found.add(at("one")).add(at("two"));
+    session.lookAt(at("two"));
+    expect(session.bundleInView(undefined)).toBe(at("two"));
+  });
+
+  test("a forgotten bundle isn't shown, also when it comes back", () => {
+    session.found.add(at("one")).add(at("two"));
+    session.lookAt(at("two"));
+    session.forgetBundle(at("two"));
+    expect([...session.found]).toEqual([at("one")]);
+    session.found.add(at("two"));
+    expect(session.bundleInView(undefined)).toBe(at("one"));
+    session.forgetBundle(at("one"));
+    session.forgetBundle(at("two"));
+    expect(session.bundleInView(undefined)).toBeUndefined();
+  });
+});
