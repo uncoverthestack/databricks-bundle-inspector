@@ -1,9 +1,9 @@
 import { describe, expect, test } from "@jest/globals";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { INSPECTOR_ISSUE_KINDS } from "../../../bundle/issues.js";
-import { forEachIterationProblems, jobSettingsProblems, judge, taskResultProblems, loadProbes, probeProblems, type StepResult } from "../../liveRules/probes.js";
+import { forEachIterationProblems, jobSettingsProblems, judge, taskResultProblems, loadProbes, probeProblems, writeVariant, type StepResult } from "../../liveRules/probes.js";
 
 const probes = loadProbes(path.resolve(__dirname, "../../liveRules/probes"));
 const result = (step: StepResult["step"], outcome: StepResult["outcome"], output = ""): StepResult => ({ step, outcome, output });
@@ -51,9 +51,35 @@ describe("judging a run", () => {
     expect(judge(expected, [result("validate", "pass"), result("deploy", "fail", "Error: Invalid trigger settings. One of")]).matches).toBe(true);
     expect(judge(expected, [result("validate", "pass"), result("deploy", "fail", "Error: 403 Forbidden")]).matches).toBe(false);
   });
+
+  test("a warning validate no longer prints differs when validateSays is set", () => {
+    const expected = { validate: "pass", deploy: "pass", validateSays: "Please do not use" } as const;
+    expect(judge(expected, [result("validate", "pass", "Warning: Please do not use variable"), result("deploy", "pass")]).matches).toBe(true);
+    const silent = judge(expected, [result("validate", "pass", "Validation OK!"), result("deploy", "pass", "Warning: Please do not use variable")]);
+    expect(silent).toMatchObject({ matches: false, firstFailure: "none" });
+    expect(silent.lines).toContain('validate didn\'t say "Please do not use"  <-- differs');
+  });
 });
 
 describe("probe file rules", () => {
+  test("a variable's value is passed as someone deploying does, and only in the variant that names it", () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), "probe-values-"));
+    try {
+      const steps = { validate: "pass" } as const;
+      const probe = { ...probes[0]!, folder, variants: { broken: steps, working: { ...steps, variables: { api_key: "abc" } } } };
+      for (const variant of ["broken", "working"]) {
+        mkdirSync(path.join(folder, variant));
+        writeFileSync(path.join(folder, variant, "databricks.yml"), "bundle:\n  name: __NAME__\n");
+        writeVariant(probe, variant, path.join(folder, "copy", variant), { name: "x", id: "y" });
+      }
+      const values = (variant: string) => path.join(folder, "copy", variant, ".databricks/bundle/probe/variable-overrides.json");
+      expect(JSON.parse(readFileSync(values("working"), "utf8"))).toEqual({ api_key: "abc" });
+      expect(existsSync(values("broken"))).toBe(false);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
   test("a step after a failing one is refused", () => {
     const probe = { ...probes[0]!, variants: { broken: { validate: "fail" as const, deploy: "pass" as const }, working: probes[0]!.variants.working! } };
     expect(probeProblems(probe)).toContain(`${probe.id}/broken: a step follows a failing one`);

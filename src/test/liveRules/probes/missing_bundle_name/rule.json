@@ -1,0 +1,22 @@
+{
+  "check": "missing_bundle_name",
+  "issue": 648,
+  "note": "docs/checks.md#missing_bundle_name: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. Validate stops already. With a root_path of its own the bundle deploys and runs, and the CLI only warns.",
+  "variants": {
+    "broken": {
+      "validate": "fail",
+      "failsWith": "bundle name not defined"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_root_path": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "validateSays": "required field \"name\" is not set"
+    }
+  }
+}

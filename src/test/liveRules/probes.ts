@@ -6,9 +6,9 @@
  *
  * A probe folder holds `rule.json` and one folder per variant (`broken`, `working`), each a
  * bundle whose `databricks.yml` writes its name as `__NAME__` and has a target `probe` and a
- * job `probe`. The runner gives each run a unique name, so runs never share a workspace folder.
+ * job, pipeline or script `probe`, which is what is run. The runner gives each run a unique name, so runs never share a workspace folder.
  */
-import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
 
@@ -25,6 +25,10 @@ export interface VariantExpectation {
   run?: Expected;
   /** Text the failing step's output must contain, so a failure for another reason isn't a match. */
   failsWith?: string;
+  /** Text `bundle validate` must print. For a mistake the CLI only warns about, which stops nothing. */
+  validateSays?: string;
+  /** Values for the bundle's variables, as someone deploying it passes them: not in the bundle's files. */
+  variables?: Record<string, string>;
   /** Read back the deployed job: needed for silent drops that a manual run cannot expose. */
   jobSettingsPresent?: string[];
   jobSettingsAbsent?: string[];
@@ -135,6 +139,12 @@ function textFiles(dir: string): string[] {
 export function writeVariant(probe: Probe, variant: string, dir: string, { name, id }: { name: string; id: string }): void {
   cpSync(path.join(probe.folder, variant), dir, { recursive: true });
   for (const file of textFiles(dir)) writeFileSync(file, readFileSync(file, "utf8").replaceAll("__NAME__", name).replaceAll("__ID__", id));
+  const { variables } = probe.variants[variant]!;
+  if (variables) {
+    const values = path.join(dir, ".databricks/bundle/probe");
+    mkdirSync(values, { recursive: true });
+    writeFileSync(path.join(values, "variable-overrides.json"), JSON.stringify(variables));
+  }
 }
 
 /** Problems with a probe's files, before anything is deployed. */
@@ -192,6 +202,11 @@ export function judge(expected: VariantExpectation, results: readonly StepResult
   if (failed && expected.failsWith && expected[failed.step] === "fail" && !failed.output.includes(expected.failsWith)) {
     matches = false;
     lines.push(`${failed.step} failed, but without "${expected.failsWith}"  <-- differs`);
+  }
+  const validated = results.find((result) => result.step === "validate");
+  if (validated && expected.validateSays && !validated.output.includes(expected.validateSays)) {
+    matches = false;
+    lines.push(`validate didn't say "${expected.validateSays}"  <-- differs`);
   }
   return { matches, firstFailure: failed?.step ?? "none", lines };
 }

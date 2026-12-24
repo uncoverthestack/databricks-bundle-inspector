@@ -1,0 +1,18 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+variables:
+  folder:
+    default: team
+workspace:
+  root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/__NAME__/${var.folder}
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: load
+          notebook_task: { notebook_path: ./nb.py }

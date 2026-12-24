@@ -1,0 +1,18 @@
+{
+  "check": "project_environment_version_missing",
+  "issue": 648,
+  "note": "docs/checks.md#project_environment_version_missing: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "pyproject.toml must specify environment_version or base_environment"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

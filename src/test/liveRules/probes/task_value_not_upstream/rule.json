@@ -1,0 +1,27 @@
+{
+  "check": "task_value_not_upstream",
+  "issue": 648,
+  "note": "docs/checks.md#task_value_not_upstream: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. The value is set a minute later than it is read. The automatic retry on serverless is off in the broken one: with it, the second try found the value and the job passed. In broken_value_is_set the reader waits until the value is there, and nothing fails: that is luck, not order.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "No task values with key \"rows\" were found"
+    },
+    "broken_value_is_set": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "tasksRan": [
+        "ingest",
+        "report"
+      ]
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

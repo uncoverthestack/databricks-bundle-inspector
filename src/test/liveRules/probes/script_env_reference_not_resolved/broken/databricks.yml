@@ -1,0 +1,15 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+scripts:
+  probe:
+    content: echo $JOB_ID
+    env:
+      JOB_ID: ${resources.jobs.nightly.id}
+resources:
+  jobs:
+    nightly:
+      name: __NAME__

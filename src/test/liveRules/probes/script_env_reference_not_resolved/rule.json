@@ -1,0 +1,16 @@
+{
+  "check": "script_env_reference_not_resolved",
+  "issue": 648,
+  "note": "docs/checks.md#script_env_reference_not_resolved: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. bundle run runs the script on this computer.",
+  "variants": {
+    "broken": {
+      "validate": "fail",
+      "failsWith": "cannot be used in scripts.probe.env.JOB_ID"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

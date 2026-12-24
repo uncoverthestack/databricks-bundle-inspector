@@ -51,7 +51,7 @@ A notebook path is written without its extension, and a notebook exists once the
 
 ### `missing_pipeline_source`
 
-A Lakeflow Spark Declarative Pipeline (formerly Delta Live Tables, DLT) lists a notebook or file in `libraries` that doesn't exist, or a `folder/**` glob with no files in it. The CLI doesn't check these during validation, so otherwise they only surface on `bundle deploy`.
+A Lakeflow Spark Declarative Pipeline (formerly Delta Live Tables, DLT) lists a notebook or file in `libraries` that doesn't exist, or a `folder/**` glob with no files in it. `bundle validate` with a target stops at a missing file ("file dlt/order.sql not found"). It says nothing about a glob: the bundle deploys, and the pipeline fails when it runs, with `LIBRARY_FILE_NOT_FOUND` (Databricks CLI v1.33.0, 2026-12-24).
 
 - **Severity:** error.
 - **Example:** `libraries: [{ glob: { include: ../src/dlt/** } }]` with an empty `src/dlt`.
@@ -910,7 +910,7 @@ A SQL file run by a SQL file task (`sql_task.file`) uses a parameter that neithe
 
 - **Severity:** warning.
 - **Example:** `FROM IDENTIFIER(:catalog || '.sales.orders')`, or `WHERE d = '{{run_date}}'`, with no `catalog` or `run_date` in the task's `parameters` or the job's `parameters`.
-- **Fix:** pass it in the task's `sql_task.parameters` or the job's `parameters`. When the name is close to one that is passed, the warning suggests it.
+- **Fix:** pass it in the task's `sql_task.parameters` or the job's `parameters`. Write a `{{name}}` outside quotes, as Databricks adds its own when it fills it in (see [`sql_parameter_quoted`](#sql_parameter_quoted)). When the name is close to one that is passed, the warning suggests it.
 - **Limits:**
   - `:name`: only markers in code are read, not `::` casts, JSON paths (`raw:owner`), comments or strings.
   - `{{name}}`: a plain name, which may use `-` and `.`, with or without spaces inside the braces (CLI v1.30.0, 2026-12-05, issue 831). A tab inside the braces, and comments, are not read. Hover a `{{name}}` to see the line as Databricks will run it.
@@ -963,7 +963,7 @@ Task code or a task's parameters write the name of a schema this bundle defines,
 
 ### `task_value_not_upstream`
 
-A task reads a value from a task that doesn't run before it, so the value may not be set yet.
+A task reads a value from a task that doesn't run before it, so the value may not be set yet. Without a `default`, the task then fails with `No task values with key "rows" were found`. On serverless, Databricks may run the failed task again by itself, and by then the value can be there, so the same job may pass one day and fail the next (Databricks CLI v1.33.0, 2026-12-24).
 
 - **Severity:** warning.
 - **Example:** `report` reads from `ingest`, and `ingest` is not in `report`'s `depends_on`, directly or through another task.
@@ -1092,7 +1092,7 @@ A pipeline's code reads a setting that its `configuration` doesn't have.
 
 ### `missing_bundle_name`
 
-`databricks.yml` has no `bundle: name:`, so `bundle deploy` fails. The Databricks CLI needs the name to make a target's deploy folder, `.bundle/<name>/<target>`, and stops with "bundle name not defined". An empty `databricks.yml` has the same problem.
+`databricks.yml` has no `bundle: name:`, so `bundle validate` with a target and `bundle deploy` fail. The Databricks CLI needs the name to make a target's deploy folder, `.bundle/<name>/<target>`, and stops with "bundle name not defined". An empty `databricks.yml` has the same problem.
 
 - **Severity:** error.
 - **Example:** a `databricks.yml` with `targets:` and `resources:`, but no `bundle:`.
@@ -1106,7 +1106,7 @@ A pipeline's code reads a setting that its `configuration` doesn't have.
 - **Severity:** warning.
 - **Example:** no `bundle: name:`, and `root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}`.
 - **Fix:** add a name, for example `bundle: name: my_bundle`.
-- **Limits:** only `${bundle.name}` is checked, not other variables that may be empty. Bundles that share a folder for another reason, or that are deployed from other machines or CI, are not compared. With a target selected it shows in the Problems panel only, not in the graph.
+- **Limits:** only `${bundle.name}` is checked, not other variables that may be empty. Bundles that share a folder for another reason, or that are deployed from other machines or CI, are not compared.
 
 ### `wheel_artifact_without_build`
 
@@ -1170,7 +1170,7 @@ A resource key has nothing under it, so `bundle validate` and deploy stop with "
 
 ### `variable_in_auth_field`
 
-A workspace setting that configures sign-in, such as `workspace.host` or `workspace.profile`, uses `${...}`. The CLI reads these before it resolves variables, so it warns "Variable interpolation is not supported for fields that configure authentication", and then tries the text as written, for example `https://${var.host}`.
+A workspace setting that configures sign-in, such as `workspace.host` or `workspace.profile`, uses `${...}`. The CLI reads these before it resolves variables, so it warns "Variable interpolation is not supported for fields that configure authentication", and then uses the text as written. For `host` that stops `bundle validate` and deploy, however you sign in: with a profile, "the host in the profile doesn't match the host configured in the bundle (${var.host})" (Databricks CLI v1.33.0, 2026-12-24).
 
 - **Severity:** warning.
 - **Example:** `workspace: host: ${var.host}`, in the bundle or in a target.

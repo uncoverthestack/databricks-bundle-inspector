@@ -1,0 +1,27 @@
+{
+  "check": "environment_version_missing",
+  "issue": 648,
+  "note": "docs/checks.md#environment_version_missing: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. client is the older name of environment_version.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Either base environment, version, or project_environment must be provided"
+    },
+    "broken_no_spec": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Either base environment, version, or project_environment must be provided"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_client": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

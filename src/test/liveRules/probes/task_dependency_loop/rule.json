@@ -1,0 +1,22 @@
+{
+  "check": "task_dependency_loop",
+  "issue": 648,
+  "note": "docs/checks.md#task_dependency_loop: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "circular dependencies are not allowed"
+    },
+    "broken_itself": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "task 'x' can not reference itself"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+[project]
+name = "probe"
+version = "0.0.1"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.databricks.environment]
+environment_version = "5"

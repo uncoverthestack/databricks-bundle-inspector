@@ -1,0 +1,16 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+variables:
+  name:
+    default: __NAME__
+resources:
+  jobs:
+    probe:
+      name: ${var.name}
+      tasks:
+        - task_key: load
+          notebook_task: { notebook_path: ./nb.py }

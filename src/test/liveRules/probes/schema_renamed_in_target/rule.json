@@ -1,0 +1,18 @@
+{
+  "check": "schema_renamed_in_target",
+  "issue": 648,
+  "note": "docs/checks.md#schema_renamed_in_target: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. Needs a warehouse named \"Serverless Starter Warehouse\". Development mode puts dev_<user>_ before the schema's name.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "SCHEMA_NOT_FOUND"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

@@ -36,13 +36,9 @@ describe("the list of checks (#648)", () => {
     expect(fromDocs).toEqual(Object.fromEntries(Object.entries(CHECKS).map(([code, info]) => [code, info.family])));
   });
 
-  test("only these say nothing about which step fails; the list may only shrink", () => {
-    // Each needs its step confirmed by deploying and running (#650), then written in
-    // docs/checks.md and set in checkList.ts. A new check names its step from the start.
-    const undocumented = Object.entries(CHECKS)
-      .filter(([, info]) => !("stops" in info))
-      .map(([code]) => code);
-    expect(undocumented).toEqual(["variable_in_auth_field", "secret_value_not_variable", "secret_variable_has_default"]);
+  test("every code says which step it stops", () => {
+    // Each was confirmed by deploying and running (#648, #650).
+    expect(Object.entries(CHECKS).filter(([, info]) => !("stops" in info)).map(([code]) => code)).toEqual([]);
   });
 });
 
@@ -88,18 +84,16 @@ describe("every check is tested", () => {
 });
 
 /**
- * The bar a check meets before it ships (docs/checks.md, "Adding a check"). It applies to every
- * code not in shippedCodes.json yet, so a new code can't reach a release without it:
+ * The bar a check meets before it ships (docs/adding-a-check.md). Every code meets it now, the ones
+ * that shipped before there was a bar too (#648), so nothing here has an exception:
  *
  * 1. its failing step is confirmed live: a probe in src/test/liveRules/probes (#650);
  * 2. no new false alarms on real bundles: the "Findings on real bundles" pull request check
  *    (#660), reviewed by hand, so not tested here;
- * 3. a near miss that must stay quiet. This one holds for every check, shipped or not;
+ * 3. a near miss that must stay quiet;
  * 4. an entry in the check list, with the step it stops (#648).
  */
-describe("the bar every check meets before it ships", () => {
-  const shipped = JSON.parse(read("src/bundle/shippedCodes.json")) as Record<string, string>;
-  const unshipped = INSPECTOR_ISSUE_KINDS.filter((code) => !(code in shipped));
+describe("the bar every check meets", () => {
   const probes = loadProbes(path.join(root, "src/test/liveRules/probes"));
   /** Nothing fails for these, so there is no step to confirm live. */
   const NOTHING_FAILS = new Set(["advice", "coverage", "cli"]);
@@ -124,17 +118,13 @@ describe("the bar every check meets before it ships", () => {
     });
   };
 
-  test("4. every check not shipped yet says which step it stops", () => {
-    expect(unshipped.filter((code) => !("stops" in CHECKS[code]))).toEqual([]);
-  });
-
-  test("1. every check not shipped yet has its failing step confirmed live, by a probe that fails there", () => {
-    const missing = unshipped.filter((code) => !NOTHING_FAILS.has((CHECKS[code] as { stops?: string }).stops ?? "") && !confirmed(code));
+  test("1. every check has its failing step confirmed live, by a probe that fails there", () => {
+    const missing = INSPECTOR_ISSUE_KINDS.filter((code) => !NOTHING_FAILS.has((CHECKS[code] as { stops?: string }).stops ?? "") && !confirmed(code));
     // Add a probe: src/test/liveRules/README.md. Run it twice on a workspace before setting the steps.
     expect(missing).toEqual([]);
   });
 
-  test("3. every check, shipped or not, has a near miss: a bundle that works on a workspace, a pair in nearMisses.ts, or a test", () => {
+  test("3. every check has a near miss: a bundle that works on a workspace, a pair in nearMisses.ts, or a test", () => {
     function testFiles(dir: string): string[] {
       return readdirSync(dir).flatMap((name) => {
         const file = path.join(dir, name);

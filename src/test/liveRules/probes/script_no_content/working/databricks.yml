@@ -1,0 +1,9 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+scripts:
+  probe:
+    content: echo ran

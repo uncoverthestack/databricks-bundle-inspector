@@ -1,0 +1,23 @@
+{
+  "check": "secret_value_not_variable",
+  "issue": 648,
+  "note": "docs/checks.md#secret_value_not_variable: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. The value of the working one is passed when deploying, never written in the bundle.",
+  "variants": {
+    "broken": {
+      "validate": "fail",
+      "failsWith": "Secret value must be a variable reference"
+    },
+    "broken_no_value": {
+      "validate": "fail",
+      "failsWith": "Secret value must be a string"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass",
+      "variables": {
+        "api_key": "not-a-real-secret"
+      }
+    }
+  }
+}

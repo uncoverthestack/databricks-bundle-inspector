@@ -41,7 +41,7 @@ requirement to build a general rule registry. Shared analysis contracts and the 
 
 ## The bar
 
-All four are needed before a check ships. A unit test (`checkList.test.ts`, "the bar every check meets before it ships") fails for any code that isn't in `src/bundle/shippedCodes.json` yet and misses 1 or 4, and for any code at all that misses 3.
+All four are needed before a check ships. A unit test (`checkList.test.ts`, "the bar every check meets") fails for any code that misses 1, 3 or 4.
 
 1. **Its failing step is confirmed live.** Add a probe in `src/test/liveRules/probes/<code>/`: a `broken` bundle with the mistake and a `working` one, as close as possible, that deploys and runs. Run it at least twice on a test workspace with the newest Databricks CLI (`npm run live-rules -- --profile <profile> --probe <code>`, see the [probes README](../src/test/liveRules/README.md)). Only then write the steps in `rule.json`: the step the broken bundle fails at must be the one the check list names. From then on, `liveTestedBundles.integration.test.ts` runs the inspector on both, with and without a target: an error on the working bundle fails it, and so does a broken bundle without the finding, unless it is listed there with the reason. Checks where nothing fails (`advice`, `coverage`, `cli`) need no probe.
 2. **No new false alarms on real bundles.** The **Findings on real bundles** pull request check runs the inspector before and after the change on about 870 real bundles. Read every finding it adds. Add the `corpus-change-expected` label only once each new finding is a real problem; a single false alarm means the check is changed first.

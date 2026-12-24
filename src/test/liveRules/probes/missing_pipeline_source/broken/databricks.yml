@@ -1,0 +1,16 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  pipelines:
+    probe:
+      name: __NAME__
+      serverless: true
+      catalog: workspace
+      schema: default
+      configuration: { pipelines.numUpdateRetryAttempts: "0" }
+      libraries:
+        - file: { path: ./dlt/order.sql }

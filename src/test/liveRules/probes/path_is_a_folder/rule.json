@@ -1,0 +1,16 @@
+{
+  "check": "path_is_a_folder",
+  "issue": 648,
+  "note": "docs/checks.md#path_is_a_folder: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. Validate stops where it reads the notebook.",
+  "variants": {
+    "broken": {
+      "validate": "fail",
+      "failsWith": "is a directory"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

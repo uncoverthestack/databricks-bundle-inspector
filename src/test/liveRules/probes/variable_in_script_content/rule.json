@@ -1,0 +1,16 @@
+{
+  "check": "variable_in_script_content",
+  "issue": 648,
+  "note": "docs/checks.md#variable_in_script_content: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. bundle run runs the script on this computer.",
+  "variants": {
+    "broken": {
+      "validate": "fail",
+      "failsWith": "Found ${bundle.name} in script probe.content"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}
