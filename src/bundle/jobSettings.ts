@@ -1,6 +1,7 @@
 import type { YamlLocation } from "./sourceLocations.js";
 import { suggestName } from "./nameSuggestion.js";
 import { wordFormMistakes, type WordFormMistake } from "./referenceWordForms.js";
+import { DATE_ARITHMETIC_EXAMPLE, dateArithmeticMistakes, type DateArithmeticMistake } from "./dateArithmetic.js";
 import { unquotedReferences } from "./referenceBackticks.js";
 import { TASK_PAYLOAD_KEYS } from "./resources/task.js";
 import {
@@ -505,6 +506,41 @@ export function isReferenceFieldPath(path: string): boolean {
   return /^(?:for_each_task\.task\.)?(?:notebook_task\.base_parameters\.[^.]+|condition_task\.(?:left|right)|(?:spark_python_task|python_wheel_task)\.parameters\[\d+\]|python_wheel_task\.named_parameters\.[^.]+|sql_task\.parameters\.[^.]+|dbt_task\.commands\[\d+\])$|^for_each_task\.inputs$/.test(path);
 }
 
+/** How to write a date Databricks can work out, for each kind of mistake (#1216). */
+function dateArithmeticFix({ corrected, parameter, nested }: DateArithmeticMistake): string {
+  if (corrected) return `Write ${corrected}.`;
+  if (parameter) return "Read the job parameter in the task's code and shift the date there: here only job.start_time and job.trigger.time can be shifted.";
+  if (nested) return `Write the number itself, as in ${DATE_ARITHMETIC_EXAMPLE}, or work the date out in the task's code: the number can't be another reference.`;
+  return `Write it like ${DATE_ARITHMETIC_EXAMPLE}: one + or -, a whole number, and years, months, weeks, days, hours or minutes.`;
+}
+
+/**
+ * Dates that Databricks doesn't work out, in one value of a job. `reads` says what happens to a
+ * reference it can't read there: a condition refuses it, everything else gets the text.
+ */
+function dateArithmeticFindings(text: string, reads: "text" | "condition" | "run_job", receiver: string): (Pick<JobStructureFinding, "title" | "fixHint" | "subject"> & { kind: "invalid_date_arithmetic" | "date_arithmetic_passed_as_text" })[] {
+  return dateArithmeticMistakes(text).map((mistake) => {
+    const { written, corrected, refusal } = mistake;
+    const didYouMean = corrected ? ` Did you mean ${corrected}?` : "";
+    const fix = dateArithmeticFix(mistake);
+    if (refusal === undefined && reads !== "condition") {
+      return {
+        kind: "date_arithmetic_passed_as_text", subject: written,
+        title: `${written} may be passed on as plain text, not as a date.${didYouMean}`,
+        fixHint: `${fix} As written, deploy passes and ${receiver} gets this text instead of a date.`,
+      };
+    }
+    const says = reads === "run_job"
+      ? `Deploy passes, then ${receiver} fails with "Unexpected error while resolving references".`
+      : `Deploy fails with "${refusal ?? `'${written}' is unknown.`}"`;
+    return {
+      kind: "invalid_date_arithmetic", subject: written,
+      title: `${written} may make ${reads === "run_job" ? "the run" : "deploy"} fail: Databricks can't work out this date.${didYouMean}`,
+      fixHint: `${fix} ${says}`,
+    };
+  });
+}
+
 /** A cluster that sets a worker count and autoscaling, of which Databricks keeps autoscale (#752). */
 const bothSizes = (cluster: Record<string, unknown>) =>
   cluster.num_workers !== undefined && cluster.num_workers !== null && isMap(cluster.autoscale);
@@ -755,6 +791,10 @@ export function findJobSettingProblems(
 
     for (const parameter of list(settings.parameters).map(record)) {
       const name = keyOf(parameter.name, target, options);
+      const at = name === undefined ? undefined : parameterLocation(files, locate, jobKey, name, options, "default") ?? parameterLocation(files, locate, jobKey, name, options);
+      for (const finding of typeof parameter.default === "string" ? dateArithmeticFindings(parameter.default, "text", "every task that reads it") : []) {
+        findings.push({ ...finding, jobKey, subject: `${name ?? ""}:${finding.subject}`, ...located(at) });
+      }
       const used = typeof parameter.default === "string" ? jobParameterReferences(parameter.default) : [];
       if (name === undefined || used.length === 0) continue;
       findings.push({
@@ -763,7 +803,7 @@ export function findJobSettingProblems(
         subject: name,
         title: `Remove {{job.parameters.${used[0]}}} from the default of job parameter "${name}": a default can't use another job parameter, so deploy may fail.`,
         fixHint: `Write the value itself in the default. Other references, such as {{job.id}}, are allowed. Deploy fails with "Invalid reference in job parameter '${name}': 'job.parameters.${used[0]}' is not allowed."`,
-        ...located(parameterLocation(files, locate, jobKey, name, options, "default") ?? parameterLocation(files, locate, jobKey, name, options)),
+        ...located(at),
       });
     }
 
@@ -1161,6 +1201,21 @@ export function findJobSettingProblems(
           });
         }
       };
+      const shiftedDates = (text: string, prefix: string[], path: (string | number)[], inTask: string) => {
+        const name = path.at(-1);
+        const reads = path[0] === "condition_task" ? "condition" : path[0] === "run_job_task" ? "run_job" : "text";
+        for (const finding of dateArithmeticFindings(text, reads, `task "${inTask}"`)) {
+          // The job parameter's value replaces the text, as for a missing backtick. Deploy still refuses the rest.
+          if (finding.kind === "date_arithmetic_passed_as_text" && typeof name === "string" && known.includes(name)) continue;
+          const identity = `date\u0000${finding.kind}\u0000${finding.subject}\u0000${prefix.length}`;
+          if (reported.has(identity)) continue;
+          reported.add(identity);
+          findings.push({
+            ...finding, jobKey, taskKey: graphKey, subject: `${finding.subject}${prefix.length ? "#inner" : ""}`,
+            ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
+          });
+        }
+      };
       // When task types conflict, the multiple_task_types finding explains the ambiguity.
       const innerTypes = Object.entries(inner).filter(([key, value]) => key.endsWith("_task") && isSet(value));
       const commonKeys = innerTypes.length === 1 ? commonForEachItemKeys(inputs) : undefined;
@@ -1302,7 +1357,9 @@ export function findJobSettingProblems(
           });
         }
         for (const [key, value] of Object.entries(record(runJob.job_parameters))) {
-          if (typeof value === "string") passedAsText(value, prefix, ["run_job_task", "job_parameters", key], inTask);
+          if (typeof value !== "string") continue;
+          passedAsText(value, prefix, ["run_job_task", "job_parameters", key], inTask);
+          shiftedDates(value, prefix, ["run_job_task", "job_parameters", key], inTask);
         }
         // "value" for "values" and the like, passed to another job: deploy passes, the run fails (#902).
         for (const [key, value] of usedJobParameters) {
@@ -1369,6 +1426,8 @@ export function findJobSettingProblems(
           }
         }
         for (const { path, text } of fields) {
+          // A date isn't a list, and a reference inside a loop's list has its own finding.
+          if (path[0] !== "for_each_task") shiftedDates(text, prefix, path, inTask);
           // A condition and a loop's inputs are read at deploy, which fails on the text (#871, #1124).
           if (path[0] === "condition_task" || path[0] === "for_each_task") {
             const refused = path[0] === "condition_task" || WHOLE_DYNAMIC_REFERENCE.test(text) ? unquotedReferences(text) : [];

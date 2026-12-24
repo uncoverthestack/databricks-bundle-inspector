@@ -1,0 +1,63 @@
+{
+  "check": "invalid_date_arithmetic",
+  "issue": 1216,
+  "note": "docs/checks.md#invalid_date_arithmetic: Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant. Date arithmetic is in Beta.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "A unit is required after the amount"
+    },
+    "broken_unit": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "'quarter' is not a supported unit"
+    },
+    "broken_ending": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "'isodate' is unknown"
+    },
+    "broken_amount": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "The amount must be a positive integer without leading zeros"
+    },
+    "broken_job_parameter": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Date arithmetic is not supported for this reference"
+    },
+    "broken_default": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "A unit is required after the amount"
+    },
+    "broken_condition": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "is unknown"
+    },
+    "broken_run_job": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Unexpected error while resolving references"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_condition": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_run_job": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

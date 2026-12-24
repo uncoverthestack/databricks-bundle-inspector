@@ -1,0 +1,20 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: call
+          run_job_task:
+            job_id: ${resources.jobs.child.id}
+            job_parameters: { day: "{{(job.start_time - 1.day).iso_date}}" }
+    child:
+      name: __NAME__-child
+      tasks:
+        - task_key: report
+          notebook_task: { notebook_path: ./show.py, base_parameters: { day: none } }
