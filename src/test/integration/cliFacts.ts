@@ -193,7 +193,8 @@ export class CliPlanner {
     return root;
   }
 
-  private askCli(root: string, command: string[]): Promise<{ failed: boolean; stdout: string; stderr: string }> {
+  /** Runs the CLI against the pretend workspace, and nothing else it could reach. */
+  askCli(root: string, command: string[]): Promise<{ failed: boolean; stdout: string; stderr: string }> {
     const env: NodeJS.ProcessEnv = {
       PATH: process.env.PATH,
       HOME: this.folder,

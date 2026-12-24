@@ -580,6 +580,10 @@ describe("changed files the resources name", () => {
     ["an alert's definition", "alerts: { a: { file_path: ./src/a.dbalert.json } }", "src/a.dbalert.json", "alerts.a file_path: src/a.dbalert.json"],
     ["a Genie space", "genie_spaces: { a: { title: a, file_path: ./a.geniespace.json } }", "a.geniespace.json", "genie_spaces.a file_path: a.geniespace.json"],
     ["an app", "apps: { a: { name: a, source_code_path: ./web } }", "web/static/x.js", "apps.a source_code_path: web/"],
+    ["a wheel of an environment, without a ./", environment("dist/a.whl"), "dist/a.whl", "jobs.a environments.[e].spec.dependencies: dist/a.whl"],
+    ["a requirements file, without a ./", environment("-r requirements.txt"), "requirements.txt", "jobs.a environments.[e].spec.dependencies: requirements.txt"],
+    ["a wheel of a cluster", "clusters: { a: { libraries: [{ whl: ./dist/*.whl }] } }", "dist/a.whl", "clusters.a libraries.whl: dist/*.whl"],
+    ["the archive of an AI Runtime task", task("ai_runtime_task: { code_source_path: ./code.tgz }"), "code.tgz", "jobs.a tasks.[t].ai_runtime_task.code_source_path: code.tgz"],
   ])("%s, and no other file", (_what, resources, file, use) => {
     const result = compared(resources, files(file, "README.md", "other/requirements.txt", "dbt-old/x.yml", "webs/y.js", "etl2/z.txt"));
     expect(uses(result)).toEqual([`${use} = ${file}`]);
@@ -631,6 +635,9 @@ describe("changed files the resources name", () => {
       task("libraries: [{ whl: 's3://b/requirements.txt' }, { jar: 'dbfs:/requirements.txt' }]"),
       environment("pandas"),
       "pipelines: { a: { root_path: ./etl } }",
+      // The CLI sends these two as they are written.
+      "cluster_policies: { a: { name: a, libraries: [{ whl: ./n.py }] } }",
+      "clusters: { a: { libraries: [{ requirements: ./requirements.txt }] } }",
     ]) {
       const result = compared(resources, files("requirements.txt", "pandas", "n.py", "etl/x.py"));
       expect([uses(result), unnamed(result)]).toEqual([[], ["n.py", "etl/x.py"]]);
@@ -642,6 +649,31 @@ describe("changed files the resources name", () => {
     expect(compared(resources, files("src/n.py")).notAnalyzed).toEqual([{ code: "codeFiles", files: files("src/n.py") }, { code: "gitSource", resources: [{ type: "jobs", key: "a" }] }]);
     expect(compared(resources, files("dbt/dbt_project.yml")).notAnalyzed).toEqual([]);
     expect(compared("apps: { a: { name: a, git_source: { branch: main } } }", files("app.py")).notAnalyzed).toEqual([{ code: "codeFiles", files: files("app.py") }]);
+  });
+
+  const GIT = "git_source: { git_url: u, git_provider: gitHub, git_branch: main },";
+
+  test("such a job still installs the libraries that are here, but not from a requirements file", () => {
+    const resources = `jobs: { a: { ${GIT} environments: [{ environment_key: e, spec: { dependencies: [dist/a.whl, -r ./req.txt, -e ./lib, pandas] } }], tasks: [{ task_key: t, libraries: [{ whl: ./dist/b*.whl }, { requirements: ./req.txt }] }, { task_key: f, for_each_task: { task: { task_key: i, libraries: [{ jar: c.jar }] } } }] } }`;
+    expect(uses(compared(resources, files("dist/a.whl", "dist/b1.whl", "c.jar", "req.txt", "lib/setup.py")))).toEqual([
+      "jobs.a environments.[e].spec.dependencies: dist/a.whl = dist/a.whl",
+      "jobs.a tasks.[t].libraries.whl: dist/b*.whl = dist/b1.whl",
+      "jobs.a tasks.[f].for_each_task.task.libraries.jar: c.jar = c.jar",
+    ]);
+  });
+
+  test("a cluster's wheel is counted from the bundle folder, and an environment's from its YAML file", () => {
+    const both = "resources: { clusters: { c: { libraries: [{ whl: ./dist/a.whl }] } }, jobs: { a: { environments: [{ environment_key: e, spec: { dependencies: [dist/a.whl] } }] } } }\n";
+    const usesWith = (top: string, more = "") => {
+      const from = { "databricks.yml": `${top}targets: { dev: {}, prod: { ${more} } }\n`, "resources/a.yml": both };
+      return compare(from, from, { changedFiles: files("dist/a.whl", "resources/dist/a.whl", "../dist/a.whl") }).changes.map(({ resource, targets, content }) => `${resource.key} ${content?.files.join()} ${targets.join()}`);
+    };
+    const environments = "a resources/dist/a.whl dev,prod";
+    expect(usesWith("").sort()).toEqual([environments, "c dist/a.whl dev,prod"]);
+    expect(usesWith("sync: { paths: [src, ./dist] }\n").sort()).toEqual([environments, "c dist/a.whl dev,prod"]);
+    // Above the bundle folder, the CLI counts from a folder this doesn't work out.
+    expect(usesWith("sync: { paths: [., ../shared] }\n")).toEqual([environments]);
+    expect(usesWith("", "sync: { paths: [., ../shared] }").sort()).toEqual([environments, "c dist/a.whl dev"]);
   });
 
   test("the bundle's own files are not code, with a dbt project beside them", () => {

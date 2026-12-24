@@ -12,7 +12,7 @@ const RULES = { gitignore: "gitignore", sync_exclude: "syncExclude", sync_paths:
  * disk. Says nothing where those rules can't tell, as when `sync.paths` leads out of the bundle folder.
  */
 export function uploadRules(bundleRoot: string, { config, written }: BundleVersion): (target: string | undefined) => NotUploaded {
-  const documents = written.files.map(({ file, text }) => ({ file: path.join(bundleRoot, ...file.split("/")), doc: read(text) }));
+  const documents = documentsOf(bundleRoot, written);
   return (target) => {
     // The lists of a target come after the bundle's own.
     const inTarget = documents.flatMap(({ file, doc }) => {
@@ -30,6 +30,23 @@ export function uploadRules(bundleRoot: string, { config, written }: BundleVersi
     };
   };
 }
+
+/**
+ * Whether the CLI counts the files it uploads on their own, such as a cluster's wheel, from the bundle
+ * folder. When `sync.paths` leads to a folder beside the bundle, it counts them from the one above both.
+ */
+export function libraryFolder({ config, written }: BundleVersion): (target: string | undefined) => boolean {
+  // Only its name matters here: nothing is read from it.
+  const root = path.resolve("bundle");
+  let documents: { file: string; doc: unknown }[] | undefined;
+  if (!written.files.some(({ text }) => /\bpaths\b/.test(text))) return () => true;
+  return (target) => {
+    documents ??= documentsOf(root, written);
+    return inspectBundleSyncPaths(root, config, documents, target ?? null) === undefined;
+  };
+}
+
+const documentsOf = (bundleRoot: string, written: BundleVersion["written"]) => written.files.map(({ file, text }) => ({ file: path.join(bundleRoot, ...file.split("/")), doc: read(text) }));
 
 function read(text: string): unknown {
   try {

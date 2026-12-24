@@ -10,6 +10,7 @@ import { mayBeDeleted, mayBeRecreated, orderCanRecreate } from "./deployWarnings
 import { layerOf } from "./layers.js";
 import { ChangedFiles, changeBehind, fileUses, listedFiles, useKey, type FileUse, type Links, type NotUploaded } from "./fileChanges.js";
 import { isOnlyReordered } from "./unorderedLists.js";
+import { libraryFolder } from "./uploadedFiles.js";
 import { RESOURCE_NAMES } from "../resources/resourceNames.js";
 import { isRecord, resolveResources, writtenOut, type Body, type BundleVersion, type ResolvedResources } from "./resolvedResources.js";
 import { SecretNames, secretTexts } from "./secretNames.js";
@@ -66,7 +67,7 @@ interface Side extends ResolvedResources {
 
 const idOf = (type: string, key: string) => JSON.stringify([type, key]);
 
-function sideOf(version: VersionToCompare, target: string | undefined, hasFiles: boolean): Side {
+function sideOf(version: VersionToCompare, target: string | undefined, hasFiles: boolean, isLibraryFolder: ReturnType<typeof libraryFolder>): Side {
   const resolved = resolveResources(version, target);
   const secrets = new Map<string, string | undefined>();
   for (const [key, body] of resolved.resources.get("secrets") ?? []) {
@@ -74,7 +75,8 @@ function sideOf(version: VersionToCompare, target: string | undefined, hasFiles:
     const text = typeof body.value === "object" ? JSON.stringify(body.value) : String(body.value);
     secrets.set(key, text.includes("${") ? undefined : text);
   }
-  const files = new Map([...(hasFiles ? resolved.resources : [])].flatMap(([type, group]) => [...group].map(([key, body]) => [idOf(type, key), fileUses(type, body)] as const)));
+  const folderKnown = !hasFiles || isLibraryFolder(target);
+  const files = new Map([...(hasFiles ? resolved.resources : [])].flatMap(([type, group]) => [...group].map(([key, body]) => [idOf(type, key), fileUses(type, body, folderKnown)] as const)));
   return { ...resolved, secrets, wiring: wiringOf(resolved, target), files };
 }
 
@@ -329,7 +331,8 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
   const [oldTargets, newTargets] = [targetsOf(versions.old), targetsOf(versions.new)];
   const targets = newTargets.filter((target) => oldTargets.includes(target));
   const hasFiles = (versions.changedFiles ?? []).length > 0;
-  const bothSides = (target: string | undefined) => ({ target, old: sideOf(versions.old, target, hasFiles), new: sideOf(versions.new, target, hasFiles) });
+  const folders = { old: libraryFolder(versions.old), new: libraryFolder(versions.new) };
+  const bothSides = (target: string | undefined) => ({ target, old: sideOf(versions.old, target, hasFiles, folders.old), new: sideOf(versions.new, target, hasFiles, folders.new) });
   const previewSides = bothSides(undefined);
   const targetSides = targets.map(bothSides);
   const secrets = secretTexts(versions);

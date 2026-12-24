@@ -6,7 +6,9 @@ import { BundleDiffSchema, type BundleDiff, type NotAnalyzed } from "../../bundl
 import { compareWithGit, type CompareOptions } from "../../bundle/diff/compareWithGit.js";
 import { GitRepository, useEmptyGitSettings, type Files } from "../gitRepository.js";
 import { BundleSchema, databricksCli, inParallel } from "./bundleSchemaSettings.js";
+import { CliPlanner } from "./cliFacts.js";
 import { cliIsAtLeast } from "./cliVersion.js";
+import { startDeployedWorkspace } from "./deployedWorkspace.js";
 
 /**
  * The bundle diff (#102) as a person meets it: real git, the real CLI, and the answer they would
@@ -745,6 +747,43 @@ const cannotCompare: Case[] = [
     if (diff.status !== "compared") return;
     expect(diff.files.map(({ file }) => file)).toEqual(code.filter((file) => !["src/helper.py", "etl/utilities/u.py", "README.md"].includes(file)).sort());
     expect(diff.notAnalyzed.map(inWords)).toEqual(["codeFiles changed etl/utilities/u.py, changed src/helper.py", "gitSource from_git"]);
+  });
+
+  test("the libraries and archives a deploy uploads on their own, each from the folder the CLI looks in", async () => {
+    const workspace = await startDeployedWorkspace();
+    try {
+      const names = ["cluster-1.whl", "cluster.jar", "code.tgz", "env.whl", "env-git.whl", "git-1.whl", "git.jar", "each.whl", "each.jar", "pipeline.whl", "policy.whl", "task.whl"].map((name) => `dist/${name}`);
+      const library = `resources:
+  clusters: { c: { cluster_name: c, spark_version: 15.4.x-scala2.12, node_type_id: i3.xlarge, num_workers: 1, libraries: [{ whl: ./dist/cluster-*.whl }, { jar: dist/cluster.jar }] } }
+  cluster_policies: { p: { name: p, definition: "{}", libraries: [{ whl: ./dist/policy.whl }] } }
+  pipelines: { l: { name: l, serverless: true, catalog: c, schema: s, environment: { dependencies: [dist/pipeline.whl] } } }
+  jobs:
+    here:
+      environments: [{ environment_key: e, spec: { environment_version: "4", dependencies: [dist/env.whl, pandas] } }]
+      tasks:
+        - { task_key: t, notebook_task: { notebook_path: /n }, libraries: [{ whl: ./dist/task.whl }] }
+        - { task_key: ai, environment_key: e, ai_runtime_task: { experiment: e, code_source_path: ./dist/code.tgz, deployments: [{ command_path: ../c.sh, compute: { accelerator_type: GPU_1xA10, accelerator_count: 1 } }] } }
+    from_git:
+      git_source: { git_url: "https://example.com/r", git_provider: gitHub, git_branch: main }
+      environments: [{ environment_key: e, spec: { environment_version: "4", dependencies: [dist/env-git.whl, "-r ./requirements.txt"] } }]
+      tasks:
+        - { task_key: t, notebook_task: { notebook_path: n }, libraries: [{ whl: ./dist/git-*.whl }, { jar: dist/git.jar }, { requirements: ./requirements.txt }] }
+        - { task_key: f, for_each_task: { inputs: "[1]", task: { task_key: i, notebook_task: { notebook_path: n }, libraries: [{ whl: dist/each.whl }, { jar: ./dist/each.jar }] } } }
+`;
+      // Each file is in the bundle folder and beside the YAML file, so the wrong one would show.
+      const files = Object.fromEntries([...names, "requirements.txt"].flatMap((name) => [[name, "1"], [`resources/${name}`, "1"]]));
+      const { me } = await branch({ "databricks.yml": `bundle: { name: libraries }\nworkspace: { host: "${workspace.host}" }\ninclude: [resources/*.yml]\ntargets: { dev: { default: true } }\n`, "resources/all.yml": library, "c.sh": "1", ...files });
+      await me.write(Object.fromEntries(Object.keys(files).map((file) => [file, "2"])));
+      const { stderr } = await new CliPlanner(folder, workspace, "").askCli(me.root, ["bundle", "deploy"]);
+      const uploaded = [...stderr.matchAll(/^Uploading (?!bundle files)(.+)\.\.\.$/gm)].map((match) => match[1]!.replaceAll("\\", "/")).sort();
+      expect(uploaded).toHaveLength(names.length - 1);
+      const diff = await me.compare();
+      if (diff.status !== "compared") throw new Error(JSON.stringify(diff.reason));
+      expect(diff.changes.flatMap(({ content }) => content?.files ?? []).sort()).toEqual(uploaded);
+      expect(diff.files.map(({ file }) => file)).toEqual(uploaded);
+    } finally {
+      await workspace.close();
+    }
   });
 
   test("a file no resource names changes none of them", async () => {
