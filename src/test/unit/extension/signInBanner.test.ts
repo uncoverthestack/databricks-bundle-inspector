@@ -37,12 +37,17 @@ function shown(signIn: Record<string, unknown>, props: Record<string, unknown> =
       ...props,
     }),
   );
-  const button = /<button[^>]*>([^<]*)<\/button>/g;
   return {
     stage: /data-sign-in-stage="([^"]*)"/.exec(html)?.[1],
     title: / title="([^"]*)"/.exec(html)?.[1],
-    text: html.replace(button, "").replace(/<[^>]+>/g, "").replaceAll("&#x27;", "'").trim(),
-    buttons: [...html.matchAll(button)].map((match) => match[1]!),
+    // The text between the tags, with each button left out.
+    text: html
+      .split(/<button[^>]*>[^<]*<\/button>/)
+      .flatMap((part) => [...part.matchAll(/>([^<]+)/g)].map((match) => match[1]))
+      .join("")
+      .replaceAll("&#x27;", "'")
+      .trim(),
+    buttons: [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((match) => match[1]!),
     warns: html.includes("bg-warning/10"),
   };
 }
