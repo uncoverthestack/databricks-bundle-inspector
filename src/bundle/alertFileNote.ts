@@ -41,9 +41,7 @@ export function alertFileNote(
     id: `alert-file:${task.id}:${file.yamlPath}`,
     severity: "info",
     kind: "alert_file_in_job",
-    title: defined
-      ? `Use the ID of alert "${key}" here: the job may not find the file.`
-      : `Define "${path.basename(file.resolvedPath)}" under resources.alerts and use its ID: the job may not find the file.`,
+    title: `This task may fail: the job may not find "${path.basename(file.resolvedPath)}".`,
     taskId: task.id,
     taskName: task.displayName,
     yamlPath: file.yamlPath,
