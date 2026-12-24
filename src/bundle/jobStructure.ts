@@ -400,8 +400,8 @@ export function findDependencyProblems(
             ? `Task "${taskKey}" depends on "${missing}", which is a task of job "${owner}", not of job "${jobKey}".`
             : `Task "${taskKey}" depends on "${missing}", but job "${jobKey}" has no task with that key.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
           fixHint: owner
-            ? `A task can only depend on tasks in its own job; deploy fails with "Invalid dependency graph". To run after job "${owner}", trigger it or use a run_job_task.`
-            : `Deploy fails with "Invalid dependency graph". Use the task_key of a task in this job.`,
+            ? `Remove the dependency. To run after job "${owner}", trigger it or use a run_job_task. A task can only depend on tasks in its own job; deploy fails with "Invalid dependency graph".`
+            : `Use the task_key of a task in this job. Deploy fails with "Invalid dependency graph".`,
           ...located(dependencyLocation(files, locate, jobKey, taskKey, missing, options)),
         });
       }
@@ -426,8 +426,8 @@ export function findDependencyProblems(
             ? `Task "${taskKey}" depends on itself, so it can never start.`
             : `Tasks ${quoteList(loop)} depend on each other in a loop, so none of them can start.`,
           fixHint: self
-            ? `Deploy fails with "task '${taskKey}' can not reference itself". Remove "${taskKey}" from its own depends_on.`
-            : `Deploy fails with "circular dependencies are not allowed". Remove one of the depends_on entries that close the loop.`,
+            ? `Remove "${taskKey}" from its own depends_on. Deploy fails with "task '${taskKey}' can not reference itself".`
+            : `Remove one of the depends_on entries that close the loop. Deploy fails with "circular dependencies are not allowed".`,
           ...located(dependencyLocation(files, locate, jobKey, taskKey, upstreamInLoop, options)),
         });
       }
@@ -529,7 +529,7 @@ export function findTaskKeyCaseMismatches(files: SourceFile[], options: JobStruc
       taskKey: key,
       subject: `${target}:${key}`,
       title: `Target "${target}" adds task "${key}" beside "${meant}": task keys are case sensitive, so both may run. Did you mean "${meant}"?`,
-      fixHint: `Deploy passes and the job runs both tasks. To change task "${meant}" in this target, use the same task_key, letter for letter.`,
+      fixHint: `Use the same task_key, letter for letter, to change task "${meant}" in this target. Deploy passes and the job runs both tasks.`,
       ...located(location),
     });
   }
@@ -747,7 +747,7 @@ export function findEnvironmentProblems(
           jobKey,
           subject: key,
           title: `Environment "${key}" has no version. Deploy may fail.`,
-          fixHint: `Deploy fails with "Either base environment, version, or project_environment must be provided for environment '${key}'". Set environment_version, base_environment or project_environment in its spec.`,
+          fixHint: `Set environment_version, base_environment or project_environment in its spec. Deploy fails with "Either base environment, version, or project_environment must be provided for environment '${key}'".`,
           ...located(environmentLocation(files, locate, jobKey, key, [], options)),
         });
         continue;
@@ -782,8 +782,8 @@ export function findEnvironmentProblems(
           fixHint: missing.notAFile
             ? "Use a path or glob that matches only library files. Deploy cannot upload a directory as a library."
             : missing.glob
-            ? `Deploy fails with "no files match pattern". Paths are read from the YAML file's folder. Build the file, or correct the path.${missing.hint ?? ""}`
-            : `Deploy fails with "file doesn't exist". Paths are read from the YAML file's folder. Build the file, or correct the path.${missing.hint ?? ""}`,
+            ? `Build the file, or correct the path.${missing.hint ?? ""} Paths are read from the YAML file's folder. Deploy fails with "no files match pattern".`
+            : `Build the file, or correct the path.${missing.hint ?? ""} Paths are read from the YAML file's folder. Deploy fails with "file doesn't exist".`,
           ...located(environmentDependencyLocation(files, locate, jobKey, key, dependency, options)),
         });
       }
@@ -813,7 +813,7 @@ export function findEnvironmentProblems(
           findings.push({
             kind: "project_environment_version_unsupported", jobKey, subject: key,
             title: `Environment "${key}": project environment version ${version} is below 5. The job may fail when it runs.`,
-            fixHint: "Project environments require environment_version 5 or later. Set it under [tool.databricks.environment] in pyproject.toml, or use a base_environment.",
+            fixHint: "Set environment_version to 5 or later under [tool.databricks.environment] in pyproject.toml, or use a base_environment. Project environments require it.",
             ...projectLocation(),
           });
         }
@@ -824,7 +824,7 @@ export function findEnvironmentProblems(
         jobKey,
         subject: key,
         title: `Environment "${key}": its pyproject.toml has no environment version. The job may fail when it runs.`,
-        fixHint: `The run fails with "pyproject.toml must specify environment_version or base_environment under [tool.databricks.environment]". Add environment_version (for example "5") or base_environment under [tool.databricks.environment] in that file.`,
+        fixHint: `Add environment_version (for example "5") or base_environment under [tool.databricks.environment] in that file. The run fails with "pyproject.toml must specify environment_version or base_environment under [tool.databricks.environment]".`,
         ...projectLocation(),
       });
     }
@@ -864,7 +864,7 @@ export function findEnvironmentProblems(
         taskKey,
         subject: `${used}${inner ? "#inner" : ""}`,
         title: `Environment "${used}" may not exist.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-        fixHint: `Deploy fails with "Job environment '${used}' used by task ${taskKey} is not defined in field 'environments'". Use the environment_key of one of job "${jobKey}"'s environments${known.length ? `: ${quoteList(known)}` : ", or add one"}.`,
+        fixHint: `Use the environment_key of one of job "${jobKey}"'s environments${known.length ? `: ${quoteList(known)}` : ", or add one"}. Deploy fails with "Job environment '${used}' used by task ${taskKey} is not defined in field 'environments'".`,
         ...located(taskEnvironmentKeyLocation(files, locate, jobKey, taskKey, inner, options)),
       });
     };

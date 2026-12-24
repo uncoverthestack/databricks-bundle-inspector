@@ -51,10 +51,10 @@ describe("schema names a target renames (issue 235)", () => {
   test("says how to fix it with the schema's own reference", async () => {
     const issues = await findings(fixtureConfig(FIXTURE_TARGETS));
     expect(issues.find((issue) => issue.taskName === "sql_code")?.fixHint).toBe(
-      "If you meant the bundle's schema, pass ${resources.schemas.sales.name} to the task and read it in the code.",
+      "Pass ${resources.schemas.sales.name} to the task and read it in the code, if you meant the bundle's schema.",
     );
     expect(issues.find((issue) => issue.taskName === "literal_parameter")?.fixHint).toBe(
-      "If you meant the bundle's schema, use ${resources.schemas.sales.name}.",
+      "Use ${resources.schemas.sales.name} if you meant the bundle's schema.",
     );
   });
 

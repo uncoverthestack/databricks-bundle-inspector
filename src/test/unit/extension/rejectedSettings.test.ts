@@ -170,7 +170,7 @@ describe("settings deploy rejects though validate passes", () => {
       Object.assign(bundle.bundle!, { target: "dev" });
       resources.schemas!.capitals!.name = name;
     }, "dev").then((issues) => issues.find((issue) => keyOf(issue) === "capitals")!.fixHint);
-    expect(await picked("dev_ana_my sales")).toBe("A schema name can't have spaces, dots or slashes.");
+    expect(await picked("dev_ana_my sales")).toBe("Use a name without spaces, dots or slashes.");
     expect(await picked("dev_ana_main.sales")).toContain('Try "sales".');
   });
 

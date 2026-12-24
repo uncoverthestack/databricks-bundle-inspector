@@ -1,5 +1,5 @@
 import { rootIncludedFiles } from "./includeFiles.js";
-import { issueMessage } from "./issueMessage.js";
+import { GENERIC_FIX_HINT, issueMessage } from "./issueMessage.js";
 import type { CodeLanguage } from "./code/notebookViews.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { withVisibleDirectionControls } from "./visibleText.js";
@@ -255,7 +255,7 @@ function notebookProblemIssue(
       kind: "notebook_missing_extension",
       title: `Notebook "${path}" may not be found. Did you mean "${problem.suggestedPath}"?`,
       fixHint:
-        "Local notebook paths need their file extension (.py, .r, .scala, .sql or .ipynb).",
+        "Add the file extension to the path: a local notebook needs it (.py, .r, .scala, .sql or .ipynb).",
     };
   }
   if (problem.kind === "is_a_folder") {
@@ -273,7 +273,7 @@ function notebookProblemIssue(
       kind: "file_is_a_notebook",
       title: `"${path}" may be a notebook, not a file.`,
       fixHint:
-        "Its first line is the Databricks notebook header, so the CLI treats it as a notebook. Remove that line, or run it from a notebook task or a pipeline notebook library.",
+        "Remove the file's first line, or run it from a notebook task or a pipeline notebook library. That line is the Databricks notebook header, so the CLI treats the file as a notebook.",
     };
   }
   const header = notebookHeaderFor(path);
@@ -281,12 +281,12 @@ function notebookProblemIssue(
     kind: "not_a_notebook",
     title: `"${path}" may not be a notebook.`,
     fixHint: header && problem.kind === "not_a_notebook" && problem.markerNotExact
-      ? `Its first line has "Databricks notebook source" but isn't exactly "${header}". Databricks CLI versions before ${NOTEBOOK_MARKER_RULE_CLI_VERSION} need it exact, so an invisible byte order mark or other text on that line makes it a plain file. Make the first line exactly "${header}", or update the Databricks CLI.`
+      ? `Make its first line exactly "${header}", or update the Databricks CLI. Versions before ${NOTEBOOK_MARKER_RULE_CLI_VERSION} need it exact, so an invisible byte order mark or other text on that line makes it a plain file.`
       : header
       ? `Add "${header}" as its first line, or run it from a task that takes a file.`
       : /\.ipynb$/i.test(path)
-        ? "It is not a valid Jupyter notebook: it needs cells and metadata, at nbformat 4 or later."
-        : "Notebooks need a .py, .r, .scala, .sql or .ipynb extension.",
+        ? "Save it as a valid Jupyter notebook: it needs cells and metadata, at nbformat 4 or later."
+        : "Use a file with a notebook extension: .py, .r, .scala, .sql or .ipynb.",
   };
 }
 
@@ -299,7 +299,7 @@ function byteOrderMarkIssue(runs: "job" | "pipeline"): Pick<InspectorIssue, "kin
     kind: "notebook_byte_order_mark",
     title: `This notebook starts with an invisible byte-order mark, so the ${runs} may fail when it runs. Save it as UTF-8 without BOM.`,
     fixHint:
-      "Some editors add this mark when saving. Databricks uploads the file as a notebook, then the first cell fails: Python with \"invalid non-printable character U+FEFF\", SQL with PARSE_SYNTAX_ERROR.",
+      "Save the file as UTF-8 without BOM: some editors add this mark when saving. Databricks uploads the file as a notebook, then the first cell fails: Python with \"invalid non-printable character U+FEFF\", SQL with PARSE_SYNTAX_ERROR.",
   };
 }
 
@@ -373,7 +373,7 @@ function runTargetIssues(
           severity: "error",
           kind: "run_target_not_found",
           title: `${how} target "${shown}" may not exist.${check.suggestion ? ` Did you mean "${check.suggestion}"?` : ""}`,
-          fixHint: `No notebook is at that path next to this one, so the run fails with "Notebook not found". ${fix}`,
+          fixHint: `${fix} No notebook is at that path next to this one, so the run fails with "Notebook not found".`,
         });
       } else if (check.status === "file") {
         issues.push({
@@ -381,7 +381,7 @@ function runTargetIssues(
           severity: "error",
           kind: "run_target_not_found",
           title: `${how} target "${shown}" may be a file, not a notebook.`,
-          fixHint: `${path.basename(check.file)} has no Databricks notebook header, so it deploys as a plain file and ${how} can't run it. Add the header as its first line, or import it as Python code instead.`,
+          fixHint: `Add the Databricks notebook header as the first line of ${path.basename(check.file)}, or import it as Python code instead. Without the header it deploys as a plain file, which ${how} can't run.`,
         });
       } else {
         issues.push({
@@ -389,7 +389,7 @@ function runTargetIssues(
           severity: "error",
           kind: "run_target_not_found",
           title: `${how} target "${shown}" may be a folder, not a notebook.`,
-          fixHint: `${how} runs one notebook. ${fix}`,
+          fixHint: `${fix} ${how} runs one notebook.`,
         });
       }
     }
@@ -418,7 +418,7 @@ function notebookRunWidgetIssues(
       return {
         ...common,
         title: `Notebook "${shown}", run with dbutils.notebook.run, may read widget "${name}" after removing it.`,
-        fixHint: `That notebook removes the widget and then reads it in the same cell, where even a value passed in the call is gone. Read it before removing it, or move the read to a later cell.`,
+        fixHint: `Read the widget before removing it, or move the read to a later cell. That notebook removes it and then reads it in the same cell, where even a value passed in the call is gone.`,
         ...issueLocation(removedAt.file, removedAt.line),
       };
     }
@@ -426,7 +426,7 @@ function notebookRunWidgetIssues(
       ...common,
       title: `Notebook "${shown}", run with dbutils.notebook.run, reads widget "${name}", which may not be set.`,
       fixHint: beforeCreate
-        ? `That notebook reads the widget before creating it. Move the line that creates it above the read, or pass it in this call's arguments: ${pass}.`
+        ? `Move the line that creates the widget above the read, or pass it in this call's arguments: ${pass}. That notebook reads it before creating it.`
         : `Pass it in this call's arguments: ${pass}, or give the widget a default in that notebook. The task's and job's parameters don't reach it.`,
     };
   });
@@ -454,7 +454,7 @@ function warehouseCellIssues(
       severity: "error" as const,
       kind: "warehouse_notebook_not_sql" as const,
       title: `This ${cell.what} cell in ${name} may fail the run: a SQL warehouse runs only SQL cells.`,
-      fixHint: `The run fails at this cell. Rewrite it in SQL, or remove warehouse_id so the notebook runs on serverless or cluster compute.`,
+      fixHint: `Rewrite this cell in SQL, or remove warehouse_id so the notebook runs on serverless or cluster compute. The run fails at this cell.`,
       taskId: task.id,
       taskName: task.displayName,
       yamlPath: ref.yamlPath,
@@ -554,7 +554,7 @@ function widgetParameterIssues(
         taskName: task.displayName,
         yamlPath: ref.yamlPath,
         fixHint: unset.beforeCreate
-          ? `That notebook reads the widget before creating it. Move the line that creates it above the read, or pass it with %run ${unset.target} $${unset.name}="<value>".`
+          ? `Move the line that creates the widget above the read, or pass it with %run ${unset.target} $${unset.name}="<value>". That notebook reads it before creating it.`
           : `Set "${unset.name}" before the %run, pass it in the task's base_parameters or the job's parameters, pass it with %run ${unset.target} $${unset.name}="<value>", or give the widget a default in that notebook.`,
         ...issueLocation(unset.file, unset.line),
       });
@@ -599,9 +599,9 @@ function widgetParameterIssues(
         taskName: task.displayName,
         yamlPath: ref.yamlPath,
         fixHint: lostFrom !== undefined
-          ? `Widgets that notebook creates are lost when anything is above %run in its cell, even a comment. Put %run ${lostFrom} in a cell by itself, or pass "${read.name}" in the task's base_parameters or the job's parameters.`
+          ? `Put %run ${lostFrom} in a cell by itself, or pass "${read.name}" in the task's base_parameters or the job's parameters. Widgets that notebook creates are lost when anything is above %run in its cell, even a comment.`
           : called ? called.fixHint : read.beforeCreate
-          ? `The notebook reads this widget before creating it. Move the line that creates it above the read, or pass "${read.name}" in the task's base_parameters or the job's parameters.`
+          ? `Move the line that creates the widget above the read, or pass "${read.name}" in the task's base_parameters or the job's parameters. The notebook reads it before creating it.`
           : `Pass "${read.name}" in the task's base_parameters or the job's parameters, or give the widget a default in the notebook.`,
         ...issueLocation(ref.resolvedPath, read.line),
       });
@@ -631,7 +631,7 @@ function widgetParameterIssues(
           taskId: task.id,
           taskName: task.displayName,
           yamlPath: parameter?.yamlPath ?? ref.yamlPath,
-          fixHint: `The run keeps the widget's default instead of the value passed. Rename the ${parameter ? "parameter" : "job parameter"} to "${widget}", or the widget to "${name}".`,
+          fixHint: `Rename the ${parameter ? "parameter" : "job parameter"} to "${widget}", or the widget to "${name}". The run keeps the widget's default instead of the value passed.`,
           ...(parameter
             ? issueLocation(parameter.sourceFile || sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn)
             : issueLocation(ref.resolvedPath, read?.line)),
@@ -736,7 +736,7 @@ function validationDiagnosticIssue(
       kind: "unknown_or_deprecated_field",
       title: `Job "${oldCliJob}" may deploy with no triggers: this Databricks CLI doesn't know "triggers".`,
       detail: "triggers",
-      fixHint: "Databricks CLI 1.13.0 and newer know triggers. Older versions drop the list with only this warning. A job with no legacy trigger settings will no longer start on its own. Update the CLI, or use schedule, trigger or continuous.",
+      fixHint: "Update the Databricks CLI to 1.13.0 or newer, or use schedule, trigger or continuous. Older versions drop the list with only this warning. A job with no legacy trigger settings will no longer start on its own.",
     };
   }
   if (fieldMatch?.[1]) {
@@ -755,7 +755,7 @@ function validationDiagnosticIssue(
   return {
     kind: "cli_diagnostic",
     title: diagnostic.message ?? issue.message,
-    fixHint: "Review the Databricks CLI validation diagnostic.",
+    fixHint: GENERIC_FIX_HINT,
   };
 }
 
@@ -1342,7 +1342,7 @@ function buildInspectorIssuesIndexed(
       severity: "error",
       title: `Wheel artifact "${name}" needs a build command. Its project has pyproject.toml and no setup.py.`,
       ...(targetNames ? { detail: `Applies to ${targetNames.length === 1 ? "target" : "targets"} ${targetNames.map((target) => JSON.stringify(target)).join(", ")}.` } : {}),
-      fixHint: "Deploy defaults to python setup.py bdist_wheel. Add a build command for this project, such as uv build --wheel.",
+      fixHint: "Add a build command for this project, such as uv build --wheel. Deploy defaults to python setup.py bdist_wheel.",
       ...issueLocation(location.file, location.line, location.column),
     });
   }
@@ -1465,7 +1465,7 @@ export function workspacePathClashIssues(
           kind: "same_workspace_path",
           title: `${clash.files.map(quoted).join(" and ")} both deploy to ${quoted(clash.workspacePath)}, so bundle deploy may fail.`,
           fixHint:
-            'Notebooks lose their file extension when deployed, so these files get one workspace path, and the Databricks CLI stops with "point to the same remote file location". Rename or remove one of them, or leave one out with sync.exclude.',
+            'Rename or remove one of them, or leave one out with sync.exclude. Notebooks lose their file extension when deployed, so these files get one workspace path, and the Databricks CLI stops with "point to the same remote file location".',
           ...issueLocation(path.join(bundleRoot, clash.files[0]!), 1),
         }
       : {
@@ -1474,7 +1474,7 @@ export function workspacePathClashIssues(
           kind: "same_workspace_path",
           title: `Notebook ${quoted(clash.notebook)} deploys to ${quoted(clash.workspacePath)}, which is also a folder, so bundle deploy may fail.`,
           fixHint:
-            'Notebooks lose their file extension when deployed, so this notebook would take the folder\'s place, and the upload fails with "type mismatch". Rename the notebook or the folder.',
+            'Rename the notebook or the folder. Notebooks lose their file extension when deployed, so this notebook would take the folder\'s place, and the upload fails with "type mismatch".',
           ...issueLocation(path.join(bundleRoot, clash.notebook), 1),
         },
   );
@@ -1519,7 +1519,7 @@ function unresolvedVariableText(
   return {
     detail: variable,
     fixHint: suggestion
-      ? `Did you mean \${var.${suggestion}}? Otherwise define the variable in the bundle.`
+      ? `Change it to \${var.${suggestion}} if you meant that one, or define the variable in the bundle.`
       : "Define the variable in the bundle or replace the reference.",
   };
 }
@@ -1657,10 +1657,10 @@ function jobStructureIssues(graph: BundleGraph): InspectorIssue[] {
 /** What the CLI does with `**` and `{a,b}` in `include`, which its documentation does not say. */
 function includeCaveat(entry: string): string | undefined {
   if (entry.includes("**")) {
-    return 'The CLI treats "**" like "*": it matches exactly one folder level, not every level.';
+    return 'Use one entry per folder level. The CLI treats "**" like "*": it matches exactly one folder level, not every level.';
   }
   if (entry.includes("{")) {
-    return 'The CLI does not support "{a,b}" in include. Use one entry per pattern.';
+    return 'Use one entry per pattern. The CLI does not support "{a,b}" in include.';
   }
   return undefined;
 }
@@ -1828,8 +1828,8 @@ export function variableLoopIssues(
       ? `Variables refer to each other in a loop through a complex value: ${chain}.`
       : `Variables refer to each other in a loop: ${chain}.`;
     const fixHint = loop.complex
-      ? `The Databricks CLI stops resolving them after 11 rounds and warns "Variables references are too deep", so \${var...} text may stay in the deployed values, on ${where}. Give one of them a value that doesn't refer back.`
-      : `The Databricks CLI can't resolve them, so validate and deploy fail on ${where} with "cycle detected in field resolution". Give one of them a value that doesn't refer back. A BUNDLE_VAR_ environment variable or --var could also set one, which the inspector doesn't see.`;
+      ? `Give one of them a value that doesn't refer back. The Databricks CLI stops resolving them after 11 rounds and warns "Variables references are too deep", so \${var...} text may stay in the deployed values, on ${where}.`
+      : `Give one of them a value that doesn't refer back. The Databricks CLI can't resolve them, so validate and deploy fail on ${where} with "cycle detected in field resolution". A BUNDLE_VAR_ environment variable or --var could also set one, which the inspector doesn't see.`;
     return loop.variables.map((name) => {
       const override = loop.overrideTarget[name];
       const location = override ? own(own(sources, name)?.targets, override) : own(sources, name)?.definition;
@@ -1943,7 +1943,7 @@ function secretScopeNameIssues(graph: BundleGraph): InspectorIssue[] {
         ...(taskId ? { taskId, taskName: nodeById.get(taskId)?.displayName ?? taskId } : {}),
         ...(!taskId && source.nodeType !== "file" ? { resourceId: source.id } : {}),
         ...(typeof edge.data?.yamlPath === "string" ? { yamlPath: edge.data.yamlPath } : {}),
-        fixHint: `"${used}" is the resource key of the bundle's secret scope named "${misuse.scopeName}". Unless a scope called "${used}" exists outside this bundle, use "${misuse.scopeName}".`,
+        fixHint: `Use "${misuse.scopeName}", unless a scope called "${used}" exists outside this bundle. "${used}" is the resource key of the bundle's secret scope named "${misuse.scopeName}".`,
         ...issueLocation(file, line, column),
       });
     }
@@ -1966,7 +1966,7 @@ function secretScopeNameIssues(graph: BundleGraph): InspectorIssue[] {
         title: `Secret scope "${read.scope}" may not exist. Did you mean "${byKey.name}"?`,
         taskId: task.id,
         taskName: task.displayName,
-        fixHint: `The ${read.parameter} parameter gives "${read.scope}", the resource key of the bundle's secret scope named "${byKey.name}". Unless a scope called "${read.scope}" exists outside this bundle, set the parameter to "${byKey.name}".`,
+        fixHint: `Set the ${read.parameter} parameter to "${byKey.name}", unless a scope called "${read.scope}" exists outside this bundle. "${read.scope}" is the resource key of the bundle's secret scope named "${byKey.name}".`,
         ...issueLocation(read.file, read.line, undefined),
       });
     }

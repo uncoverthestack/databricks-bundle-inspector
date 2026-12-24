@@ -47,7 +47,7 @@ describe("a setting the pipeline's code reads and the bundle doesn't set", () =>
     expect(find("orders", "source_table").fixHint).toContain('Add source_table under configuration in pipeline "orders", or give the read a default: spark.conf.get("source_table", "...").');
     expect(find("letter_case", "region").fixHint).toBe('Write the name the same way in both places: "region" here, "Region" in pipeline "letter_case".');
     expect(find("bundle_variable", "var.catalog").fixHint).toBe(
-      'Bundle variables are only filled in YAML files. Under configuration in pipeline "bundle_variable", add catalog: ${var.catalog}, then read ${catalog} here.');
+      'Add catalog: ${var.catalog} under configuration in pipeline "bundle_variable", then read ${catalog} here. Bundle variables are only filled in YAML files.');
   });
 
   test("near miss (pipeline_setting_not_set): a set name, a default, a handled read, a branch, a comment, a name Databricks sets and code that never runs get no warning", async () => {

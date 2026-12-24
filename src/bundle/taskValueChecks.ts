@@ -216,7 +216,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
               ...base,
               kind: "task_value_key_not_set",
               title: `This task reads its own value "${read.key}", which it may not set.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-              fixHint: `The task's code has no dbutils.jobs.taskValues.set(key="${read.key}", ...). Databricks reports a missing key as an error when the job runs.`,
+              fixHint: `Set it in the task's code with dbutils.jobs.taskValues.set(key="${read.key}", ...), or read a key the task sets. Databricks reports a missing key as an error when the job runs.`,
             });
           }
           continue;
@@ -240,7 +240,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
               ...base,
               kind: "task_value_from_disabled_task",
               title: `Task value ${valueName} is read from task "${read.taskKey}", inside for-each task "${loopKey}", which is disabled, so it may never be set.`,
-              fixHint: `A disabled for-each task runs no iterations and sets no values. This task still runs, and gets an empty list [] instead of the value. Enable "${loopKey}", or stop reading the value.`,
+              fixHint: `Enable "${loopKey}", or stop reading the value. A disabled for-each task runs no iterations and sets no values. This task still runs, and gets an empty list [] instead of the value.`,
             });
             continue;
           }
@@ -251,7 +251,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
               ...base,
               kind: "task_value_key_not_set",
               title: `Task "${read.taskKey}" may not set value "${read.key}".${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-              fixHint: `The task's code has no dbutils.jobs.taskValues.set(key="${read.key}", ...). Databricks reports a missing key as an error when the job runs.`,
+              fixHint: `Set it in the task's code with dbutils.jobs.taskValues.set(key="${read.key}", ...), or read a key the task sets. Databricks reports a missing key as an error when the job runs.`,
             });
             continue;
           }
@@ -262,7 +262,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
               ...base,
               kind: "task_value_not_primitive",
               title: `This condition may fail: task value ${valueName} from "${read.taskKey}", inside for-each task "${loopKey}", is a list.`,
-              fixHint: `A loop's values are collected into a list, one item per iteration, and an if/else condition compares only a number, text or true/false. The run fails with "The "${side}" operand of the if/else condition is a task value that is not primitive". Add a task after "${loopKey}" that reads the list and sets a single value, and compare that.`,
+              fixHint: `Add a task after "${loopKey}" that reads the list and sets a single value, and compare that. A loop's values are collected into a list, one item per iteration. The run fails with "The "${side}" operand of the if/else condition is a task value that is not primitive".`,
             });
           }
           continue;
@@ -274,7 +274,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             ...base,
             kind: "task_value_key_not_set",
             title: `Task value ${valueName} is read from for-each task "${read.taskKey}", which may not set values. Did you mean its inner task "${inner}"?`,
-            fixHint: `Values set inside a for-each loop are read by the inner task's key, as a list with one item per iteration: taskKey="${inner}". Databricks reports a missing key as an error when the job runs.`,
+            fixHint: `Read them by the inner task's key: taskKey="${inner}". Values set inside a for-each loop come as a list with one item per iteration. Databricks reports a missing key as an error when the job runs.`,
           });
           continue;
         }
@@ -287,7 +287,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             ...base,
             kind: "task_value_unknown_task",
             title: `Task value ${valueName} is read from task "${read.taskKey}", which may not exist.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-            fixHint: "taskKey must be the task_key of a task in the same job. Databricks reports an incorrectly named task as an error when the job runs.",
+            fixHint: "Use the task_key of a task in the same job as taskKey. Databricks reports an incorrectly named task as an error when the job runs.",
           });
           continue;
         }
@@ -299,7 +299,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             ...base,
             kind: "task_value_from_disabled_task",
             title: `Task value ${valueName} is read from task "${read.taskKey}", which is disabled, so it may never be set.`,
-            fixHint: `A disabled task is skipped and sets no values. With the default run_if, Databricks disables this task too; with ALL_DONE, it fails with "Task value referenced by tasks.${read.taskKey}.values.${read.key ?? "<key>"} was not found". Enable "${read.taskKey}", or stop reading its value.`,
+            fixHint: `Enable "${read.taskKey}", or stop reading its value. A disabled task is skipped and sets no values. With the default run_if, Databricks disables this task too; with ALL_DONE, it fails with "Task value referenced by tasks.${read.taskKey}.values.${read.key ?? "<key>"} was not found".`,
           });
           continue;
         }
@@ -310,7 +310,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             ...base,
             kind: "task_value_from_condition_task",
             title: `Task value ${valueName} is read from if/else task "${read.taskKey}", which sets no values.`,
-            fixHint: `An if/else condition task runs no code, so it never sets task values. The job fails when it runs with "Task value referenced by tasks.${read.taskKey}.values.${read.key ?? "<key>"} was not found". Read the value from the task that sets it.`,
+            fixHint: `Read the value from the task that sets it. An if/else condition task runs no code, so it never sets task values. The job fails when it runs with "Task value referenced by tasks.${read.taskKey}.values.${read.key ?? "<key>"} was not found".`,
           });
           continue;
         }
@@ -327,7 +327,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
               ...base,
               kind: "task_value_from_other_branch",
               title: `Task value ${valueName} is read from task "${read.taskKey}", on the other branch of "${condition}", so it may never be set.`,
-              fixHint: `"${read.taskKey}" runs only when "${condition}" is ${outcome}, and this task only when it is ${readerOutcomes.get(condition)}: when this task runs, "${read.taskKey}" was skipped and set no values. With run_if ALL_DONE the task fails with "Task value referenced by tasks.${read.taskKey}.values.${read.key ?? "<key>"} was not found". Read the value from a task that runs on this branch, or before "${condition}".`,
+              fixHint: `Read the value from a task that runs on this branch, or before "${condition}". "${read.taskKey}" runs only when "${condition}" is ${outcome}, and this task only when it is ${readerOutcomes.get(condition)}. With run_if ALL_DONE the task fails with "Task value referenced by tasks.${read.taskKey}.values.${read.key ?? "<key>"} was not found".`,
             });
             continue;
           }
@@ -352,7 +352,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             ...base,
             kind: "task_value_key_not_set",
             title: `Task "${read.taskKey}" may not set value "${read.key}".${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-            fixHint: `The task's code has no dbutils.jobs.taskValues.set(key="${read.key}", ...). Databricks reports a missing key as an error when the job runs.`,
+            fixHint: `Set it in the task's code with dbutils.jobs.taskValues.set(key="${read.key}", ...), or read a key the task sets. Databricks reports a missing key as an error when the job runs.`,
           });
           continue;
         }
@@ -363,7 +363,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             ...base,
             kind: "task_value_not_primitive",
             title: `This condition may fail: task "${read.taskKey}" sets value ${valueName} to a ${collection}.`,
-            fixHint: `An if/else condition compares only a number, text or true/false. The run fails with "The "${side}" operand of the if/else condition is a task value that is not primitive". Set the one value to compare under its own key in "${read.taskKey}", and read that.`,
+            fixHint: `Set the one value to compare under its own key in "${read.taskKey}", and read that. An if/else condition compares only a number, text or true/false. The run fails with "The "${side}" operand of the if/else condition is a task value that is not primitive".`,
           });
         }
       }

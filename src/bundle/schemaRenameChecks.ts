@@ -197,7 +197,7 @@ export function schemaRenameIssues(
             taskId: task.id,
             taskName: task.displayName,
             yamlPath: ref.yamlPath,
-            fixHint: `If you meant the bundle's schema, pass \${resources.schemas.${schema.key}.name} to the task and read it in the code.`,
+            fixHint: `Pass \${resources.schemas.${schema.key}.name} to the task and read it in the code, if you meant the bundle's schema.`,
             ...issueLocation(ref.resolvedPath, written.line),
           });
         }
@@ -213,7 +213,7 @@ export function schemaRenameIssues(
           taskId: task.id,
           taskName: task.displayName,
           yamlPath: parameter.yamlPath,
-          fixHint: `If you meant the bundle's schema, use \${resources.schemas.${schema.key}.name}.`,
+          fixHint: `Use \${resources.schemas.${schema.key}.name} if you meant the bundle's schema.`,
           ...issueLocation(parameter.sourceFile || sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
         });
       }
@@ -232,7 +232,7 @@ export function schemaRenameIssues(
         kind: "schema_renamed_in_target",
         title: renamed(`Job parameter "${parameter.name}"`, schema),
         resourceId: taskData.parentJobId,
-        fixHint: `If you meant the bundle's schema, use \${resources.schemas.${schema.key}.name} as the default.`,
+        fixHint: `Use \${resources.schemas.${schema.key}.name} as the default, if you meant the bundle's schema.`,
         ...issueLocation(parameter.sourceFile || sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),
       });
     }

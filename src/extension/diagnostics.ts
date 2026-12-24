@@ -9,6 +9,7 @@ import { checkedGraphOf, cliDiagnosticsOf } from "../bundle/inspectBundle.js";
 import { countNotChecked, isNotChecked, type NotCheckedCount } from "../bundle/notCheckedFindings.js";
 import { applyIgnoreComments, canBeIgnored } from "../bundle/ignoredFindings.js";
 import { buildInspectorIssues, issueHighlight, issueMessage, type InspectorIssue } from "../bundle/issues.js";
+import { messageWithFix } from "../bundle/issueMessage.js";
 import { getIncludedFiles, parseBundleIncludes } from "./bundleIncludes.js";
 import type { BundleGraph } from "../bundle/graph/bundleGraph.js";
 import { forgetBundleFixes, setBundleFixes, type IgnorableFinding, type StoredFix } from "./quickFixes.js";
@@ -77,6 +78,14 @@ function toVsCodeDiagnostics(
   return map;
 }
 
+/** What a diagnostic says apart from its text in the editor, which can end with how to fix it. */
+interface AboutDiagnostic {
+  /** The finding alone, without its "Fix:" line: what tells two findings apart, and what a one-line list shows. */
+  finding: string;
+  /** The task or resource it is about, when the finding names one. */
+  owner: string | undefined;
+}
+
 /** What a finding is about, for the sidebar's list of problems: its task, else its resource's key. */
 function findingOwner(issue: InspectorIssue): string | undefined {
   return issue.taskName ?? issue.resourceId?.split(".").at(-1);
@@ -86,7 +95,7 @@ function inspectorIssuesToVsCodeDiagnostics(
   issues: InspectorIssue[],
   bundleDir: string,
   fixes: Map<string, StoredFix[]>,
-  owners: Map<vscode.Diagnostic, string>,
+  about: Map<vscode.Diagnostic, AboutDiagnostic>,
   ignorable: Map<string, IgnorableFinding[]>,
 ): Map<string, vscode.Diagnostic[]> {
   const map = new Map<string, vscode.Diagnostic[]>();
@@ -97,13 +106,12 @@ function inspectorIssuesToVsCodeDiagnostics(
     const range = new vscode.Range(line, column, line, end);
     const diagnostic = new vscode.Diagnostic(
       range,
-      issueMessage(issue),
+      messageWithFix(issue),
       diagnosticSeverity(issue.severity),
     );
     diagnostic.source = INSPECTOR_SOURCE;
     diagnostic.code = linkedCode(issue.kind);
-    const owner = findingOwner(issue);
-    if (owner) owners.set(diagnostic, owner);
+    about.set(diagnostic, { finding: issueMessage(issue), owner: findingOwner(issue) });
     const key = vscode.Uri.file(issue.file).toString();
     if (canBeIgnored(issue)) ignorable.set(key, [...(ignorable.get(key) ?? []), { kind: issue.kind, line, message: diagnostic.message }]);
     if (issue.fix) {
@@ -120,10 +128,9 @@ function inspectorIssuesToVsCodeDiagnostics(
 
 export type BundleValidationResult = Awaited<ReturnType<typeof validateBundle>>;
 
-/** A problem one bundle's last check found in a file, and the task or resource it is about. */
-interface StoredDiagnostic {
+/** A problem one bundle's last check found in a file, and what it is about. */
+interface StoredDiagnostic extends AboutDiagnostic {
   diagnostic: vscode.Diagnostic;
-  owner: string | undefined;
 }
 
 // What each bundle's last check found, by file. Issues found in code land on notebooks
@@ -149,6 +156,8 @@ function codeValue(code: vscode.Diagnostic["code"]): string {
  * Puts in the Problems panel what every bundle found in each of these files. A finding
  * that several bundles report is listed once; one bundle's repeated findings (tasks
  * sharing an anchor) all stay. With several bundles checked, each source names its bundles.
+ * The fix is left out of the comparison: it can name what only one bundle has, such as its
+ * parameters, and the finding is still the same one.
  */
 function publishFiles(files: Iterable<string>, collection: vscode.DiagnosticCollection): void {
   const several = diagnosticsByBundle.size > 1;
@@ -160,9 +169,9 @@ function publishFiles(files: Iterable<string>, collection: vscode.DiagnosticColl
     const shown = new Map<string, { diagnostic: vscode.Diagnostic; labels: string[] }>();
     for (const [root, byFile] of diagnosticsByBundle) {
       const seen = new Map<string, number>();
-      for (const { diagnostic } of byFile.get(file) ?? []) {
+      for (const { diagnostic, finding } of byFile.get(file) ?? []) {
         const { start } = diagnostic.range;
-        const same = [start.line, start.character, diagnostic.severity, diagnostic.message, codeValue(diagnostic.code)].join("\n");
+        const same = [start.line, start.character, diagnostic.severity, finding, codeValue(diagnostic.code)].join("\n");
         const nth = seen.get(same) ?? 0;
         seen.set(same, nth + 1);
         const key = `${same}\n${nth}`;
@@ -266,6 +275,7 @@ export interface BundleProblem {
   uri: vscode.Uri;
   range: vscode.Range;
   severity: vscode.DiagnosticSeverity;
+  /** The finding on one line, without how to fix it. */
   message: string;
   /** The task or resource it is about, when the finding names one. */
   owner: string | undefined;
@@ -288,7 +298,7 @@ export function bundleProblems(
     const uri = vscode.Uri.file(file);
     const problems = (byFile.get(file) ?? [])
       .filter(({ diagnostic }) => isProblem(diagnostic.severity) === (level === "problems"))
-      .map(({ diagnostic: { range, severity, message }, owner }) => ({ uri, range, severity, message, owner }))
+      .map(({ diagnostic: { range, severity }, finding, owner }) => ({ uri, range, severity, message: finding, owner }))
       .sort((a, b) => a.range.start.compareTo(b.range.start));
     inFiles.push(...problems);
   }
@@ -394,7 +404,8 @@ export async function updateBundleDiagnostics(
     errors: cliGraphOnly.filter((d) => d.severity === "error").length,
     notes: cliGraphOnly.filter((d) => isNote(d.severity)).length,
   };
-  const owners = new Map<vscode.Diagnostic, string>();
+  const about = new Map<vscode.Diagnostic, AboutDiagnostic>();
+  const findingOf = (diagnostic: vscode.Diagnostic) => about.get(diagnostic)?.finding ?? diagnostic.message;
   if (result.ok) {
     try {
       // Read file contents as the inspector panel does, so issues found in code
@@ -416,7 +427,7 @@ export async function updateBundleDiagnostics(
         problems,
         bundleRoot,
         fixes,
-        owners,
+        about,
         ignorable,
       );
       // The inspector's issues already hold every CLI diagnostic, with its code, so
@@ -460,9 +471,9 @@ export async function updateBundleDiagnostics(
   if (checkFailed) {
     for (const [file, stored] of diagnosticsByBundle.get(bundleRoot) ?? []) {
       const current = fresh.get(file) ?? [];
-      const keyOf = (diagnostic: vscode.Diagnostic) => {
+      const keyOf = (diagnostic: vscode.Diagnostic, finding: string) => {
         const code = codeValue(diagnostic.code);
-        const message = diagnostic.message.replace(/^Out of date: /, "");
+        const message = finding.replace(/^Out of date: /, "");
         // Complete findings label CLI fields; an incomplete check still has the raw
         // CLI wording. Both describe the same current warning at the same location.
         const field = code === "cli_diagnostic" || code === "unknown_or_deprecated_field"
@@ -474,23 +485,24 @@ export async function updateBundleDiagnostics(
       };
       const currentCounts = new Map<string, number>();
       for (const diagnostic of current) {
-        const key = keyOf(diagnostic);
+        const key = keyOf(diagnostic, findingOf(diagnostic));
         currentCounts.set(key, (currentCounts.get(key) ?? 0) + 1);
       }
-      const stale = stored.filter(({ diagnostic }) => {
+      const stale = stored.filter(({ diagnostic, finding }) => {
         if (codeValue(diagnostic.code) === "inspector_check_failed") return false;
-        const key = keyOf(diagnostic);
+        const key = keyOf(diagnostic, finding);
         const replacements = currentCounts.get(key) ?? 0;
         if (replacements > 0) {
           currentCounts.set(key, replacements - 1);
           return false;
         }
         return true;
-      }).map(({ diagnostic, owner }) => {
-        const old = new vscode.Diagnostic(diagnostic.range, diagnostic.message.startsWith("Out of date: ") ? diagnostic.message : `Out of date: ${diagnostic.message}`, diagnostic.severity);
+      }).map(({ diagnostic, finding, owner }) => {
+        const outOfDate = (text: string) => (text.startsWith("Out of date: ") ? text : `Out of date: ${text}`);
+        const old = new vscode.Diagnostic(diagnostic.range, outOfDate(diagnostic.message), diagnostic.severity);
         if (diagnostic.source !== undefined) old.source = diagnostic.source;
         if (diagnostic.code !== undefined) old.code = diagnostic.code;
-        if (owner) owners.set(old, owner);
+        about.set(old, { finding: outOfDate(finding), owner });
         return old;
       });
       fresh.set(file, [...stale, ...current]);
@@ -528,7 +540,7 @@ export async function updateBundleDiagnostics(
     new Map(
       [...fresh].map(([file, diagnostics]) => [
         file,
-        diagnostics.map((diagnostic) => ({ diagnostic, owner: owners.get(diagnostic) })),
+        diagnostics.map((diagnostic) => ({ diagnostic, finding: findingOf(diagnostic), owner: about.get(diagnostic)?.owner })),
       ]),
     ),
   );

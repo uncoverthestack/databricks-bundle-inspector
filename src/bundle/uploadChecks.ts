@@ -100,7 +100,7 @@ export function syncExclusionIssue(
       title: exclusion.folder
         ? `Replace the link "${link}" with the real folder: links aren't deployed, so "${filePath}" may be missing at run time.`
         : `Replace the link "${filePath}" with the real file: links aren't deployed, ${missing}.`,
-      fixHint: "bundle deploy skips symbolic links, files and folders alike. Point the path at the real file, or replace the link with a copy.",
+      fixHint: "Point the path at the real file, or replace the link with a copy. bundle deploy skips symbolic links, files and folders alike.",
     };
   }
   if (exclusion.rule === "sync_exclude") {
@@ -228,7 +228,7 @@ function globExclusionIssue(
   return {
     kind: "excluded_from_sync",
     title: `No file in "${written}" is deployed, ${missing}.`,
-    fixHint: "Each file is left out by .gitignore, sync.exclude, a symbolic link or the .databricks folder. Add them to sync.include, or change the rules that leave them out.",
+    fixHint: "Add the files to sync.include, or change the rules that leave them out. Each file is left out by .gitignore, sync.exclude, a symbolic link or the .databricks folder.",
   };
 }
 
@@ -364,7 +364,7 @@ export function pipelineUploadCheck(
     title: `Add "${shown[0]}"${others} to sync.exclude: deployed under "${ref.path}", it may fail the pipeline, which only takes .py and .sql files.`,
     detail: shown.join(", "),
     fixHint:
-      'The pipeline update fails with "UNSUPPORTED_LIBRARY_FILE_TYPE ... does not have .py or .sql suffix". Add the file to sync.exclude or .gitignore, or move it out of the folder.',
+      'Add the file to sync.exclude or .gitignore, or move it out of the folder. The pipeline update fails with "UNSUPPORTED_LIBRARY_FILE_TYPE ... does not have .py or .sql suffix".',
     ...pipelineLibraryPlace(pipeline, ref),
   });
 }

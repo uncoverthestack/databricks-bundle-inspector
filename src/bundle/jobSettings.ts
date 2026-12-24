@@ -508,7 +508,7 @@ export function isReferenceFieldPath(path: string): boolean {
 /** A cluster that sets a worker count and autoscaling, of which Databricks keeps autoscale (#752). */
 const bothSizes = (cluster: Record<string, unknown>) =>
   cluster.num_workers !== undefined && cluster.num_workers !== null && isMap(cluster.autoscale);
-const BOTH_SIZES_HINT = "Deploy passes, and the cluster autoscales between min_workers and max_workers: the worker count is dropped.";
+const BOTH_SIZES_HINT = "Keep num_workers for a fixed size, or autoscale for a size between min_workers and max_workers. With both, deploy passes and the worker count is dropped.";
 
 /**
  * `${job.parameters.x}`, the old way of writing `{{job.parameters.x}}`. Deploy fails on it in
@@ -570,14 +570,14 @@ function legacyRunJobProblem(
       kind: "run_job_notebook_params_reference",
       key,
       title: `Move "${key}" from notebook_params to job_parameters: deploy may fail on ${reference}.`,
-      fixHint: `Deploy fails with "References can only be used in job parameters." Move all of this task's notebook_params to job_parameters, since a task can't use both.`,
+      fixHint: `Move all of this task's notebook_params to job_parameters, since a task can't use both. Deploy fails with "References can only be used in job parameters."`,
     };
   }
   if (Object.keys(record(runJob.job_parameters)).length > 0) {
     return {
       kind: "run_job_notebook_params_rejected",
       title: `Move notebook_params into job_parameters on task "${taskName}": the run may fail with both.`,
-      fixHint: `Deploy passes, then the task fails with "job_parameters can not be used in combination with notebook_params."`,
+      fixHint: `Move each notebook_params entry to job_parameters, then remove notebook_params. Deploy passes, then the task fails with "job_parameters can not be used in combination with notebook_params."`,
     };
   }
   const child = typeof runJob.job_id === "string" ? BUNDLE_JOB_ID_REF.exec(runJob.job_id.trim())?.[1] : undefined;
@@ -585,7 +585,7 @@ function legacyRunJobProblem(
   return {
     kind: "run_job_notebook_params_rejected",
     title: `Use job_parameters instead of notebook_params on task "${taskName}": job "${child}" has job parameters, so the run may fail.`,
-    fixHint: `Deploy passes, then the task fails with "Cannot use legacy parameters (notebook_params, ...) because the job has job parameters configured. Use the 'job_parameters' field instead."`,
+    fixHint: `Move each notebook_params entry to job_parameters, then remove notebook_params. Deploy passes, then the task fails with "Cannot use legacy parameters (notebook_params, ...) because the job has job parameters configured. Use the 'job_parameters' field instead."`,
   };
 }
 
@@ -682,7 +682,7 @@ export function findJobSettingProblems(
         jobKey,
         subject: triggers.join("+"),
         title: `Keep only one of ${quoted(triggers)} on job "${jobKey}": a job can have one, so deploy may fail.`,
-        fixHint: `Deploy fails with "Invalid trigger settings. One of 'schedule', 'trigger' or 'continuous' can be set." Remove all but one of them.`,
+        fixHint: `Remove all but one of them. Deploy fails with "Invalid trigger settings. One of 'schedule', 'trigger' or 'continuous' can be set."`,
         ...located(at?.location),
       });
     }
@@ -707,7 +707,7 @@ export function findJobSettingProblems(
           jobKey,
           subject: triggers.join("+"),
           title: `Use either triggers or ${triggers.join(", ")} on job "${jobKey}": a job can't have both, so deploy may fail.`,
-          fixHint: `Deploy fails with "The 'triggers' field cannot be set together with any of 'schedule', 'trigger', or 'continuous'." Convert the legacy settings to triggers entries (with pause_status and sql_condition on the entry), or remove triggers.`,
+          fixHint: `Convert the legacy settings to triggers entries (with pause_status and sql_condition on the entry), or remove triggers. Deploy fails with "The 'triggers' field cannot be set together with any of 'schedule', 'trigger', or 'continuous'."`,
           ...at,
         });
       }
@@ -717,7 +717,7 @@ export function findJobSettingProblems(
           jobKey,
           subject: "continuous",
           title: `Keep the continuous trigger alone in triggers on job "${jobKey}": it can't be combined, so deploy may fail.`,
-          fixHint: `Deploy fails with "A continuous trigger cannot be combined with any other trigger in 'triggers'." Remove the other triggers, or the continuous one.`,
+          fixHint: `Remove the other triggers, or the continuous one. Deploy fails with "A continuous trigger cannot be combined with any other trigger in 'triggers'."`,
           ...at,
         });
       }
@@ -727,7 +727,7 @@ export function findJobSettingProblems(
           jobKey,
           subject: String(triggerList.length),
           title: `Job "${jobKey}" has ${triggerList.length} triggers: a job can have at most ${MAX_TRIGGERS}, so deploy may fail.`,
-          fixHint: `Deploy fails with "A job cannot have more than ${MAX_TRIGGERS} triggers." Remove triggers until ${MAX_TRIGGERS} are left.`,
+          fixHint: `Remove triggers until ${MAX_TRIGGERS} are left. Deploy fails with "A job cannot have more than ${MAX_TRIGGERS} triggers."`,
           ...at,
         });
       }
@@ -743,7 +743,7 @@ export function findJobSettingProblems(
         jobKey,
         subject: name,
         title: `Rename job parameter "${name}": names can only use letters, digits, "-", "_" and ".", so deploy may fail.`,
-        fixHint: `Deploy fails with "The specified parameter name contains an invalid character, only alphanumeric, -, _ and . characters are permitted." Letters are A to Z only; spaces and accented letters are refused.`,
+        fixHint: `Use only the letters A to Z, digits, "-", "_" and ".": spaces and accented letters are refused. Deploy fails with "The specified parameter name contains an invalid character, only alphanumeric, -, _ and . characters are permitted."`,
         ...located(parameterLocation(files, locate, jobKey, name, options)),
       });
     }
@@ -762,7 +762,7 @@ export function findJobSettingProblems(
         jobKey,
         subject: name,
         title: `Remove {{job.parameters.${used[0]}}} from the default of job parameter "${name}": a default can't use another job parameter, so deploy may fail.`,
-        fixHint: `Deploy fails with "Invalid reference in job parameter '${name}': 'job.parameters.${used[0]}' is not allowed." Other references, such as {{job.id}}, are allowed.`,
+        fixHint: `Write the value itself in the default. Other references, such as {{job.id}}, are allowed. Deploy fails with "Invalid reference in job parameter '${name}': 'job.parameters.${used[0]}' is not allowed."`,
         ...located(parameterLocation(files, locate, jobKey, name, options, "default") ?? parameterLocation(files, locate, jobKey, name, options)),
       });
     }
@@ -801,7 +801,7 @@ export function findJobSettingProblems(
           ...(task && typeof task.task_key === "string" ? { taskKey: task.task_key } : {}),
           subject: taskKey !== undefined ? `${taskKey}#${name}` : name,
           title: `Write {{job.parameters.${name}}} instead of \${job.parameters.${name}}: deploy may fail on the \${...} form.`,
-          fixHint: `Deploy fails with "invalid dependency \"\${job.parameters.${name}}\", no such node \"\"" (older Databricks CLIs: "Reference to undeclared resource"), even when the job has that parameter. Validate doesn't report it.`,
+          fixHint: `Write {{job.parameters.${name}}}. Deploy fails with "invalid dependency \"\${job.parameters.${name}}\", no such node \"\"" (older Databricks CLIs: "Reference to undeclared resource"), even when the job has that parameter. Validate doesn't report it.`,
           ...located(location),
         });
       }
@@ -844,18 +844,18 @@ export function findJobSettingProblems(
           key === ""
             ? {
                 title: `Give the task in job "${jobKey}" a task key: deploy may fail when it is empty.`,
-                fixHint: `Deploy fails with "Missing required field: settings.tasks.task_key."`,
+                fixHint: `Add a name for the task, such as task_key: load_data. Deploy fails with "Missing required field: settings.tasks.task_key."`,
               }
             : key.length > TASK_KEY_MAX
               ? {
                   title: `Shorten task key "${shortKey(key)}": it has ${key.length} characters and the limit is ${TASK_KEY_MAX}, so deploy may fail.`,
-                  fixHint: `Deploy fails with "The provided task key (of ${key.length} characters) exceeds the maximum allowed length of ${TASK_KEY_MAX} characters."`,
+                  fixHint: `Use ${TASK_KEY_MAX} characters or fewer, here and wherever the key is used, such as depends_on. Deploy fails with "The provided task key (of ${key.length} characters) exceeds the maximum allowed length of ${TASK_KEY_MAX} characters."`,
                 }
               : TASK_KEY.test(key)
                 ? undefined
                 : {
                     title: `Rename task "${key}": task keys can only use letters, digits, "-" and "_", so deploy may fail.`,
-                    fixHint: `Deploy fails with "Task key '${key}' contains an invalid character. Only alphanumeric, - and _ characters are permitted." Letters are A to Z only; spaces, dots and accented letters are refused.`,
+                    fixHint: `Use only the letters A to Z, digits, "-" and "_", here and wherever the key is used, such as depends_on. Deploy fails with "Task key '${key}' contains an invalid character. Only alphanumeric, - and _ characters are permitted."`,
                   };
         if (!wording) continue;
         findings.push({
@@ -883,7 +883,7 @@ export function findJobSettingProblems(
           taskKey: graphKey,
           subject: ownKey,
           title: `Task "${ownKey}" has no task type, so deploy may fail.`,
-          fixHint: `Deploy fails with "No task defined for ${ownKey}". Give the task one task type, such as notebook_task, with its settings indented under it.`,
+          fixHint: `Give the task one task type, such as notebook_task, with its settings indented under it. Deploy fails with "No task defined for ${ownKey}".`,
           ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["task_key"], options)),
         });
       }
@@ -917,7 +917,7 @@ export function findJobSettingProblems(
             taskKey: graphKey,
             subject: name,
             title: `Remove environment_key from task "${name}": a Run Job task can't use it, so deploy may fail.`,
-            fixHint: `Deploy fails with "A task environment can only be provided for task ${name} using serverless compute or classic compute with environments mode enabled." Set the environment on the tasks of the job it runs.`,
+            fixHint: `Set the environment on the tasks of the job it runs. Deploy fails with "A task environment can only be provided for task ${name} using serverless compute or classic compute with environments mode enabled."`,
             ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "environment_key"], options)),
           });
         }
@@ -930,7 +930,7 @@ export function findJobSettingProblems(
           taskKey: graphKey,
           subject: `${types.join("+")}${prefix.length ? "#inner" : ""}`,
           title: `Keep one task type on task "${name}": it has ${quoted(types)}, and Databricks may run only one.`,
-          fixHint: `A target adds its task settings to the base task, so a new type doesn't replace the old one. Set the type in each target, or remove one.`,
+          fixHint: `Set the type in each target, or remove one. A target adds its task settings to the base task, so a new type doesn't replace the old one.`,
           // The type a target adds, which is what made it two; else the first one written.
           ...located(where([true]) ?? where([false])),
         });
@@ -965,7 +965,7 @@ export function findJobSettingProblems(
             taskKey: graphKey,
             subject: `job_cluster_key+new_cluster${suffix}`,
             title: `Remove new_cluster or job_cluster_key from task "${name}": Databricks may keep only job_cluster_key.`,
-            fixHint: `Deploy passes, and the task runs on job cluster "${jobClusterKey}", not on the cluster written on the task.`,
+            fixHint: `Keep job_cluster_key to run on job cluster "${jobClusterKey}", or new_cluster to run on the cluster written on the task. With both, deploy passes and the task runs on the job cluster.`,
             ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "new_cluster"], options)),
           });
         } else if (isMap(body.new_cluster) && bothSizes(body.new_cluster)) {
@@ -1001,7 +1001,7 @@ export function findJobSettingProblems(
               taskKey: graphKey,
               subject: occurrence > 0 ? `${upstream}#${occurrence}` : upstream,
               title: `Add outcome "true" or "false" to the dependency on "${upstream}": it is an if/else task, so deploy may fail without one.`,
-              fixHint: `Deploy fails with "The dependency on an if/else condition "${upstream}" does not specify an outcome. Please add "outcome": "true" or "outcome": "false" to the dependency." To run the task either way, make it depend on a task from each branch, with run_if: AT_LEAST_ONE_SUCCESS.`,
+              fixHint: `Add outcome: "true" or outcome: "false" to the dependency. To run the task either way, make it depend on a task from each branch, with run_if: AT_LEAST_ONE_SUCCESS. Deploy fails with "The dependency on an if/else condition "${upstream}" does not specify an outcome."`,
               ...located(dependencyLocation(files, locate, jobKey, taskKey, upstream, options, "task_key", occurrence)),
             });
           }
@@ -1022,7 +1022,7 @@ export function findJobSettingProblems(
             taskKey: graphKey,
             subject,
             title: `Remove outcome "${outcome}" from the dependency on "${upstream}": only an if/else condition task has an outcome, so deploy may fail.`,
-            fixHint: `Deploy fails with "The dependency on a non-if/else condition "${upstream}" specifies an outcome "${outcome}". Outcomes can only be specified for if/else condition dependencies."`,
+            fixHint: `Remove the outcome line, or make the task depend on an if/else condition task. Deploy fails with "The dependency on a non-if/else condition "${upstream}" specifies an outcome "${outcome}". Outcomes can only be specified for if/else condition dependencies."`,
             ...located(location),
           });
         } else if (OUTCOMES.includes(outcome)) {
@@ -1039,7 +1039,7 @@ export function findJobSettingProblems(
             taskKey: graphKey,
             subject,
             title: `Change outcome "${outcome}" to "true" or "false": deploy may fail with any other value.`,
-            fixHint: `Deploy fails with "The dependency on task "${upstream}" specifies invalid outcome "${outcome}". Valid values are "true" and "false"".`,
+            fixHint: `Write outcome: "true" or outcome: "false". Deploy fails with "The dependency on task "${upstream}" specifies invalid outcome "${outcome}". Valid values are "true" and "false"".`,
             ...located(location),
           });
         }
@@ -1053,7 +1053,7 @@ export function findJobSettingProblems(
           taskKey: graphKey,
           subject: upstream,
           title: `Depend on one outcome of "${upstream}" in task "${taskKey}": waiting on both, it may never run.`,
-          fixHint: `Each run takes one outcome, so Databricks skips the task with "Excluded because its conditional dependency on ${upstream} was not met", and the run still succeeds. To run a task either way, make it depend on a task from each branch, with run_if: AT_LEAST_ONE_SUCCESS.`,
+          fixHint: `Make the task depend on a task from each branch, with run_if: AT_LEAST_ONE_SUCCESS, to run it either way. Each run takes one outcome, so Databricks skips the task with "Excluded because its conditional dependency on ${upstream} was not met", and the run still succeeds.`,
           ...located(location),
         });
       }
@@ -1070,7 +1070,7 @@ export function findJobSettingProblems(
             taskKey: graphKey,
             subject: "inputs",
             title: `Shorten the inputs of task "${taskKey}": they have ${inputs.length} characters and the limit is ${FOR_EACH_INPUTS_MAX}, so deploy may fail.`,
-            fixHint: `Deploy fails with "Invalid inputs: cannot exceed ${FOR_EACH_INPUTS_MAX} characters".`,
+            fixHint: `Use a shorter list, or split it between two for-each tasks. Deploy fails with "Invalid inputs: cannot exceed ${FOR_EACH_INPUTS_MAX} characters".`,
             ...where(),
           });
         }
@@ -1085,7 +1085,7 @@ export function findJobSettingProblems(
               : `Make the inputs of task "${taskKey}" a JSON array, like ["a", "b"]: it ${problem}, so deploy may fail.`,
             fixHint: problem === EMBEDDED_REFERENCE_PROBLEM
               ? 'Use inputs: "{{job.parameters.items}}" or inputs: "{{tasks.producer.values.items}}" as the whole value, or a JSON array of literal values without dynamic references inside.'
-              : `Deploy fails with "The JSON string in the inputs field should be an array of primitives or objects." Use all plain values (text, numbers, true or false) or all objects, with no null and no list inside.`,
+              : `Use all plain values (text, numbers, true or false) or all objects, with no null and no list inside. Deploy fails with "The JSON string in the inputs field should be an array of primitives or objects."`,
             ...where(),
           });
         }
@@ -1122,8 +1122,8 @@ export function findJobSettingProblems(
                 ? `Raise max_concurrent_runs on job "${childJobRef}": its limit is 0, so calls from task "${taskKey}" are skipped and fail the loop.`
                 : `Lower concurrency on task "${taskKey}" (${concurrency}) or turn queueing on for job "${childJobRef}": iterations past ${maxRuns} may be skipped and fail the loop.`,
               fixHint: maxRuns === 0
-                ? `Job "${childJobRef}" has max_concurrent_runs: 0 and queue.enabled: false, so all new runs are skipped. Raise max_concurrent_runs on "${childJobRef}" to at least 1 and allow enough runs for the loop's parallel calls.`
-                : `Job "${childJobRef}" allows ${maxRuns} concurrent ${maxRuns === 1 ? "run" : "runs"} with queue.enabled: false, so parallel calls from "${taskKey}" are skipped with MAXIMUM_CONCURRENT_RUNS_REACHED and the loop fails with "Some iterations failed". Set concurrency to ${maxRuns} or less, raise max_concurrent_runs on "${childJobRef}", or enable queueing.`,
+                ? `Raise max_concurrent_runs on "${childJobRef}" to at least 1 and allow enough runs for the loop's parallel calls. That job has max_concurrent_runs: 0 and queue.enabled: false, so all new runs are skipped.`
+                : `Set concurrency to ${maxRuns} or less, raise max_concurrent_runs on "${childJobRef}", or enable queueing. That job allows ${maxRuns} concurrent ${maxRuns === 1 ? "run" : "runs"} with queue.enabled: false, so parallel calls from "${taskKey}" are skipped with MAXIMUM_CONCURRENT_RUNS_REACHED and the loop fails with "Some iterations failed".`,
               ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["for_each_task", forEach.concurrency === undefined ? "inputs" : "concurrency"], options)),
             });
           }
@@ -1156,7 +1156,7 @@ export function findJobSettingProblems(
             taskKey: graphKey,
             subject: `${written}${prefix.length ? "#inner" : ""}`,
             title: `{{${written}}} may be passed on as plain text. Did you mean {{${corrected}}}?`,
-            fixHint: `A name with a hyphen needs backticks. Without them, deploy passes and task "${inTask}" gets this text instead of the value.`,
+            fixHint: `Write {{${corrected}}}: a name with a hyphen needs backticks. Without them, deploy passes and task "${inTask}" gets this text instead of the value.`,
             ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
           });
         }
@@ -1174,7 +1174,7 @@ export function findJobSettingProblems(
           taskKey: graphKey,
           subject: innerKey ?? taskKey,
           title: `Move the if/else task "${innerKey ?? taskKey}" out of the for-each task: deploy may fail.`,
-          fixHint: `Deploy fails with "A task nested in a For each task cannot be an If/else condition task." Put the condition before or after the loop, or do the test inside the loop's notebook.`,
+          fixHint: `Put the condition before or after the loop, or do the test inside the loop's notebook. Deploy fails with "A task nested in a For each task cannot be an If/else condition task."`,
           ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["for_each_task", "task", "condition_task"], options)),
         });
       }
@@ -1232,7 +1232,7 @@ export function findJobSettingProblems(
               taskKey: graphKey,
               subject: `${inTask}#${side}`,
               title: `This condition has no ${side}, so it may compare against an empty value.`,
-              fixHint: `Deploy passes and the run uses "" for ${side}. Set ${side} to the value to compare.`,
+              fixHint: `Set ${side} to the value to compare. Deploy passes and the run uses "" for ${side}.`,
               ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["condition_task"], options)),
             });
           }
@@ -1251,7 +1251,7 @@ export function findJobSettingProblems(
                 taskKey: graphKey,
                 subject: `${inTask}#${side}`,
                 title: `"${text}" is not a number, so deploy may fail: ${condition.op} compares numbers.`,
-                fixHint: `Deploy fails with "Numeric operand \"${side}\" is not a valid number. Actual value: ${text}". Write a number, or use EQUAL_TO or NOT_EQUAL to compare text.`,
+                fixHint: `Write a number, or use EQUAL_TO or NOT_EQUAL to compare text. Deploy fails with "Numeric operand \"${side}\" is not a valid number. Actual value: ${text}".`,
                 ...location,
               });
               continue;
@@ -1267,7 +1267,7 @@ export function findJobSettingProblems(
               taskKey: graphKey,
               subject: `${inTask}#${side}`,
               title: `Job parameter "${name}" defaults to "${value}", which is not a number: the run may fail.`,
-              fixHint: `A run that keeps the default fails with "Numeric operand \"${side}\" is not a valid number. Actual value: ${value}". Give "${name}" a number as its default, or use EQUAL_TO or NOT_EQUAL to compare text.`,
+              fixHint: `Give "${name}" a number as its default, or use EQUAL_TO or NOT_EQUAL to compare text. A run that keeps the default fails with "Numeric operand \"${side}\" is not a valid number. Actual value: ${value}".`,
               ...location,
             });
           }
@@ -1297,7 +1297,7 @@ export function findJobSettingProblems(
             taskKey: graphKey,
             subject: `${key}${prefix.length ? "#inner" : ""}`,
             title: `Change {{job.parameter.${name}}} to {{job.parameters.${name}}}: without the "s", the run of task "${inTask}" may fail.`,
-            fixHint: `Deploy passes, then the task fails with "Unexpected error while resolving references". A job parameter reference is written {{job.parameters.<name>}}.`,
+            fixHint: `Write {{job.parameters.${name}}}. Deploy passes, then the task fails with "Unexpected error while resolving references".`,
             ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "run_job_task", "job_parameters", key], options)),
           });
         }
@@ -1340,7 +1340,7 @@ export function findJobSettingProblems(
               taskKey: graphKey,
               subject: `${name}${prefix.length ? "#inner" : ""}`,
               title: `Use a job parameter name without a dot in {{job.parameters.${name}}}: the run of task "${inTask}" may fail.`,
-              fixHint: `Deploy passes, then the task fails with "Unexpected error while resolving references", even when a parameter named "${name}" exists. Rename the parameter, for example to "${name.replace(/\./g, "_")}".`,
+              fixHint: `Rename the parameter, for example to "${name.replace(/\./g, "_")}". Deploy passes, then the task fails with "Unexpected error while resolving references", even when a parameter named "${name}" exists.`,
               ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, "run_job_task", "job_parameters", key], options)),
             });
           }
@@ -1399,7 +1399,7 @@ export function findJobSettingProblems(
               taskKey: graphKey,
               subject: inTask,
               title: `Use ${input} only inside a for-each task: deploy may fail on task "${inTask}".`,
-              fixHint: `Deploy fails with "{{input}} or {{input.<key>}} references are only allowed in nested task of a For each task." Move the reference into the loop's inner task, or pass the value another way.`,
+              fixHint: `Move the reference into the loop's inner task, or pass the value another way. Deploy fails with "{{input}} or {{input.<key>}} references are only allowed in nested task of a For each task."`,
               ...located(taskFieldLocation(files, locate, jobKey, taskKey, path, options)),
             });
           }
@@ -1422,7 +1422,7 @@ export function findJobSettingProblems(
                 taskKey: graphKey,
                 subject: `${key}#inner`,
                 title: `Input key "${key}" may not be in every item of the loop.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-                fixHint: `An iteration fails at run time with "Invalid reference: 'input.${key}'. Key '${key}' not found in the For each input." when its item has no "${key}". Keys are case sensitive. Add "${key}" to every item${availableKeys ? ` or use a key present in every item, such as ${availableKeys}` : ""}.`,
+                fixHint: `Add "${key}" to every item${availableKeys ? ` or use a key present in every item, such as ${availableKeys}` : ""}. Keys are case sensitive. An iteration fails at run time with "Invalid reference: 'input.${key}'. Key '${key}' not found in the For each input." when its item has no "${key}".`,
                 ...located(inputKeyLocation(files, locate, jobKey, taskKey, [...prefix, ...path], text, options)),
               });
             }
@@ -1448,8 +1448,8 @@ export function findJobSettingProblems(
                   ? `Task "${inTask}" reads its own ${field}, so deploy may fail.`
                   : `Add "${referenced}" to depends_on: task "${inTask}" reads its ${field} without running after it, so deploy may fail.`,
                 fixHint: own
-                  ? `Deploy fails with "Reference can only be used in a task that depends on task '${referenced}'." Read it from a task that runs after "${referenced}".`
-                  : `Deploy fails with "Task '${referenced}' must be a dependency of task '${inTask}'." Depending on a task that runs after "${referenced}" is enough.`,
+                  ? `Read it from a task that runs after "${referenced}". Deploy fails with "Reference can only be used in a task that depends on task '${referenced}'."`
+                  : `Add "${referenced}" to depends_on, or a task that runs after it. Deploy fails with "Task '${referenced}' must be a dependency of task '${inTask}'."`,
                 ...located(taskFieldLocation(files, locate, jobKey, taskKey, [...prefix, ...path], options)),
               });
             }
@@ -1512,7 +1512,7 @@ export function findJobSettingProblems(
                 taskKey: graphKey,
                 subject: `${name}${prefix.length ? "#inner" : ""}`,
                 title: `Use a job parameter name without a dot in {{job.parameters.${name}}}: Databricks can't read the dot, so deploy may fail.`,
-                fixHint: `Deploy fails with "Invalid reference: 'job.parameters.${name}'. 'parameters' is unknown.", even when a parameter named "${name}" exists, and in brackets too. Rename the parameter, for example to "${name.replace(/\./g, "_")}".`,
+                fixHint: `Rename the parameter, for example to "${name.replace(/\./g, "_")}". Deploy fails with "Invalid reference: 'job.parameters.${name}'. 'parameters' is unknown.", even when a parameter named "${name}" exists, and in brackets too.`,
                 ...location,
               });
               continue;
@@ -1524,7 +1524,7 @@ export function findJobSettingProblems(
               taskKey: graphKey,
               subject: `${name}${prefix.length ? "#inner" : ""}`,
               title: `Job parameter "${name}" may not exist.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-              fixHint: `Deploy fails with "Reference 'job.parameters.${name}' in task '${inTask}' refers to an undefined job parameter '${name}'". Add "${name}" to job "${jobKey}"'s parameters${known.length ? `, or use one of ${quotedList(known)}` : ""}. Letter case counts.`,
+              fixHint: `Add "${name}" to job "${jobKey}"'s parameters${known.length ? `, or use one of ${quotedList(known)}` : ""}. Letter case counts. Deploy fails with "Reference 'job.parameters.${name}' in task '${inTask}' refers to an undefined job parameter '${name}'".`,
               ...location,
             });
           }

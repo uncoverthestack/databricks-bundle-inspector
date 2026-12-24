@@ -156,25 +156,25 @@ const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 function wording(support: RuntimeSupport): Pick<RuntimeSupportFinding, "severity" | "title" | "fixHint"> | undefined {
   const name = `Databricks Runtime ${runtimeName(support.version)}`;
   const next = newestLts();
-  const moveTo = `The newest LTS is ${runtimeName(next.version)}, supported until ${next.endOfSupport}.`;
+  const moveTo = `Move to a newer runtime. The newest LTS is ${runtimeName(next.version)}, supported until ${next.endOfSupport}.`;
   switch (support.state) {
     case "end_of_life":
       return {
         severity: "warning",
         title: `${name} may be past end of life. Runs on it may fail to start.`,
-        fixHint: `Databricks removes a version at end of life, and workloads on it fail. It lists 10.4 LTS and earlier as past end of life. ${moveTo}`,
+        fixHint: `${moveTo} Databricks removes a version at end of life, and workloads on it fail. It lists 10.4 LTS and earlier as past end of life.`,
       };
     case "past_end_of_support":
       return {
         severity: "warning",
         title: `${name} may be past end of support and no longer gets security fixes.`,
-        fixHint: `Support ended on ${support.date}. Clusters on it still start, but Databricks no longer fixes it. ${moveTo}`,
+        fixHint: `${moveTo} Support ended on ${support.date}. Clusters on it still start, but Databricks no longer fixes it.`,
       };
     case "ends_soon":
       return {
         severity: "info",
         title: `${name} is supported until ${support.date}.`,
-        fixHint: `After that date it gets no security fixes. ${moveTo}`,
+        fixHint: `${moveTo} After ${support.date} this one gets no security fixes.`,
       };
     default:
       return undefined;
