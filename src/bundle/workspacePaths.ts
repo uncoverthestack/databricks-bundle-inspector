@@ -124,6 +124,7 @@ function slotsIn(resources: unknown, libraryOffset: (pipeline: string) => number
     add(`${id}.python_file`, t.spark_python_task, "python_file", "file");
     add(`${id}.sql_file`, record(t.sql_task)?.file, "path", "file");
     add(`${id}.dbt_project`, t.dbt_task, "project_directory", "directory");
+    add(`${id}.alert_file`, t.alert_task, "workspace_path", "file");
     task(id, record(t.for_each_task)?.task);
   };
   const r = record(resources) ?? {};

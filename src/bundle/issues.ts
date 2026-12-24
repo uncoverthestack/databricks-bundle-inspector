@@ -45,6 +45,7 @@ import { pipelineGlobIssue, pipelineUploadCheck, syncExclusionIssue, taskUploadI
 import { taskValueIssues } from "./taskValueChecks.js";
 import { alertColumnIssues, continuousPipelineTaskIssues, pipelineSelectionIssues } from "./pipelineAndAlertChecks.js";
 import { passedParameterIssues } from "./passedParameterChecks.js";
+import { alertFileNote } from "./alertFileNote.js";
 import { resourcePathIssues } from "./resourcePathChecks.js";
 import { rejectedResourceKey } from "./resourceKeys.js";
 import { schemaRenameIssues, schemasRenamedBySomeTarget, schemasRenamedByTarget } from "./schemaRenameChecks.js";
@@ -1110,6 +1111,7 @@ function buildInspectorIssuesIndexed(
     }
     for (const { alertFile } of checkedTaskData) {
       if (alertFile && !alertFile.exists) addMissingFile(alertFile, "file");
+      else if (alertFile) issues.push(alertFileNote(graph, parsedBundle, task, alertFile, bundleRoot));
     }
 
     for (const ref of checkedTaskData.flatMap((data) => data.libraryReferences)) {
