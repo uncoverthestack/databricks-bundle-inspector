@@ -141,6 +141,8 @@ function slotsIn(resources: unknown, libraryOffset: (pipeline: string) => number
     }
   }
   for (const [key, pipeline] of Object.entries(record(r.pipelines) ?? {})) {
+    // The folder its modules are found in, which the checks look in too (#1125).
+    add(`pipelines.${key}.root_path`, pipeline, "root_path", "directory");
     const libraries = record(pipeline)?.libraries;
     if (!Array.isArray(libraries)) continue;
     libraries.forEach((library, index) => {

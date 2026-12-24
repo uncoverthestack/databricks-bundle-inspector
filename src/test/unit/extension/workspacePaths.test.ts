@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { localizeBundleRootPaths, localizeWorkspacePaths, type SourceDocument } from "../../../bundle/workspacePaths.js";
+import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
 import { buildInspectorIssues } from "../../../bundle/issues.js";
 
 // Shapes follow real `bundle validate -o json` output for a fully resolved target (CLI
@@ -117,6 +118,33 @@ describe("localizeWorkspacePaths: normal cases", () => {
     const pipeline = (include: string) => ({ resources: { pipelines: { p: { libraries: [{ glob: { include } }] } } } });
     const out = localizeWorkspacePaths(output(pipeline(`${FILES}/resources/src/dlt/**`)), writtenInResources(pipeline("src/dlt/**")), dirOf) as any;
     expect(out.resources.pipelines.p.libraries[0].glob.include).toBe("./src/dlt/**");
+  });
+
+  test("a pipeline's root_path is mapped back, and one that isn't uploaded is left alone (#1125)", async () => {
+    await touch("etl/utilities/settings.py");
+    const pipelines = (root: string, include: string) => ({ resources: { pipelines: { p: { root_path: root, libraries: [{ glob: { include } }] } } } });
+    const rootOf = (root: string) => (localizeWorkspacePaths(
+      output(pipelines(root, `${FILES}/etl/transformations/**`)),
+      writtenInResources(pipelines("../etl", "../etl/transformations/**")),
+      dirOf,
+    ) as any).resources.pipelines.p.root_path;
+    expect(rootOf(`${FILES}/etl`)).toBe("../etl");
+    expect(rootOf("/Workspace/Shared/etl")).toBe("/Workspace/Shared/etl");
+  });
+
+  test("end to end: a module under root_path that sets a name is found with a target picked (#1125)", async () => {
+    const pipeline = (root: string) => ({ name: "p", root_path: root, libraries: [{ glob: { include: `${root}/transformations/**` } }] });
+    await touch("databricks.yml", JSON.stringify({ bundle: { name: "demo" }, targets: { dev: {} }, resources: { pipelines: { p: pipeline("./pipelines/etl") } } }));
+    await touch("pipelines/etl/transformations/t.py", 'import utilities.settings\n\nregion = spark.conf.get("region")\n');
+    const settingIssues = async () => {
+      const config = output({ resources: { pipelines: { p: pipeline(`${FILES}/pipelines/etl`) } } });
+      const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, bundleRoot));
+      return buildInspectorIssues(graph, config, [], bundleRoot, "dev").filter((issue) => issue.kind === "pipeline_setting_not_set").length;
+    };
+    await touch("pipelines/etl/utilities/settings.py", "x = 1\n");
+    expect(await settingIssues()).toBe(1);
+    await touch("pipelines/etl/utilities/settings.py", 'spark.conf.set("region", "eu")\n');
+    expect(await settingIssues()).toBe(0);
   });
 
   test("a resource defined in the bundle folder gets ./ paths", () => {
