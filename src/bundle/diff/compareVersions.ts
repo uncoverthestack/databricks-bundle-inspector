@@ -6,9 +6,10 @@ import { bundleSettingChanges, editedName, isSensitive } from "./bundleSettingCh
 import { isCliDefault, withNewServingNames, withOldServingNames } from "./cliRewrites.js";
 import { compareValues, sameValue, type SameValue, type ValueChange } from "./compareValues.js";
 import { editOf, withLocation } from "./edits.js";
-import { mayBeDeleted, orderCanRecreate, recreateWarning } from "./deployWarnings.js";
+import { mayBeDeleted, orderCanRecreate } from "./deployWarnings.js";
 import { layerOf } from "./layers.js";
 import { ChangedFiles, changeBehind, fileUses, listedFiles, useKey, type FileUse, type Links, type NotUploaded } from "./fileChanges.js";
+import { Recreations, type OwnChange } from "./recreations.js";
 import { isOnlyReordered } from "./unorderedLists.js";
 import { libraryFolder } from "./uploadedFiles.js";
 import { RESOURCE_NAMES } from "../resources/resourceNames.js";
@@ -103,15 +104,22 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
     changes.push({ resource, layer: layerOf(resource.type, change.path, item), ...change });
   const notUploaded = versions.notUploaded?.(target) ?? (() => undefined);
   const isPreset = (preset: string) => [versions.old, versions.new].some((version) => hasPreset(version, target, preset));
+  const sameOf = (type: string): SameValue => (a, b, setting) => {
+    const textOf = (value: unknown, version: DiffVersion) => writtenOut(value, type, setting, version === "old" ? old : now, target);
+    if (Array.isArray(a) && Array.isArray(b)) return !orderCanRecreate(type, setting) && isOnlyReordered(a, b, setting, textOf);
+    return textOf(a, "old") === textOf(b, "new");
+  };
+  const changesOf = ({ type, key }: DiffResource): ValueChange[] => {
+    const [oldBody, newBody] = [old.resources.get(type)?.get(key), now.resources.get(type)?.get(key)];
+    if (!oldBody || !newBody) return [];
+    const { bodies } = withNewServingNames(type, oldBody, newBody);
+    return compareValues(...bodies, sameOf(type)).filter((value) => !isCliDefault(type, value, bodies, isPreset));
+  };
+  const recreations = new Recreations({ old, new: now, target, cliVersion: versions.cliVersion, changesOf, sameOf });
 
   for (const type of new Set([...old.resources.keys(), ...now.resources.keys()])) {
     const [before, after] = [old.resources.get(type), now.resources.get(type)];
-    const same: SameValue = (a, b, setting) => {
-      const textOf = (value: unknown, version: DiffVersion) => writtenOut(value, type, setting, version === "old" ? old : now, target);
-      if (Array.isArray(a) && Array.isArray(b)) return !orderCanRecreate(type, setting) && isOnlyReordered(a, b, setting, textOf);
-      return textOf(a, "old") === textOf(b, "new");
-    };
-    const twins = sameSettings(before, after, same);
+    const twins = sameSettings(before, after, sameOf(type));
     for (const key of new Set([...(before?.keys() ?? []), ...(after?.keys() ?? [])])) {
       const resource = { type, key };
       const leftBehind = stillOnOldName(resource, old.wiring, now.wiring).map(({ of, ...place }) => ({
@@ -147,13 +155,13 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
         addFiles();
         continue;
       }
-      const { bodies, renamed } = withNewServingNames(type, oldBody, newBody);
-      for (const value of compareValues(...bodies, same)) {
-        if (isCliDefault(type, value, bodies, isPreset)) continue;
+      const { renamed } = withNewServingNames(type, oldBody, newBody);
+      for (const change of recreations.ownChanges(resource)) {
+        const { value } = change;
         add(
           resource,
           {
-            ...settingChange(versions, target, resource, value, newBody, same, renamed),
+            ...settingChange(versions, target, resource, change, renamed),
             ...(isPartOfName(type, oldBody, newBody, value.path) ? oldNameIn(value.path[0]) : {}),
           },
           value.item ? (value.after ?? value.before) : undefined,
@@ -161,6 +169,18 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
       }
       addFiles();
     }
+  }
+  for (const { resource, followedSetting, ...change } of recreations.following) {
+    // What only came with an edited variable passes that on. Those it follows come first in the list.
+    const isBehind = (other: (typeof changes)[number]) =>
+      other.resource.type === change.follows.type && other.resource.key === change.follows.key && (followedSetting === undefined ? other.warning !== undefined : other.path[0] === followedSetting);
+    const behind = changes.find(isBehind);
+    add(resource, {
+      change: "changed",
+      ...change,
+      ...withLocation(versions.new.written.setting(resource, change.path, target)?.location),
+      ...(behind?.onlyVariables && behind.variables ? { variables: behind.variables, onlyVariables: true as const } : {}),
+    });
   }
   return changes;
 }
@@ -185,13 +205,10 @@ function settingChange(
   versions: VersionsToCompare,
   target: string | undefined,
   resource: DiffResource,
-  value: ValueChange,
-  newBody: Body,
-  same: SameValue,
+  { value, warning }: OwnChange,
   oldNamesIn: DiffVersion | undefined,
 ): Omit<BundleChange, "targets" | "resource" | "layer"> {
   const { path, before, after } = value;
-  const warning = recreateWarning(resource.type, value, newBody, versions.cliVersion, same);
   return {
     ...editOf(versions, target, resource, value, (version) => (version === oldNamesIn ? withOldServingNames(path) : path)),
     ...(resource.type === "jobs" ? { jobPart: jobPart(path, after ?? before) } : {}),
@@ -349,7 +366,7 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
   const scopeOf = (compared: readonly (typeof previewSides)[]): ComparedScope => ({
     changes: joinTargets<BundleChange>(
       compared.map((side) => ({ target: side.target, changes: resourceChanges(versions, side.target, side.old, side.new, changedFiles) })),
-      ({ resource, change, path, before, after, warning, oldNameIn, content }) => [resource.type, resource.key, change, path, before, after, warning, oldNameIn, content],
+      ({ resource, change, path, before, after, warning, follows, oldNameIn, content }) => [resource.type, resource.key, change, path, before, after, warning, follows, oldNameIn, content],
     ).map((change) => withoutSecrets(change, secrets, names)),
     settings: joinTargets<BundleSettingChange>(
       compared.map(({ target }) => ({ target, changes: bundleSettingChanges(versions, target) })),

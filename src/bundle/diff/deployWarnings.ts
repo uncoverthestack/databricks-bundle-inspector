@@ -1,6 +1,6 @@
 import { isAtLeastVersion } from "../../databricksCli/parsing.js";
 import { changedSettings, type SameValue, type ValueChange } from "./compareValues.js";
-import { RECREATE_SETTINGS } from "./recreateSettings.js";
+import { RECREATE_SETTINGS, type SettingChange } from "./recreateSettings.js";
 import { isRecord, type Body } from "./resolvedResources.js";
 
 /**
@@ -86,9 +86,11 @@ export const orderCanRecreate = (type: string, list: string): boolean => onList(
  * same change stops the deploy, one taken out no longer does (#1213, live, CLI v1.33.0, 2026-12-24).
  */
 export function recreateWarning(type: string, change: ValueChange, resourceNow: Body, cliVersion: string | undefined, same: SameValue): "mayBeRecreated" | "mayStopDeploy" | undefined {
-  if (!mayBeRecreated(type, change, cliVersion, same)) return undefined;
-  const isGuarded = isRecord(resourceNow.lifecycle) && String(resourceNow.lifecycle.prevent_destroy) === "true";
-  return isGuarded ? "mayStopDeploy" : "mayBeRecreated";
+  return mayBeRecreated(type, change, cliVersion, same) ? whenRecreated(resourceNow) : undefined;
+}
+
+export function whenRecreated({ lifecycle }: Body): "mayBeRecreated" | "mayStopDeploy" {
+  return isRecord(lifecycle) && String(lifecycle.prevent_destroy) === "true" ? "mayStopDeploy" : "mayBeRecreated";
 }
 
 function mayBeRecreated(type: string, change: ValueChange, cliVersion: string | undefined, same: SameValue): boolean {
@@ -99,11 +101,14 @@ function mayBeRecreated(type: string, change: ValueChange, cliVersion: string | 
   const inside = byPosition
     ? changedSettings(lists.before, lists.after, change.setting.replace(/\.\[\]$/, ""), same, isListed)
     : changedSettings(change.before, change.after, change.setting, same, isListed);
-  return inside.some(({ setting, change: how }) => {
-    const until = RECREATED_BEFORE[`${type}.${setting}`];
-    if (until) return how === "changed" && cliVersion !== undefined && isAtLeastVersion(cliVersion, until) === false;
-    const since = RECREATED_SINCE[`${type}.${setting}`];
-    if (since && cliVersion !== undefined && isAtLeastVersion(cliVersion, since) === false) return false;
-    return onList(type, setting)?.includes(how) ?? false;
-  });
+  return inside.some(({ setting, change: how }) => recreates(type, setting, how, cliVersion));
+}
+
+/** Whether a deploy creates the resource again when this single setting changes in this way. */
+export function recreates(type: string, setting: string, how: SettingChange, cliVersion: string | undefined): boolean {
+  const until = RECREATED_BEFORE[`${type}.${setting}`];
+  if (until) return how === "changed" && cliVersion !== undefined && isAtLeastVersion(cliVersion, until) === false;
+  const since = RECREATED_SINCE[`${type}.${setting}`];
+  if (since && cliVersion !== undefined && isAtLeastVersion(cliVersion, since) === false) return false;
+  return onList(type, setting)?.includes(how) ?? false;
 }

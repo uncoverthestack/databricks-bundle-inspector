@@ -5,7 +5,7 @@
  */
 import { escapeMarkdown, markdownCode, withoutAutolinks, withoutFormulas, withoutIssueReferences, withoutMentions } from "../bundle/markdownText.js";
 import { withVisibleDirectionControls } from "../bundle/visibleText.js";
-import { changeAsText, checksOf, countEdits, foldAlike, joinedWords, lineWords, moreIn, onOneLine, onlyWords, placeChanges, scopeOf, variableWords, type PlacedChange } from "../bundle/diff/words/bundleChanges.js";
+import { causeWords, changeAsText, checksOf, countEdits, foldAlike, isEdited, joinedWords, lineWords, moreIn, onOneLine, onlyWords, placeChanges, scopeOf, type PlacedChange } from "../bundle/diff/words/bundleChanges.js";
 import { placeSettings, settingAsText, type PlacedSetting } from "../bundle/diff/words/bundleSettings.js";
 import { listed, plural } from "../bundle/diff/words/changeWords.js";
 import { noChangesWords, notComparedNotes } from "../bundle/diff/words/compareWords.js";
@@ -68,7 +68,7 @@ function part(title: string, lines: readonly string[]): string[] {
   return lines.length === 0 ? [] : ["", `**${title}**`, "", ...rows(lines)];
 }
 
-const cameFrom = ({ onlyVariables, variables = [] }: PlacedChange): string => (onlyVariables ? `, from ${clean(variableWords(variables))}` : "");
+const cameFrom = (change: PlacedChange): string => (isEdited(change) ? "" : `, from ${clean(causeWords(change))}`);
 
 /** How many tasks of the job run on a cluster that changed: its box is all the graph has of it. */
 function clusterUse({ whereKind, where, ownerKey }: PlacedChange, now: ParsedBundleConfig): string {
@@ -102,7 +102,7 @@ function checkLines(changes: readonly PlacedChange[], allTargets: number): strin
       const only = onlyWords(first, allTargets);
       const words = check.isAlike.words && check.isAlike.values ? changeAsText(first, allTargets, clean) : `changed${only ? ` (${clean(only)})` : ""}`;
       const names = check.kinds.flatMap(({ resources }) => resources.map(({ ownerKey }) => ownerKey));
-      return `- ${clean(variableWords(check.variables))}: ${words}. ${joinedWords(check)} (${clean(someOf(names))})`;
+      return `- ${clean(check.cause)}: ${words}. ${joinedWords(check)} (${clean(someOf(names))})`;
     }
     const code = check.check?.places.find((place) => place.code !== undefined)?.code;
     return `- ${withOwner(check, allTargets)}. ${clean(check.check?.text ?? "")}${code !== undefined ? ` ${markdownCode(onOneLine(cut(code)), { tableCell: false })}` : ""}`;
@@ -170,7 +170,7 @@ function bundleText(bundle: Extract<BundleChanges, { diff: ComparedDiff }>, room
   const folded = new Set(folds.flatMap(({ list }) => list.map(({ id }) => id)));
 
   const byOwner = new Map<string, PlacedChange[]>();
-  for (const change of changes) if (!change.onlyVariables && !folded.has(change.id)) byOwner.set(change.owner, [...(byOwner.get(change.owner) ?? []), change]);
+  for (const change of changes) if (isEdited(change) && !folded.has(change.id)) byOwner.set(change.owner, [...(byOwner.get(change.owner) ?? []), change]);
   const resources = [...byOwner.values()].map((list) => ({ list, first: list[0]!, lines: linesOfResource(list, allTargets, versions.now) }));
   const kinds = [...new Set(resources.map(({ first }) => first.ownerKind))];
   // By type, and the most changed one of each type first.

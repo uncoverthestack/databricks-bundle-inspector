@@ -19,12 +19,21 @@ interface Case {
   deployed: Body;
   now: Body;
 }
+/** The resources of a bundle, by type and key. */
+export type Resources = Record<string, Record<string, Body>>;
 interface PlanEntry {
   action?: string;
+  depends_on?: { node: string }[];
   new_state?: { value?: Body };
   changes?: Record<string, { action?: string; reason?: string; old?: unknown; new?: unknown; remote?: unknown }>;
 }
 type Plan = Record<string, PlanEntry>;
+/** Without a key, its place in the list is the key: `r0`. */
+interface NamedBody {
+  type: string;
+  key?: string;
+  body: Body;
+}
 /** The plan for one resource, and for its permissions and grants, which the CLI deploys apart from it. */
 export interface Planned {
   resource: PlanEntry | undefined;
@@ -142,6 +151,28 @@ export class CliPlanner {
     };
   }
 
+  /** The resources of a whole bundle, which can refer to each other, that the next deploy creates again. */
+  async recreated(deployed: Resources, now: Resources): Promise<string[]> {
+    const listOf = (resources: Resources) => Object.entries(resources).flatMap(([type, group]) => Object.entries(group).map(([key, body]) => ({ type, key, body })));
+    const first = await this.run(listOf(deployed), {});
+    if ("error" in first) throw new Error(first.error);
+    const ids = new Map<string, string>();
+    const state: Record<string, unknown> = {};
+    const add = (name: string): void => {
+      if (name in state) return;
+      const { depends_on: needs = [], new_state: made } = first.plan[name]!;
+      for (const { node } of needs) add(node);
+      // The CLI's record has the ID itself where the bundle refers to one.
+      const settings = JSON.parse(JSON.stringify(made?.value ?? {}).replace(/\$\{(resources\.\w+\.\w+)\.id\}/g, (match, node: string) => ids.get(node) ?? match)) as Body;
+      ids.set(name, this.workspace.add(name.split(".")[1]!, settings));
+      state[name] = { __id__: ids.get(name), state: settings };
+    };
+    for (const name of Object.keys(first.plan)) add(name);
+    const next = await this.run(listOf(now), state);
+    if ("error" in next) throw new Error(next.error);
+    return Object.entries(next.plan).flatMap(([name, { action }]) => (action === "recreate" ? [name.replace("resources.", "")] : [])).sort();
+  }
+
   /** What a deploy does with a resource of this type that is no longer in the bundle. */
   async leaving(type: string): Promise<LeavingAnswer> {
     const first = await this.run([{ type, body: complete({ type, path: [] }, {}) }], {});
@@ -160,7 +191,7 @@ export class CliPlanner {
     return { answer: isDeleted ? "deletes" : writes.length > 0 ? "changes" : "nothing", asks, writes };
   }
 
-  private async run(resources: { type: string; body: Body }[], state: Record<string, unknown>): Promise<{ plan: Plan } | { error: string }> {
+  private async run(resources: NamedBody[], state: Record<string, unknown>): Promise<{ plan: Plan } | { error: string }> {
     const root = await this.writeBundle("facts", resources, state);
     const { failed, stdout, stderr } = await this.askCli(root, ["bundle", "plan", "-o", "json"]);
     await rm(root, { recursive: true, force: true });
@@ -169,13 +200,13 @@ export class CliPlanner {
   }
 
   /** A bundle with these resources, and the CLI's record of what is deployed. */
-  private async writeBundle(name: string, resources: { type: string; body: Body }[], state: Record<string, unknown>): Promise<string> {
+  private async writeBundle(name: string, resources: NamedBody[], state: Record<string, unknown>): Promise<string> {
     const root = path.join(this.folder, String(this.made++));
     const record = path.join(root, ".databricks", "bundle", "dev");
     await mkdir(record, { recursive: true });
     await Promise.all(["one", "two", ...resources.map((_, index) => `${APP_CODE}/r${index}`)].map((name) => mkdir(path.join(root, name), { recursive: true })));
     const byType: Record<string, Record<string, Body>> = {};
-    resources.forEach(({ type, body }, index) => ((byType[type] ??= {})[`r${index}`] = type === "apps" && body.source_code_path === APP_CODE ? { ...body, source_code_path: `${APP_CODE}/r${index}` } : body));
+    resources.forEach(({ type, key, body }, index) => ((byType[type] ??= {})[key ?? `r${index}`] = type === "apps" && body.source_code_path === APP_CODE ? { ...body, source_code_path: `${APP_CODE}/r${index}` } : body));
     // For `depends_on`, which has to name a resource of the bundle.
     if (resources.length > 0) byType.jobs = { ...byType.jobs, one: { name: "one" }, two: { name: "two" } };
     const bundle = {
