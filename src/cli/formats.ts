@@ -6,7 +6,7 @@
 import { escapeMarkdown, markdownCode, withoutMentions } from "../bundle/markdownText.js";
 import { withVisibleDirectionControls } from "../bundle/visibleText.js";
 import type { FailOn, Format } from "./args.js";
-import { countFindings, type BundleReport, type CheckReport, type Finding, type Severity } from "./check.js";
+import { countFindings, countIgnored, type BundleReport, type CheckReport, type Finding, type Severity } from "./check.js";
 
 export const JSON_SCHEMA_VERSION = 1;
 
@@ -45,10 +45,16 @@ function checkedWhat(report: CheckReport): string {
   return report.target ? `target "${report.target}"` : "the structural preview";
 }
 
+/** ", 2 ignored", or nothing: hidden findings are always counted, never silent (#760). */
+function ignoredWords(report: CheckReport): string {
+  const ignored = countIgnored(report);
+  return ignored > 0 ? `, ${ignored} ignored` : "";
+}
+
 /** "2 errors, 1 warning and 0 notes in 3 bundles (the structural preview)" */
 export function summaryLine(report: CheckReport): string {
   const counts = countFindings(report);
-  return `${plural(counts.error, "error")}, ${plural(counts.warning, "warning")} and ${plural(counts.info, "note")} in ${plural(report.bundles.length, "bundle")} (${checkedWhat(report)})`;
+  return `${plural(counts.error, "error")}, ${plural(counts.warning, "warning")} and ${plural(counts.info, "note")} in ${plural(report.bundles.length, "bundle")} (${checkedWhat(report)})${ignoredWords(report)}`;
 }
 
 function oneLine(text: string): string {
@@ -70,6 +76,7 @@ export const NOT_CHECKED_SHOWN = 5;
 // ── text ─────────────────────────────────────────────────────
 
 const COLOR: Record<Severity, string> = { error: "\x1b[31m", warning: "\x1b[33m", info: "\x1b[34m" };
+const GREY = "\x1b[90m";
 const RESET = "\x1b[0m";
 
 /** Control characters from a bundle never reach the terminal, so a name can't move the cursor or recolour. */
@@ -77,8 +84,9 @@ function terminalText(text: string): string {
   return withVisibleDirectionControls(oneLine(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, ""));
 }
 
-export function formatText(report: CheckReport, color: boolean): string {
+export function formatText(report: CheckReport, color: boolean, showIgnored = false): string {
   const paint = (severity: Severity, text: string) => (color ? `${COLOR[severity]}${text}${RESET}` : text);
+  const grey = (text: string) => (color ? `${GREY}${text}${RESET}` : text);
   const lines: string[] = [];
   for (const bundle of report.bundles) {
     lines.push(terminalText(bundleHeading(bundle)));
@@ -90,6 +98,12 @@ export function formatText(report: CheckReport, color: boolean): string {
         `  ${paint(finding.severity, SEVERITY_WORD[finding.severity].padEnd(7))} ${where ? `${terminalText(where)}  ` : ""}${terminalText(finding.message)}  [${finding.code}]`,
       );
       if (finding.fix) lines.push(`          fix: ${terminalText(finding.fix)}`);
+    }
+    if (bundle.ignored.length > 0) {
+      lines.push(grey(`  ${bundle.ignored.length} ignored${showIgnored ? "" : "  (--show-ignored lists them)"}`));
+      for (const finding of showIgnored ? orderFindings(bundle.ignored) : []) {
+        lines.push(grey(`  ignored ${SEVERITY_WORD[finding.severity].padEnd(7)} ${terminalText(location(finding))}  ${terminalText(finding.message)}  [${finding.code}]`));
+      }
     }
     // So "no problems" never hides code that wasn't read (#647).
     for (const entry of bundle.notChecked.slice(0, NOT_CHECKED_SHOWN)) lines.push(`  not checked  ${terminalText(entry.message)}`);
@@ -114,8 +128,8 @@ export function formatJson(report: CheckReport, failOn: FailOn): string {
         databricksCli: { version: report.databricksCli.version ?? null },
         failOn,
         target: report.target ?? null,
-        summary: { errors: counts.error, warnings: counts.warning, notes: counts.info, bundles: report.bundles.length },
-        bundles: report.bundles.map((bundle) => ({ ...bundle, findings: orderFindings(bundle.findings) })),
+        summary: { errors: counts.error, warnings: counts.warning, notes: counts.info, ignored: countIgnored(report), bundles: report.bundles.length },
+        bundles: report.bundles.map((bundle) => ({ ...bundle, findings: orderFindings(bundle.findings), ignored: orderFindings(bundle.ignored) })),
       },
       null,
       2,
@@ -127,12 +141,24 @@ export function formatJson(report: CheckReport, failOn: FailOn): string {
 
 const SEVERITY_LABEL: Record<Severity, string> = { error: "Error", warning: "Warning", info: "Note" };
 
+/** Findings as a Markdown table. */
+function markdownTable(findings: readonly Finding[]): string[] {
+  return [
+    "| Severity | Where | Problem | Check |",
+    "| --- | --- | --- | --- |",
+    ...orderFindings(findings).map((finding) => {
+      const where = location(finding);
+      return `| ${SEVERITY_LABEL[finding.severity]} | ${where ? markdownCode(where) : ""} | ${escapeMarkdown(oneLine(finding.message))}${finding.fix ? `<br>Fix: ${escapeMarkdown(oneLine(finding.fix))}` : ""} | [${escapeMarkdown(finding.code)}](${finding.docs}) |`;
+    }),
+  ];
+}
+
 export function formatMarkdown(report: CheckReport): string {
   const counts = countFindings(report);
   const lines = [
     "## Databricks Bundle Inspector",
     "",
-    `**${plural(counts.error, "error")}, ${plural(counts.warning, "warning")} and ${plural(counts.info, "note")}** in ${plural(report.bundles.length, "bundle")}, ${report.target ? `target ${markdownCode(report.target)}` : "structural preview"}.`,
+    `**${plural(counts.error, "error")}, ${plural(counts.warning, "warning")} and ${plural(counts.info, "note")}** in ${plural(report.bundles.length, "bundle")}, ${report.target ? `target ${markdownCode(report.target)}` : "structural preview"}${ignoredWords(report)}.`,
   ];
   for (const bundle of report.bundles) {
     lines.push("", `### ${markdownCode(bundle.path)}${bundle.name ? ` (${escapeMarkdown(bundle.name)})` : ""}`, "");
@@ -140,13 +166,10 @@ export function formatMarkdown(report: CheckReport): string {
     if (bundle.findings.length === 0) {
       lines.push("No problems.");
     } else {
-      lines.push("| Severity | Where | Problem | Check |", "| --- | --- | --- | --- |");
-      for (const finding of orderFindings(bundle.findings)) {
-        const where = location(finding);
-        lines.push(
-          `| ${SEVERITY_LABEL[finding.severity]} | ${where ? markdownCode(where) : ""} | ${escapeMarkdown(oneLine(finding.message))}${finding.fix ? `<br>Fix: ${escapeMarkdown(oneLine(finding.fix))}` : ""} | [${escapeMarkdown(finding.code)}](${finding.docs}) |`,
-        );
-      }
+      lines.push(...markdownTable(bundle.findings));
+    }
+    if (bundle.ignored.length > 0) {
+      lines.push("", "Ignored by a comment, not counted above:", "", ...markdownTable(bundle.ignored));
     }
     if (bundle.notChecked.length > 0) {
       lines.push("", "Not checked:", "");
@@ -203,7 +226,7 @@ export function neutraliseCommands(text: string): string {
   return text.replace(/^(\s*):(?=:)/gm, "$1:​");
 }
 
-export function formatReport(report: CheckReport, format: Format, failOn: FailOn, color: boolean): string {
+export function formatReport(report: CheckReport, format: Format, failOn: FailOn, color: boolean, showIgnored = false): string {
   switch (format) {
     case "json":
       return neutraliseCommands(formatJson(report, failOn));
@@ -212,6 +235,6 @@ export function formatReport(report: CheckReport, format: Format, failOn: FailOn
     case "github":
       return formatGithub(report);
     case "text":
-      return neutraliseCommands(formatText(report, color));
+      return neutraliseCommands(formatText(report, color, showIgnored));
   }
 }

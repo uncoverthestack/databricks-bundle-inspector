@@ -3,7 +3,7 @@ import type { InspectorIssue } from "./issues.js";
 import { resolveExpressionForPreview, resolveVariableForTarget } from "./targetResolution.js";
 import { outsideReportVariables, type OutsideReportVariable } from "./reportVariableSources.js";
 import { reportLocation } from "./reportLocation.js";
-import { plural, REVIEW_REPORT_MAX_CHARACTERS, REVIEW_REPORT_TASK_LIMIT, startsText, type ReviewReportContext } from "./reviewReport.js";
+import { ignoredText, plural, REVIEW_REPORT_MAX_CHARACTERS, REVIEW_REPORT_TASK_LIMIT, startsText, type ReviewReportContext } from "./reviewReport.js";
 import { buildBundleOverview, CHECKED_RESOURCE_GROUPS } from "./bundleOverview.js";
 import { own } from "./ownKeys.js";
 import { escapeMarkdown, withoutDevUser } from "./markdownText.js";
@@ -199,7 +199,7 @@ export function bundleReviewReport(
     `| Databricks CLI | ${inline(context.cliVersion ?? "Unknown")} |`,
     `| Databricks Bundle Inspector | ${inline(context.extensionVersion)} |`,
     `| Checked | ${inline(context.checkedAt.toISOString())} |`, "",
-    `**${plural(errors.length, "error")}, ${plural(warnings.length, "warning")}**, ${plural(resources.length, "resource")}, ${plural(variableNames.length, "variable")}, ${plural(files.size, "file")}.`,
+    `**${plural(errors.length, "error")}, ${plural(warnings.length, "warning")}**, ${plural(resources.length, "resource")}, ${plural(variableNames.length, "variable")}, ${plural(files.size, "file")}.${ignoredText(context.ignored?.length ?? 0)}`,
   ].join("\n");
   const notChecked = ["### Not checked", "",
     ...issues.filter(issue => issue.kind === "check_incomplete")

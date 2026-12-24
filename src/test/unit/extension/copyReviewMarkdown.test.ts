@@ -82,6 +82,13 @@ describe("a job's copied review (#1040)", () => {
     expect(summary).not.toContain("jane");
   });
 
+  test("the summary says how many findings a comment hides (#760)", () => {
+    const summary = (ignoredCount?: number) =>
+      buildBundleReviewSummary({ targetLabel: "dev", headerPanelItems: { issues: [] }, ignoredCount });
+    expect(summary(2)).toContain("- No issues detected in this job.\n- 2 ignored by a `dabi-ignore` comment.\n");
+    expect(summary()).not.toContain("ignored");
+  });
+
   test("the summary lists at most REVIEW_SUMMARY_FLOW_LIMIT parameter flows, then how many more", () => {
     const flows: ParameterFlow[] = Array.from({ length: 2_400 }, (_, i) => ({
       name: `param_${i}`, taskName: "t", segments: [{ label: "JOB" }, { label: "NOTEBOOK" }],

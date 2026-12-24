@@ -46,7 +46,7 @@ const finding = (overrides: { [K in keyof Finding]?: Finding[K] | undefined } = 
 const report = (findings: Finding[], extra: Partial<CheckReport> = {}): CheckReport => ({
   version: "1.2.3",
   databricksCli: { path: "/usr/local/bin/databricks", version: "v1.27.0" },
-  bundles: [{ path: "bundle", name: "demo", validated: true, findings, notChecked: [] }],
+  bundles: [{ path: "bundle", name: "demo", validated: true, findings, ignored: [], notChecked: [] }],
   ...extra,
 });
 
@@ -59,6 +59,7 @@ describe("arguments (#348)", () => {
       failOn: "error",
       output: undefined,
       color: true,
+      showIgnored: false,
       databricksCli: undefined,
       target: undefined,
       profile: undefined,
@@ -72,7 +73,7 @@ describe("arguments (#348)", () => {
 
   test("every option", () => {
     expect(
-      parseCliArgs(["check", "a", "b/databricks.yml", "--format", "github", "--fail-on", "warning", "--output", "r.md", "--databricks-cli", "/x/databricks", "--no-color"], {}),
+      parseCliArgs(["check", "a", "b/databricks.yml", "--format", "github", "--fail-on", "warning", "--output", "r.md", "--databricks-cli", "/x/databricks", "--no-color", "--show-ignored"], {}),
     ).toEqual({
       command: "check",
       paths: ["a", "b/databricks.yml"],
@@ -80,6 +81,7 @@ describe("arguments (#348)", () => {
       failOn: "warning",
       output: "r.md",
       color: false,
+      showIgnored: true,
       databricksCli: "/x/databricks",
       target: undefined,
       profile: undefined,
@@ -166,7 +168,7 @@ describe("formats (#348)", () => {
   });
 
   test("text: a bundle that failed validate says so", () => {
-    const text = formatText({ ...report([]), bundles: [{ path: "x", validated: false, findings: [finding({ code: "cli_diagnostic" })], notChecked: [] }] }, false);
+    const text = formatText({ ...report([]), bundles: [{ path: "x", validated: false, findings: [finding({ code: "cli_diagnostic" })], ignored: [], notChecked: [] }] }, false);
     expect(text).toContain("bundle validate failed");
   });
 
@@ -188,7 +190,7 @@ describe("formats (#348)", () => {
   test("markdown: names, messages and paths from a bundle are text, never links, HTML or mentions", () => {
     const md = formatMarkdown({
       ...report([finding({ message: "[click](https://e.test) <img src=x> @team", file: "a`b|c.yml" })]),
-      bundles: [{ path: "bundle", name: "@org/x [y](z)", validated: true, findings: [finding({ message: "[click](https://e.test) <img src=x> @team", file: "a`b|c.yml" })], notChecked: [] }],
+      bundles: [{ path: "bundle", name: "@org/x [y](z)", validated: true, findings: [finding({ message: "[click](https://e.test) <img src=x> @team", file: "a`b|c.yml" })], ignored: [], notChecked: [] }],
     });
     expect(md).toContain("\\[click\\](https:\u200b//e.test) &lt;img src=x&gt; @​team");
     expect(md).toContain("(@​org/x \\[y\\](z))");
@@ -226,7 +228,7 @@ describe("formats (#348)", () => {
 
   test("other formats never print a line that GitHub would run as a command", () => {
     const tricky = report([finding({ message: "x", file: "::error::f" })], {
-      bundles: [{ path: "::add-mask::secret", name: "::stop-commands::t", validated: true, findings: [finding({ message: "\n::error::m" })], notChecked: [] }],
+      bundles: [{ path: "::add-mask::secret", name: "::stop-commands::t", validated: true, findings: [finding({ message: "\n::error::m" })], ignored: [], notChecked: [] }],
     });
     for (const format of ["text", "json", "markdown"] as const) {
       const out = formatReport(tricky, format, "error", false);
@@ -364,7 +366,7 @@ describe("not checked (#647)", () => {
     Array.from({ length: count }, (_, i) => ({ reason: "code_in_workspace" as const, message: `Code outside the bundle isn't read: /Workspace/n${i} (task t).`, task: "t" }));
   const withNotChecked = (count: number): CheckReport => ({
     ...report([]),
-    bundles: [{ path: "bundle", name: "demo", validated: true, findings: [], notChecked: entries(count) }],
+    bundles: [{ path: "bundle", name: "demo", validated: true, findings: [], ignored: [], notChecked: entries(count) }],
   });
 
   test("text: no problems, then what wasn't checked, up to five", () => {
@@ -387,5 +389,45 @@ describe("not checked (#647)", () => {
   test("a bundle with nothing to say prints no Not checked lines", () => {
     expect(formatText(withNotChecked(0), false)).not.toContain("not checked");
     expect(formatMarkdown(withNotChecked(0))).not.toContain("Not checked");
+  });
+});
+
+describe("findings a comment hides (#760)", () => {
+  const hidden = finding({ message: "File not found: ./src/later.py", line: 20 });
+  const withHidden = (findings: Finding[] = []): CheckReport => ({
+    ...report([]),
+    bundles: [{ path: "bundle", name: "demo", validated: true, findings, ignored: [hidden], notChecked: [] }],
+  });
+
+  test("never fail the command, at any --fail-on", () => {
+    for (const failOn of ["error", "warning", "note", "never"] as const) expect(exitCodeFor(withHidden(), failOn)).toBe(0);
+    expect(exitCodeFor(withHidden([finding()]), "error")).toBe(1);
+  });
+
+  test("text: counted in the bundle and the summary, listed with --show-ignored", () => {
+    const counted = formatText(withHidden(), false);
+    expect(counted).toContain("  no problems\n  1 ignored  (--show-ignored lists them)\n");
+    expect(counted).toContain("0 errors, 0 warnings and 0 notes in 1 bundle (the structural preview), 1 ignored");
+    expect(counted).not.toContain("later.py");
+    expect(formatText(withHidden(), false, true)).toContain("  1 ignored\n  ignored error   bundle/databricks.yml:20:5  File not found: ./src/later.py  [missing_file]\n");
+    expect(formatText(withHidden(), true, true)).toContain("\x1b[90m  ignored error");
+    expect(parseCliArgs(["check", "--show-ignored"])).toMatchObject({ showIgnored: true });
+  });
+
+  test("json and markdown list them apart, github only counts them", () => {
+    const json = JSON.parse(formatJson(withHidden(), "error")) as { summary: object; bundles: Array<{ findings: Finding[]; ignored: Finding[] }> };
+    expect(json.summary).toMatchObject({ errors: 0, ignored: 1 });
+    expect(json.bundles[0]!.findings).toEqual([]);
+    expect(json.bundles[0]!.ignored).toEqual([hidden]);
+    const markdown = formatMarkdown(withHidden());
+    expect(markdown).toContain("structural preview, 1 ignored.");
+    expect(markdown).toMatch(/No problems\.\n\nIgnored by a comment, not counted above:\n\n\| Severity[^]*later\.py/);
+    const github = formatGithub(withHidden());
+    expect(github).not.toContain("::error");
+    expect(github).toContain(", 1 ignored");
+  });
+
+  test("with none, nothing is said", () => {
+    for (const format of ["text", "markdown", "github"] as const) expect(formatReport(report([finding()]), format, "error", false)).not.toContain("ignored");
   });
 });

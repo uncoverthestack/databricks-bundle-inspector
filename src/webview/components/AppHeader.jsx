@@ -36,6 +36,9 @@ import { WAITING_VALUE } from "../lib/waitingTarget";
  *   notCheckedCount?: number,
  *   notCheckedOpen?: boolean,
  *   onToggleNotChecked?: () => void,
+ *   ignoredCount?: number,
+ *   ignoredOpen?: boolean,
+ *   onToggleIgnored?: () => void,
  *   nothingToFilterNote?: string,
  *   onCopyReviewSummary?: () => void,
  *   onCopyReviewReport?: () => void,
@@ -77,6 +80,9 @@ export default function AppHeader({
   notCheckedCount = 0,
   notCheckedOpen = false,
   onToggleNotChecked,
+  ignoredCount = 0,
+  ignoredOpen = false,
+  onToggleIgnored,
   onCopyReviewSummary,
   onCopyReviewReport,
   copyReviewTitle,
@@ -214,6 +220,22 @@ export default function AppHeader({
           >
             Not checked
             <span className="font-semibold">{notCheckedCount}</span>
+          </button>
+        )}
+        {ignoredCount > 0 && onToggleIgnored && (
+          <button
+            type="button"
+            onClick={onToggleIgnored}
+            aria-expanded={ignoredOpen}
+            data-ignored-button
+            title="Hidden by a dabi-ignore comment, so in no count. Click to show them."
+            className={[
+              "inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-line px-2 text-[11px] outline-none focus:ring-1 focus:ring-accent",
+              ignoredOpen ? "bg-hover text-fg" : "bg-input text-muted hover:bg-hover hover:text-fg-soft",
+            ].join(" ")}
+          >
+            Ignored
+            <span className="font-semibold">{ignoredCount}</span>
           </button>
         )}
         {onCopyReviewSummary && onCopyReviewReport ? (

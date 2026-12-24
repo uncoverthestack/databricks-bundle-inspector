@@ -1,0 +1,9 @@
+resources:
+  jobs:
+    by_variable:
+      name: by_variable
+      tasks:
+        - task_key: run
+          notebook_task:
+            # dabi-ignore  only one target has no such file
+            notebook_path: ${var.notebook}

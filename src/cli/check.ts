@@ -62,6 +62,8 @@ export interface BundleReport {
   /** False when `bundle validate` failed: only what the Databricks CLI reported is listed. */
   validated: boolean;
   findings: Finding[];
+  /** What a `# dabi-ignore` comment hides (#760). Never counted in `findings` or towards `--fail-on`. */
+  ignored: Finding[];
   /** What the checks couldn't look at. Empty when `bundle validate` failed, as nothing was checked then. */
   notChecked: NotCheckedEntry[];
   /** Top-level bundle settings from the shared graph source, omitted when validation failed. */
@@ -298,11 +300,11 @@ export async function checkBundles(
     const shown = displayPath(root, cwd);
     const base = { path: shown, ...(name ? { name } : {}) };
     if (!preview.ok) {
-      bundles.push({ ...base, validated: false, findings: findingsFromFailedValidate(preview, root, cwd, version), notChecked: [] });
+      bundles.push({ ...base, validated: false, findings: findingsFromFailedValidate(preview, root, cwd, version), ignored: [], notChecked: [] });
       continue;
     }
     if (!target) {
-      const { graph, issues } = await inspectorFindings(preview, root);
+      const { graph, issues, ignored } = await inspectorFindings(preview, root);
       const settings = cliBundleSettings(graph.bundle?.settings, cwd);
       bundles.push({
         ...base,
@@ -311,6 +313,7 @@ export async function checkBundles(
           ...oncePerNotebookLine(issues).map((issue) => findingFromIssue(issue, cwd, version)),
           ...targetOnlyJobFindings(graph.targetOnlyJobs, cwd, version),
         ],
+        ignored: oncePerNotebookLine(ignored).map((issue) => findingFromIssue(issue, cwd, version)),
         notChecked: [...pythonResourcesNotChecked(preview.data), ...notCheckedEntries(graph, cwd)],
         ...(settings ? { settings } : {}),
       });
@@ -343,7 +346,7 @@ export async function checkBundles(
         };
       }
       // The Databricks CLI rejects the bundle for this target: that is a finding.
-      bundles.push({ ...base, validated: false, findings: findingsFromFailedValidate(atTarget, root, cwd, version), notChecked: [] });
+      bundles.push({ ...base, validated: false, findings: findingsFromFailedValidate(atTarget, root, cwd, version), ignored: [], notChecked: [] });
       continue;
     }
     const { resolutionBundle } = targetResolutionOf(
@@ -352,12 +355,13 @@ export async function checkBundles(
       preview.targetOptions ?? [],
       preview.data,
     );
-    const { graph, issues } = await inspectorFindingsAt(atTarget, root, resolutionBundle, target, preview.data);
+    const { graph, issues, ignored } = await inspectorFindingsAt(atTarget, root, resolutionBundle, target, preview.data);
     const settings = cliBundleSettings(graph.bundle?.settings, cwd);
     bundles.push({
       ...base,
       validated: true,
       findings: oncePerNotebookLine(issues).map((issue) => findingFromIssue(issue, cwd, version)),
+      ignored: oncePerNotebookLine(ignored).map((issue) => findingFromIssue(issue, cwd, version)),
       notChecked: [...pythonResourcesNotChecked(atTarget.data), ...notCheckedEntries(graph, cwd)],
       ...(settings ? { settings } : {}),
     });
@@ -370,4 +374,9 @@ export function countFindings(report: CheckReport): Record<Severity, number> {
   const counts: Record<Severity, number> = { error: 0, warning: 0, info: 0 };
   for (const bundle of report.bundles) for (const finding of bundle.findings) counts[finding.severity]++;
   return counts;
+}
+
+/** Findings hidden by a `# dabi-ignore` comment, across every bundle. */
+export function countIgnored(report: CheckReport): number {
+  return report.bundles.reduce((count, bundle) => count + bundle.ignored.length, 0);
 }

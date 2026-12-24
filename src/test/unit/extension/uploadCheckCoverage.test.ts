@@ -70,7 +70,7 @@ describe("upload check completeness", () => {
     expect(issues[0]).toMatchObject({ severity: "info", resourceId: node.id, file: path.join(root, "databricks.yml"), line: 8, column: 12 });
     const report: CheckReport = {
       version: "test", databricksCli: { path: "databricks", version: "v1.30.0" },
-      bundles: [{ path: ".", validated: true, findings: issues.map(issue => findingFromIssue(issue, root, "test")), notChecked: [] }],
+      bundles: [{ path: ".", validated: true, findings: issues.map(issue => findingFromIssue(issue, root, "test")), ignored: [], notChecked: [] }],
     };
     for (const output of [formatJson(report, "error"), formatText(report, false), formatMarkdown(report)]) {
       expect(output).toContain("check_incomplete");

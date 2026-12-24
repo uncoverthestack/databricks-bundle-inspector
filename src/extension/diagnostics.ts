@@ -7,10 +7,11 @@ import { validateBundle } from "../bundle/validateBundle.js";
 import type { BundleDiagnostic } from "../bundle/validateBundle.js";
 import { checkedGraphOf, cliDiagnosticsOf } from "../bundle/inspectBundle.js";
 import { countNotChecked, isNotChecked, type NotCheckedCount } from "../bundle/notCheckedFindings.js";
+import { applyIgnoreComments, canBeIgnored } from "../bundle/ignoredFindings.js";
 import { buildInspectorIssues, issueHighlight, issueMessage, type InspectorIssue } from "../bundle/issues.js";
 import { getIncludedFiles, parseBundleIncludes } from "./bundleIncludes.js";
 import type { BundleGraph } from "../bundle/graph/bundleGraph.js";
-import { forgetBundleFixes, setBundleFixes, type StoredFix } from "./quickFixes.js";
+import { forgetBundleFixes, setBundleFixes, type IgnorableFinding, type StoredFix } from "./quickFixes.js";
 import { issueDocsUrl } from "../bundle/issueDocs.js";
 import type { InspectorIssueKind } from "../bundle/issues.js";
 import { BundleRequestOwners, type RequestCheck } from "./requestOwnership.js";
@@ -86,6 +87,7 @@ function inspectorIssuesToVsCodeDiagnostics(
   bundleDir: string,
   fixes: Map<string, StoredFix[]>,
   owners: Map<vscode.Diagnostic, string>,
+  ignorable: Map<string, IgnorableFinding[]>,
 ): Map<string, vscode.Diagnostic[]> {
   const map = new Map<string, vscode.Diagnostic[]>();
   for (const issue of issues) {
@@ -102,8 +104,9 @@ function inspectorIssuesToVsCodeDiagnostics(
     diagnostic.code = linkedCode(issue.kind);
     const owner = findingOwner(issue);
     if (owner) owners.set(diagnostic, owner);
+    const key = vscode.Uri.file(issue.file).toString();
+    if (canBeIgnored(issue)) ignorable.set(key, [...(ignorable.get(key) ?? []), { kind: issue.kind, line, message: diagnostic.message }]);
     if (issue.fix) {
-      const key = vscode.Uri.file(issue.file).toString();
       const fileFixes = fixes.get(key) ?? [];
       fileFixes.push({ ...issue.fix, kind: issue.kind, line, column: issue.column, message: diagnostic.message });
       fixes.set(key, fileFixes);
@@ -216,6 +219,10 @@ const completeFindingsByBundle = new Map<string, InspectorIssue[]>();
 // count above and not in the Problems panel; the sidebar, the status bar and the graph say them.
 const notCheckedByBundle = new Map<string, NotCheckedCount>();
 
+// How many findings a `# dabi-ignore` comment hides in each bundle (#760): in no count and not in
+// the Problems panel, so the sidebar and the graph say how many there are.
+const ignoredByBundle = new Map<string, number>();
+
 /** What a bundle's last check couldn't look at, or `undefined` when it checked everything. */
 export function bundleNotChecked(bundleRoot: string): NotCheckedCount | undefined {
   const count = notCheckedByBundle.get(bundleRoot);
@@ -234,7 +241,7 @@ export function completeCheckFindings(bundleRoot: string): readonly InspectorIss
  */
 export function bundleProblemCount(
   bundleRoot: string,
-): { problems: number; errors: number; notes: number; graphOnly: number; notChecked: NotCheckedCount | undefined } {
+): { problems: number; errors: number; notes: number; graphOnly: number; notChecked: NotCheckedCount | undefined; ignored: number } {
   const graphOnly = graphOnlyByBundle.get(bundleRoot) ?? { problems: 0, errors: 0, notes: 0 };
   const count = {
     problems: graphOnly.problems,
@@ -242,6 +249,7 @@ export function bundleProblemCount(
     notes: graphOnly.notes,
     graphOnly: graphOnly.problems + graphOnly.notes,
     notChecked: bundleNotChecked(bundleRoot),
+    ignored: ignoredByBundle.get(bundleRoot) ?? 0,
   };
   for (const stored of diagnosticsByBundle.get(bundleRoot)?.values() ?? []) {
     for (const { diagnostic } of stored) {
@@ -300,6 +308,7 @@ export function forgetBundleDiagnostics(
   loadedFilesByBundle.delete(bundleRoot);
   completeFindingsByBundle.delete(bundleRoot);
   notCheckedByBundle.delete(bundleRoot);
+  ignoredByBundle.delete(bundleRoot);
   forgetBundleFixes(bundleRoot);
 }
 
@@ -375,6 +384,8 @@ export async function updateBundleDiagnostics(
   let notChecked: NotCheckedCount | undefined;
   let checkFailed = false;
   const fixes = new Map<string, StoredFix[]>();
+  const ignorable = new Map<string, IgnorableFinding[]>();
+  let ignoredFindings: InspectorIssue[] = [];
   // When validation failed, what the CLI reported without a file is all there is.
   const cliGraphOnly = result.ok ? [] : cliDiagnosticsOf(result).filter((d) => !d.path);
   // A CLI recommendation with no file is a note, as the graph counts it (#1025).
@@ -389,12 +400,13 @@ export async function updateBundleDiagnostics(
       // Read file contents as the inspector panel does, so issues found in code
       // (e.g. a secret scope named by its resource key) also reach the Problems panel.
       graph = await checkedGraphOf(result, bundleRoot);
-      inspectorIssues = buildInspectorIssues(
+      const found = buildInspectorIssues(
         graph,
         result.data,
         result.issues ?? [],
         bundleRoot,
       );
+      ({ issues: inspectorIssues, ignored: ignoredFindings } = await applyIgnoreComments(found, { bundleRoot, graph, bundle: result.data }));
       // What wasn't checked is not a problem in the bundle: no row in the Problems panel (#979).
       const problems = oncePerNotebookLine(inspectorIssues.filter((issue) => !isNotChecked(issue)));
       // The structural preview: a job only a target writes is in no finding, as in the graph.
@@ -405,6 +417,7 @@ export async function updateBundleDiagnostics(
         bundleRoot,
         fixes,
         owners,
+        ignorable,
       );
       // The inspector's issues already hold every CLI diagnostic, with its code, so
       // the CLI's own copies would show each message twice.
@@ -431,6 +444,7 @@ export async function updateBundleDiagnostics(
   // A check that stopped part way keeps the last complete answer, as the counts do.
   if (notChecked) notCheckedByBundle.set(bundleRoot, notChecked);
   else if (!checkFailed) notCheckedByBundle.delete(bundleRoot);
+  if (!checkFailed) ignoredByBundle.set(bundleRoot, oncePerNotebookLine(ignoredFindings).length);
   // Update the include map with CLI-resolved paths
   if (result.ok) {
     const loaded = new Set<string>();
@@ -483,6 +497,7 @@ export async function updateBundleDiagnostics(
     }
     // Old quick fixes are unsafe once their source may have changed.
     fixes.clear();
+    ignorable.clear();
     const file = BUNDLE_FILE_NAMES.map((name) => path.join(bundleRoot, name)).find(existsSync) ?? path.join(bundleRoot, "databricks.yml");
     const diagnostic = new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), "The inspector could not finish checking this bundle. Earlier findings are out of date. Check the bundle again.", vscode.DiagnosticSeverity.Error);
     diagnostic.source = INSPECTOR_SOURCE;
@@ -491,7 +506,8 @@ export async function updateBundleDiagnostics(
     const previous = graphOnlyByBundle.get(bundleRoot);
     if (previous) Object.assign(graphOnly, previous);
   } else if (inspectorIssues) {
-    completeFindingsByBundle.set(bundleRoot, inspectorIssues);
+    // Ignored is not fixed: what these are compared with must not take it for that.
+    completeFindingsByBundle.set(bundleRoot, [...inspectorIssues, ...ignoredFindings]);
   }
   // A Databricks CLI that can't be found or run is not a fault in the bundle's files: the
   // status bar and the sidebar say it, so `databricks.yml` gets no error for it (#987).
@@ -518,7 +534,7 @@ export async function updateBundleDiagnostics(
   );
   publishFiles([...prevFiles, ...fresh.keys()], collection);
   graphOnlyByBundle.set(bundleRoot, graphOnly);
-  setBundleFixes(bundleRoot, fixes);
+  setBundleFixes(bundleRoot, fixes, ignorable);
   return graph;
 }
 

@@ -42,6 +42,7 @@ export default function Bootstrap() {
   const [bundleGraph, setBundleGraph] = useState(/** @type {import("../bundle/graph/bundleGraph").BundleGraph | null} */ (null));
   const [validationIssues, setValidationIssues] = useState(/** @type {import("../bundle/validateBundle").ValidationIssue[]} */ ([]));
   const [inspectorIssues, setInspectorIssues] = useState(/** @type {import("../bundle/issues").InspectorIssue[]} */ ([]));
+  const [ignoredIssues, setIgnoredIssues] = useState(/** @type {import("../bundle/issues").InspectorIssue[]} */ ([]));
   const [inspectedTarget, setInspectedTarget] = useState(/** @type {string | null} */ (null));
   const [inspectedTargetMode, setInspectedTargetMode] = useState(/** @type {string | null} */ (null));
   const [requestedTarget, setRequestedTarget] = useState(/** @type {string | null} */ (null));
@@ -98,6 +99,7 @@ export default function Bootstrap() {
         setInspectorIssues(
           Array.isArray(data.inspectorIssues) ? data.inspectorIssues : [],
         );
+        setIgnoredIssues(Array.isArray(data.ignoredIssues) ? data.ignoredIssues : []);
         setInspectedTarget(
           typeof data.inspectedTarget === "string" ? data.inspectedTarget : null,
         );
@@ -268,6 +270,7 @@ export default function Bootstrap() {
       graph={bundleGraph}
       validationIssues={validationIssues}
       inspectorIssues={inspectorIssues}
+      ignoredIssues={ignoredIssues}
       inspectedTarget={inspectedTarget}
       inspectedTargetMode={inspectedTargetMode}
       requestedTarget={requestedTarget}

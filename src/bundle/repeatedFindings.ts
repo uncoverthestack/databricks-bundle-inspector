@@ -18,9 +18,15 @@ const ABOUT_THE_NOTEBOOK = "run-target:";
 /** The id prefix of findings about a module that isn't uploaded. */
 const ABOUT_A_MODULE = "import-not-uploaded:";
 
+/** What findings about one module that isn't uploaded share, wherever it is imported; `undefined` for any other finding. */
+export function sameModuleKey(issue: InspectorIssue): string | undefined {
+  return issue.id.startsWith(ABOUT_A_MODULE) ? JSON.stringify([issue.kind, issue.title]) : undefined;
+}
+
 /** What makes two findings the same mistake; `undefined` for one that is always listed. */
 function mistakeOf(issue: InspectorIssue): string | undefined {
-  if (issue.id.startsWith(ABOUT_A_MODULE)) return JSON.stringify([issue.kind, issue.title]);
+  const module = sameModuleKey(issue);
+  if (module !== undefined) return module;
   if (!issue.file || !issue.id.startsWith(ABOUT_THE_NOTEBOOK)) return undefined;
   return JSON.stringify([issue.file, issue.line, issue.column, issue.severity, issue.kind, issue.title]);
 }

@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import type { InspectorIssueKind, IssueFix } from "../bundle/issues.js";
+import { ignoreCommentAbove } from "../bundle/ignoreComments.js";
 import { fixEdit } from "../bundle/quickFix.js";
 import { codeValue } from "../bundle/issueDocs.js";
 
@@ -18,13 +19,50 @@ export interface StoredFix extends IssueFix {
 // `Uri.toString()`, which gives one spelling of a Windows drive letter.
 const fixesByBundle = new Map<string, Map<string, StoredFix[]>>();
 
-/** Replaces the fixes a bundle offers with those from its latest check. */
-export function setBundleFixes(bundleRoot: string, fixes: Map<string, StoredFix[]>): void {
+/** A finding a comment can hide (#760), known by the diagnostic that shows it. */
+export type IgnorableFinding = Pick<StoredFix, "kind" | "line" | "message">;
+const ignorableByBundle = new Map<string, ReadonlyMap<string, readonly IgnorableFinding[]>>();
+
+/** Replaces the fixes a bundle offers, and the findings a comment can hide, with those from its latest check. */
+export function setBundleFixes(
+  bundleRoot: string,
+  fixes: Map<string, StoredFix[]>,
+  ignorable: ReadonlyMap<string, readonly IgnorableFinding[]> = new Map(),
+): void {
   fixesByBundle.set(bundleRoot, fixes);
+  ignorableByBundle.set(bundleRoot, ignorable);
 }
 
 export function forgetBundleFixes(bundleRoot: string): void {
   fixesByBundle.delete(bundleRoot);
+  ignorableByBundle.delete(bundleRoot);
+}
+
+const isAbout = (finding: IgnorableFinding, diagnostic: vscode.Diagnostic): boolean =>
+  finding.line === diagnostic.range.start.line &&
+  finding.message === diagnostic.message &&
+  finding.kind === codeValue(diagnostic.code);
+
+export const IGNORE_LINE_TITLE = "Ignore warnings on this line";
+
+/** Writes `# dabi-ignore` above each line that has a finding a comment can hide. */
+function ignoreActions(document: vscode.TextDocument, diagnostics: readonly vscode.Diagnostic[]): vscode.CodeAction[] {
+  const key = document.uri.toString();
+  const byLine = new Map<number, vscode.Diagnostic[]>();
+  for (const diagnostic of diagnostics) {
+    if (![...ignorableByBundle.values()].some((files) => files.get(key)?.some((finding) => isAbout(finding, diagnostic)))) continue;
+    const { line } = diagnostic.range.start;
+    byLine.set(line, [...(byLine.get(line) ?? []), diagnostic]);
+  }
+  return [...byLine].flatMap(([line, hidden]) => {
+    const comment = ignoreCommentAbove(document.uri.fsPath, document.getText(), line + 1);
+    if (comment === undefined) return [];
+    const action = new vscode.CodeAction(IGNORE_LINE_TITLE, vscode.CodeActionKind.QuickFix);
+    action.edit = new vscode.WorkspaceEdit();
+    action.edit.insert(document.uri, new vscode.Position(line, 0), comment);
+    action.diagnostics = hidden;
+    return [action];
+  });
 }
 
 /** A fix and the fixes of the bundle it came from. */
@@ -38,12 +76,7 @@ function storedFixFor(uri: vscode.Uri, diagnostic: vscode.Diagnostic): FoundFix 
   for (const [bundleRoot, fixes] of fixesByBundle) {
     const match = fixes
       .get(uri.toString())
-      ?.find(
-        (fix) =>
-          fix.line === diagnostic.range.start.line &&
-          fix.message === diagnostic.message &&
-          fix.kind === codeValue(diagnostic.code),
-      );
+      ?.find((fix) => isAbout(fix, diagnostic));
     if (match) return { fix: match, bundleRoot, bundleFixes: fixes };
   }
   return undefined;
@@ -81,7 +114,8 @@ export const QUICK_FIX_APPLIED_COMMAND = "databricksBundleInspector.quickFixAppl
 
 /**
  * Offers the inspector's fixes in the Quick Fix menu (the light bulb), only while the
- * file still holds the value the check read, at the place it read it.
+ * file still holds the value the check read, at the place it read it. Below them, in code files
+ * too, an entry that ignores the line's warnings.
  */
 export class InspectorQuickFixProvider implements vscode.CodeActionProvider {
   async provideCodeActions(
@@ -89,6 +123,9 @@ export class InspectorQuickFixProvider implements vscode.CodeActionProvider {
     _range: vscode.Range,
     context: vscode.CodeActionContext,
   ): Promise<vscode.CodeAction[]> {
+    const ignore = ignoreActions(document, context.diagnostics);
+    // The fixes replace YAML values; code gets no edit but the comment.
+    if (document.languageId !== "yaml") return ignore;
     const actions: vscode.CodeAction[] = [];
     const fixAllOffered = new Set<string>();
     for (const diagnostic of context.diagnostics) {
@@ -123,7 +160,7 @@ export class InspectorQuickFixProvider implements vscode.CodeActionProvider {
       const all = await fixAllAction(document, found, diagnostic);
       if (all) actions.push(all);
     }
-    return actions;
+    return [...actions, ...ignore];
   }
 }
 

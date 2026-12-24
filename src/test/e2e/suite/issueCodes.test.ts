@@ -334,6 +334,51 @@ export function issueCodesSuite() {
       }
     });
 
+    it("ignores a line's warnings from the light bulb, in the YAML and in a notebook, and still counts them (#760)", async function () {
+      const code = vscode.Uri.file(path.join(path.dirname(bundle.fsPath), "src/etl.py"));
+      const files = await Promise.all([resource, code].map(async (uri) => {
+        const document = await vscode.workspace.openTextDocument(uri);
+        return { uri, document, original: document.getText() };
+      }));
+      async function write(uri: vscode.Uri, text: string): Promise<void> {
+        const { document } = files.find((file) => file.uri === uri)!;
+        const edit = new vscode.WorkspaceEdit();
+        edit.replace(uri, new vscode.Range(0, 0, document.lineCount, 0), text);
+        await vscode.workspace.applyEdit(edit);
+        await document.save();
+      }
+      const inGraph = async () => (await vscode.commands.executeCommand<{ ignoredIssues?: Array<{ kind: string }> }>(
+        "databricksBundleInspector.test.graphData",
+      ))?.ignoredIssues?.map((issue) => issue.kind) ?? [];
+      async function ignoreFinding(uri: vscode.Uri, kind: string): Promise<string> {
+        await idle();
+        const { range } = finding(uri, kind)!;
+        const actions = await quickFixesWith("Ignore warnings on this line", uri, range);
+        // Below any fix: hiding is never the first choice.
+        assert.equal(actions.at(-1)?.title, "Ignore warnings on this line");
+        await vscode.workspace.applyEdit(actions.at(-1)!.edit!);
+        const { document } = files.find((file) => file.uri === uri)!;
+        await document.save();
+        await waitFor(() => !finding(uri, kind), `${kind} leaves the Problems panel`);
+        await idle();
+        assert.ok(!finding(uri, "unused_ignore_comment"));
+        return document.lineAt(range.start.line).text;
+      }
+      try {
+        assert.equal(await ignoreFinding(resource, "notebook_missing_extension"), "            # dabi-ignore");
+        await waitFor(async () => (await inGraph()).join() === "notebook_missing_extension", "the graph to list it as ignored");
+
+        await write(resource, files[0]!.original.replace("../src/etl", "../src/etl.py"));
+        await write(code, '# Databricks notebook source\nregion = dbutils.widgets.get("region")\n');
+        await waitFor(() => Boolean(finding(code, "widget_not_set")), "the widget finding");
+        assert.equal(await ignoreFinding(code, "widget_not_set"), "# dabi-ignore");
+        await waitFor(async () => (await inGraph()).join() === "widget_not_set", "the graph to list the widget as ignored");
+      } finally {
+        for (const { uri, original } of files) await write(uri, original);
+        await waitFor(() => Boolean(finding(resource, "notebook_missing_extension")), "original fixture restored");
+      }
+    });
+
     it("rejects stale Quick Fixes after unsaved edits and leaves repeated text in comments alone", async function () {
       for (const example of [
         { uri: bundle, kind: "include_matches_nothing", prefix: "  - ", oldValue: "resource/*.yml", newValue: "resources/*.yml" },
