@@ -1,0 +1,17 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      parameters: [{ name: days, default: "1" }]
+      tasks:
+        - task_key: report
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              day: "{{(job.start_time - {{job.parameters.days}}.days).iso_date}}"

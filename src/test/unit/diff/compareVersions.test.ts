@@ -387,6 +387,80 @@ describe("what a deployment may do", () => {
     ])("%s", (_name, before, after, expected) => expect(warnings(before, after)).toEqual(expected));
   });
 
+  // What the CLI does with these, and many more, is asked of it in `recreatedByReference.integration.test.ts`.
+  describe("a resource that takes a value from another one (#1232)", () => {
+    const REFERS = 'name: v, catalog_name: "${resources.schemas.s.catalog_name}", schema_name: "${resources.schemas.s.name}"';
+    const bundle = (schema: string, volume = REFERS, more = "") => `${more}resources:\n  schemas: { s: { ${schema} } }\n  volumes:\n    v: { ${volume} }\n${TARGETS}`;
+    const told = (before: string, after: string, more?: Partial<VersionsToCompare>) => compare(before, after, more).changes.filter(({ resource }) => resource.type !== "schemas");
+
+    test("has the old and new value, the line that refers to it, and which resource is behind it", () => {
+      expect(told(bundle("name: s, catalog_name: one"), bundle("name: s, catalog_name: two"))).toEqual([
+        {
+          resource: { type: "volumes", key: "v" }, layer: "names", change: "changed", path: ["catalog_name"], before: "one", after: "two",
+          follows: { type: "schemas", key: "s" }, warning: "mayBeRecreated", targets: ["dev", "prod"], location: { version: "new", file: "databricks.yml", line: 4, column: 19 },
+        },
+      ]);
+    });
+
+    test("an edited variable behind the other resource is behind this one too", () => {
+      const at = (catalog: string) => bundle('name: s, catalog_name: "${var.c}"', REFERS, `variables: { c: { default: ${catalog} } }\n`);
+      expect(told(at("one"), at("two"))).toMatchObject([{ path: ["catalog_name"], onlyVariables: true, variables: [{ name: "c", location: { line: 1 } }], follows: { key: "s" } }]);
+    });
+
+    test("one target only", () => {
+      const at = (catalog: string) => bundle("name: s, catalog_name: one").replace("prod: {}", `prod: { resources: { schemas: { s: { catalog_name: ${catalog} } } } }`);
+      expect(told(at("two"), at("three"))).toMatchObject([{ before: "two", after: "three", targets: ["prod"], warning: "mayBeRecreated" }]);
+    });
+
+    test("what the CLI only knows at a deploy has no old and new value", () => {
+      const at = (id: string) => `resources:\n  postgres_projects: { p: { project_id: ${id} } }\n  postgres_branches: { b: { branch_id: dev, parent: "\${resources.postgres_projects.p.id}" } }\n${TARGETS}`;
+      const [, branch] = compare(at("one"), at("two")).changes;
+      expect(branch).toMatchObject({ resource: { type: "postgres_branches" }, path: ["parent"], follows: { type: "postgres_projects", key: "p" }, warning: "mayBeRecreated" });
+      expect(branch).not.toHaveProperty("before");
+      expect(branch).not.toHaveProperty("after");
+    });
+
+    test("the resource named is the one that changed, not one in between", () => {
+      const at = (catalog: string) => `resources:\n  schemas:\n    a: { name: a, catalog_name: ${catalog} }\n    b: { name: b, catalog_name: "\${resources.schemas.a.catalog_name}" }\n  volumes: { v: { name: v, catalog_name: "\${resources.schemas.b.catalog_name}", schema_name: b } }\n${TARGETS}`;
+      expect(compare(at("one"), at("two")).changes.map(({ resource, follows }) => [resource.key, follows?.key])).toEqual([["a", undefined], ["b", "a"], ["v", "a"]]);
+    });
+
+    test("not a setting that only updates the resource, nor one that was edited too, which is told as an edit", () => {
+      const commented = (schema: string, volume: string) => bundle(schema, `name: v, catalog_name: ${volume}, schema_name: x, comment: "\${resources.schemas.s.catalog_name}"`);
+      expect(told(commented("name: s, catalog_name: one", "c"), commented("name: s, catalog_name: two", "c"))).toEqual([]);
+      for (const written of ["two", "three"]) {
+        const [edited, ...others] = told(bundle("name: s, catalog_name: one"), bundle("name: s, catalog_name: two", REFERS.replace("${resources.schemas.s.catalog_name}", written)));
+        expect(edited).toMatchObject({ path: ["catalog_name"], after: written, warning: "mayBeRecreated" });
+        expect([edited!.follows, others]).toEqual([undefined, []]);
+      }
+    });
+
+    test("a guard on it stops the deploy", () => {
+      const guarded = `${REFERS}, lifecycle: { prevent_destroy: true }`;
+      expect(told(bundle("name: s, catalog_name: one", guarded), bundle("name: s, catalog_name: two", guarded))).toMatchObject([{ warning: "mayStopDeploy" }]);
+    });
+
+    test.each(["id", "catalog_name"])("resources that take their %s from each other, or from one that isn't there, end nowhere", (field) => {
+      const from = (key: string) => `catalog_name: "\${resources.schemas.${key}.${field}}"`;
+      const circle = (more: string) => `resources:\n  schemas:\n    a: { name: a, ${from("b")}${more} }\n    b: { name: b, ${from("a")} }\n    c: { name: c, ${from("gone")} }\n    d: { name: d, ${from("d")} }\n${TARGETS}`;
+      expect(compare(circle(""), circle(", comment: x")).changes).toMatchObject([{ path: ["comment"] }]);
+    });
+
+    test("each reference is followed once, however often it is written", () => {
+      const twice = (key: string) => `"\${resources.schemas.${key}.catalog_name}\${resources.schemas.${key}.catalog_name}"`;
+      const others = Array.from({ length: 40 }, (_, index) => `    s${index + 1}: { name: n, catalog_name: ${twice(`s${index}`)} }`).join("\n");
+      const at = (catalog: string) => `resources:\n  schemas:\n    s0: { name: n, catalog_name: ${catalog} }\n${others}\n${TARGETS}`;
+      expect(compare(at("one"), at("two")).changes.filter(({ follows }) => follows?.key === "s0")).toHaveLength(40);
+    });
+
+    test("no value of a secret in it", () => {
+      const at = (value: string) => `resources:\n  secrets: { k: { name: k, catalog_name: c, schema_name: s, value: ${value} } }\n  schemas: { s: { name: s, catalog_name: ${value} } }\n  volumes: { v: { ${REFERS} } }\n${TARGETS}`;
+      const result = compare(at("hunter1"), at("hunter2"));
+      expect(result.changes.filter(({ resource }) => resource.type === "volumes")).toMatchObject([{ valueHidden: true }]);
+      expect(JSON.stringify(result)).not.toContain("hunter");
+    });
+  });
+
   describe("a set of materialized features is created again", () => {
     const set = (...features: string[]) => `resources: { materialization_sets: { s: { materialized_features: [${features.join(", ")}] } } }\n${TARGETS}`;
     const one = (more = "") => `{ feature_name: c.s.one${more} }`;

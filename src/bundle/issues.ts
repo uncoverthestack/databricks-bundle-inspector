@@ -1641,6 +1641,7 @@ function jobStructureIssues(graph: BundleGraph): InspectorIssue[] {
               finding.kind === "multiple_trigger_types" ||
               // The task runs with the reference's text instead of its value (#1124).
               finding.kind === "reference_needs_backticks" ||
+              finding.kind === "date_arithmetic_passed_as_text" ||
               // A value passed when the job is run replaces the default (#919).
               finding.kind === "condition_default_not_number" ||
               // Deploys and runs, comparing against "" (#916).

@@ -1020,6 +1020,81 @@ ${where === "notebook"
   });
 });
 
+// Live, CLI v1.33.0, 2026-12-24, two deploys each: deploy reads references in these three settings
+// of an AI Function task, with the same messages as elsewhere. The correct job deploys and runs.
+describe("references in an AI Function task (#1214)", () => {
+  const ai = (table: string, more = "") =>
+    `{ ai_classify: { version: "2.1", inline_labels: { labels: [{ name: urgent }, { name: normal }] } }, delta_table: { input_column: response${table} }, output: { catalog: main, schema: ai${more} } }`;
+  const job = (task: string, { first = "first", dependsOn, parameters = "[]" }: { first?: string; dependsOn?: string; parameters?: string } = {}) => `resources:
+  jobs:
+    j:
+      parameters: ${parameters}
+      tasks:
+        - task_key: ${first}
+          ai_function_task: ${ai(", table_name: main.ai.tickets")}
+        - task_key: second
+          depends_on: ${dependsOn ?? `[{ task_key: ${first} }]`}
+          ${task}
+`;
+  const second = (table: string, more?: string) => `ai_function_task: ${ai(table, more)}`;
+
+  test.each([
+    ["the table", second(', table_name: "{{tasks.frist.output.table_name}}"')],
+    ["the column", second(', table_name: a.b.c').replace("input_column: response", 'input_column: "{{tasks.frist.output.table_name}}"')],
+    ["an ID column", second(', table_name: a.b.c, merge_key_columns: ["{{tasks.frist.output.table_name}}"]')],
+    ["a task value", second(', table_name: "{{tasks.frist.values.x}}"')],
+    ["inside a loop", `for_each_task: { inputs: "[1]", task: { task_key: inner, ${second(', table_name: "{{tasks.frist.output.table_name}}"')} } }`],
+  ])("a misspelled task in %s fails deploy", (_where, task) => {
+    const findings = check(job(task));
+    expect(summary(findings)).toEqual(['unknown_task_reference @10: Task reference names "frist", which is not in this job, so deploy may fail. Did you mean "first"?']);
+    expect(findings[0]!.fixHint).toContain("Task 'frist' does not exist.");
+  });
+
+  test("an output table of a task it doesn't run after fails deploy, also in a notebook's parameters", () => {
+    for (const task of [second(', table_name: "{{tasks.first.output.table_name}}"'), 'notebook_task: { notebook_path: ./nb.py, base_parameters: { t: "{{tasks.first.output.table_name}}" } }']) {
+      const findings = check(job(task, { dependsOn: "[]" }));
+      expect(summary(findings)).toEqual([
+        'task_reference_not_upstream @10: Add "first" to depends_on: task "second" reads its output.table_name without running after it, so deploy may fail.',
+      ]);
+      expect(findings[0]!.fixHint).toContain("Task 'first' must be a dependency of task 'second'.");
+    }
+  });
+
+  test("its own output table fails deploy", () => {
+    expect(summary(check(job(second(', table_name: "{{tasks.second.output.table_name}}"'))))).toEqual([
+      'task_reference_not_upstream @10: Task "second" reads its own output.table_name, so deploy may fail.',
+    ]);
+  });
+
+  test("a job parameter that isn't declared, or has a dot, fails deploy", () => {
+    expect(kinds(check(job(second(', table_name: "{{job.parameters.nope}}"'))))).toEqual(["unknown_job_parameter"]);
+    expect(kinds(check(job(second(', table_name: "{{job.parameters.a.b}}"'), { parameters: "[{ name: a.b, default: x }]" })))).toEqual(["job_parameter_reference_with_dot"]);
+    expect(kinds(check(job(second(', table_name: "{{input}}"'))))).toEqual(["input_outside_for_each"]);
+  });
+
+  test("a hyphen without backticks is passed on as text, also when a job parameter is called table_name", () => {
+    const task = second(', table_name: "{{tasks.fir-st.output.table_name}}"');
+    expect(kinds(check(job(task, { first: "fir-st" })))).toEqual(["reference_needs_backticks"]);
+    expect(kinds(check(job(task, { first: "fir-st", parameters: "[{ name: table_name, default: x }]" })))).toEqual(["reference_needs_backticks"]);
+    expect(check(job(second(', table_name: "{{tasks.`fir-st`.output.table_name}}"'), { first: "fir-st" }))).toEqual([]);
+  });
+
+  test("near miss (unknown_task_reference, task_reference_not_upstream): a correct chain, direct, indirect and in a loop", () => {
+    const table = ', table_name: "{{tasks.first.output.table_name}}"';
+    expect(check(job(second(table)))).toEqual([]);
+    expect(check(job(`for_each_task: { inputs: "[1]", task: { task_key: inner, ${second(table)} } }`))).toEqual([]);
+    expect(check(job(second(', table_name: "{{job.parameters.t}}"'), { parameters: "[{ name: t, default: a.b.c }]" }))).toEqual([]);
+    const indirect = job(second(table), { dependsOn: "[{ task_key: mid }]" }) + `        - task_key: mid\n          depends_on: [{ task_key: first }]\n          ${NB}\n`;
+    expect(check(indirect)).toEqual([]);
+  });
+
+  test("near miss: where deploy doesn't read references, nothing is said", () => {
+    const table = ", table_name: a.b.c";
+    expect(check(job(second(table, ', table: "{{tasks.frist.output.table_name}}"')))).toEqual([]);
+    expect(check(job(second(table).replace("inline_labels", 'instructions: "Use {{tasks.frist.output.table_name}}", inline_labels')))).toEqual([]);
+  });
+});
+
 describe("isReferenceFieldPath (#926)", () => {
   // Must name the fields referenceFields reads, so a task value of a missing task there is
   // reported once, by unknown_task_reference, and elsewhere by task_value_unknown_task.
@@ -1033,10 +1108,14 @@ describe("isReferenceFieldPath (#926)", () => {
     "sql_task.parameters.p",
     "dbt_task.commands[0]",
     "for_each_task.inputs",
+    "ai_function_task.delta_table.table_name",
+    "ai_function_task.delta_table.input_column",
+    "ai_function_task.delta_table.merge_key_columns[0]",
+    "for_each_task.task.ai_function_task.delta_table.table_name",
     "for_each_task.task.notebook_task.base_parameters.p",
   ])("%s is read", (path) => expect(isReferenceFieldPath(path)).toBe(true));
 
-  test.each(["description", "notebook_task.notebook_path", "run_job_task.job_parameters.p", "for_each_task.task.for_each_task.inputs"])(
+  test.each(["description", "ai_function_task.output.table", "ai_function_task.ai_classify.instructions", "notebook_task.notebook_path", "run_job_task.job_parameters.p", "for_each_task.task.for_each_task.inputs"])(
     "%s is not",
     (path) => expect(isReferenceFieldPath(path)).toBe(false),
   );
@@ -1401,6 +1480,77 @@ describe("a job_completion trigger beside another type (#1215)", () => {
 
   test("near miss (multiple_trigger_types): each type in its own entry of triggers", () => {
     expect(job(["triggers:", "  - periodic: { interval: 1, unit: DAYS }", `  - ${COMPLETION}`])).toEqual([]);
+  });
+});
+
+// Every field was deployed live on CLI v1.33.0, 2026-12-24, and what a task got was read back.
+describe("date arithmetic a job can't work out (#1216)", () => {
+  const TEXT = "{{job.start_time - 1.day.iso_date}}";
+  const REFUSED = "{{(job.start_time - 1day).iso_date}}";
+  const RIGHT = "{{(job.start_time - 1.day).iso_date}}";
+  const job = (task: string, parameters = "") => check(`resources:\n  jobs:\n    j:\n${parameters}      tasks:\n        - task_key: t\n          ${task}\n`);
+  const FIELDS = (value: string): [string, string][] => [
+    ["a notebook parameter", `notebook_task: { notebook_path: ./a, base_parameters: { d: "${value}" } }`],
+    ["a Python script's parameter", `spark_python_task: { python_file: ./a.py, parameters: ["${value}"] }`],
+    ["a SQL parameter", `sql_task: { warehouse_id: w, file: { path: ./a.sql }, parameters: { d: "${value}" } }`],
+    ["a wheel's parameter", `python_wheel_task: { package_name: a, entry_point: b, parameters: ["${value}"] }`],
+    ["a wheel's named parameter", `python_wheel_task: { package_name: a, entry_point: b, named_parameters: { d: "${value}" } }`],
+    ["a dbt command", `dbt_task: { commands: ["dbt run --vars ${value}"] }`],
+    ["a loop's inner task", `for_each_task: { inputs: "[1]", task: { task_key: i, notebook_task: { notebook_path: ./a, base_parameters: { d: "${value}" } } } }`],
+  ];
+
+  test.each(FIELDS(TEXT))("%s gets the text", (_field, task) => {
+    expect(summary(job(task))).toEqual([`date_arithmetic_passed_as_text @6: ${TEXT} may be passed on as plain text, not as a date. Did you mean ${RIGHT}?`]);
+  });
+
+  test.each(FIELDS(REFUSED))("deploy refuses %s", (_field, task) => {
+    expect(summary(job(task))).toEqual([`invalid_date_arithmetic @6: ${REFUSED} may make deploy fail: Databricks can't work out this date. Did you mean ${RIGHT}?`]);
+  });
+
+  test.each(FIELDS(RIGHT))("near miss (invalid_date_arithmetic, date_arithmetic_passed_as_text): the right form in %s", (_field, task) => {
+    expect(job(task)).toEqual([]);
+  });
+
+  test.each(["left", "right"])("a condition's %s side refuses the text too", (side) => {
+    const findings = job(`condition_task: { op: EQUAL_TO, ${side}: "${TEXT}", ${side === "left" ? "right" : "left"}: x }`);
+    expect(kinds(findings)).toEqual(["invalid_date_arithmetic"]);
+    expect(findings[0]!.fixHint).toBe(`Write ${RIGHT}. Deploy fails with "'${TEXT}' is unknown."`);
+  });
+
+  test("a Run Job parameter deploys: the other job gets the text, or the run fails", () => {
+    const call = (value: string) => job(`run_job_task: { job_id: 1, job_parameters: { d: "${value}" } }`)[0]!;
+    expect([call(TEXT).kind, call(REFUSED).kind]).toEqual(["date_arithmetic_passed_as_text", "invalid_date_arithmetic"]);
+    expect(call(REFUSED).title).toContain("may make the run fail");
+    expect(call(REFUSED).fixHint).toContain('Deploy passes, then task "t" fails with "Unexpected error while resolving references".');
+    expect(job(`run_job_task: { job_id: 1, job_parameters: { d: "${RIGHT}" } }`)).toEqual([]);
+  });
+
+  test("a job parameter's default is read too, on its own line", () => {
+    const defaults = (value: string) => job("notebook_task: { notebook_path: ./a }", `      parameters:\n        - name: day\n          default: "${value}"\n`);
+    expect(defaults(TEXT).map(({ kind, taskKey, location }) => [kind, taskKey, location?.line])).toEqual([["date_arithmetic_passed_as_text", undefined, 6]]);
+    expect(kinds(defaults(REFUSED))).toEqual(["invalid_date_arithmetic"]);
+    expect(defaults(RIGHT)).toEqual([]);
+  });
+
+  test("near miss (date_arithmetic_passed_as_text): a job parameter of the same name replaces the text; deploy still refuses a refused form", () => {
+    const named = (value: string) => job(`notebook_task: { notebook_path: ./a, base_parameters: { d: "${value}" } }`, "      parameters: [{ name: d, default: x }]\n");
+    expect(named(TEXT)).toEqual([]);
+    expect(kinds(named(REFUSED))).toEqual(["invalid_date_arithmetic"]);
+  });
+
+  test("the same mistake in two parameters of a task is told once, and the fix fits the mistake", () => {
+    const hint = (value: string) => job(`notebook_task: { notebook_path: ./a, base_parameters: { d: "${value}", e: "${value}" } }`).map(({ fixHint }) => fixHint);
+    expect(hint("{{job.parameters.x - 1.day}}")).toEqual([expect.stringMatching(/^Read the job parameter in the task's code and shift the date there/)]);
+    expect(hint("{{(job.start_time - {{job.id}}.days).iso_date}}")).toEqual([expect.stringMatching(/^Write the number itself/)]);
+    expect(hint("{{(job.start_time - 1.day - 1.hour).iso_date}}")).toEqual([expect.stringMatching(/^Write it like \{\{\(job\.start_time - 1\.day\)\.iso_date\}\}/)]);
+  });
+
+  test("near miss: a reference inside a loop's list is told once, by the loop's own finding", () => {
+    for (const value of [TEXT, REFUSED]) expect(kinds(job(`for_each_task: { inputs: '["${value}"]', task: { task_key: i, notebook_task: { notebook_path: ./a } } }`))).toEqual(["for_each_inputs_not_array"]);
+  });
+
+  test("near miss: a task's description is only text", () => {
+    expect(job(`description: "${REFUSED}"\n          notebook_task: { notebook_path: ./a }`)).toEqual([]);
   });
 });
 

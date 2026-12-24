@@ -4,6 +4,7 @@
  * bundle comes, changes or goes can be tested directly.
  */
 import path from "path";
+import { bundleThatLoaded } from "../bundle/resourceFiles.js";
 import { BundleChecks } from "./bundleCheckState.js";
 import { BundleWatches, type WatchFiles } from "./bundleWatches.js";
 import { PanelInspectionState } from "./panelInspectionState.js";
@@ -31,6 +32,17 @@ export class BundleSession {
     if (this.lastInView === bundleRoot) this.lastInView = undefined;
     this.checks.forget(bundleRoot);
     this.watches.forget(bundleRoot);
+  }
+
+  /**
+   * The bundle a file belongs to: the deepest one that loaded it, by its last successful check.
+   * A bundle with no such check yet (still running, or failed) has no list, so its `include`
+   * entries speak for it: else an outer bundle that loads the same file would take it (#1228).
+   */
+  bundleOfFile(filePath: string, loadedFiles: ReadonlyMap<string, ReadonlySet<string>>): string | undefined {
+    const loaded = bundleThatLoaded(filePath, loadedFiles, (root) => this.watches.ignoresCase(root));
+    const unchecked = this.watches.bundleIncluding(filePath, (root) => !loadedFiles.has(root));
+    return [loaded, unchecked].filter((root) => root !== undefined).sort((a, b) => b.length - a.length)[0];
   }
 
   /** The user is looking at this bundle: its graph was just opened. */

@@ -623,6 +623,16 @@ Not compared:
 - Notebooks and other files may still use the old name of schema raw. Search for it there.`);
 });
 
+test("the copied text says that another target has something to check before a deploy", async () => {
+  const bundle = (catalog: string) => `variables: { c: { default: dev } }
+resources: { schemas: { raw: { name: raw, catalog_name: "\${var.c}" } } }
+targets: { dev: {}, prod: { variables: { c: ${catalog} } } }
+`;
+  const { changes, settings, more } = await changedBundle(bundle("one"), bundle("two"), { target: "dev" });
+  const text = changesAsText({ bundleName: "shop", comparedWith: "main", target: "dev", allTargets: 2, changes, settings, more, notes: [], noChanges: "No settings changed" });
+  expect(text.split("\n").at(-1)).toBe("- Target prod has 1 more change, 1 to check before you deploy");
+});
+
 test("a text with several lines stays in its bullet", async () => {
   const text = (description: string) => job(`description: ${JSON.stringify(description)}`);
   const { changes } = await changedBundle(text("Loads sales\n# Owner\nme\n"), text("Loads sales\r\n\r\n- daily\n"));
@@ -790,5 +800,41 @@ ${job("kept_job", "environment_key: e")}${job("task_job", "environment_key: e")}
       "idle_job/main": "No longer used by idle_job. Part of the job, not a separate cluster.",
     });
     expect(changes.filter(({ check }) => check?.tag === "may be deleted").map(({ owner }) => owner).sort()).toEqual(["resources.clusters.own", "resources.jobs.gone_job"]);
+  });
+});
+
+describe("a resource that only follows another one (#1232)", () => {
+  const bundle = (catalog: string, volumes: string[], text = catalog) => `variables: { c: { default: ${catalog} } }
+resources:
+  schemas: { raw: { name: raw, catalog_name: "${text}", comment: ${catalog} } }
+  volumes: { ${volumes.map((key) => `${key}: { name: ${key}, catalog_name: "\${resources.schemas.raw.catalog_name}", schema_name: raw }`).join(", ")} }
+targets: { dev: {}, prod: {} }
+`;
+  const texts = (changes: Parameters<typeof checksOf>[0]) => changesAsText({ bundleName: "shop", comparedWith: "main", target: null, allTargets: 2, changes, settings: [], more: [], notes: [], noChanges: "" }).split("\n").slice(2);
+
+  test("is told, with what it follows, and is no edit", async () => {
+    const { changes } = await changedBundle(bundle("one", ["files"]), bundle("two", ["files"]));
+    expect(countEdits(changes)).toBe(2);
+    expect(texts(changes)).toEqual([
+      "- schema raw: catalog_name changed: ~~one~~ → two. The next deploy may delete and recreate this schema.",
+      "- volume files: catalog_name changed: ~~one~~ → two, from schema raw. The next deploy may delete and recreate this volume.",
+      "- schema raw: comment changed: ~~one~~ → two",
+    ]);
+    const files = changes.filter(({ owner }) => owner === "resources.volumes.files");
+    expect(markOf(changes, files, "resources.volumes.files")).toEqual({ count: 0, via: "via raw", tag: "may be recreated", isNew: false, gone: false });
+    expect(changedFiles(changes)).toEqual([{ file: "databricks.yml", count: 2 }]);
+    // Among what to look at first, beside the edits.
+    expect(editedFirst(changes)).toEqual(changes);
+  });
+
+  test("several of them are one warning", async () => {
+    const { changes } = await changedBundle(bundle("one", ["a", "b", "d"]), bundle("two", ["a", "b", "d"]));
+    expect(checksOf(changes)).toMatchObject([{ owner: "resources.schemas.raw" }, { cause: "schema raw", variables: [], does: "mayBeRecreated", isAlike: { words: true, values: true }, boxes: ["resources.volumes.a", "resources.volumes.b", "resources.volumes.d"] }]);
+    expect(texts(changes)[1]).toBe("- schema raw: catalog_name changed: ~~one~~ → two. The next deploy may delete and recreate 3 volumes (a, b, d).");
+  });
+
+  test("with an edited variable behind all of it, there is one warning for the variable", async () => {
+    const { changes } = await changedBundle(bundle("one", ["a", "b"], "${var.c}"), bundle("two", ["a", "b"], "${var.c}"));
+    expect(checksOf(changes)).toMatchObject([{ cause: "variable c", variables: [{ name: "c" }], kinds: [{ kind: "schema", resources: [{ ownerKey: "raw" }] }, { kind: "volume", resources: [{ ownerKey: "a" }, { ownerKey: "b" }] }] }]);
   });
 });

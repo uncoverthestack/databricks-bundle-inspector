@@ -1,0 +1,19 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: report
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              day: "{{(job.start_time - 1.day).iso_date}}"
+              no_spaces: "{{(job.start_time-1.day).iso_date}}"
+              trigger: "{{(job.trigger.time + 2.weeks).iso_datetime}}"
+              in_text: "day={{(job.start_time - 3.months).month}}/x"

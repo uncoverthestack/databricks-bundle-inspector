@@ -1,6 +1,6 @@
 // @ts-check
 import { useState } from "react";
-import { changedFiles, checksOf, countEdits, filesNamed, foldAlike, joinedWords, linesOf, onlyWords, resourceLines, variableWords } from "../../bundle/diff/words/bundleChanges";
+import { causeWords, changedFiles, checksOf, countEdits, filesNamed, foldAlike, joinedWords, linesOf, onlyWords, resourceLines, variableWords } from "../../bundle/diff/words/bundleChanges";
 import { KIND_WORDS, plural, sentenceOf } from "../../bundle/diff/words/changeWords";
 import { taskWords } from "../lib/overviewView";
 import { Before, LineCount, MoreButton, OldNew, OpenDiff } from "./ChangeBits";
@@ -132,6 +132,7 @@ export function ChangeCard({ change, allTargets, onOpenLocation, place, onPick, 
         )}
         <Values change={change} />
         {change.variables && <div className="text-[11px] text-fg-soft">From the {variableWords(change.variables)}</div>}
+        {!change.variables && change.follows && <div className="text-[11px] text-fg-soft">From {causeWords(change)}</div>}
         {change.note && <div className="text-[11px] text-fg-soft">{change.note}</div>}
         {check && <div className="mt-0.5 text-[11px] leading-snug text-fg-soft">{check.text}</div>}
         {/* In VS Code's own colours for code, which has a background of its own. */}
@@ -363,16 +364,16 @@ function BundleSettings({ settings, openLists, ...row }) {
   );
 }
 
-/** One warning for all that one edited variable does to several resources, with each of them by name. */
+/** One warning for all that one edited variable, or one changed resource, does to several others, with each of them by name. */
 /** @param {{ check: import("../../bundle/diff/words/bundleChanges").JoinedCheck, boxLabel: (box: string) => string, openLists: OpenLists, onPick: (change: PlacedChange) => void, onOpenLocation: OpenLocation, allTargets: number }} props */
 function JoinedCard({ check, boxLabel, openLists, onPick, onOpenLocation, allTargets }) {
-  const { id, list, boxes, variables, isAlike, kinds } = check;
+  const { id, list, boxes, cause, variables, isAlike, kinds } = check;
   const first = /** @type {PlacedChange} */ (list[0]);
   return (
     <div className={`${CARD} ${WARNING}`} data-joined-check={boxes.length}>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5 wrap-anywhere">
         <div className="flex flex-wrap items-baseline gap-x-2">
-          <span className="text-xs font-semibold text-fg">{asTitle(variableWords(variables))}</span>
+          <span className="text-xs font-semibold text-fg">{asTitle(cause)}</span>
           <Only change={first} allTargets={allTargets} />
         </div>
         {isAlike.values ? <Text change={first} /> : isAlike.words && !sentenceOf(first).holdsValue && <span className="text-xs text-fg-soft"><Words change={first} /></span>}

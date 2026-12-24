@@ -41,7 +41,7 @@ import {
 } from "./databricksCli/profiles.js";
 import { isOlderThanSupported, MIN_SUPPORTED_CLI_VERSION, telemetryCliVersion } from "./databricksCli/parsing.js";
 import { getBundleDirFromEditor } from "./bundle/bundleContext.js";
-import { bundleThatLoaded, resourceAtLine, type GraphResource } from "./bundle/resourceFiles.js";
+import { resourceAtLine, type GraphResource } from "./bundle/resourceFiles.js";
 import { folderIgnoresCase } from "./bundle/pathCase.js";
 import {
   BUNDLE_FILE_GLOB,
@@ -252,19 +252,11 @@ export function activate(extensionContext: vscode.ExtensionContext) {
 
   const statusBarBundle = () => session.bundleInView(vscode.window.activeTextEditor?.document.uri.fsPath);
 
-  /**
-   * The bundle an editor's file belongs to: the bundle file itself, or a file the bundle's
-   * last check loaded through `include`, by the CLI's own list. Without such a check, a file
-   * its `include` entries select.
-   */
+  /** The bundle an editor's file belongs to: the bundle file itself, or a file the bundle includes. */
   function bundleOfEditor(editor: vscode.TextEditor | undefined): string | undefined {
     const filePath = editor?.document.uri.scheme === "file" ? editor.document.fileName : undefined;
     if (!filePath) return undefined;
-    return (
-      getBundleDirFromEditor(editor) ??
-      bundleThatLoaded(filePath, bundleLoadedFiles(), (root) => session.watches.ignoresCase(root)) ??
-      session.watches.bundleIncluding(filePath)
-    );
+    return getBundleDirFromEditor(editor) ?? session.bundleOfFile(filePath, bundleLoadedFiles());
   }
 
   // Shows Inspect on a resource file. One key for the file in front, set here, because the
@@ -605,6 +597,10 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       bundlesSearched();
       renderStatusBar();
       check.bundleAtRoot = localFolders.some((folder) => allRoots.includes(folder.uri.fsPath));
+      // All watched before the first is checked: a file two of them include is the deeper one's (#1228).
+      for (const bundleRoot of allRoots.slice(0, MAX_BUNDLES_CHECKED_ON_OPEN)) {
+        await session.watches.beforeCheck(bundleRoot, session.stillOpen(bundleRoot));
+      }
       // One at a time, so a folder with several bundles does not start several CLI runs at once.
       for (const bundleRoot of allRoots.slice(0, MAX_BUNDLES_CHECKED_ON_OPEN)) {
         const result = await refreshBundle(bundleRoot, {

@@ -1,0 +1,26 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: make
+          notebook_task: { notebook_path: ./make.py, base_parameters: { table: workspace.default.dbi_probe___ID__ } }
+        - task_key: classify
+          depends_on: [{ task_key: make }]
+          ai_function_task:
+            ai_classify: { version: "2.1", inline_labels: { labels: [{ name: urgent }, { name: normal }] } }
+            delta_table: { table_name: workspace.default.dbi_probe___ID__, input_column: message, merge_key_columns: [id] }
+            output: { catalog: workspace, schema: default, table: dbi_probe___ID___labels }
+        - task_key: again
+          depends_on: [{ task_key: classify }]
+          ai_function_task:
+            ai_classify: { version: "2.1", inline_labels: { labels: [{ name: urgent }, { name: normal }] } }
+            delta_table: { table_name: "{{tasks.clasify.output.table_name}}", input_column: response, merge_key_columns: [id] }
+            output: { catalog: workspace, schema: default, table: dbi_probe___ID___again }

@@ -1,0 +1,53 @@
+{
+  "check": "date_arithmetic_passed_as_text",
+  "issue": 1216,
+  "note": "docs/checks.md#date_arithmetic_passed_as_text: Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant. On its own the run succeeds with the text: these tasks fail on purpose, with PASSED_ON_AS_TEXT, when they get it.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "PASSED_ON_AS_TEXT"
+    },
+    "broken_no_ending": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "PASSED_ON_AS_TEXT"
+    },
+    "broken_space": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "PASSED_ON_AS_TEXT"
+    },
+    "broken_nested": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "PASSED_ON_AS_TEXT"
+    },
+    "broken_job_parameter": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "PASSED_ON_AS_TEXT"
+    },
+    "broken_default": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "PASSED_ON_AS_TEXT"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_same_name": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

@@ -74,6 +74,8 @@ export const CHECKS = {
   unknown_task_reference: { family: "jobs", stops: "deploy" },
   task_reference_needs_quotes: { family: "jobs", stops: "deploy" },
   reference_needs_backticks: { family: "jobs", stops: "silent" },
+  invalid_date_arithmetic: { family: "jobs", stops: "deploy" },
+  date_arithmetic_passed_as_text: { family: "jobs", stops: "silent" },
   environment_on_legacy_compute: { family: "jobs", stops: "deploy" },
   environment_on_run_job_task: { family: "jobs", stops: "deploy" },
   multiple_task_types: { family: "jobs", stops: "silent" },
