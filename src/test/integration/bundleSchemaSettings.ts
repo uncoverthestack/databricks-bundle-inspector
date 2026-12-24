@@ -71,6 +71,25 @@ export class BundleSchema {
   }
 
   settings(type: string): SchemaSetting[] {
+    return this.settingsIn(this.body(type), type);
+  }
+
+  /** Every setting of the bundle itself: at its top level, or inside a target. */
+  bundleSettings(where: "top" | "target"): SchemaSetting[] {
+    return this.settingsIn(this.bundleBody(where), where).filter(({ path: [section] }) => !["resources", "targets", "environments"].includes(section!));
+  }
+
+  private bundleBody(where: "top" | "target"): SchemaNode {
+    if (where === "top") return { type: "object", properties: this.root.properties! };
+    return this.resolve(this.root.properties!.targets!).node.additionalProperties as SchemaNode;
+  }
+
+  /** The bundle, or a target of it, with only this setting. */
+  bundleWith(where: "top" | "target", setting: SchemaSetting, value?: { value: unknown }): Record<string, unknown> {
+    return this.blockWith(this.bundleBody(where), setting.path, value);
+  }
+
+  private settingsIn(body: SchemaNode, type: string): SchemaSetting[] {
     const walk = (start: SchemaNode, path: string[], inside: string[]): SchemaSetting[] => {
       const { node, ref } = this.resolve(start);
       let chain = inside;
@@ -87,11 +106,15 @@ export class BundleSchema {
       const blocks = chain.map((name) => name.split("/").at(-1)!);
       return [{ type, path, kind: ref?.endsWith("/time.Time") ? "time" : (node.type ?? "any"), values: node.enum, blocks }];
     };
-    return walk(this.body(type), [], []);
+    return walk(body, [], []);
   }
 
   /** A resource with only this setting, plus the names its list items need. Without a value, the same block without the setting. */
   resourceWith({ type, path }: SchemaSetting, value?: { value: unknown }): Record<string, unknown> {
+    return this.blockWith(this.body(type), path, value);
+  }
+
+  private blockWith(body: SchemaNode, path: readonly string[], value: { value: unknown } | undefined): Record<string, unknown> {
     const build = (start: SchemaNode, rest: readonly string[]): unknown => {
       const { node } = this.resolve(start);
       const [part, ...more] = rest;
@@ -109,7 +132,7 @@ export class BundleSchema {
       const child = part === "{k}" ? (node.additionalProperties as SchemaNode) : node.properties![part]!;
       return { [name]: build(child, more) };
     };
-    return build(this.body(type), path) as Record<string, unknown>;
+    return build(body, path) as Record<string, unknown>;
   }
 }
 

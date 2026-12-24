@@ -105,7 +105,7 @@ jest.mock("../../../bundle/diff/compareWithGit.js", () => ({
   compareToDraw: ({ branch, commit }: { branch?: string; commit?: string }) => {
     mockCompared.push({ ...(branch ? { branch } : {}), ...(commit ? { commit } : {}) });
     const changes = [{ location: { version: "old", file: "a.yml", line: 2, column: 1 } }, { location: { version: "new", file: "nb.ipynb", line: 3, column: 1 } }];
-    return Promise.resolve({ diff: { status: "compared", targets: [], changes, notAnalyzed: [] }, versions: {}, oldCommit: "HEAD" });
+    return Promise.resolve({ diff: { status: "compared", targets: [], changes, settings: [], notAnalyzed: [] }, versions: {}, oldCommit: "HEAD" });
   },
 }));
 jest.mock("../../../bundle/diff/drawChanges.js", () => ({ drawChanges: () => Promise.resolve({}) }));

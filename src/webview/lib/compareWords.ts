@@ -5,6 +5,7 @@
  */
 import type { CannotCompare, DiffLocation, DiffResource, DiffVersion, FileReason, NotAnalyzed } from "../../bundle/diff/bundleDiff.js";
 import type { Layer } from "../../bundle/diff/layers.js";
+import type { ChangeKind } from "./changeWords.js";
 import type { ComparedWith, CompareChoice } from "../../shared/changesMessages.js";
 import { needsBranch, oldVersionWords } from "../../shared/comparedWith.js";
 import { plural } from "./changeWords.js";
@@ -103,16 +104,14 @@ export interface NotComparedNote {
   location?: DiffLocation;
 }
 
-const onlyIn = (targets: readonly string[], all: readonly string[]) => (targets.length > 0 && targets.length < all.length ? ` (${targets.join(", ")} only)` : "");
-
 const resourceWords = (resources: readonly DiffResource[], word: "and" | "or") => listed(resources.map(({ type, key }) => `${resourceGroupWords(type)} ${key}`), word);
 
 /** Which entries belong to one kind of change. All the others only show with every kind. */
 const OF_LAYER: Readonly<Partial<Record<NotAnalyzed["code"], readonly Layer[]>>> = { codeFiles: ["code"], oldNameInCode: ["names", "addedOrRemoved"] };
 
-/** What wasn't compared, in words, for the target and the kind of change in view. Never the same as "nothing changed". */
-export function notComparedNotes(notAnalyzed: readonly NotAnalyzed[], target: string | null, targets: readonly string[], layer: Layer | "all" = "all"): NotComparedNote[] {
-  const entries = notAnalyzed.filter(({ code }) => layer === "all" || OF_LAYER[code]?.includes(layer));
+/** What wasn't compared, in words, for the kind of change in view. Never the same as "nothing changed". */
+export function notComparedNotes(notAnalyzed: readonly NotAnalyzed[], picked: ChangeKind | "all" = "all"): NotComparedNote[] {
+  const entries = notAnalyzed.filter(({ code }) => picked === "all" || OF_LAYER[code]?.some((layer) => layer === picked));
   // One line for all of these: a bundle can use dozens, and there is nothing to do about any of them.
   const secrets = entries.flatMap((entry) => (entry.code === "secretValue" ? [entry.resource] : []));
   const signIn = entries.flatMap((entry) => (entry.code === "needsSignIn" ? [entry.reference] : []));
@@ -128,11 +127,6 @@ export function notComparedNotes(notAnalyzed: readonly NotAnalyzed[], target: st
           text: `Resources this bundle defines in Python are not shown.${entry.changedFiles.length > 0 ? " Its Python changed:" : ""}`,
           files: entry.changedFiles.map((name) => ({ name, change: "changed" as const })),
         }];
-      case "bundleSettings":
-        if (target !== null && entry.targets.length > 0 && !entry.targets.includes(target)) return [];
-        return [{ text: `The bundle's ${entry.section} setting changed${onlyIn(entry.targets, targets)}. What that does to each resource is not shown.`, files: [], ...at }];
-      case "target":
-        return [{ text: `Target ${entry.target} ${entry.version === "new" ? "is new" : "was removed"}, so there is nothing to compare it with.`, files: [], ...at }];
       case "file":
         return [{ text: `${entry.file}: ${FILE_REASONS[entry.reason]}.`, files: [] }];
       case "cliWarning":
@@ -156,7 +150,7 @@ export function listed(names: readonly string[], word: "and" | "or"): string {
 }
 
 /** Entries that can hide a changed setting. The others are about values or code, and say so. */
-const HIDES_SETTINGS = new Set<NotAnalyzed["code"]>(["cliWarning", "pythonCode", "file", "bundleSettings", "target"]);
+const HIDES_SETTINGS = new Set<NotAnalyzed["code"]>(["cliWarning", "pythonCode", "file"]);
 
 /** What is said when no change was found: never that nothing changed, when a setting may have. */
 export function noChangesWords(notAnalyzed: readonly NotAnalyzed[], hasMore: boolean): string {

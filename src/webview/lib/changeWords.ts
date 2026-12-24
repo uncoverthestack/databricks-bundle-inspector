@@ -7,8 +7,11 @@ import type { Layer } from "../../bundle/diff/layers.js";
 import { OWN_NAMES } from "../../bundle/diff/ownNames.js";
 import { resourceGroupWords } from "./overviewView.js";
 
-/** The kinds of change, as the row of chips names them. */
-export const LAYER_WORDS: Readonly<Record<Layer, string>> = {
+/** The kinds of change in the tab: those of resources, and the bundle's own settings. */
+export type ChangeKind = Layer | "settings";
+
+/** The same, as the row of chips names them. */
+export const KIND_WORDS: Readonly<Record<ChangeKind, string>> = {
   addedOrRemoved: "Added or removed",
   names: "Names",
   compute: "Compute and packages",
@@ -16,6 +19,7 @@ export const LAYER_WORDS: Readonly<Record<Layer, string>> = {
   code: "Code and inputs",
   schedule: "Schedule",
   access: "Access",
+  settings: "Bundle settings",
   other: "Other",
 };
 

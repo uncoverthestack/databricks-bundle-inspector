@@ -4,6 +4,7 @@ import { compareVersions } from "../../bundle/diff/compareVersions.js";
 import { WrittenBundle } from "../../bundle/diff/writtenBundle.js";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
 import { changeAsText, placeChanges, scopeOf } from "../../webview/lib/bundleChanges.js";
+import { placeSettings } from "../../webview/lib/bundleSettings.js";
 import { OWN_NAMES } from "../../bundle/diff/ownNames.js";
 import { sentenceOf } from "../../webview/lib/changeWords.js";
 import { BundleSchema, databricksCli, inParallel, valuePairs } from "./bundleSchemaSettings.js";
@@ -62,4 +63,33 @@ describeDiff(`the words of the Bundle Changes tab (${databricksCli})`, () => {
     expect(problems).toEqual([]);
     expect(sentences).toBeGreaterThan(3000);
   }, 180_000);
+
+  test("every change of the bundle's own settings has a sentence that names its section, or its kind", () => {
+    const problems: string[] = [];
+    let sentences = 0;
+    for (const where of ["top", "target"] as const) {
+      for (const setting of schema.bundleSettings(where)) {
+        const [section] = setting.path as [string];
+        const [pair] = valuePairs(setting);
+        if (!pair || section === "include") continue;
+        const bundleWith = (value?: { value: unknown }) => {
+          const block = schema.bundleWith(where, setting, value);
+          return (where === "top" ? { targets: { dev: {} }, ...block, bundle: { name: "b", ...(block.bundle as object) } } : { bundle: { name: "b" }, variables: { k: { default: "x" } }, targets: { dev: block } }) as unknown as ParsedBundleConfig;
+        };
+        const [without, one, two] = [undefined, ...pair.map((value) => ({ value }))].map(bundleWith) as [ParsedBundleConfig, ParsedBundleConfig, ParsedBundleConfig];
+        for (const [old, now] of [[one, two], [without, two], [one, without]] as const) {
+          const compared = compareVersions({ old: version("old", old), new: version("new", now), cliVersion: "v1.33.0" });
+          for (const change of placeSettings({ schemaVersion: 1, status: "compared", base: { commit: "c" }, ...compared }, "dev", () => false)) {
+            sentences++;
+            const text = changeAsText(change, 1);
+            const named = { variables: "variable k", artifacts: "artifact k", scripts: "script k" }[section] ?? section;
+            const isTold = text.includes(named) || (section === "permissions" && text.startsWith("permission ")) || (setting.path[1] === "scripts" && text.startsWith("script "));
+            if (!isTold || /undefined|\[object|\{k\}|~~~~/.test(text)) problems.push(`${where} ${setting.path.join(".")}: ${text}`);
+          }
+        }
+      }
+    }
+    expect(problems).toEqual([]);
+    expect(sentences).toBeGreaterThan(200);
+  });
 });

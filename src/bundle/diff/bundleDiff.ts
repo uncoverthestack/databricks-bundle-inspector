@@ -59,12 +59,13 @@ const WireSchema = z.strictObject({
   new: z.array(z.string()).optional(),
 });
 
-const ChangeSchema = z.strictObject({
-  resource: ResourceSchema,
+/** A variable, or `BUNDLE_NAME` for the bundle's own name, and where it is set. */
+const VariableEditSchema = z.strictObject({ name: z.string(), location: LocationSchema.optional() });
+
+/** One setting that is not what it was, of a resource or of the bundle itself. */
+const EditSchema = z.strictObject({
   change: z.enum(["added", "removed", "changed"]),
-  /** What kind of change it is, never how serious: that is `warning` and `oldNameIn`. */
-  layer: z.enum(LAYERS),
-  /** Empty when the whole resource was added or removed. A name with a secret in it has a stand-in there, the same one everywhere (`SecretNames`). */
+  /** A name with a secret in it has a stand-in there, the same one everywhere (`SecretNames`). */
   path: z.array(PathPartSchema),
   /**
    * The values with variables filled in; a file path is from the bundle folder. For an item of a
@@ -74,20 +75,14 @@ const ChangeSchema = z.strictObject({
   after: z.json().optional(),
   /** `before` or `after` is one item of a list whose items have no name, and `path` is the list's. */
   listItem: z.literal(true).optional(),
-  /**
-   * A whole resource that is gone, and the one new resource of its type with the very same
-   * settings: each names the other's key. A fact only, never "renamed": to a deploy they are two.
-   */
-  sameSettingsAs: z.string().optional(),
   /** A secret's value, or a value that contains one: `before` and `after` are left out. */
   valueHidden: z.literal(true).optional(),
   /** The targets this holds for. Empty in the structural preview. */
   targets: z.array(z.string()),
-  jobPart: JobPartSchema.optional(),
   /** Where it is written: in the new version, or in the old one for something removed. */
   location: LocationSchema.optional(),
   /** The variables it uses whose value changed, and where each is set. */
-  variables: z.array(z.strictObject({ name: z.string(), location: LocationSchema.optional() })).optional(),
+  variables: z.array(VariableEditSchema).optional(),
   /** With `variables`: the setting itself is written as it was, so only they changed it. */
   onlyVariables: z.literal(true).optional(),
   /** The targets, among `targets`, where the same change is written somewhere else than `location`, or set by other variables. */
@@ -96,17 +91,47 @@ const ChangeSchema = z.strictObject({
       z.strictObject({
         targets: z.array(z.string()),
         location: LocationSchema.optional(),
-        variables: z.array(z.strictObject({ name: z.string(), location: LocationSchema.optional() })).optional(),
+        variables: z.array(VariableEditSchema).optional(),
         onlyVariables: z.literal(true).optional(),
       }),
     )
     .optional(),
+});
+
+const ChangeSchema = EditSchema.extend({
+  /** The path is empty when the whole resource was added or removed. */
+  resource: ResourceSchema,
+  /** What kind of change it is, never how serious: that is `warning` and `oldNameIn`. */
+  layer: z.enum(LAYERS),
+  /**
+   * A whole resource that is gone, and the one new resource of its type with the very same
+   * settings: each names the other's key. A fact only, never "renamed": to a deploy they are two.
+   */
+  sameSettingsAs: z.string().optional(),
+  jobPart: JobPartSchema.optional(),
   /** Both say "may": the diff doesn't know what is deployed. */
   warning: z.enum(["mayBeDeleted", "mayBeRecreated"]).optional(),
   /** After a rename or removal: the settings that named this resource in plain text, and still have the old name. */
   oldNameIn: z
     .array(z.strictObject({ resource: ResourceSchema, path: z.array(PathPartSchema), location: LocationSchema.optional() }))
     .optional(),
+});
+
+/**
+ * A change to the bundle's own settings (#1136): everything outside `resources`. The path starts
+ * with the section, such as `workspace`, `root_path`. A variable's value is under `default`, also
+ * when it is a `lookup` or a target sets it, and as it is written. A target that only one version
+ * has is `targets` and its name, with no values. The `include` list is never here: what it does
+ * shows in the resources.
+ */
+const BundleSettingChangeSchema = EditSchema.extend({
+  /** For a variable's value and the bundle's name: the resources that use it now, directly or through another variable. */
+  usedBy: z.array(ResourceSchema).optional(),
+  /**
+   * It moves the folder where the CLI keeps its record of what it deployed. A deploy that finds no
+   * record creates everything again, unless this machine still has one (tested on CLI v1.33.0).
+   */
+  movesRecord: z.literal(true).optional(),
 });
 
 const ChangedFileSchema = z.strictObject({
@@ -150,15 +175,6 @@ const NotAnalyzedSchema = z.discriminatedUnion("code", [
   z.strictObject({ code: z.literal("needsSignIn"), reference: z.string(), resources: z.array(ResourceSchema) }),
   /** Renamed or removed resources that code can use by name: notebooks and other files aren't searched for the old name. */
   z.strictObject({ code: z.literal("oldNameInCode"), resources: z.array(ResourceSchema) }),
-  /** A changed section outside `resources`, until #1136 compares them. */
-  z.strictObject({
-    code: z.literal("bundleSettings"),
-    section: z.string(),
-    targets: z.array(z.string()),
-    location: LocationSchema.optional(),
-  }),
-  /** A target only one version has. */
-  z.strictObject({ code: z.literal("target"), target: z.string(), version: VersionSchema, location: LocationSchema.optional() }),
 ]);
 
 /** Why there is nothing to show. Never shown as "no changes". */
@@ -188,6 +204,7 @@ export const BundleDiffSchema = z.discriminatedUnion("status", [
     /** The targets both versions have. */
     targets: z.array(z.string()),
     changes: z.array(ChangeSchema),
+    settings: z.array(BundleSettingChangeSchema),
     /** Everything that is joined to something, changed or not. The views decide how much of it to show. */
     wires: z.array(WireSchema),
     /**
@@ -195,7 +212,7 @@ export const BundleDiffSchema = z.discriminatedUnion("status", [
      * comparison of its own, never mixed with the targets. A setting every target overrides can
      * change here and in no target. The only comparison when the two versions share no target.
      */
-    preview: z.strictObject({ changes: z.array(ChangeSchema), wires: z.array(WireSchema) }),
+    preview: z.strictObject({ changes: z.array(ChangeSchema), settings: z.array(BundleSettingChangeSchema), wires: z.array(WireSchema) }),
     notAnalyzed: z.array(NotAnalyzedSchema),
   }),
   z.strictObject({
@@ -210,7 +227,9 @@ export type DiffLocation = z.infer<typeof LocationSchema>;
 export type DiffResource = z.infer<typeof ResourceSchema>;
 export type PathPart = z.infer<typeof PathPartSchema>;
 export type JobPart = z.infer<typeof JobPartSchema>;
+export type Edit = z.infer<typeof EditSchema>;
 export type BundleChange = z.infer<typeof ChangeSchema>;
+export type BundleSettingChange = z.infer<typeof BundleSettingChangeSchema>;
 export type WireEnd = z.infer<typeof WireEndSchema>;
 export type Wire = z.infer<typeof WireSchema>;
 export type NotAnalyzed = z.infer<typeof NotAnalyzedSchema>;

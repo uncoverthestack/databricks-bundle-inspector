@@ -3,7 +3,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import AppHeader from "./components/AppHeader";
 import BundleOverview from "./components/BundleOverview";
 import { OpenDiff } from "./components/ChangeBits";
-import { ChangesPanel, ChangeSection, FurtherAlong, LayerRow, MoreIn, OnTheJob } from "./components/ChangesPanel";
+import { ChangesPanel, ChangeSection, FurtherAlong, KindRow, MoreIn, OnTheJob } from "./components/ChangesPanel";
 import CompareMessage from "./components/CompareMessage";
 import JobGraph from "./components/JobGraph";
 import RemovedTask from "./components/RemovedTask";
@@ -12,6 +12,7 @@ import UsesRow from "./components/UsesRow";
 import { buildJobUses } from "../bundle/jobUses";
 import { oldVersionWords } from "../shared/comparedWith";
 import { boxesOf, boxMark, boxOf, changedFiles, changesOn, countEdits, editedFirst, markOf, reachOf, tasksFirst } from "./lib/bundleChanges";
+import { settingsBehind } from "./lib/bundleSettings";
 import { changesAsText } from "./lib/changesAsText";
 import { markWaits } from "./lib/changedDrawing";
 import { placeOnDrawing } from "./lib/changesView";
@@ -31,6 +32,7 @@ import { UI_COLOR } from "./lib/vscodeTheme";
 /** @typedef {import("./lib/changesView").ComparedMessage} ComparedMessage */
 /** @typedef {import("./lib/changesView").ChangesInTab} ChangesInTab */
 /** @typedef {import("./lib/bundleChanges").PlacedChange} PlacedChange */
+/** @typedef {import("./lib/changeWords").ChangeKind} ChangeKind */
 
 const CANVAS = {
   backgroundColor: UI_COLOR.surface,
@@ -65,6 +67,8 @@ export default function ChangesApp({ latest, view, post }) {
 }
 
 const nothing = () => undefined;
+/** @type {import("./lib/bundleSettings").PlacedSetting[]} */
+const NO_SETTINGS = [];
 /** The header while there is no bundle to pick anything in. */
 /** @type {Omit<Parameters<typeof AppHeader>[0], "changes" | "bundleName">} */
 const NO_PLACES = {
@@ -95,7 +99,7 @@ function Changes({ view, latest, post, actions }) {
   const { diff, target, drawn, comparedWith, bundleName } = view;
   const { graph, config } = drawn.now;
   const { targets } = diff;
-  const { all, more, wires, changed, merged, resolveName } = useMemo(() => placeOnDrawing(view), [view]);
+  const { all, settings, more, wires, changed, merged, resolveName } = useMemo(() => placeOnDrawing(view), [view]);
   const { overview, gone, notes, links } = changed;
   const itemById = useMemo(() => new Map(overview.groups.flatMap(({ items }) => items).map((item) => [item.id, item])), [overview]);
 
@@ -103,7 +107,7 @@ function Changes({ view, latest, post, actions }) {
   const [selectedBox, setSelectedBox] = useState(/** @type {string | null} */ (null));
   const [pickedTask, setPickedTask] = useState(/** @type {string | null} */ (null));
   const [focusRequest, setFocusRequest] = useState(/** @type {{ nodeId: string, nonce: number } | null} */ (null));
-  const [pickedLayer, setPickedLayer] = useState(/** @type {PlacedChange["layer"] | "all"} */ ("all"));
+  const [pickedKind, setPickedKind] = useState(/** @type {ChangeKind | "all"} */ ("all"));
   const [openedLists, setOpenedLists] = useState(() => /** @type {ReadonlySet<string>} */ (new Set()));
   const openLists = {
     has: (/** @type {string} */ id) => openedLists.has(id),
@@ -128,9 +132,13 @@ function Changes({ view, latest, post, actions }) {
   const selectedTask = pickedTask !== null && jobTasks.has(pickedTask) ? pickedTask : null;
   // Inside a job, the kinds and the counts are that job's own.
   const here = useMemo(() => (jobId ? all.filter(({ owner }) => owner === jobId) : all), [all, jobId]);
-  const layer = here.some((change) => change.layer === pickedLayer) ? pickedLayer : "all";
-  const isPicked = useCallback((/** @type {PlacedChange} */ change) => layer === "all" || change.layer === layer, [layer]);
+  // The bundle's own settings are in no job.
+  const settingsHere = jobId ? NO_SETTINGS : settings;
+  const kind = (pickedKind === "settings" ? settingsHere.length > 0 : here.some((change) => change.layer === pickedKind)) ? pickedKind : "all";
+  // What the bundle's settings changed by themselves is shown with them.
+  const isPicked = useCallback((/** @type {PlacedChange} */ change) => kind === "all" || (kind === "settings" ? change.onlyVariables === true : change.layer === kind), [kind]);
   const shown = useMemo(() => here.filter(isPicked), [here, isPicked]);
+  const shownSettings = useMemo(() => (kind === "all" || kind === "settings" ? settingsHere : settingsBehind(settingsHere, shown)), [settingsHere, kind, shown]);
   const mode = shown.length > 0 ? pickedMode : "all";
 
   const selectTask = useCallback((/** @type {string} */ nodeId) => {
@@ -162,7 +170,7 @@ function Changes({ view, latest, post, actions }) {
     openPlace(item.resourceKey);
   }
   function goToTarget(/** @type {string | null} */ next) {
-    setPickedLayer("all");
+    setPickedKind("all");
     clearTask();
     setAsked({ target: next, before: view });
     post({ type: "selectTarget", target: next });
@@ -186,7 +194,7 @@ function Changes({ view, latest, post, actions }) {
   const usesPinnedId = usesPin.job === jobKey ? usesPin.id : null;
   const activeUses = jobUses.find(({ id }) => id === (usesHoverId ?? usesPinnedId));
   const usesTaskIds = useMemo(() => (activeUses ? new Set(activeUses.taskIds) : null), [activeUses]);
-  const focusedTaskIds = usesTaskIds ?? ((mode === "issues" || layer !== "all") && changedTasks.size > 0 ? changedTasks : null);
+  const focusedTaskIds = usesTaskIds ?? ((mode === "issues" || kind !== "all") && changedTasks.size > 0 ? changedTasks : null);
   const variants = useMemo(() => buildDisplayVariants(markedNodes), [markedNodes]);
   const displayNodes = useMemo(
     () => buildDisplayNodes(markedNodes, variants, { selectedNodeId: selectedTask, focusedTaskIds, graphMode: mode, issueTaskIds: changedTasks }),
@@ -212,7 +220,7 @@ function Changes({ view, latest, post, actions }) {
     [graph, config, resolveName],
   );
   const moreOn = (/** @type {string} */ id) =>
-    more.map((item) => ({ ...item, changes: item.changes.filter(({ owner }) => owner === id) })).filter(({ changes }) => changes.length > 0);
+    more.map((item) => ({ ...item, changes: item.changes.filter(({ owner }) => owner === id), settings: NO_SETTINGS })).filter(({ changes }) => changes.length > 0);
   const boxLabel = (/** @type {string} */ id) => itemById.get(id)?.label ?? id.split(".").slice(2).join(".");
   const changedBoxes = useMemo(() => new Set(editedFirst(shown).flatMap(({ owner, box, check }) => [owner, box, ...(check?.places ?? []).map((place) => place.box)])), [shown]);
   const touchedBoxes = useMemo(() => boxesOf(all), [all]);
@@ -253,7 +261,7 @@ function Changes({ view, latest, post, actions }) {
   const noChanges = noChangesWords(diff.notAnalyzed, more.length > 0);
   const jobMore = jobId ? moreOn(jobId) : [];
   // The bundle's own notes, not a job's: they say nothing about which resource they are about.
-  const notCompared = jobId ? [] : notComparedNotes(diff.notAnalyzed, target, targets, layer);
+  const notCompared = jobId ? [] : notComparedNotes(diff.notAnalyzed, kind);
   const searchItems = jobNode
     ? buildSearchItems(merged.graph, jobNode, config, target, [])
     : [...itemById.values()].map((item) => ({
@@ -306,8 +314,8 @@ function Changes({ view, latest, post, actions }) {
         }}
         graphMode={mode}
         onGraphModeChange={setPickedMode}
-        issueCount={countEdits(shown)}
-        {...(shown.length === 0 ? { nothingToFilterNote: jobKey ? "No changes in this job." : `${noChanges}.` } : {})}
+        issueCount={shown.length > 0 ? countEdits(shown, shownSettings) : 0}
+        {...(shown.length === 0 ? { nothingToFilterNote: jobKey ? "No changes in this job." : shownSettings.length > 0 ? "Only the bundle's own settings changed." : `${noChanges}.` } : {})}
         onCopyReviewSummary={() =>
           post({
             type: "copyChanges",
@@ -317,6 +325,7 @@ function Changes({ view, latest, post, actions }) {
               target,
               allTargets: targets.length,
               changes: shown,
+              settings: shownSettings,
               more: jobId ? jobMore : more,
               notes: notCompared,
               noChanges: jobKey ? "No changes in this job" : noChanges,
@@ -326,7 +335,7 @@ function Changes({ view, latest, post, actions }) {
         copyReviewTitle="Copy the changes in view as Markdown"
       />
       {latest !== view && <CompareMessage message={latest} asRow {...actions} />}
-      <LayerRow changes={here} layer={layer} onLayer={setPickedLayer} />
+      <KindRow changes={here} settings={settingsHere} kind={kind} onKind={setPickedKind} />
       {jobKey && (
         <>
           <OnTheJob count={countEdits(shown.filter(({ taskId }) => taskId === undefined))} onShow={() => { setSelectedBox(jobId); openPlace(""); }} />
@@ -362,7 +371,8 @@ function Changes({ view, latest, post, actions }) {
               changes={{
                 boxes: changedBoxes,
                 touched: touchedBoxes,
-                lit: layer === "all" ? null : changedBoxes,
+                // A setting like the bundle's folder is on no box: nothing to light.
+                lit: kind === "all" || changedBoxes.size === 0 ? null : changedBoxes,
                 gone,
                 notes,
                 links,
@@ -378,7 +388,8 @@ function Changes({ view, latest, post, actions }) {
                     comparedWith={oldVersionWords(comparedWith)}
                     comparing={latest.state === "comparing"}
                     changes={shown}
-                    total={countEdits(all)}
+                    settings={shownSettings}
+                    total={countEdits(all, settings)}
                     noChanges={noChanges}
                     target={target}
                     targets={targets}
@@ -386,6 +397,7 @@ function Changes({ view, latest, post, actions }) {
                     notes={notCompared}
                     boxLabel={boxLabel}
                     onPick={({ box }) => setSelectedBox(box)}
+                    onPickBox={setSelectedBox}
                     onTarget={goToTarget}
                     onOpenLocation={actions.onOpenLocation}
                     onOpenDiff={openDiff}

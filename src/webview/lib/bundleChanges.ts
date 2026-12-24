@@ -3,10 +3,12 @@
  * comparison only has facts; which box a change is on, and what is said there, is decided here.
  */
 import { startOf, wireFollower } from "../../bundle/diff/followWires.js";
-import type { BundleChange, DiffLocation, DiffResource, DiffVersion, PathPart, Wire, WireEnd } from "../../bundle/diff/bundleDiff.js";
+import type { BundleChange, DiffLocation, DiffResource, DiffVersion, Edit, PathPart, Wire, WireEnd } from "../../bundle/diff/bundleDiff.js";
+import { BUNDLE_NAME } from "../../bundle/diff/ownNames.js";
 import { UNORDERED } from "../../bundle/diff/unorderedLists.js";
 import type { ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
 import type { ComparedDiff } from "../../shared/changesMessages.js";
+import type { PlacedSetting } from "./bundleSettings.js";
 import { listed, plural, sentenceOf, settingWords, shortened, valueText, type ChangeForm, type SettingWords } from "./changeWords.js";
 import { resourceGroupWords } from "./overviewView.js";
 
@@ -34,8 +36,8 @@ function subjectOf(list: string, item: unknown): { kind: string; name: string; v
  * A new version of a package, or another permission level for the same person, is one edit, though
  * the comparison gives the old and the new item of the list.
  */
-function joinItems(changes: readonly ScopedChange[]): ScopedChange[] {
-  const bySubject = new Map<string, ScopedChange[]>();
+export function joinItems<Item extends Edit & { resource?: DiffResource }>(changes: readonly Item[]): Item[] {
+  const bySubject = new Map<string, Item[]>();
   for (const change of changes) {
     const subject = change.listItem ? subjectOf(lastSetting(change.path), change.before ?? change.after) : undefined;
     if (!subject) continue;
@@ -43,7 +45,7 @@ function joinItems(changes: readonly ScopedChange[]): ScopedChange[] {
     const key = JSON.stringify([change.resource, change.path, change.targets, subject.field, subject.name]);
     bySubject.set(key, [...(bySubject.get(key) ?? []), change]);
   }
-  const joined = new Map<ScopedChange, ScopedChange | undefined>();
+  const joined = new Map<Item, Item | undefined>();
   for (const pair of bySubject.values()) {
     const [removed, added] = [pair.find(({ change }) => change === "removed"), pair.find(({ change }) => change === "added")];
     if (pair.length !== 2 || !removed || !added) continue;
@@ -76,26 +78,61 @@ function listDifference(before: unknown, after: unknown, setting: string): { bef
   return removed.length + added.length > 0 ? { before: removed, after: added } : undefined;
 }
 
-type ScopedChange = BundleChange & {
+/** The old and the new text of a change, and how it is told. `subject` is the item of an unnamed list both are about. */
+export function toldValues({ path, change, listItem, before: old, after: now }: Edit): Pick<ToldChange, "change" | "form" | "before" | "after"> & { subject?: { kind: string; name: string } } {
+  const setting = lastSetting(path);
+  const subject = listItem && change === "changed" ? subjectOf(setting, now) : undefined;
+  const items = listDifference(old, now, setting);
+  const text = (value: unknown[] | undefined, whole: unknown) => (items ? (value?.length ? valueText(value) : undefined) : valueText(whole));
+  const [before, after] = subject ? [valueText(subjectOf(setting, old)?.value), valueText(subject.value)] : shortened(text(items?.before, old), text(items?.after, now));
+  // Only some items came, or only some went: said like one item of a list.
+  const onlyOneWay = items && (before === undefined || after === undefined);
+  return {
+    change: onlyOneWay ? (before === undefined ? "added" : "removed") : change,
+    form: (listItem && !subject) || onlyOneWay ? "item" : "setting",
+    ...(before !== undefined ? { before } : {}),
+    ...(after !== undefined ? { after } : {}),
+    ...(subject ? { subject } : {}),
+  };
+}
+
+export type InScope<Item extends Edit> = Item & {
   /** Targets where the same setting changed too, to other values. */
   differsIn: string[];
 };
+type ScopedChange = InScope<BundleChange>;
 
 export interface Scope {
   changes: ScopedChange[];
   wires: readonly Wire[];
 }
 
-/** The same setting of the same resource, whatever its values. Two items added to one list are two places. */
-const placeOf = ({ resource, path, change, listItem, before, after }: BundleChange): string =>
-  JSON.stringify([resource.type, resource.key, path, change, ...(listItem ? [before ?? after] : [])]);
+/** The same setting of the same resource, or of the bundle, whatever its values. Two items added to one list are two places. */
+export const placeOf = ({ resource, path, change, listItem, before, after }: Edit & { resource?: DiffResource }): string =>
+  JSON.stringify([resource?.type, resource?.key, path, change, ...(listItem ? [before ?? after] : [])]);
 
 /** The change with the line and the variables this target has it from. */
-function asWrittenIn(change: BundleChange, target: string): BundleChange {
+function asWrittenIn<Item extends Edit>(change: Item, target: string): Item {
   const here = change.writtenAt?.find(({ targets }) => targets.includes(target));
   if (!here) return change;
   const { location: _location, variables: _variables, onlyVariables: _onlyVariables, ...rest } = change;
-  return { ...rest, ...(here.location ? { location: here.location } : {}), ...(here.variables ? { variables: here.variables } : {}), ...(here.onlyVariables ? { onlyVariables: here.onlyVariables } : {}) };
+  return { ...rest, ...(here.location ? { location: here.location } : {}), ...(here.variables ? { variables: here.variables } : {}), ...(here.onlyVariables ? { onlyVariables: here.onlyVariables } : {}) } as Item;
+}
+
+/** The changes one choice in the target menu shows, each with the targets that have it too and those where it differs. */
+export function inScope<Item extends Edit & { resource?: DiffResource }>(inTargets: readonly Item[], inPreview: readonly Item[], target: string | null): InScope<Item>[] {
+  const byPlace = new Map<string, Item[]>();
+  for (const change of inTargets) byPlace.set(placeOf(change), [...(byPlace.get(placeOf(change)) ?? []), change]);
+  const targetsOf = (changes: readonly Item[]) => [...new Set(changes.flatMap(({ targets }) => targets))];
+  const valuesOf = ({ before, after }: Item) => JSON.stringify([before, after]);
+  const shown = target === null ? inPreview : inTargets.filter(({ targets }) => targets.includes(target)).map((change) => asWrittenIn(change, target));
+  return shown.map((change) => {
+    const others = byPlace.get(placeOf(change)) ?? [];
+    const values = valuesOf(change);
+    // A value still written as ${...} in the preview is filled in for each target: the same edit, not another one.
+    const same = others.filter((other) => valuesOf(other) === values || (target === null && values.includes("${")));
+    return { ...change, targets: targetsOf(same), differsIn: targetsOf(others.filter((other) => !same.includes(other))) };
+  });
 }
 
 /**
@@ -103,27 +140,7 @@ function asWrittenIn(change: BundleChange, target: string): BundleChange {
  * structural preview compared with itself. The list and the drawing are always of the same bundle.
  */
 export function scopeOf(diff: ComparedDiff, target: string | null): Scope {
-  const inTargets = new Map<string, BundleChange[]>();
-  for (const change of diff.changes) {
-    const place = placeOf(change);
-    inTargets.set(place, [...(inTargets.get(place) ?? []), change]);
-  }
-  const targetsOf = (changes: readonly BundleChange[]) => [...new Set(changes.flatMap(({ targets }) => targets))];
-  if (target !== null) {
-    const changes = diff.changes
-      .filter(({ targets }) => targets.includes(target))
-      .map((change) => ({ ...asWrittenIn(change, target), differsIn: targetsOf(inTargets.get(placeOf(change))!.filter((other) => other !== change)) }));
-    return { changes, wires: diff.wires };
-  }
-  const valuesOf = ({ before, after }: BundleChange) => JSON.stringify([before, after]);
-  const changes = diff.preview.changes.map((change) => {
-    const others = inTargets.get(placeOf(change)) ?? [];
-    const values = valuesOf(change);
-    // A value still written as ${...} here is filled in for each target: the same edit, not another one.
-    const same = others.filter((other) => valuesOf(other) === values || values.includes("${"));
-    return { ...change, targets: targetsOf(same), differsIn: targetsOf(others.filter((other) => !same.includes(other))) };
-  });
-  return { changes, wires: diff.preview.wires };
+  return { changes: inScope(diff.changes, diff.preview.changes, target), wires: target === null ? diff.preview.wires : diff.wires };
 }
 
 /** Something to look at before the next deploy: what may be deleted, or what still has an old name. */
@@ -137,15 +154,27 @@ export interface DeployCheck {
   places: { box: string; label: string; location?: DiffLocation; code?: string }[];
 }
 
-export interface PlacedChange extends SettingWords {
-  id: number;
+/** A change with its words, whether to a resource or to the bundle's own settings. */
+export interface ToldChange extends SettingWords {
   place: string;
-  change: BundleChange["change"];
-  layer: BundleChange["layer"];
+  change: Edit["change"];
   form: ChangeForm;
   targets: readonly string[];
   differsIn: readonly string[];
   location?: DiffLocation;
+  before?: string;
+  after?: string;
+  hidden: boolean;
+  /** The edited variables it uses. */
+  variables?: readonly { name: string; location?: DiffLocation }[];
+  /** The setting itself is written as it was: only `variables` were edited. */
+  onlyVariables?: true;
+  note?: string;
+}
+
+export interface PlacedChange extends ToldChange {
+  id: number;
+  layer: BundleChange["layer"];
   /** The box of the resource it belongs to, and the one it is marked on: a job's cluster can have its own. */
   owner: string;
   box: string;
@@ -157,17 +186,9 @@ export interface PlacedChange extends SettingWords {
   whereKind: string;
   /** A whole resource or task was added or removed. */
   whole: boolean;
-  before?: string;
-  after?: string;
-  hidden: boolean;
-  /** The edited variables it uses. */
-  variables?: readonly { name: string; location?: DiffLocation }[];
-  /** The setting itself is written as it was: only `variables` were edited. */
-  onlyVariables?: true;
   /** The resource got another name. */
   renames: boolean;
   check?: DeployCheck;
-  note?: string;
   /** Where to start following the wires, and in which version: what used an old name is joined to it only there. */
   start: WireEnd;
   version: DiffVersion;
@@ -214,34 +235,36 @@ function checkOf(change: BundleChange, kind: string, now: ParsedBundleConfig): D
   return { ...(tag !== undefined ? { tag } : {}), text: sentences.join(" "), ...(warning && sentences.length === 1 ? { does } : {}), places };
 }
 
+/** Where a change is written, and in which targets. */
+export function toldWhere(change: InScope<Edit> & { resource?: DiffResource }): Pick<ToldChange, "place" | "targets" | "differsIn" | "location" | "hidden" | "variables" | "onlyVariables"> {
+  return {
+    place: placeOf(change),
+    targets: change.targets,
+    differsIn: change.differsIn,
+    ...(change.location ? { location: change.location } : {}),
+    hidden: change.valueHidden === true,
+    ...(change.variables ? { variables: change.variables as NonNullable<ToldChange["variables"]> } : {}),
+    ...(change.onlyVariables ? { onlyVariables: true as const } : {}),
+  };
+}
+
 function placeChange(change: ScopedChange, id: number, hasBox: (id: string) => boolean, now: ParsedBundleConfig): PlacedChange {
-  const { resource, path, jobPart: part, listItem } = change;
+  const { resource, path, jobPart: part } = change;
   const owner = boxOf(resource);
   const ownerKind = resourceGroupWords(resource.type);
   const cluster = part?.kind === "shared" && part.list === "job_clusters" && part.name !== undefined ? `${owner}.job_clusters.${part.name}` : undefined;
   const task = part?.kind === "task" ? part.task : part?.kind === "edge" ? part.to : undefined;
   const sharedKind = part?.kind === "shared" ? (part.list === "environments" ? "environment" : "cluster") : "";
-  const subject = listItem && change.change === "changed" ? subjectOf(lastSetting(path), change.after) : undefined;
-  const items = listDifference(change.before, change.after, lastSetting(path));
-  const text = (value: unknown[] | undefined, whole: unknown) => (items ? (value?.length ? valueText(value) : undefined) : valueText(whole));
-  const [before, after] = subject
-    ? [valueText(subjectOf(lastSetting(path), change.before)?.value), valueText(subject.value)]
-    : shortened(text(items?.before, change.before), text(items?.after, change.after));
-  // Only some items came, or only some went: said like one item of a list.
-  const onlyOneWay = items && (before === undefined || after === undefined);
+  const { subject, ...values } = toldValues(change);
   const check = checkOf(change, ownerKind, now);
   // The resource, or one task or shared compute of a job. What used one that is gone is joined to it only in the old version.
   const isWhole = path.length === 0 || (path.length === 2 && (part?.kind === "task" || part?.kind === "shared"));
   const placed: PlacedChange = {
     ...settingWords(path),
+    ...values,
+    ...toldWhere(change),
     id,
-    place: placeOf(change),
-    change: onlyOneWay ? (before === undefined ? "added" : "removed") : change.change,
     layer: change.layer,
-    form: (listItem && !subject) || onlyOneWay ? "item" : "setting",
-    targets: change.targets,
-    differsIn: change.differsIn,
-    ...(change.location ? { location: change.location } : {}),
     owner,
     box: cluster !== undefined && hasBox(cluster) ? cluster : owner,
     ownerKind,
@@ -250,11 +273,6 @@ function placeChange(change: ScopedChange, id: number, hasBox: (id: string) => b
     where: task ?? (part?.kind === "shared" ? (part.name ?? "") : ""),
     whereKind: task !== undefined ? "task" : sharedKind,
     whole: false,
-    ...(before !== undefined ? { before } : {}),
-    ...(after !== undefined ? { after } : {}),
-    hidden: change.valueHidden === true,
-    ...(change.variables ? { variables: change.variables as NonNullable<PlacedChange["variables"]> } : {}),
-    ...(change.onlyVariables ? { onlyVariables: true as const } : {}),
     renames: path.length === 1 && path[0] === "name" && change.change === "changed",
     ...(check ? { check } : {}),
     ...(!check?.tag && change.sameSettingsAs !== undefined ? { note: `Same settings as ${change.sameSettingsAs}.` } : {}),
@@ -287,20 +305,26 @@ export function placeChanges(scope: Scope, hasBox: (id: string) => boolean, now:
 export interface MoreInTarget {
   target: string;
   changes: PlacedChange[];
+  /** Of the bundle's own settings. */
+  settings: PlacedSetting[];
 }
 
 /** Changes other targets have and this view does not. Another value for the same setting is said on the change itself. */
-export function moreIn(here: readonly PlacedChange[], others: readonly MoreInTarget[]): MoreInTarget[] {
-  const places = new Set(here.map(({ place }) => place));
-  return others.map(({ target, changes }) => ({ target, changes: changes.filter(({ place }) => !places.has(place)) })).filter(({ changes }) => changes.length > 0);
+export function moreIn(here: Omit<MoreInTarget, "target">, others: readonly MoreInTarget[]): MoreInTarget[] {
+  const places = new Set([...here.changes, ...here.settings].map(({ place }) => place));
+  const isMore = ({ place }: ToldChange) => !places.has(place);
+  return others
+    .map(({ target, changes, settings }) => ({ target, changes: changes.filter(isMore), settings: settings.filter(isMore) }))
+    .filter(({ changes, settings }) => changes.length + settings.length > 0);
 }
 
 /** The variables behind the changes nobody wrote themselves. */
-const variablesOf = (changes: readonly PlacedChange[]): string[] => [...new Set(changes.flatMap(({ onlyVariables, variables }) => (onlyVariables ? (variables ?? []).map(({ name }) => name) : [])))];
+const variablesOf = (changes: readonly ToldChange[]): string[] => [...new Set(changes.flatMap(({ onlyVariables, variables }) => (onlyVariables ? (variables ?? []).map(({ name }) => name) : [])))];
 
 /** The changes someone made: an edited variable is one, however many settings use it. */
-export function countEdits(changes: readonly PlacedChange[]): number {
-  return changes.filter(({ onlyVariables }) => !onlyVariables).length + variablesOf(changes).length;
+export function countEdits(changes: readonly PlacedChange[], settings: readonly PlacedSetting[] = []): number {
+  const variables = new Set([...variablesOf(changes), ...variablesOf(settings), ...settings.flatMap(({ variable }) => variable ?? [])]);
+  return [...changes, ...settings.filter(({ variable }) => variable === undefined)].filter(({ onlyVariables }) => !onlyVariables).length + variables.size;
 }
 
 /**
@@ -345,7 +369,7 @@ export function markOf(all: readonly PlacedChange[], shown: readonly PlacedChang
   const via = variablesOf(shown);
   return {
     count: shown.filter(({ onlyVariables }) => !onlyVariables).length,
-    ...(via.length > 0 ? { via: via.length === 1 ? `via ${via[0]}` : `via ${via.length} variables` } : {}),
+    ...(via.length > 0 ? { via: via.length === 1 ? `via ${via[0] === BUNDLE_NAME ? "bundle name" : via[0]}` : `via ${via.length} variables` } : {}),
     ...(tag !== undefined ? { tag } : {}),
     ...(rename ? { rename: { ...(rename.before !== undefined ? { before: rename.before } : {}), ...(rename.after !== undefined ? { after: rename.after } : {}) } } : {}),
     ...wholeOf(all, id),
@@ -368,7 +392,7 @@ export function boxMark(all: readonly PlacedChange[], shown: readonly PlacedChan
 }
 
 /** Which targets a change reaches, when it is not all of them. */
-export function onlyWords({ differsIn, targets }: Pick<PlacedChange, "differsIn" | "targets">, allTargets: number): string {
+export function onlyWords({ differsIn, targets }: Pick<ToldChange, "differsIn" | "targets">, allTargets: number): string {
   if (differsIn.length > 0) return `differs in ${differsIn.join(", ")}`;
   if (targets.length >= allTargets) return "";
   return targets.length > 0 ? `${targets.join(", ")} only` : "in no target";
@@ -409,32 +433,20 @@ export function reachOf(changes: readonly PlacedChange[], wires: readonly Wire[]
 export interface Fold {
   list: PlacedChange[];
   boxes: string[];
-  /** The edited variables that did all of it. */
-  variables?: NonNullable<PlacedChange["variables"]>;
-  /** What to say of every change in it: its words, its old and new value, and its targets, where they are all alike. */
-  isAlike: { words: boolean; values: boolean; targets: boolean };
 }
 
 const areAlike = (changes: readonly PlacedChange[], of: (change: PlacedChange) => unknown): boolean => new Set(changes.map((change) => JSON.stringify(of(change)))).size === 1;
 
-function foldOf(list: PlacedChange[]): Fold {
-  const first = list[0]!;
-  return {
-    list,
-    boxes: [...new Set(list.map(({ owner }) => owner))],
-    ...(first.onlyVariables ? { variables: first.variables! } : {}),
-    isAlike: {
-      words: areAlike(list, ({ change, form, kind, name, inside }) => [change, form, kind, name, inside]),
-      values: areAlike(list, ({ before, after, hidden }) => [before, after, hidden]),
-      targets: areAlike(list, ({ targets, differsIn }) => [targets, differsIn]),
-    },
-  };
-}
+const foldOf = (list: PlacedChange[]): Fold => ({ list, boxes: [...new Set(list.map(({ owner }) => owner))] });
 
 /** One warning about several resources, which one edited variable gives all of them. */
 export interface JoinedCheck extends Fold {
   /** Its own name, the same after the next save. */
   id: string;
+  /** The edited variables that did all of it. */
+  variables: NonNullable<PlacedChange["variables"]>;
+  /** Whether its words, and its old and new value, can be said once for all of them. */
+  isAlike: { words: boolean; values: boolean };
   /** What the next deploy may do to them, such as `delete and recreate`. */
   does: string;
   /** A change of each resource, by type. */
@@ -458,7 +470,11 @@ export function checksOf(changes: readonly PlacedChange[]): (PlacedChange | Join
     if (fold.boxes.length < 2) return list;
     const byKind = new Map<string, Map<string, PlacedChange>>();
     for (const change of list) byKind.set(change.ownerKind, (byKind.get(change.ownerKind) ?? new Map<string, PlacedChange>()).set(change.owner, change));
-    return [{ ...fold, id, does: list[0]!.check!.does!, kinds: [...byKind].map(([kind, resources]) => ({ kind, resources: [...resources.values()] })) }];
+    const isAlike = {
+      words: areAlike(list, ({ change, form, kind, name, inside }) => [change, form, kind, name, inside]),
+      values: areAlike(list, ({ before, after, hidden }) => [before, after, hidden]),
+    };
+    return [{ ...fold, id, variables: list[0]!.variables!, isAlike, does: list[0]!.check!.does!, kinds: [...byKind].map(([kind, resources]) => ({ kind, resources: [...resources.values()] })) }];
   });
 }
 
@@ -466,21 +482,21 @@ export function checksOf(changes: readonly PlacedChange[]): (PlacedChange | Join
 export const joinedWords = ({ does, kinds }: JoinedCheck, withNames = false): string =>
   `The next deploy may ${does} ${listed(kinds.map(({ kind, resources }) => `${plural(resources.length, kind)}${withNames ? ` (${resources.map(({ ownerKey }) => ownerKey).join(", ")})` : ""}`))}.`;
 
-/** The same edit in three or more resources, or all that one edited variable did, as one row. The rest one by one. */
+/**
+ * The edits to list resource by resource, below what to check first: the same one in three or more
+ * resources as one row, the rest one by one. What only came with a variable has the variable's own row.
+ */
 export function foldAlike(changes: readonly PlacedChange[]): { folds: Fold[]; rest: PlacedChange[] } {
+  const listed = changes.filter(({ check, onlyVariables }) => !check && !onlyVariables);
   const groups = new Map<string, PlacedChange[]>();
-  for (const change of changes) {
+  for (const change of listed) {
     // A whole resource is always a row of its own.
     const alike = change.whole ? [change.id] : [change.variables?.map(({ name }) => name), change.change, change.form, change.kind, change.name, change.inside, change.before, change.after, change.targets, change.ownerKind];
-    // One variable can end up in a different text for each resource: still one edit.
-    const key = JSON.stringify(change.onlyVariables ? { variables: change.variables!.map(({ name }) => name) } : alike);
-    groups.set(key, [...(groups.get(key) ?? []), change]);
+    groups.set(JSON.stringify(alike), [...(groups.get(JSON.stringify(alike)) ?? []), change]);
   }
-  const folds = [...groups.values()]
-    .map(foldOf)
-    .filter(({ list, boxes, variables }) => (variables ? list.length >= 2 : boxes.length >= 3));
+  const folds = [...groups.values()].map(foldOf).filter(({ boxes }) => boxes.length >= 3);
   const folded = new Set(folds.flatMap(({ list }) => list.map(({ id }) => id)));
-  return { folds, rest: changes.filter(({ id }) => !folded.has(id)) };
+  return { folds, rest: listed.filter(({ id }) => !folded.has(id)) };
 }
 
 export interface ChangedFile {
@@ -489,13 +505,13 @@ export interface ChangedFile {
 }
 
 /** Each file that was edited, once, with the most changed one first: those of the settings, and those of the variables they use. */
-export function changedFiles(changes: readonly PlacedChange[]): ChangedFile[] {
+export function changedFiles(changes: readonly PlacedChange[], settings: readonly PlacedSetting[] = []): ChangedFile[] {
   const edits = new Map<string, Set<string>>();
   const add = (location: DiffLocation | undefined, edit: string) => {
     if (location) edits.set(location.file, (edits.get(location.file) ?? new Set()).add(edit));
   };
-  for (const { id, location, variables, onlyVariables } of changes) {
-    if (!onlyVariables) add(location, `setting ${id}`);
+  for (const [index, { location, variables, onlyVariables, variable: own }] of ([...changes, ...settings] as (ToldChange & { variable?: string })[]).entries()) {
+    if (!onlyVariables) add(location, own === undefined ? `setting ${index}` : `variable ${own}`);
     for (const variable of variables ?? []) add(variable.location, `variable ${variable.name}`);
   }
   return [...edits].map(([file, { size }]) => ({ file, count: size })).sort((a, b) => b.count - a.count || a.file.localeCompare(b.file));
@@ -529,8 +545,11 @@ function shortWords(change: PlacedChange): string {
   return change.form === "setting" ? name : `${lead} ${name}`;
 }
 
-/** Such as `variables catalog and region`. */
-export const variableWords = (variables: readonly { name: string }[]): string => `variable${variables.length === 1 ? "" : "s"} ${variables.map(({ name }) => name).join(" and ")}`;
+/** Such as `variables catalog and region`, or `bundle name`. */
+export function variableWords(variables: readonly { name: string }[]): string {
+  const names = variables.flatMap(({ name }) => (name === BUNDLE_NAME ? [] : [name]));
+  return [...(names.length > 0 ? [`variable${names.length === 1 ? "" : "s"} ${names.join(" and ")}`] : []), ...(names.length < variables.length ? ["bundle name"] : [])].join(" and ");
+}
 
 /** Text on one line: a second one would leave its bullet in Markdown, and could even start a heading. */
 export const onOneLine = (text: string): string => text.replace(/\s*[\r\n\u2028\u2029]\s*/g, " ");
@@ -538,13 +557,14 @@ export const onOneLine = (text: string): string => text.replace(/\s*[\r\n\u2028\
 const valueOnOneLine = (text: string | undefined): string => (text === undefined ? "" : onOneLine(text).trim() || JSON.stringify(text));
 
 /** A change on one line of plain Markdown. */
-export function changeAsText(change: PlacedChange, allTargets: number): string {
+export function changeAsText(change: ToldChange, allTargets: number): string {
   const { lead, name, holdsValue, tail } = sentenceOf(change);
   const { before, after } = change;
   const value = change.hidden
     ? "****"
     : [before === undefined ? "" : `~~${valueOnOneLine(before)}~~`, valueOnOneLine(after)].filter(Boolean).join(" → ");
-  const sentence = holdsValue ? [lead, value, tail].filter(Boolean).join(" ") : `${[lead, name, tail].filter(Boolean).join(" ")}: ${value}`;
+  // A new variable can have no value of its own: each target gives it one.
+  const sentence = holdsValue ? [lead, value, tail].filter(Boolean).join(" ") : `${[lead, name, tail].filter(Boolean).join(" ")}${value === "" ? "" : `: ${value}`}`;
   const only = onlyWords(change, allTargets);
   return `${sentence}${only ? ` (${only})` : ""}`;
 }

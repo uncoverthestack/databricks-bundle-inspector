@@ -18,11 +18,11 @@ const works = (name: string, targets = ["dev", "prod"]): Compared => ({
     base: { branch: "origin/main", commit: name },
     targets,
     changes: [],
+    settings: [{ change: "changed", path: ["sync", "include"], targets, location: at("new", "databricks.yml") }],
     wires: [],
-    preview: { changes: [], wires: [] },
+    preview: { changes: [], settings: [], wires: [] },
     notAnalyzed: [
       { code: "codeFiles", files: [{ file: `src/${name}.py`, change: "changed" }] },
-      { code: "bundleSettings", section: "sync", targets: [], location: at("new", "databricks.yml") },
       { code: "pythonCode", changedFiles: ["mutators.py"] },
     ],
   } as ComparedDiff,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
 import type { ChangesMessage } from "../../../shared/changesMessages.js";
@@ -283,6 +283,31 @@ export function bundleChangesSuite() {
       await says("Structural preview", "[data-changes-panel]");
     });
 
+    it("a job opens in the tab, with what changed on its tasks, and a removed task still in its place", async () => {
+      await click('[data-overview-open="resources.jobs.nightly"]');
+      const task = (name: string) => `.react-flow__node[data-id="resources.jobs.nightly.tasks.${name}"]`;
+      await until(async () => (await evaluate(`document.querySelector('${task("load")} [data-change-badge]') !== null`)) as boolean, "the mark on the changed task");
+      await screenshot("job");
+      await click(task("load"));
+      await says("parameter country changed", "[data-change-section]");
+      await click(task("export_csv"));
+      await says("export_csv", "[data-change-section]");
+      assert.equal(await evaluate(`document.querySelector('${task("export_csv")} del')?.textContent`), "export_csv");
+      await screenshot("removed-task");
+      await click('header button[aria-label="Back to bundle overview"]');
+      await until(async () => (await evaluate(`document.querySelector(${JSON.stringify(box("jobs.nightly"))}) !== null`)) as boolean, "the overview again");
+    });
+
+    it("in a narrow panel the list goes below the boxes, and nothing is cut off at the side", async () => {
+      await evaluate(`document.querySelector('[data-overview-item][aria-pressed="true"]')?.click()`);
+      await sizer.set({ width: 420, height: STANDARD_PANEL.height });
+      await until(async () => (await evaluate(`document.querySelector("[data-changes-panel]").getBoundingClientRect().left < 5`)) as boolean, "the list below the boxes");
+      await screenshot("narrow");
+      const cut = await evaluate(`[document.documentElement, document.querySelector("[data-changes-panel]")].map((part) => part.scrollWidth - part.clientWidth)`);
+      assert.deepEqual(cut, [0, 0]);
+      await sizer.set({ width: 1280, height: STANDARD_PANEL.height });
+    });
+
     it("a changed line opens where it is set now, and a removed one in the old version, read-only", async () => {
       await click(box("schemas.sales"));
       await says("sales_v2", "[data-change-section]");
@@ -351,6 +376,29 @@ export function bundleChangesSuite() {
       await edit("resources/data.yml", "schemas: [", "schemas:");
       await until(async () => !(await text()).includes("Still showing"), "the comparison to work again");
       await says("Compared with where your branch left trunk.");
+    });
+
+    it("a change to the bundle's own settings opens its line and what uses it, and says when a deploy may create a second copy", async () => {
+      const setting = (name: string) => `[data-bundle-setting="${name}"]`;
+      const variable = setting("variable node_type");
+      assert.match(await text(variable), /i3\.xlarge → i4i\.xlarge[^]*Used by 1 resource/);
+      await click(`${variable} [data-change-line]`);
+      await cursorOn(/default: i4i\.xlarge/, "the variable's value in the editor");
+      await backToTab();
+      await click('[data-change-kind="settings"]');
+      assert.equal(await evaluate('document.querySelectorAll("[data-changes-panel] [data-changed-resource]").length'), 0, "no change of another kind is listed");
+      await screenshot("settings-kind");
+      await click(`${variable} [data-used-by] button`);
+      await says("From the variable node_type", "[data-change-section]");
+      await click("[data-overview-back-to-bundle]");
+      await click('[data-change-kind="all"]');
+      const [before, after] = ["bundle:\n  name: shop\n", "bundle:\n  name: shop\n\nworkspace:\n  root_path: /Shared/shop\n"];
+      await edit("databricks.yml", before, after);
+      await says("A deploy may create a second copy.", setting("workspace.root_path"));
+      await evaluate(`document.querySelector('${setting("workspace.root_path")}').scrollIntoView({ block: "center" })`);
+      await screenshot("second-copy");
+      await edit("databricks.yml", after, before);
+      await until(async () => (await evaluate(`document.querySelector('${setting("workspace.root_path")}') === null`)) as boolean, "the setting to be as it was");
     });
 
     it("with more than ten resources, each is one line that opens its box, and the list stays open", async () => {
@@ -492,6 +540,26 @@ export function bundleChangesSuite() {
         }
       } finally {
         await settings.update("colorTheme", undefined, vscode.ConfigurationTarget.Global);
+      }
+    });
+
+    it("opens from the Command Palette, and says so when the folder has no Git repository", async () => {
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      await vscode.commands.executeCommand("databricksBundleInspector.openChanges");
+      await attach();
+      await says("sales_v3", "[data-changes-panel]");
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      // Without this file Git sees no repository here.
+      renameSync(file(".git/HEAD"), file(".git/HEAD-away"));
+      try {
+        await vscode.commands.executeCommand("databricksBundleInspector.openChanges");
+        await attach();
+        await says("Git couldn't read this folder.");
+        await says("Comparing needs Git, and the bundle in a Git repository.");
+        assert.equal(await evaluate(`document.querySelector("[data-changes-panel]") === null`), true, "nothing is said to be unchanged");
+        await screenshot("no-git");
+      } finally {
+        renameSync(file(".git/HEAD-away"), file(".git/HEAD"));
       }
     });
 

@@ -12,3 +12,6 @@ export const OWN_NAMES: Readonly<Record<string, string>> = Object.fromEntries(
     filter: "filters",
   }).flatMap(([word, settings]) => settings.split(" ").map((setting) => [setting, word])),
 );
+
+/** How a change that only came with the bundle's own name is told from one that came with a variable. No reference to a variable can have this name. */
+export const BUNDLE_NAME = "bundle.name";
