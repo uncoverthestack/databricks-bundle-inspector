@@ -483,7 +483,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/vscode": "1.118.0",
     "@vitejs/plugin-react": "^6.3.1",
-    "@vscode/test-electron": "^3.1.0",
+    "@vscode/test-electron": "^4.0.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.0",
     "eslint": "^10.16.0",
