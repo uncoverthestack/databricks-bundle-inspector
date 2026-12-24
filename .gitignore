@@ -43,6 +43,7 @@ repo-audit
 
 # Made by npm run build:cli
 cli/LICENSE
+cli/NOTICE
 cli/THIRD_PARTY_NOTICES.md
 
 # Made by npm run test:unit:coverage
