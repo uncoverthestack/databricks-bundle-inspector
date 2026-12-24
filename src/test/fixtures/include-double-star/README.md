@@ -7,7 +7,7 @@ Guards one fact the `include` checks rest on: in an `include` pattern, the Datab
 - `levels/top.job.yml`: no folder in between, so it isn't loaded.
 - `levels/one/two/deep.job.yml`: two folders down, so it isn't loaded.
 
-The CLI compatibility workflow runs this on Databricks CLI 0.299.2 and the latest, on every pull request and every Monday. Same result on 0.299.2 and v1.33.0 (2026-12-23).
+The CLI compatibility workflow runs this on Databricks CLI 0.299.2 and the latest, on every pull request and every Saturday. Same result on 0.299.2 and v1.33.0 (2026-12-23).
 
 ## If this fails
 

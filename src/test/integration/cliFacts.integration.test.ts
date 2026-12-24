@@ -20,9 +20,8 @@ const RECORD = path.resolve(__dirname, "../../../docs/databricks-cli-facts.txt")
 const cliVersion = /v\d+\.\d+\.\d+/.exec(spawnSync(databricksCli, ["--version"], { encoding: "utf-8" }).stdout ?? "")?.[0] ?? "unknown";
 const recorded = existsSync(RECORD) ? readFileSync(RECORD, "utf-8").trimEnd().split(/\r?\n/) : [];
 const isUpdate = process.env.UPDATE_CLI_FACTS === "1";
-// A new release differs for everyone at once. The weekly run says so, not somebody's pull request.
-const isPullRequest = ["pull_request", "merge_group"].includes(process.env.GITHUB_EVENT_NAME ?? "");
-const testRecord = isPullRequest && !recorded[0]?.includes(`${cliVersion}.`) ? test.skip : test;
+/** Where to write the lines that changed, for the issue the weekly run opens (#1207). */
+const changesFile = process.env.CLI_FACTS_CHANGES;
 
 const HEADER = [
   `# What the next deploy does, asked of Databricks CLI ${cliVersion}. Made by \`npm run cli-facts:update\`, not by hand.`,
@@ -44,7 +43,7 @@ afterAll(async () => {
 });
 
 describe(`what the next deploy does (${cliVersion})`, () => {
-  testRecord("is what the record says, for every type, setting and block", async () => {
+  test("is what the record says, for every type, setting and block", async () => {
     const schema = await BundleSchema.read();
     const planner = new CliPlanner(folder, workspace, cliVersion);
     const types = schema.types();
@@ -61,7 +60,9 @@ describe(`what the next deploy does (${cliVersion})`, () => {
     if (isUpdate) return writeFile(RECORD, `${[...HEADER, "", ...lines].join("\n")}\n`);
     const facts = new Set(recorded.filter((line) => line !== "" && !line.startsWith("#")));
     const now = new Set(lines);
-    expect([...[...facts].filter((line) => !now.has(line)).map((line) => `- ${line}`), ...lines.filter((line) => !facts.has(line)).map((line) => `+ ${line}`)]).toEqual([]);
+    const changes = [...[...facts].filter((line) => !now.has(line)).map((line) => `- ${line}`), ...lines.filter((line) => !facts.has(line)).map((line) => `+ ${line}`)];
+    if (changesFile && changes.length > 0) await writeFile(changesFile, `${changes.join("\n")}\n`);
+    expect(changes).toEqual([]);
   }, 600_000);
 
   test("an empty text is no setting, so adding or removing one gives no warning", async () => {
