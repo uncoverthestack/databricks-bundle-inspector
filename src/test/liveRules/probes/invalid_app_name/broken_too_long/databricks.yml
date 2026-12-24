@@ -1,0 +1,11 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  apps:
+    a:
+      name: "dbi-probe-aaaaaaaaaaaaaaaaaaaaa"
+      source_code_path: ./app

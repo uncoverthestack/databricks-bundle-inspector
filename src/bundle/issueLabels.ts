@@ -76,10 +76,20 @@ const KIND_LABELS: Record<string, string> = {
   resource_not_included: "Not included",
   missing_bundle_name: "Bundle name",
   empty_bundle_name_in_root_path: "Bundle name",
+  invalid_app_name: "App name",
+  invalid_schema_name: "Schema name",
+  invalid_volume_name: "Volume name",
+  pipeline_schema_and_target: "Pipeline schema",
+  serverless_pipeline_clusters: "Serverless pipeline",
   wheel_artifact_without_build: "Wheel artifact build",
 };
 
 const GROUP_NAMES: Record<string, string> = {
+  invalid_app_name: "App Names",
+  invalid_schema_name: "Schema Names",
+  invalid_volume_name: "Volume Names",
+  pipeline_schema_and_target: "Pipelines With Schema and Target",
+  serverless_pipeline_clusters: "Serverless Pipelines With Clusters",
   wheel_artifact_without_build: "Wheel Artifacts Missing a Build Command",
   file_scan_failed: "Source Checks That Failed",
   inspector_check_failed: "Inspector Checks That Failed",

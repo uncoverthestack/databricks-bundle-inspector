@@ -1,0 +1,158 @@
+{
+  "bundle": {
+    "name": "rejected_settings"
+  },
+  "resources": {
+    "apps": {
+      "around_a_reference": {
+        "name": "my_app-${workspace.current_user.short_name}",
+        "source_code_path": "./app"
+      },
+      "bad_in_prod": {
+        "name": "${var.app}",
+        "source_code_path": "./app"
+      },
+      "dash_at_end": {
+        "name": "orders-",
+        "source_code_path": "./app"
+      },
+      "one_letter": {
+        "name": "a",
+        "source_code_path": "./app"
+      },
+      "reference": {
+        "name": "app-${workspace.current_user.short_name}",
+        "source_code_path": "./app"
+      },
+      "thirty": {
+        "name": "1-orders-for-the-finance-team1",
+        "source_code_path": "./app"
+      },
+      "too_long": {
+        "name": "orders-dashboard-for-the-finance-team",
+        "source_code_path": "./app"
+      },
+      "two": {
+        "name": "ab",
+        "source_code_path": "./app"
+      },
+      "underscore": {
+        "name": "my_app",
+        "source_code_path": "./app"
+      }
+    },
+    "pipelines": {
+      "both": {
+        "catalog": "main",
+        "schema": "sales",
+        "target": "sales"
+      },
+      "clusters": {
+        "clusters": [
+          {
+            "label": "default",
+            "num_workers": 1
+          }
+        ],
+        "serverless": true
+      },
+      "empty_list": {
+        "clusters": [],
+        "serverless": true
+      },
+      "own_clusters": {
+        "clusters": [
+          {
+            "label": "default",
+            "num_workers": 1
+          }
+        ],
+        "serverless": false
+      },
+      "schema_only": {
+        "catalog": "main",
+        "schema": "sales"
+      },
+      "serverless_in_prod": {
+        "clusters": [
+          {
+            "label": "default",
+            "num_workers": 1
+          }
+        ]
+      },
+      "target_only": {
+        "target": "sales"
+      }
+    },
+    "schemas": {
+      "capitals": {
+        "catalog_name": "main",
+        "name": "Sales-2026"
+      },
+      "full_name": {
+        "catalog_name": "main",
+        "name": "main.sales"
+      }
+    },
+    "volumes": {
+      "renamed_in_prod": {
+        "catalog_name": "main",
+        "name": "landing",
+        "schema_name": "default"
+      },
+      "slash": {
+        "catalog_name": "main",
+        "name": "raw/files",
+        "schema_name": "default"
+      },
+      "space": {
+        "catalog_name": "main",
+        "name": "raw files",
+        "schema_name": "default"
+      },
+      "symbols": {
+        "catalog_name": "main",
+        "name": "Raw-Files@é",
+        "schema_name": "default"
+      },
+      "unknown": {
+        "catalog_name": "main",
+        "name": "${var.volume}",
+        "schema_name": "default"
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true
+    },
+    "prod": {
+      "resources": {
+        "pipelines": {
+          "serverless_in_prod": {
+            "serverless": true
+          }
+        },
+        "volumes": {
+          "renamed_in_prod": {
+            "name": "landing zone"
+          }
+        }
+      },
+      "variables": {
+        "app": {
+          "default": "Shop_App"
+        }
+      }
+    }
+  },
+  "variables": {
+    "app": {
+      "default": "shop-app"
+    },
+    "volume": {
+      "description": "No default, so its value isn't known here."
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "check": "serverless_pipeline_clusters",
+  "issue": 238,
+  "note": "docs/checks.md#serverless_pipeline_clusters: confirmed by the probe, Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "You cannot provide cluster settings when using serverless compute."
+    },
+    "broken_label_only": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "You cannot provide cluster settings when using serverless compute."
+    },
+    "broken_serverless_in_target": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "You cannot provide cluster settings when using serverless compute."
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_empty_list": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  },
+  "tables": [
+    "workspace.default.__NAME__"
+  ]
+}

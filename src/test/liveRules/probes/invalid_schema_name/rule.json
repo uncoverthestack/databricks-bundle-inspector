@@ -1,0 +1,27 @@
+{
+  "check": "invalid_schema_name",
+  "issue": 238,
+  "note": "docs/checks.md#invalid_schema_name: confirmed by the probe, Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Valid names cannot contain spaces, periods, forward slashes, or control characters."
+    },
+    "broken_dot": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Valid names cannot contain spaces, periods, forward slashes, or control characters."
+    },
+    "broken_slash": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Valid names cannot contain spaces, periods, forward slashes, or control characters."
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

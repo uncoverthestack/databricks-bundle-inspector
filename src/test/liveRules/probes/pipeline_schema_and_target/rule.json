@@ -1,0 +1,30 @@
+{
+  "check": "pipeline_schema_and_target",
+  "issue": 238,
+  "note": "docs/checks.md#pipeline_schema_and_target: confirmed by the probe, Databricks CLI v1.33.0, serverless workspace, 2026-12-24, 2 runs per variant.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "only one of target or schema can be specified"
+    },
+    "broken_same_value": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "only one of target or schema can be specified"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_empty_target": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  },
+  "tables": [
+    "workspace.default.__NAME__"
+  ]
+}

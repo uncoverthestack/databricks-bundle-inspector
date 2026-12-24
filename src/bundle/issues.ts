@@ -28,6 +28,7 @@ import { suggestName } from "./nameSuggestion.js";
 import { queryOutputColumns } from "./sqlColumns.js";
 import { splitName } from "./pipelineDataFlow.js";
 import { pipelineSettingIssues } from "./pipelineSettings.js";
+import { rejectedSettingIssues } from "./rejectedSettings.js";
 import { UNREADABLE_READ_ID } from "./notCheckedFindings.js";
 import { checkRunTarget, unquote } from "./runTargets.js";
 import { findVariableLoops } from "./variableLoops.js";
@@ -1300,6 +1301,7 @@ function buildInspectorIssuesIndexed(
   // The preview never reports it. Validate with a target does from CLI v1.33.0, and its line for
   // the same key is left out above; before that only deploy fails (#511).
   issues.push(...resourceKeyIssues(graph, bundleRoot));
+  issues.push(...rejectedSettingIssues(graph.rejectedSettings ?? []));
   for (const { name, location, missingBuild, targetNames } of graph.wheelArtifactChecks ?? []) {
     if (!missingBuild) continue;
     issues.push({

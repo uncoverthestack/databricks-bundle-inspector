@@ -1,0 +1,186 @@
+import { describe, expect, test } from "@jest/globals";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
+import { buildInspectorIssues } from "../../../bundle/issues.js";
+
+// Names and settings deploy rejects though validate passes (#238): live, CLI v1.33.0, 2026-12-24.
+// The fixture's JSON is what the CLI prints for the structural preview.
+const bundleRoot = path.resolve(__dirname, "../../fixtures/rejected-settings");
+const CODES = ["invalid_app_name", "invalid_schema_name", "invalid_volume_name", "pipeline_schema_and_target", "serverless_pipeline_clusters"];
+
+type Groups = Record<string, Record<string, Record<string, unknown>>>;
+
+async function findings(edit: (resources: Groups, bundle: ParsedBundleConfig) => void = () => undefined, target?: string) {
+  const bundle = JSON.parse(readFileSync(path.join(bundleRoot, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
+  edit(bundle.resources as unknown as Groups, bundle);
+  const graph = await extractBundleGraph(bundle, bundleRoot, target ? { target } : {});
+  return buildInspectorIssues(graph, bundle, [], bundleRoot, target).filter((issue) => CODES.includes(issue.kind));
+}
+
+const keyOf = (issue: { resourceId?: string }) => issue.resourceId!.split(".").at(-1)!;
+
+/** The finding for an app, schema or volume with this name, in place of a fixture resource's. */
+async function named(group: "apps" | "schemas" | "volumes", name: unknown) {
+  const key = { apps: "two", schemas: "capitals", volumes: "symbols" }[group];
+  const issues = await findings((resources) => { resources[group]![key]!.name = name; });
+  return issues.find((issue) => issue.resourceId === `resources.${group}.${key}`);
+}
+
+describe("settings deploy rejects though validate passes", () => {
+  test("are errors on the line that writes them, naming a target only when others are fine", async () => {
+    const issues = await findings();
+    expect(issues.map((issue) => `${issue.line} ${issue.kind} ${issue.title}`).sort()).toEqual([
+      '28 invalid_app_name App name "my_app" has characters Databricks doesn\'t accept, so deploy may fail.',
+      '31 invalid_app_name App name "orders-dashboard-for-the-finance-team" is longer than 30 characters, so deploy may fail.',
+      '34 invalid_app_name App name "a" is shorter than 2 characters, so deploy may fail.',
+      '37 invalid_app_name App name "orders-" starts or ends with a dash, so deploy may fail.',
+      '40 invalid_app_name App name "my_app-${workspace.current_user.short_name}" has characters Databricks doesn\'t accept, so deploy may fail.',
+      '43 invalid_app_name App name "Shop_App" has characters Databricks doesn\'t accept on target "prod", so deploy may fail.',
+      '58 invalid_schema_name Schema name "main.sales" has a dot, so deploy may fail.',
+      '67 invalid_volume_name Volume name "raw files" has a space, so deploy may fail.',
+      '71 invalid_volume_name Volume name "raw/files" has a slash, so deploy may fail.',
+      '20 invalid_volume_name Volume name "landing zone" has a space on target "prod", so deploy may fail.',
+      '89 pipeline_schema_and_target Pipeline "both" sets both schema and target, so deploy may fail.',
+      '92 serverless_pipeline_clusters Pipeline "clusters" is serverless and also sets clusters, so deploy may fail.',
+      '96 serverless_pipeline_clusters Pipeline "serverless_in_prod" is serverless and also sets clusters on target "prod", so deploy may fail.',
+    ].sort());
+    expect(new Set(issues.map((issue) => issue.severity))).toEqual(new Set(["error"]));
+    expect(new Set(issues.map((issue) => issue.id)).size).toBe(issues.length);
+  });
+
+  test("near miss (invalid_app_name): 2 and 30 characters, a digit first, and a reference the files don't fill are fine", async () => {
+    const warned = (await findings()).map(keyOf);
+    for (const quiet of ["thirty", "two", "reference"]) expect(warned).not.toContain(quiet);
+    expect(await named("apps", "a".repeat(30))).toBeUndefined();
+    expect(await named("apps", "a".repeat(31))).toBeDefined();
+    // Too short or ending in a dash only as far as the files show.
+    expect(await named("apps", "a${workspace.current_user.short_name}")).toBeUndefined();
+    expect(await named("apps", "app-${workspace.current_user.short_name}")).toBeUndefined();
+  });
+
+  test("near miss (invalid_schema_name): capitals and dashes are fine", async () => {
+    expect((await findings()).map(keyOf)).not.toContain("capitals");
+    expect(await named("schemas", "${var.catalog}_sales")).toBeUndefined();
+  });
+
+  test("near miss (invalid_volume_name): symbols, accents and a value the files don't have are fine", async () => {
+    const warned = (await findings()).map(keyOf);
+    for (const quiet of ["symbols", "unknown"]) expect(warned).not.toContain(quiet);
+  });
+
+  test("near miss (pipeline_schema_and_target): only one of them, or an empty or unknown one, is fine", async () => {
+    const warned = (await findings()).map(keyOf);
+    for (const quiet of ["schema_only", "target_only"]) expect(warned).not.toContain(quiet);
+    for (const target of ["", null, "${var.volume}"]) {
+      const issues = await findings((resources) => { resources.pipelines!.both!.target = target; });
+      expect(issues.map(keyOf)).not.toContain("both");
+    }
+  });
+
+  test("near miss (serverless_pipeline_clusters): an empty list, or clusters without serverless, is fine", async () => {
+    const warned = (await findings()).map(keyOf);
+    for (const quiet of ["empty_list", "own_clusters"]) expect(warned).not.toContain(quiet);
+    for (const serverless of [undefined, false, "${var.volume}"]) {
+      const issues = await findings((resources) => { resources.pipelines!.clusters!.serverless = serverless; });
+      expect(issues.map(keyOf)).not.toContain("clusters");
+    }
+  });
+
+  test("a name is offered as a fix only when the file writes the whole name", async () => {
+    const issues = await findings();
+    const fixes = Object.fromEntries(issues.filter((issue) => issue.fix).map((issue) => [keyOf(issue), [issue.fix!.oldText, issue.fix!.newText]]));
+    expect(fixes).toEqual({
+      underscore: ["my_app", "my-app"],
+      dash_at_end: ["orders-", "orders"],
+      full_name: ["main.sales", "sales"],
+      space: ["raw files", "raw_files"],
+      slash: ["raw/files", "raw_files"],
+      renamed_in_prod: ["landing zone", "landing_zone"],
+    });
+    // From a variable, the fix is in words only; a name that is too long isn't cut.
+    expect(issues.find((issue) => keyOf(issue) === "bad_in_prod")!.fixHint).toBe('Use only lowercase letters, numbers and dashes. Try "shop-app".');
+    expect(issues.find((issue) => keyOf(issue) === "too_long")!.fixHint).toBe("Use 2 to 30 characters.");
+  });
+
+  test.each([
+    ["apps", "My App", 'App name "My App" has characters Databricks doesn\'t accept, so deploy may fail.', "my-app"],
+    ["apps", "__", 'App name "__" has characters Databricks doesn\'t accept, so deploy may fail.', undefined],
+    ["volumes", "a b/c.d", 'Volume name "a b/c.d" has a space and a dot and a slash, so deploy may fail.', "d"],
+    ["volumes", "a\tb", 'Volume name "a\tb" has a control character, so deploy may fail.', "a_b"],
+    ["schemas", "${var.volume}.sales", 'Schema name "${var.volume}.sales" has a dot, so deploy may fail.', undefined],
+  ] as const)("in %s, the name %j is reported", async (group, name, title, suggestion) => {
+    const issue = await named(group, name);
+    expect(issue?.title).toBe(title);
+    expect(issue?.fix?.newText).toBe(suggestion);
+  });
+
+  test("a name that isn't text is left to the CLI", async () => {
+    for (const name of [undefined, null, "", 12]) expect(await named("apps", name)).toBeUndefined();
+  });
+
+  test("with a target, only what the CLI resolved for it counts, and no target is named", async () => {
+    const resolved = (name: string) => (resources: Groups, bundle: ParsedBundleConfig) => {
+      delete bundle.targets;
+      Object.assign(bundle.bundle!, { target: name === "Shop_App" ? "prod" : "dev" });
+      resources.apps!.bad_in_prod!.name = name;
+      resources.volumes!.renamed_in_prod!.name = name === "Shop_App" ? "landing zone" : "landing";
+    };
+    expect((await findings(resolved("shop-app"), "dev")).map(keyOf)).not.toContain("bad_in_prod");
+    const prod = await findings(resolved("Shop_App"), "prod");
+    expect(prod.find((issue) => keyOf(issue) === "bad_in_prod")!.title).toBe('App name "Shop_App" has characters Databricks doesn\'t accept, so deploy may fail.');
+    // The target's own line, not the pipeline's or volume's.
+    expect(prod.find((issue) => keyOf(issue) === "renamed_in_prod")!.line).toBe(20);
+  });
+
+  test("a variable with a different wrong value per target is one mistake, and a different mistake is another", async () => {
+    const withNames = (dev: string, prod: string) => findings((resources, bundle) => {
+      resources.apps!.two!.name = "${var.shop}";
+      bundle.variables = { ...bundle.variables, shop: { default: "shop" } };
+      const own = (name: string) => ({ variables: { shop: { default: name } } });
+      bundle.targets = { dev: own(dev), prod: own(prod) } as unknown as NonNullable<ParsedBundleConfig["targets"]>;
+    }).then((issues) => issues.filter((issue) => keyOf(issue) === "two"));
+
+    const same = await withNames("my_shop", "My_Shop");
+    expect(same.map((issue) => [issue.title, issue.fixHint])).toEqual([[
+      'App name "${var.shop}" has characters Databricks doesn\'t accept, so deploy may fail.',
+      'Use only lowercase letters, numbers and dashes. It is "my_shop", "My_Shop" there.',
+    ]]);
+    const different = await withNames("my_shop", "shop-");
+    expect(different.map((issue) => issue.title)).toEqual([
+      'App name "my_shop" has characters Databricks doesn\'t accept on target "dev", so deploy may fail.',
+      'App name "shop-" starts or ends with a dash on target "prod", so deploy may fail.',
+    ]);
+    expect(new Set(different.map((issue) => issue.id)).size).toBe(2);
+  });
+
+  test("a target that leaves the name empty keeps the resource's own line", async () => {
+    const issues = await findings((resources, bundle) => {
+      resources.volumes!.renamed_in_prod!.name = "landing zone";
+      const volumes = { renamed_in_prod: { name: null } };
+      bundle.targets = { prod: { resources: { volumes } } } as unknown as NonNullable<ParsedBundleConfig["targets"]>;
+    });
+    expect(issues.find((issue) => keyOf(issue) === "renamed_in_prod")!.line).toBe(75);
+  });
+
+  test("a schema name the CLI put the target's prefix on gets no name to copy", async () => {
+    const picked = (name: string) => findings((resources, bundle) => {
+      delete bundle.targets;
+      Object.assign(bundle, { presets: { name_prefix: "[dev ana] " } });
+      Object.assign(bundle.bundle!, { target: "dev" });
+      resources.schemas!.capitals!.name = name;
+    }, "dev").then((issues) => issues.find((issue) => keyOf(issue) === "capitals")!.fixHint);
+    expect(await picked("dev_ana_my sales")).toBe("A schema name can't have spaces, dots or slashes.");
+    expect(await picked("dev_ana_main.sales")).toContain('Try "sales".');
+  });
+
+  test("a resource only a target has is checked too, and each target's own line is listed", async () => {
+    const issues = await findings((_, bundle) => {
+      const apps = { only_here: { name: "Only_Here", source_code_path: "./app" } };
+      bundle.targets = { dev: { resources: { apps } }, prod: { resources: { apps } } } as unknown as NonNullable<ParsedBundleConfig["targets"]>;
+    });
+    const only = issues.filter((issue) => keyOf(issue) === "only_here");
+    expect(only.map((issue) => issue.title)).toEqual(Array(2).fill('App name "Only_Here" has characters Databricks doesn\'t accept, so deploy may fail.'));
+    expect(new Set(only.map((issue) => issue.id)).size).toBe(2);
+  });
+});
