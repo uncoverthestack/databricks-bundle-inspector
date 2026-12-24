@@ -27,7 +27,7 @@ function bundle(overrides: Partial<SidebarBundle> = {}): SidebarBundle {
     displayPath: "work/analytics/databricks.yml",
     state: "checked",
     count: { problems: 2, notes: 0 },
-    contents: { resources: { jobs: 3, pipelines: 1, schemas: 2 }, tasks: 11, files: 4 },
+    contents: { resources: { jobs: 3, pipelines: 1, schemas: 2 }, files: 4 },
     cliIssue: undefined,
     checking: false,
     targets: ["dev", "prod"],
@@ -62,7 +62,7 @@ describe("bundleRow", () => {
       [
         "work/analytics/databricks.yml",
         "2 problems.",
-        "6 resources: 3 jobs (11 tasks), 1 pipeline, 2 schemas. 4 local files.",
+        "6 resources: 3 jobs, 1 pipeline, 2 schemas. 4 local files.",
         "Problems come from the structural preview.",
       ].join("\n"),
     );
@@ -93,10 +93,10 @@ describe("bundleStatus", () => {
 });
 
 describe("compactContents", () => {
-  test("jobs, tasks and pipelines; local files stay in the tooltip", () => {
-    expect(compactContents({ resources: { jobs: 3, schemas: 2 }, tasks: 11, files: 4 })).toBe("3 jobs · 11 tasks");
-    expect(compactContents({ resources: { jobs: 1, pipelines: 2 }, tasks: 1, files: 0 })).toBe("1 job · 1 task · 2 pipelines");
-    expect(compactContents({ resources: { schemas: 1 }, tasks: 0, files: 3 })).toBe("");
+  test("jobs and pipelines; local files stay in the tooltip", () => {
+    expect(compactContents({ resources: { jobs: 3, schemas: 2 }, files: 4 })).toBe("3 jobs");
+    expect(compactContents({ resources: { jobs: 1, pipelines: 2 }, files: 0 })).toBe("1 job · 2 pipelines");
+    expect(compactContents({ resources: { schemas: 1 }, files: 3 })).toBe("");
     expect(compactContents(undefined)).toBe("");
   });
 });
@@ -126,7 +126,7 @@ describe("pathHints", () => {
 
 describe("graphRow", () => {
   test("on the structural preview, what the check covered; with a target picked, the target", () => {
-    expect(graphRow(bundle()).description).toBe("3 jobs · 11 tasks · 1 pipeline");
+    expect(graphRow(bundle()).description).toBe("3 jobs · 1 pipeline");
     expect(graphRow(bundle()).tooltip).toContain("4 local files. From the structural preview");
     expect(graphRow(bundle()).tooltip).toContain("Click to open the graph");
     expect(graphRow(bundle({ graphTarget: { target: "dev", fellBack: false } })).description).toBe("dev");
@@ -178,13 +178,13 @@ describe("problemsRow", () => {
   });
 
   test("none found says what was checked: resources and files (#981, #1192)", () => {
-    const contents = { resources: { jobs: 2, pipelines: 1, schemas: 4 }, tasks: 21, files: 19 };
+    const contents = { resources: { jobs: 2, pipelines: 1, schemas: 4 }, files: 19 };
     expect(problemsRow(bundle({ count: { problems: 0, notes: 0 }, contents })).description).toBe("none found · 7 resources, 19 files");
     // Any type counts; one of each is singular.
-    expect(problemsRow(bundle({ count: { problems: 0, notes: 0 }, contents: { resources: { schemas: 1 }, tasks: 0, files: 1 } })).description)
+    expect(problemsRow(bundle({ count: { problems: 0, notes: 0 }, contents: { resources: { schemas: 1 }, files: 1 } })).description)
       .toBe("none found · 1 resource, 1 file");
     // Near miss: a bundle with nothing to count keeps the old text, not "none found · ".
-    expect(problemsRow(bundle({ count: { problems: 0, notes: 0 }, contents: { resources: {}, tasks: 0, files: 0 } })).description)
+    expect(problemsRow(bundle({ count: { problems: 0, notes: 0 }, contents: { resources: {}, files: 0 } })).description)
       .toBe("none found · structural preview");
     // Near miss: with problems the row is unchanged.
     expect(problemsRow(bundle({ contents })).description).toBe("2 · structural preview");

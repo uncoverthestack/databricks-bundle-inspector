@@ -49,7 +49,7 @@ import { findTargetCheckProblems, type TargetCheckFinding } from "../targetCheck
 import { findUnresolvedSettingVariables, type UnresolvedSettingVariable } from "../settingVariables.js";
 import { findRejectedSettings, type RejectedSetting } from "../rejectedSettings.js";
 import { findResourceKeyProblems, type ResourceKeyFinding } from "../resourceKeys.js";
-import { findTargetOnlyJobs, type TargetOnlyJob } from "../targetOnlyJobs.js";
+import { findTargetOnlyJobs, findTargetOnlyResources, type TargetOnlyJob, type TargetOnlyResources } from "../targetOnlyJobs.js";
 import {
   bundleSyncRules,
   createSyncExclusion,
@@ -459,6 +459,8 @@ export interface BundleGraph {
   unresolvedSettingVariables?: UnresolvedSettingVariable[];
   /** Jobs only a target writes, which the structural preview doesn't check: a note in the panel's Issues list only. */
   targetOnlyJobs?: TargetOnlyJob[];
+  /** How many resources of any type only targets write, for the status bar's count (#1192). */
+  targetOnlyResources?: TargetOnlyResources;
   /** Clusters on a Databricks Runtime near or past end of support (#485), for the issue list. */
   runtimeSupportFindings?: RuntimeSupportFinding[];
   /** The CLI version's rule for notebook headers, used again by the issue list's suggestions. */
@@ -1848,6 +1850,7 @@ async function buildBundleGraph(
     ...(cliOutput.python !== undefined ? { python: cliOutput.python } : {}),
   };
   const settings = bundleSettings(bundleSource, { ...(bundleFile ? { file: bundleFile } : {}) });
+  const targetOnlyResources = findTargetOnlyResources(cliOutput);
   return {
     nodes: [...nodeMap.values()],
     edges,
@@ -1930,6 +1933,7 @@ async function buildBundleGraph(
     rejectedSettings: findRejectedSettings(cliOutput, sourceFiles, activeTarget),
     unresolvedSettingVariables: findUnresolvedSettingVariables(cliOutput, sourceFiles, activeTarget, options.cliVersion),
     targetOnlyJobs: findTargetOnlyJobs(cliOutput, sourceIndex.keyLocationMaps),
+    ...(targetOnlyResources ? { targetOnlyResources } : {}),
   };
 }
 

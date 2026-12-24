@@ -135,7 +135,7 @@ export function sidebarSuite() {
       );
 
       assert.equal(bundle.description, result);
-      assert.match(bundle.graph.description, /^\d+ jobs? · \d+ tasks?/);
+      assert.match(bundle.graph.description, /^\d+ jobs?$/);
       assert.match(bundle.problems.description, /structural preview$/);
       assert.deepEqual(bundle.targets.targets, [
         { target: "ambiguous", description: "" },
@@ -206,7 +206,7 @@ export function sidebarSuite() {
 
       await vscode.commands.executeCommand("databricksBundleInspector.test.selectTarget", undefined);
       const back = await sidebarWhen((shown) => !shown.bundles[0]!.graph.description.includes("ambiguous"));
-      assert.match(back.bundles[0]!.graph.description, /^\d+ jobs? · \d+ tasks?/);
+      assert.match(back.bundles[0]!.graph.description, /^\d+ jobs?$/);
     });
 
     it("the Problems row opens the first problem where it is, as F8 does", async () => {

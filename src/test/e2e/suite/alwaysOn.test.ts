@@ -163,7 +163,7 @@ export function alwaysOnSuite() {
         assert.equal(shown.view?.text, "$(pass) Bundle: no problems · 1 resource");
         assert.equal(
           shown.view?.tooltip,
-          "1 resource: 1 job (1 task). 1 local file.",
+          "1 resource: 1 job. 1 local file.",
         );
         assert.equal(shown.view?.tooltipList, undefined);
       } finally {

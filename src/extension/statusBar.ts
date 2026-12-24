@@ -1,4 +1,5 @@
 import { pickTargetLine, type NotCheckedCount } from "../bundle/notCheckedFindings.js";
+import type { TargetOnlyResources } from "../bundle/targetOnlyJobs.js";
 import { legacyCliVersion } from "../databricksCli/parsing.js";
 import type { CliProblem } from "../databricksCli/validateDatabricksCli.js";
 import { countOfGroup } from "../shared/resourceGroupWords.js";
@@ -127,8 +128,8 @@ export function bundleSummary(
 export interface BundleContents {
   /** How many resources of each type the bundle defines, by resource group (`jobs`, `schemas`). */
   resources: Readonly<Record<string, number>>;
-  /** A `for_each` task counts once: its inner task is not a task of its own. */
-  tasks: number;
+  /** Resources only targets write. The check applies no target, so it found no files for them. */
+  targetOnly?: TargetOnlyResources;
   /** Local files the tasks point at, each path once. */
   files: number;
 }
@@ -139,23 +140,26 @@ export interface BundleContents {
  */
 export function bundleContents(graph: {
   nodes: ReadonlyArray<{ id: string; nodeType: string; resourceGroup?: string; resourceKey?: string; location?: string }>;
+  targetOnlyResources?: TargetOnlyResources;
 }): BundleContents {
   const resources = new Map<string, number>();
-  let tasks = 0;
   let files = 0;
   for (const { id, nodeType, resourceGroup, resourceKey, location } of graph.nodes) {
-    if (nodeType === "task") tasks++;
-    else if (nodeType === "file" && location === "local") files++;
+    if (nodeType === "file" && location === "local") files++;
     else if (resourceGroup && resourceKey && id === `resources.${resourceGroup}.${resourceKey}`) {
       resources.set(resourceGroup, (resources.get(resourceGroup) ?? 0) + 1);
     }
   }
-  return { resources: Object.fromEntries(resources), tasks, files };
+  return {
+    resources: Object.fromEntries(resources),
+    ...(graph.targetOnlyResources ? { targetOnly: graph.targetOnlyResources } : {}),
+    files,
+  };
 }
 
-/** How many resources the bundle defines, of every type. */
+/** How many resources the bundle defines, of every type, those only targets write included. */
 function resourceTotal(contents: BundleContents): number {
-  return Object.values(contents.resources).reduce((sum, count) => sum + count, 0);
+  return Object.values(contents.resources).reduce((sum, count) => sum + count, contents.targetOnly?.count ?? 0);
 }
 
 /** How many resource types the tooltip names before it says how many more resources there are. */
@@ -168,8 +172,9 @@ function byInterest([a, countA]: [string, number], [b, countB]: [string, number]
 }
 
 /**
- * "19 resources: 12 jobs (188 tasks), 2 pipelines, 5 schemas. 90 local files", without its
- * last full stop, leaving out what there is none of.
+ * "19 resources: 12 jobs, 2 pipelines, 5 schemas. 90 local files", without its
+ * last full stop, leaving out what there is none of. Resources only targets write come last
+ * and apart (`plus 3 only in prod`): the files counted are never theirs.
  */
 export function describeContents(contents: BundleContents): string {
   const files = contents.files > 0 ? plural(contents.files, "local file") : "";
@@ -177,13 +182,14 @@ export function describeContents(contents: BundleContents): string {
   if (total === 0) return files;
   const types = Object.entries(contents.resources).sort(byInterest);
   const named = types.slice(0, TOOLTIP_TYPE_LIMIT);
-  const words = named.map(([group, count]) =>
-    group === "jobs" && contents.tasks > 0
-      ? `${countOfGroup(count, group)} (${plural(contents.tasks, "task")})`
-      : countOfGroup(count, group),
-  );
-  const more = total - named.reduce((sum, [, count]) => sum + count, 0);
-  const resources = `${plural(total, "resource")}: ${words.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+  const words = named.map(([group, count]) => countOfGroup(count, group));
+  const targetOnly = contents.targetOnly;
+  const onlyIn = targetOnly ? `only in ${targetOnly.targets.length === 1 ? targetOnly.targets[0] : "targets"}` : "";
+  const more = total - (targetOnly?.count ?? 0) - named.reduce((sum, [, count]) => sum + count, 0);
+  const resources =
+    words.length === 0
+      ? `${plural(total, "resource")}, ${onlyIn}`
+      : `${plural(total, "resource")}: ${words.join(", ")}${more > 0 ? ` and ${more} more` : ""}${targetOnly ? `, plus ${targetOnly.count} ${onlyIn}` : ""}`;
   return files ? `${resources}. ${files}` : resources;
 }
 

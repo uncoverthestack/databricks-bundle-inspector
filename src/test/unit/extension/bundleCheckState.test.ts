@@ -27,7 +27,7 @@ describe("a bundle's structural check record", () => {
     expect(checks.record("alpha", success(["dev", "prod"]), graph, checks.generationOf("alpha"))).toBe(true);
     expect(checks.get("alpha")).toEqual({
       state: "checked", targets: ["dev", "prod"],
-      contents: { resources: { jobs: 1, pipelines: 1 }, tasks: 2, files: 1 }, cliIssue: undefined,
+      contents: { resources: { jobs: 1, pipelines: 1 }, files: 1 }, cliIssue: undefined,
     });
   });
 
@@ -39,7 +39,7 @@ describe("a bundle's structural check record", () => {
     checks.record("alpha", failure(), graph, generation);
     expect(checks.get("alpha")).toEqual({ state: "failed", targets: ["prod"], contents: undefined, cliIssue: undefined });
     expect(previous?.state).toBe("checked");
-    expect(previous?.contents?.tasks).toBe(2);
+    expect(previous?.contents?.resources.jobs).toBe(1);
   });
 
   test("a first failure has no invented targets or contents", () => {
@@ -62,7 +62,7 @@ describe("a bundle's structural check record", () => {
     const generation = checks.generationOf("alpha");
     checks.record("alpha", failure({ errorCode: "CLI_NOT_FOUND", cliProblem: "not_installed" }), undefined, generation);
     checks.record("alpha", success(["dev"]), graph, generation);
-    expect(checks.get("alpha")).toMatchObject({ state: "checked", targets: ["dev"], cliIssue: undefined, contents: { tasks: 2 } });
+    expect(checks.get("alpha")).toMatchObject({ state: "checked", targets: ["dev"], cliIssue: undefined, contents: { resources: { jobs: 1 } } });
   });
 
   test("a validation failure after a CLI failure clears the stale CLI explanation", () => {
