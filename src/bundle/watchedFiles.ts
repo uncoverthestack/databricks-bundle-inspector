@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import ignore from "ignore";
-import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import type { BundleGraph, ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { hasGlobCharacters, includeSelects, matchGoSegment } from "./goGlob.js";
 import { CLI_NOTEBOOK_EXTENSIONS } from "./notebookFiles.js";
@@ -67,7 +67,7 @@ function withoutExtension(path: string): string {
  */
 export function collectWatchSpec(
   graph: BundleGraph,
-  config: ParsedBundleConfig,
+  config: Pick<ParsedBundleConfig, "include" | "sync">,
   bundleRoot: string,
   includePatterns: readonly string[],
   options: { ignoresCase?: boolean } = {},
@@ -90,6 +90,13 @@ export function collectWatchSpec(
 
   for (const included of config.include ?? []) {
     files.add(isAbsolute(included) ? included : join(bundleRoot, included));
+  }
+  // An entry can lead out of the bundle folder (`../shared/*.yml`), where `includes` below doesn't look.
+  for (const entry of includePatterns) {
+    const path = isAbsolute(entry) ? entry : join(bundleRoot, entry);
+    if (isInside(path, bundleRoot)) continue;
+    if (hasGlobCharacters(entry)) patterns.push(path);
+    else files.add(path);
   }
 
   for (const node of graph.nodes) {
@@ -146,6 +153,40 @@ export function collectWatchSpec(
     isSynced: createSyncFilter(bundleRoot, config.sync),
     ignoresCase: options.ignoresCase ?? false,
   };
+}
+
+/**
+ * What to watch while no check has succeeded: `databricks.yml` and what its `include` entries
+ * select, so fixing a mistake in one of those files checks the bundle again (#1206).
+ *
+ * @param options.checked What the last check that succeeded found, which still counts.
+ */
+export function collectIncludeSpec(
+  bundleRoot: string,
+  includePatterns: readonly string[],
+  options: { ignoresCase?: boolean; checked?: BundleWatchSpec | undefined } = {},
+): BundleWatchSpec {
+  const { checked } = options;
+  const included = collectWatchSpec({ nodes: [], edges: [] }, {}, bundleRoot, includePatterns, options);
+  if (!checked) return included;
+  return {
+    ...checked,
+    files: new Set([...checked.files, ...included.files]),
+    patterns: [...new Set([...checked.patterns, ...included.patterns])],
+    includes: (relativePath) => checked.includes(relativePath) || included.includes(relativePath),
+  };
+}
+
+/** Whether one of the bundle's `include` entries selects the file, by the CLI's own rules only. */
+export function includeEntriesSelect(
+  bundleRoot: string,
+  includePatterns: readonly string[],
+  file: string,
+  options: { ignoresCase?: boolean } = {},
+): boolean {
+  const key = (path: string) => (options.ignoresCase ? path.toLowerCase() : path);
+  const wanted = key(relative(bundleRoot, file));
+  return includePatterns.some((entry) => matchesGlobPattern(key(normalize(entry)), wanted));
 }
 
 function includeMatcher(patterns: readonly string[], ignoreCase: boolean): (relativePath: string) => boolean {
@@ -221,15 +262,17 @@ export function classifyChange(
   if (files.has(changed)) return isYaml ? "config" : "source";
 
   // A file a library or dependency glob matches, such as a wheel built into `dist/` (#590).
-  if (patterns.some((pattern) => matchesGlobPattern(pattern, changed))) return "source";
+  // Or one an `include` entry outside the bundle folder matches.
+  if (patterns.some((pattern) => matchesGlobPattern(pattern, changed))) return isYaml ? "config" : "source";
 
   if (isYaml && insideRoot) {
     const rel = toPosix(relative(root, changed));
     if (spec.includes(rel)) return "config";
   }
 
-  // A notebook referenced without its extension, created as `name.py` or `name.ipynb`.
-  if (files.has(withoutExtension(changed))) return "source";
+  // A notebook referenced without its extension, created as `name.py` or `name.ipynb`. Not any
+  // extension: `job.yml.swp` is an editor's own copy, written again and again while it is open.
+  if (CLI_NOTEBOOK_EXTENSIONS.includes(extname(changed).toLowerCase()) && files.has(withoutExtension(changed))) return "source";
 
   // A `.gitignore` edit changes which files are deployed. Its rules apply even when it
   // skips itself (`.gitignore` listed in it), so what counts is that its folder is read:
@@ -281,19 +324,20 @@ function sharesWorkspacePath(changedPath: string): boolean {
   );
 }
 
-/** Files outside the bundle root that the bundle points at, which need their own watchers. */
-export function filesOutsideRoot(spec: BundleWatchSpec): string[] {
-  return [...spec.files].filter((file) => !isInside(file, spec.bundleRoot));
-}
-
 /**
- * Folders outside the bundle root whose contents are checked: pipeline globs such as
- * `../external/**`, and the folders of glob patterns. Each needs a watcher for all files
- * below it (#590).
+ * What to watch outside the bundle root, where its own watcher doesn't look: the files the
+ * bundle points at, and the folders whose contents are checked, such as a pipeline glob
+ * `../external/**` (#590).
  */
-export function foldersOutsideRoot(spec: BundleWatchSpec): string[] {
-  const outside = [...spec.folders, ...spec.patterns.map(patternFolder)].filter(
-    (folder) => folder !== spec.bundleRoot && !isInside(folder, spec.bundleRoot),
-  );
-  return [...new Set(outside)];
+export function watchersOutsideRoot(spec: BundleWatchSpec): Array<{ folder: string; pattern: string }> {
+  const isOutside = (path: string) => path !== spec.bundleRoot && !isInside(path, spec.bundleRoot);
+  return [
+    ...[...spec.files].filter(isOutside).map((file) => ({ folder: dirname(file), pattern: basename(file) })),
+    ...spec.folders.filter(isOutside).map((folder) => ({ folder, pattern: "**/*" })),
+    ...spec.patterns.flatMap((path) => {
+      const folder = patternFolder(path);
+      // `../*.yml` matches files in that folder only, so the folders next to the bundle aren't watched.
+      return isOutside(folder) ? [{ folder, pattern: relative(folder, path).includes(sep) ? "**/*" : "*" }] : [];
+    }),
+  ];
 }

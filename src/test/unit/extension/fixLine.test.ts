@@ -39,7 +39,7 @@ const finding = (fixHint?: string, title = 'Job parameter "evn" may not exist.')
 const check = async (root: string, found: issues.InspectorIssue[], cliIssues: validation.BundleDiagnostic[] = []) => {
   jest.spyOn(issues, "buildInspectorIssues").mockReturnValue(found);
   const reported = cliIssues.length > 0 ? { issues: [{ code: "BUNDLE_DIAGNOSTICS", message: "warnings", diagnostics: cliIssues }] } : {};
-  await updateBundleDiagnostics({ ...result, ...reported }, root, collection, new Map());
+  await updateBundleDiagnostics({ ...result, ...reported }, root, collection);
 };
 const messages = () => (shown.get(shared) ?? []).map((diagnostic) => diagnostic.message);
 

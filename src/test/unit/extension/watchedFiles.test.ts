@@ -10,9 +10,8 @@ import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js
 import {
   classifyChange,
   collectWatchSpec,
-  filesOutsideRoot,
-  foldersOutsideRoot,
   matchesGlobPattern,
+  watchersOutsideRoot,
   type BundleWatchSpec,
 } from "../../../bundle/watchedFiles.js";
 
@@ -99,7 +98,7 @@ describe("collectWatchSpec", () => {
     expect(spec.folders.map(posixRelative)).toEqual([
       "src/dlt",
     ]);
-    expect(filesOutsideRoot(spec)).toEqual([]);
+    expect(watchersOutsideRoot(spec)).toEqual([]);
   });
 });
 
@@ -367,8 +366,22 @@ describe("files the checks read that weren't watched (issue 590)", () => {
       "bundle",
     );
     const external = path.join(top, "external");
-    expect(foldersOutsideRoot(spec)).toEqual([external]);
+    expect(watchersOutsideRoot(spec)).toEqual([{ folder: external, pattern: "**/*" }]);
     expect(classifyChange(spec, path.join(external, "new.sql"))).toBe("source");
+  });
+
+  test("a copy an editor or Git keeps next to a file is not that file", async () => {
+    const { root, spec } = await specFor(
+      { "etl.py": "# Databricks notebook source\nprint(1)\n" },
+      { jobs: { j: { name: "j", tasks: [{ task_key: "t", notebook_task: { notebook_path: "./etl" } }] } } },
+    );
+    expect(classifyChange(spec, path.join(root, "databricks.yml"))).toBe("config");
+    for (const copy of ["databricks.yml.git", "databricks.yml.swp", "databricks.yml.bak", "etl.swp"]) {
+      expect([copy, classifyChange(spec, path.join(root, copy))]).toEqual([copy, undefined]);
+    }
+    // Still the notebook the task names without its extension.
+    expect(classifyChange(spec, path.join(root, "etl.py"))).toBe("source");
+    expect(classifyChange(spec, path.join(root, "etl.ipynb"))).toBe("source");
   });
 
   test("a glob folder inside the bundle needs no watcher of its own (control)", async () => {
@@ -376,7 +389,7 @@ describe("files the checks read that weren't watched (issue 590)", () => {
       { "main.py": "print(1)\n" },
       { jobs: { j: { name: "j", tasks: [pythonTask({ libraries: [{ whl: "./dist/*.whl" }] })] } } },
     );
-    expect(foldersOutsideRoot(spec)).toEqual([]);
+    expect(watchersOutsideRoot(spec)).toEqual([]);
   });
 
   test("glob patterns match one folder level at a time", () => {
