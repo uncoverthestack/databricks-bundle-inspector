@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, jest, test } from "@jest/globals";
+import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -181,6 +182,104 @@ describe("code files, which aren't compared", () => {
     await repository.write({ "a.py": "3\n" });
     await repository.gitMayStop("diff", "--name-only", "HEAD");
     expect(await readdir(repository.root)).toContain("started");
+  });
+});
+
+describe("the files the resources name", () => {
+  const app = (folderOfApp: string, more = "") => `resources: { apps: { web: { name: web, source_code_path: ${folderOfApp} } } }\n${more}targets: { dev: {} }\n`;
+  const notebook = (file: string) => `resources: { jobs: { a: { tasks: [{ task_key: t, notebook_task: { notebook_path: ${file} } }] } } }\ntargets: { dev: {} }\n`;
+  const filesIn = async (repository: GitRepository, options: Partial<CompareOptions> = {}) => {
+    const diff = await compare(repository, options);
+    if (diff.status !== "compared") throw new Error(JSON.stringify(diff.reason));
+    const counted = (files: typeof diff.files) => files.map(({ file, change, lines }) => `${change} ${file}${lines ? ` +${lines.added} -${lines.removed}` : ""}`);
+    return {
+      files: counted(diff.files),
+      uses: diff.changes.flatMap(({ content }) => content ?? []),
+      others: counted(diff.notAnalyzed.flatMap((entry) => (entry.code === "codeFiles" ? entry.files : []))),
+      leftOut: diff.notAnalyzed.flatMap((entry) => (entry.code === "file" ? [`${entry.file}: ${entry.reason}`] : [])),
+      text: JSON.stringify(diff),
+    };
+  };
+
+  test("with the lines that came and went, and never what is in them", async () => {
+    const repository = await branch(
+      { "databricks.yml": app("./web"), "web/a.js": "one\ntwo\nthree\n", "web/gone.js": "1\n2\n", "web/logo.png": "\0\x01", "web/kept.js": "1\n", "web/again.js": "1\n", "lib/x.py": "1\n", ".gitattributes": "*.big filter=lfs\n", "web/w.big": "pointer\n" },
+      { "web/a.js": "one\nTOPSECRET\nthree\nfour\n", "web/gone.js": null, "web/logo.png": "\0\x02", "web/new é.js": "1\n2\n3", "web/empty.js": "", "web/new.png": "\0", "lib/x.py": "2\n" },
+    );
+    // Out of Git's index and still on disk, where Git alone would count every line as gone.
+    await repository.git("rm", "-q", "--cached", "web/again.js");
+    await repository.write({ "web/again.js": "2\n" });
+    const { files, uses, others, text } = await filesIn(repository);
+    expect(files).toEqual(["changed web/a.js +2 -1", "changed web/again.js", "added web/empty.js +0 -0", "removed web/gone.js +0 -2", "changed web/logo.png", "added web/new.png", "added web/new é.js +3 -0"].sort((a, b) => (a.split(" ")[1]! < b.split(" ")[1]! ? -1 : 1)));
+    expect(others).toEqual(["changed lib/x.py +1 -1"]);
+    expect(uses).toHaveLength(1);
+    expect(text).not.toContain("TOPSECRET");
+  });
+
+  test("a file above the size limit is named without being counted", async () => {
+    const large = (first: string) => `${first}\n${"x\n".repeat(600_000)}`;
+    const repository = await branch({ "databricks.yml": app("./web"), "web/old.txt": large("a") }, { "web/old.txt": large("b"), "web/new.txt": large("c") });
+    expect((await filesIn(repository)).files).toEqual(["added web/new.txt", "changed web/old.txt"]);
+  });
+
+  test("beside the bundle's folder, only when a resource names it", async () => {
+    const repository = await branch({ "one/databricks.yml": notebook("../shared/n.py"), "shared/n.py": "1\n", "shared/other.py": "1\n" }, { "shared/n.py": "2\n", "shared/other.py": "2\n" });
+    const { files, uses, others } = await filesIn(repository, { bundleRoot: path.join(repository.root, "one") });
+    expect([files, uses, others]).toEqual([["changed ../shared/n.py +1 -1"], [{ named: "../shared/n.py", files: ["../shared/n.py"] }], []]);
+  });
+
+  test("a new name for the same file, counted as Git has it on disk", async () => {
+    const repository = await branch({ "databricks.yml": notebook("./a.py"), "a.py": "1\n", "[b].py": "1\n" }, { "a.py": "1\n2\n" });
+    await repository.git("mv", "[b].py", "c.py");
+    // A name with a pattern's signs is that file alone.
+    const { files, others } = await filesIn(repository);
+    expect([files, others]).toEqual([["changed a.py +1 -0"], ["removed [b].py +0 -1", "added c.py +1 -0"]]);
+  });
+
+  test("what a deploy leaves out, by the rules on disk", async () => {
+    const repository = await branch(
+      { "databricks.yml": app("./web", 'sync: { exclude: ["web/tests/**"] }\n'), ".gitignore": "*.log.js\n", "web/a.js": "1\n", "web/tests/t.js": "1\n" },
+      { "web/a.js": "2\n", "web/tests/t.js": "2\n" },
+    );
+    await repository.write({ "web/x.log.js": "1\n" });
+    await repository.git("add", "-f", "web/x.log.js");
+    expect((await filesIn(repository)).uses).toEqual([
+      { named: "web/", files: ["web/a.js", "web/tests/t.js", "web/x.log.js"], notUploaded: [{ file: "web/tests/t.js", by: "syncExclude" }, { file: "web/x.log.js", by: "gitignore" }] },
+    ]);
+  });
+
+  test("the rules of a target come after the bundle's own", async () => {
+    const text = app("./web").replace("dev: {}", 'dev: { sync: { exclude: ["web/a.js"] } }, prod: {}');
+    const repository = await branch({ "databricks.yml": text, "web/a.js": "1\n" }, { "web/a.js": "2\n" });
+    const diff = await compare(repository);
+    expect(diff.status === "compared" && diff.changes.map(({ targets, content }) => [targets, content?.notUploaded])).toEqual([[["dev"], [{ file: "web/a.js", by: "syncExclude" }]], [["prod"], undefined]]);
+  });
+
+  // Making a link needs a right on Windows that a test may not have.
+  (process.platform === "win32" ? test.skip : test)("a link that leaves the repository is never followed, one inside it is", async () => {
+    const outside = path.join(folder, `outside${made++}`);
+    await mkdir(outside);
+    await writeFile(path.join(outside, "n.py"), "TOPSECRET\n");
+    const tasks = ["real.py", "inside.py", "outside.py", "folder/n.py", "nowhere.py"].map((file, index) => `{ task_key: t${index}, notebook_task: { notebook_path: ./${file} } }`);
+    const repository = await branch({ "databricks.yml": `resources: { jobs: { a: { tasks: [${tasks.join(", ")}] } } }\ntargets: { dev: {} }\n`, "real.py": "1\n" }, { "real.py": "2\n" });
+    await symlink("real.py", path.join(repository.root, "inside.py"));
+    await symlink(path.join(outside, "n.py"), path.join(repository.root, "outside.py"));
+    await symlink(outside, path.join(repository.root, "folder"));
+    await symlink("missing.py", path.join(repository.root, "nowhere.py"));
+    for (const isCommitted of [false, true]) {
+      if (isCommitted) await repository.commit();
+      const { files, uses, leftOut, text } = await filesIn(repository);
+      expect(files).toEqual(["changed real.py +1 -1"]);
+      expect(uses).toEqual([{ named: "real.py", files: ["real.py"] }, { named: "inside.py", files: ["real.py"], notUploaded: [{ file: "real.py", by: "link" }] }]);
+      expect(leftOut).toEqual(["outside.py: outsideRepository", "folder: outsideRepository", "nowhere.py: brokenLink"]);
+      expect(text).not.toContain("TOPSECRET");
+    }
+  });
+
+  (process.platform === "win32" ? test.skip : test)("a pipe in the folder of an app doesn't stop the comparison", async () => {
+    const repository = await branch({ "databricks.yml": app("./web"), "web/a.js": "1\n" }, { "web/a.js": "2\n" });
+    execFileSync("mkfifo", [path.join(repository.root, "web", "pipe")]);
+    expect((await filesIn(repository)).files.filter((file) => !file.includes("pipe"))).toEqual(["changed web/a.js +1 -1"]);
   });
 });
 

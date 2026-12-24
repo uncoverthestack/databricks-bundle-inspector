@@ -11,7 +11,7 @@ import TaskDetails from "./components/TaskDetails";
 import UsesRow from "./components/UsesRow";
 import { buildJobUses } from "../bundle/jobUses";
 import { oldVersionWords } from "../shared/comparedWith";
-import { boxesOf, boxMark, boxOf, changedFiles, changesOn, countEdits, editedFirst, markOf, reachOf, tasksFirst } from "./lib/bundleChanges";
+import { boxesOf, boxMark, boxOf, changedFiles, changesOn, countEdits, editedFirst, filesWithSetting, markOf, reachOf, tasksFirst } from "./lib/bundleChanges";
 import { settingsBehind } from "./lib/bundleSettings";
 import { changesAsText } from "./lib/changesAsText";
 import { markWaits } from "./lib/changedDrawing";
@@ -69,6 +69,8 @@ export default function ChangesApp({ latest, view, post }) {
 const nothing = () => undefined;
 /** @type {import("./lib/bundleSettings").PlacedSetting[]} */
 const NO_SETTINGS = [];
+/** @type {import("../bundle/diff/bundleDiff").ChangedFile[]} */
+const NO_FILES = [];
 /** The header while there is no bundle to pick anything in. */
 /** @type {Omit<Parameters<typeof AppHeader>[0], "changes" | "bundleName">} */
 const NO_PLACES = {
@@ -239,6 +241,7 @@ function Changes({ view, latest, post, actions }) {
           selected={id}
           allTargets={targets.length}
           onOpenLocation={actions.onOpenLocation}
+          onOpenDiff={openDiff}
           onOpenTask={(taskId) => {
             const item = itemById.get(id);
             if (!item) return;
@@ -282,7 +285,7 @@ function Changes({ view, latest, post, actions }) {
   const removedTask = selectedTask !== null && !graph.nodes.some(({ id }) => id === selectedTask) ? jobTasks.get(selectedTask) : undefined;
   const taskChanges = selectedTask !== null && (
     <>
-      <ChangeSection changes={shown.filter(({ taskId }) => taskId === selectedTask)} selected={selectedTask} allTargets={targets.length} onOpenLocation={actions.onOpenLocation} />
+      <ChangeSection changes={shown.filter(({ taskId }) => taskId === selectedTask)} selected={selectedTask} allTargets={targets.length} onOpenLocation={actions.onOpenLocation} onOpenDiff={openDiff} />
       <FurtherAlong reach={reachOf(shown.filter(({ taskId }) => taskId === selectedTask), wires, target, true)} />
     </>
   );
@@ -395,6 +398,7 @@ function Changes({ view, latest, post, actions }) {
                     targets={targets}
                     more={more}
                     notes={notCompared}
+                    otherFiles={kind === "all" || kind === "code" ? filesWithSetting(diff) : NO_FILES}
                     boxLabel={boxLabel}
                     onPick={({ box }) => setSelectedBox(box)}
                     onPickBox={setSelectedBox}

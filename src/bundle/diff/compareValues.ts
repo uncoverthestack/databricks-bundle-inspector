@@ -48,7 +48,7 @@ export function sameValue(before: unknown, after: unknown, setting: string, same
 }
 
 /** The field that names every item of both lists, each name used once. */
-function itemName(before: Record<string, unknown>[], after: Record<string, unknown>[]): string | undefined {
+export function itemName(before: Record<string, unknown>[], after: Record<string, unknown>[]): string | undefined {
   const namesAll = (items: Record<string, unknown>[], field: string) =>
     items.every((item) => typeof own(item, field) === "string") && new Set(items.map((item) => item[field])).size === items.length;
   return ITEM_NAMES.find((field) => namesAll(before, field) && namesAll(after, field));

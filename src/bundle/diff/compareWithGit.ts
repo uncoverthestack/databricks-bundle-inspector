@@ -11,6 +11,7 @@ import {
   BUNDLE_DIFF_SCHEMA_VERSION,
   type BundleDiff,
   type CannotCompare,
+  type ChangedFile,
   type DiffVersion,
   type FileReason,
 } from "./bundleDiff.js";
@@ -23,6 +24,8 @@ import {
   folderInRepository,
   GitError,
   lastCommit,
+  lineCounts,
+  linksOnDisk,
   readOldFiles,
   repositoryRoot,
   startingPoint,
@@ -32,6 +35,7 @@ import {
 } from "./gitVersions.js";
 import { loadVersion, rootFileIn } from "./loadVersion.js";
 import type { BundleVersion } from "./resolvedResources.js";
+import { uploadRules } from "./uploadedFiles.js";
 
 /**
  * From v1.20.0 there is no Terraform engine, so one way of deploying to describe. From v1.26.0 the
@@ -158,15 +162,33 @@ async function compare(options: CompareOptions, temp: string, onOldCommit: (comm
 
   // Such a folder is named itself when none of the files behind it is.
   const isHidden = (name: string) => oldFiles.stoppedAt.includes(name) && ![...offLimits.keys()].some((file) => used.has(file) && isBehind(file, name));
+  const inRepository = (await changedFiles(root, base.commit)).filter(({ file }) => !used.has(file));
+  const fromBundle = (file: string) => path.posix.relative(folder, file);
   const compared = compareVersions({
     old: old.version,
     new: now.version,
     cliVersion: cli.versionOutput !== undefined && !DEVELOPMENT_BUILD.test(cli.versionOutput) ? cli.versionOutput : undefined,
     leftOut: [...offLimits].filter(([file]) => used.has(file) || isHidden(file)).map(([file, reason]) => ({ file, reason })),
-    changedFiles: (await changedFiles(bundleRoot, base.commit)).filter(({ file }) => !used.has(fromTop(folder, file))),
+    changedFiles: inRepository.map((changed) => ({ ...changed, file: fromBundle(changed.file) })),
+    links: await linksOnDisk(root, folder, inRepository.flatMap(({ file, change }) => (change === "added" ? [file] : []))),
+    notUploaded: uploadRules(bundleRoot, now.version),
   });
+  const code = compared.notAnalyzed.flatMap((entry) => (entry.code === "codeFiles" ? entry.files : []));
+  const counts = await lineCounts(root, base.commit, [...compared.files, ...code].map((changed) => ({ ...changed, file: fromTop(folder, changed.file) })));
+  const counted = (files: readonly ChangedFile[]) =>
+    files.map((changed) => {
+      const lines = counts.get(fromTop(folder, changed.file));
+      return lines ? { ...changed, lines } : changed;
+    });
   return {
-    diff: { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "compared", base, ...compared },
+    diff: {
+      schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION,
+      status: "compared",
+      base,
+      ...compared,
+      files: counted(compared.files),
+      notAnalyzed: compared.notAnalyzed.map((entry) => (entry.code === "codeFiles" ? { ...entry, files: counted(entry.files) } : entry)),
+    },
     versions: { old: old.version, new: now.version },
     ...(cli.versionOutput !== undefined ? { cliVersion: cli.versionOutput } : {}),
     oldCommit: base.commit,

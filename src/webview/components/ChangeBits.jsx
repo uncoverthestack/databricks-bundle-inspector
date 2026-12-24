@@ -1,5 +1,6 @@
 // @ts-check
 import { Diff } from "lucide-react";
+import { lineWords } from "../lib/bundleChanges";
 import { plural } from "../lib/changeWords";
 import MoreToggle from "./MoreToggle";
 
@@ -30,6 +31,19 @@ export function OldNew({ before, after }) {
       {before !== undefined && after !== undefined && <span className="text-muted" role="img" aria-label="is now"> → </span>}
       {after !== undefined && <After plus={before === undefined}>{after}</After>}
     </>
+  );
+}
+
+/** Lines that came and went in a file, such as `+12 -3`, as Git's own tools write them. */
+/** @param {{ lines: import("../../bundle/diff/bundleDiff").ChangedFile["lines"] }} props */
+export function LineCount({ lines }) {
+  if (!lines) return null;
+  return (
+    <span className="whitespace-nowrap font-mono text-[11px]" data-line-count title={lineWords(lines)} role="img" aria-label={lineWords(lines)}>
+      {(lines.added > 0 || lines.removed === 0) && <span className="text-added">+{lines.added}</span>}
+      {lines.added > 0 && lines.removed > 0 && " "}
+      {lines.removed > 0 && <span className="text-gone">−{lines.removed}</span>}
+    </span>
   );
 }
 

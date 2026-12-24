@@ -3,7 +3,7 @@
  * comparison only has facts; which box a change is on, and what is said there, is decided here.
  */
 import { startOf, wireFollower } from "../../bundle/diff/followWires.js";
-import type { BundleChange, DiffLocation, DiffResource, DiffVersion, Edit, PathPart, Wire, WireEnd } from "../../bundle/diff/bundleDiff.js";
+import type { BundleChange, ChangedFile as FileOfDiff, DiffLocation, DiffResource, DiffVersion, Edit, PathPart, Wire, WireEnd } from "../../bundle/diff/bundleDiff.js";
 import { BUNDLE_NAME } from "../../bundle/diff/ownNames.js";
 import { UNORDERED } from "../../bundle/diff/unorderedLists.js";
 import type { ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
@@ -104,12 +104,14 @@ type ScopedChange = InScope<BundleChange>;
 
 export interface Scope {
   changes: ScopedChange[];
+  /** What happened to each file the changes name. */
+  files: readonly FileOfDiff[];
   wires: readonly Wire[];
 }
 
 /** The same setting of the same resource, or of the bundle, whatever its values. Two items added to one list are two places. */
-export const placeOf = ({ resource, path, change, listItem, before, after }: Edit & { resource?: DiffResource }): string =>
-  JSON.stringify([resource?.type, resource?.key, path, change, ...(listItem ? [before ?? after] : [])]);
+export const placeOf = ({ resource, path, change, listItem, before, after, content }: Edit & Partial<Pick<BundleChange, "resource" | "content">>): string =>
+  JSON.stringify([resource?.type, resource?.key, path, change, ...(listItem ? [before ?? after] : []), ...(content ? [content.named] : [])]);
 
 /** The change with the line and the variables this target has it from. */
 function asWrittenIn<Item extends Edit>(change: Item, target: string): Item {
@@ -124,7 +126,7 @@ export function inScope<Item extends Edit & { resource?: DiffResource }>(inTarge
   const byPlace = new Map<string, Item[]>();
   for (const change of inTargets) byPlace.set(placeOf(change), [...(byPlace.get(placeOf(change)) ?? []), change]);
   const targetsOf = (changes: readonly Item[]) => [...new Set(changes.flatMap(({ targets }) => targets))];
-  const valuesOf = ({ before, after }: Item) => JSON.stringify([before, after]);
+  const valuesOf = ({ before, after, content }: Item & Pick<Partial<BundleChange>, "content">) => JSON.stringify([before, after, content]);
   const shown = target === null ? inPreview : inTargets.filter(({ targets }) => targets.includes(target)).map((change) => asWrittenIn(change, target));
   return shown.map((change) => {
     const others = byPlace.get(placeOf(change)) ?? [];
@@ -140,7 +142,7 @@ export function inScope<Item extends Edit & { resource?: DiffResource }>(inTarge
  * structural preview compared with itself. The list and the drawing are always of the same bundle.
  */
 export function scopeOf(diff: ComparedDiff, target: string | null): Scope {
-  return { changes: inScope(diff.changes, diff.preview.changes, target), wires: target === null ? diff.preview.wires : diff.wires };
+  return { changes: inScope(diff.changes, diff.preview.changes, target), files: diff.files, wires: target === null ? diff.preview.wires : diff.wires };
 }
 
 /** Something to look at before the next deploy: what may be deleted, or what still has an old name. */
@@ -170,6 +172,8 @@ export interface ToldChange extends SettingWords {
   /** The setting itself is written as it was: only `variables` were edited. */
   onlyVariables?: true;
   note?: string;
+  /** The changed files behind the setting, when it is those that changed. */
+  files?: readonly FileOfDiff[];
 }
 
 export interface PlacedChange extends ToldChange {
@@ -248,7 +252,51 @@ export function toldWhere(change: InScope<Edit> & { resource?: DiffResource }): 
   };
 }
 
-function placeChange(change: ScopedChange, id: number, hasBox: (id: string) => boolean, now: ParsedBundleConfig): PlacedChange {
+const LEFT_OUT: Readonly<Record<NonNullable<NonNullable<BundleChange["content"]>["notUploaded"]>[number]["by"], string>> = {
+  gitignore: "a Git ignore rule leaves it out",
+  syncExclude: "sync.exclude leaves it out",
+  syncPaths: "it is outside sync.paths",
+  link: "it is a link",
+  never: "its folder is never uploaded",
+};
+
+/** Whether a name stands for all the files in a folder or behind a pattern. */
+const isGroup = ({ named, files }: NonNullable<BundleChange["content"]>): boolean => named.endsWith("/") || (/[*?[]/.test(named) && !files.includes(named));
+
+/** What is said of the files a setting names. */
+function toldFiles(content: NonNullable<BundleChange["content"]>, all: ReadonlyMap<string, FileOfDiff>): Pick<PlacedChange, "kind" | "name" | "inside" | "change" | "form" | "files" | "note"> {
+  const files = content.files.map((file): FileOfDiff => all.get(file) ?? { file, change: "changed" });
+  const group = isGroup(content);
+  const left = content.notUploaded ?? [];
+  const names = left.map(({ file }) => file);
+  const note = group
+    ? `A deploy may not upload ${names.length > 3 ? `${names.length} of these files` : listed(names)}.`
+    : `A deploy may not upload it: ${left[0] ? LEFT_OUT[left[0].by] : ""}.`;
+  return {
+    kind: "",
+    name: content.named,
+    inside: group ? `has ${plural(files.length, "changed file")}` : "",
+    change: group ? "changed" : files[0]!.change,
+    form: "files",
+    files,
+    ...(left.length > 0 ? { note } : {}),
+  };
+}
+
+/** Lines that came and went in some files together. Nothing when none of them could be counted. */
+export function linesOf(files: readonly Pick<FileOfDiff, "lines">[]): FileOfDiff["lines"] {
+  const counted = files.flatMap(({ lines }) => lines ?? []);
+  if (counted.length === 0) return undefined;
+  return { added: counted.reduce((sum, { added }) => sum + added, 0), removed: counted.reduce((sum, { removed }) => sum + removed, 0) };
+}
+
+/** Such as `12 lines added, 3 removed`. */
+export function lineWords({ added, removed }: NonNullable<FileOfDiff["lines"]>): string {
+  if (added > 0 && removed > 0) return `${plural(added, "line")} added, ${removed} removed`;
+  return added > 0 ? `${plural(added, "line")} added` : removed > 0 ? `${plural(removed, "line")} removed` : "no lines changed";
+}
+
+function placeChange(change: ScopedChange, id: number, hasBox: (id: string) => boolean, now: ParsedBundleConfig, files: ReadonlyMap<string, FileOfDiff>): PlacedChange {
   const { resource, path, jobPart: part } = change;
   const owner = boxOf(resource);
   const ownerKind = resourceGroupWords(resource.type);
@@ -279,6 +327,11 @@ function placeChange(change: ScopedChange, id: number, hasBox: (id: string) => b
     start: startOf(change),
     version: change.layer === "names" || (isWhole && change.change === "removed") ? "old" : "new",
   };
+  if (change.content) {
+    // The setting's own line isn't what was edited.
+    const { location: _location, variables: _variables, ...rest } = placed;
+    return { ...rest, ...toldFiles(change.content, files) };
+  }
   /** The whole thing stands in the sentence by its name, never by its settings. */
   const wholeThing = (kind: string, name: string, more: Partial<PlacedChange>): PlacedChange => {
     const { before: _before, after: _after, variables, ...rest } = placed;
@@ -299,7 +352,8 @@ function placeChange(change: ScopedChange, id: number, hasBox: (id: string) => b
 
 /** Every change of one scope, on the box and the task it belongs to, with its words. */
 export function placeChanges(scope: Scope, hasBox: (id: string) => boolean, now: ParsedBundleConfig): PlacedChange[] {
-  return joinItems(scope.changes).map((change, id) => placeChange(change, id, hasBox, now));
+  const files = new Map(scope.files.map((changed) => [changed.file, changed]));
+  return joinItems(scope.changes).map((change, id) => placeChange(change, id, hasBox, now, files));
 }
 
 export interface MoreInTarget {
@@ -321,10 +375,16 @@ export function moreIn(here: Omit<MoreInTarget, "target">, others: readonly More
 /** The variables behind the changes nobody wrote themselves. */
 const variablesOf = (changes: readonly ToldChange[]): string[] => [...new Set(changes.flatMap(({ onlyVariables, variables }) => (onlyVariables ? (variables ?? []).map(({ name }) => name) : [])))];
 
+/** Changes made by hand, one by one: a file counts once, however many settings name it. */
+function countOwn(changes: readonly ToldChange[]): number {
+  const own = changes.filter(({ onlyVariables }) => !onlyVariables);
+  return own.filter(({ form }) => form !== "files").length + new Set(own.flatMap(({ form, name }) => (form === "files" ? [name] : []))).size;
+}
+
 /** The changes someone made: an edited variable is one, however many settings use it. */
 export function countEdits(changes: readonly PlacedChange[], settings: readonly PlacedSetting[] = []): number {
   const variables = new Set([...variablesOf(changes), ...variablesOf(settings), ...settings.flatMap(({ variable }) => variable ?? [])]);
-  return [...changes, ...settings.filter(({ variable }) => variable === undefined)].filter(({ onlyVariables }) => !onlyVariables).length + variables.size;
+  return countOwn([...changes, ...settings.filter(({ variable }) => variable === undefined)]) + variables.size;
 }
 
 /**
@@ -368,7 +428,7 @@ export function markOf(all: readonly PlacedChange[], shown: readonly PlacedChang
   const rename = shown.find(({ renames }) => renames);
   const via = variablesOf(shown);
   return {
-    count: shown.filter(({ onlyVariables }) => !onlyVariables).length,
+    count: countOwn(shown),
     ...(via.length > 0 ? { via: via.length === 1 ? `via ${via[0] === BUNDLE_NAME ? "bundle name" : via[0]}` : `via ${via.length} variables` } : {}),
     ...(tag !== undefined ? { tag } : {}),
     ...(rename ? { rename: { ...(rename.before !== undefined ? { before: rename.before } : {}), ...(rename.after !== undefined ? { after: rename.after } : {}) } } : {}),
@@ -491,7 +551,7 @@ export function foldAlike(changes: readonly PlacedChange[]): { folds: Fold[]; re
   const groups = new Map<string, PlacedChange[]>();
   for (const change of listed) {
     // A whole resource is always a row of its own.
-    const alike = change.whole ? [change.id] : [change.variables?.map(({ name }) => name), change.change, change.form, change.kind, change.name, change.inside, change.before, change.after, change.targets, change.ownerKind];
+    const alike = change.whole ? [change.id] : [change.variables?.map(({ name }) => name), change.change, change.form, change.kind, change.name, change.inside, change.before, change.after, change.files, change.targets, change.ownerKind];
     groups.set(JSON.stringify(alike), [...(groups.get(JSON.stringify(alike)) ?? []), change]);
   }
   const folds = [...groups.values()].map(foldOf).filter(({ boxes }) => boxes.length >= 3);
@@ -501,10 +561,22 @@ export function foldAlike(changes: readonly PlacedChange[]): { folds: Fold[]; re
 
 export interface ChangedFile {
   file: string;
+  /** How many changes to settings and variables it has. */
   count: number;
 }
 
-/** Each file that was edited, once, with the most changed one first: those of the settings, and those of the variables they use. */
+/** Each file the changed settings name that changed itself, once, with what happened to it. */
+export function filesNamed(changes: readonly PlacedChange[]): FileOfDiff[] {
+  return [...new Map(changes.flatMap(({ files = [] }) => files.map((changed) => [changed.file, changed] as const))).values()].sort((a, b) => a.file.localeCompare(b.file));
+}
+
+/** Files that are new or gone together with the setting that names them: no change of their own, and still worth a look. */
+export function filesWithSetting(diff: ComparedDiff): FileOfDiff[] {
+  const told = new Set([...diff.changes, ...diff.preview.changes].flatMap(({ content }) => content?.files ?? []));
+  return diff.files.filter(({ file }) => !told.has(file));
+}
+
+/** Each bundle file that was edited, once, with the most changed one first: those of the settings, and those of the variables they use. */
 export function changedFiles(changes: readonly PlacedChange[], settings: readonly PlacedSetting[] = []): ChangedFile[] {
   const edits = new Map<string, Set<string>>();
   const add = (location: DiffLocation | undefined, edit: string) => {
@@ -541,6 +613,7 @@ export function resourceLines(changes: readonly PlacedChange[]): ResourceLine[] 
 function shortWords(change: PlacedChange): string {
   if (change.whole && change.taskId === undefined) return change.change;
   const { lead, name, holdsValue, tail } = sentenceOf(change);
+  if (change.form === "files") return `${name} ${tail}`;
   if (holdsValue) return [lead, change.before ?? change.after, tail].filter(Boolean).join(" ");
   return change.form === "setting" ? name : `${lead} ${name}`;
 }
@@ -566,5 +639,7 @@ export function changeAsText(change: ToldChange, allTargets: number): string {
   // A new variable can have no value of its own: each target gives it one.
   const sentence = holdsValue ? [lead, value, tail].filter(Boolean).join(" ") : `${[lead, name, tail].filter(Boolean).join(" ")}${value === "" ? "" : `: ${value}`}`;
   const only = onlyWords(change, allTargets);
-  return `${sentence}${only ? ` (${only})` : ""}`;
+  const lines = linesOf(change.files ?? []);
+  const names = change.files && change.inside !== "" ? `: ${change.files.map(({ file }) => file).join(", ")}` : "";
+  return `${sentence}${lines ? `, ${lineWords(lines)}` : ""}${names}${only ? ` (${only})` : ""}`;
 }

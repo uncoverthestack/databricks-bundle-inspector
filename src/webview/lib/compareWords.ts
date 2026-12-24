@@ -3,7 +3,7 @@
  * it couldn't, and what it left out. Each list has every code the comparison can give, so a new one
  * fails the build until it has words.
  */
-import type { CannotCompare, DiffLocation, DiffResource, DiffVersion, FileReason, NotAnalyzed } from "../../bundle/diff/bundleDiff.js";
+import type { CannotCompare, ChangedFile, DiffLocation, DiffResource, DiffVersion, FileReason, NotAnalyzed } from "../../bundle/diff/bundleDiff.js";
 import type { Layer } from "../../bundle/diff/layers.js";
 import type { ChangeKind } from "./changeWords.js";
 import type { ComparedWith, CompareChoice } from "../../shared/changesMessages.js";
@@ -100,14 +100,15 @@ export function cannotCompareWords(reason: CannotCompare, comparedWith: Compared
 export interface NotComparedNote {
   text: string;
   /** Lines or files to look at, the changed ones first. */
-  files: { name: string; change?: "added" | "removed" | "changed" }[];
+  files: { name: string; change?: "added" | "removed" | "changed"; lines?: ChangedFile["lines"] }[];
   location?: DiffLocation;
 }
 
+const asSentence = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
 const resourceWords = (resources: readonly DiffResource[], word: "and" | "or") => listed(resources.map(({ type, key }) => `${resourceGroupWords(type)} ${key}`), word);
 
 /** Which entries belong to one kind of change. All the others only show with every kind. */
-const OF_LAYER: Readonly<Partial<Record<NotAnalyzed["code"], readonly Layer[]>>> = { codeFiles: ["code"], oldNameInCode: ["names", "addedOrRemoved"] };
+const OF_LAYER: Readonly<Partial<Record<NotAnalyzed["code"], readonly Layer[]>>> = { codeFiles: ["code"], gitSource: ["code"], oldNameInCode: ["names", "addedOrRemoved"] };
 
 /** What wasn't compared, in words, for the kind of change in view. Never the same as "nothing changed". */
 export function notComparedNotes(notAnalyzed: readonly NotAnalyzed[], picked: ChangeKind | "all" = "all"): NotComparedNote[] {
@@ -119,7 +120,12 @@ export function notComparedNotes(notAnalyzed: readonly NotAnalyzed[], picked: Ch
     const at = "location" in entry && entry.location ? { location: entry.location } : {};
     switch (entry.code) {
       case "codeFiles":
-        return [{ text: `${plural(entry.files.length, "code file")} changed:`, files: entry.files.map(({ file, change }) => ({ name: file, change })) }];
+        return [{
+          text: `${plural(entry.files.length, "code file")} changed that no resource names. Code that runs may still use ${entry.files.length === 1 ? "it" : "them"}:`,
+          files: entry.files.map(({ file, change, lines }) => ({ name: file, change, ...(lines ? { lines } : {}) })),
+        }];
+      case "gitSource":
+        return [{ text: asSentence(`${resourceWords(entry.resources, "and")} ${entry.resources.length === 1 ? "runs" : "run"} files from a Git repository, not the ones here.`), files: [] }];
       case "oldNameInCode":
         return [{ text: `Notebooks and other files may still use the old name of ${resourceWords(entry.resources, "or")}. Search for it there.`, files: [] }];
       case "pythonCode":

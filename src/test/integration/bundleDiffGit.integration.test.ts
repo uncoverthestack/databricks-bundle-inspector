@@ -111,6 +111,8 @@ function inWords(item: NotAnalyzed): string {
       return `pythonCode ${item.changedFiles.join(", ")}`;
     case "codeFiles":
       return `codeFiles ${item.files.map(({ file, change }) => `${change} ${file}`).join(", ")}`;
+    case "gitSource":
+      return `gitSource ${item.resources.map(({ key }) => key).join(", ")}`;
     case "secretValue":
       return `secretValue ${item.resource.key}`;
     case "needsSignIn":
@@ -668,5 +670,86 @@ const cannotCompare: Case[] = [
   test("says which release it needs", async () => {
     const { me } = await branch();
     expect(await me.compare()).toMatchObject({ status: "cannotCompare", reason: { code: "cliTooOld", needed: "v1.26.0" } });
+  });
+});
+
+(hasDiff ? describe : describe.skip)("the files the resources name (#103)", () => {
+  const NOTEBOOK = "# Databricks notebook source\n";
+  const RESOURCES = `resources:
+  jobs:
+    nightly:
+      tasks:
+        - { task_key: notebook, notebook_task: { notebook_path: ../src/load.py } }
+        - { task_key: python, spark_python_task: { python_file: ../src/main.py }, environment_key: e }
+        - { task_key: sql, sql_task: { warehouse_id: w, file: { path: ../src/q.sql } } }
+        - { task_key: dbt, dbt_task: { project_directory: ../dbt, commands: [dbt run] } }
+        - { task_key: library, notebook_task: { notebook_path: ../src/load.py }, libraries: [{ whl: ../lib/a.whl }, { requirements: ../requirements.txt }] }
+        - { task_key: each, for_each_task: { inputs: "[1]", task: { task_key: inside, notebook_task: { notebook_path: ../src/inside.ipynb } } } }
+      environments: [{ environment_key: e, spec: { environment_version: "2", dependencies: ["-r ../requirements.txt"] } }]
+    from_git:
+      git_source: { git_url: "https://example.com/r", git_provider: gitHub, git_branch: main }
+      tasks: [{ task_key: t, notebook_task: { notebook_path: src/load.py } }]
+  pipelines:
+    clean: { name: clean, root_path: ../etl, libraries: [{ glob: { include: ../etl/transformations/** } }, { notebook: { path: ../src/load.py } }, { file: { path: ../src/q.sql } }] }
+  dashboards: { sales: { display_name: s, warehouse_id: w, file_path: ../sales.lvdash.json } }
+  alerts: { low: { display_name: l, warehouse_id: w, file_path: ../low.dbalert.json } }
+  genie_spaces: { ask: { title: a, warehouse_id: w, file_path: ../ask.geniespace.json } }
+  apps: { shop: { name: shop, source_code_path: ../web } }
+`;
+  const EXTRA = 'sync: { exclude: ["web/tests/**"] }\n';
+  const PROD = "targets:\n  dev: { default: true }\n  prod: { resources: { jobs: { nightly: { tasks: [{ task_key: notebook, notebook_task: { notebook_path: src/prod.py } }] } } } }\n";
+  const BEFORE: Files = {
+    "databricks.yml": `bundle: { name: t }\ninclude: [resources/*.yml]\n${EXTRA}${PROD}`,
+    "resources/all.yml": RESOURCES,
+    "src/load.py": NOTEBOOK, "src/prod.py": NOTEBOOK, "src/main.py": "1\n", "src/q.sql": "select 1\n", "src/helper.py": "1\n",
+    "src/inside.ipynb": JSON.stringify({ cells: [], metadata: { language_info: { name: "python" } }, nbformat: 4, nbformat_minor: 5 }),
+    "dbt/dbt_project.yml": "name: a\n", "lib/a.whl": "\0a", "requirements.txt": "pandas\n",
+    "etl/transformations/silver/x.sql": "select 1\n", "etl/utilities/u.py": "1\n",
+    "sales.lvdash.json": '{"pages":[]}', "ask.geniespace.json": '{"version":1}', "low.dbalert.json": '{"evaluation":{"source":{"name":"a"},"comparison_operator":"EQUAL","threshold":{"value":{"double_value":1}}},"query_lines":["select 1"],"schedule":{"quartz_cron_schedule":"0 0 1 * * ?","timezone_id":"UTC"}}',
+    "web/app.py": "1\n", "web/tests/t.py": "1\n", "README.md": "1\n",
+  };
+  const code = Object.keys(BEFORE).filter((file) => !["databricks.yml", "resources/all.yml"].includes(file));
+  /** Each setting with changed files behind it, in the targets it has them. */
+  const uses = (diff: BundleDiff) =>
+    diff.status !== "compared"
+      ? [JSON.stringify(diff.reason)]
+      : diff.changes.map(({ resource, jobPart, path: parts, content, targets }) =>
+          `${resource.key}${jobPart?.kind === "task" ? `/${jobPart.task}` : ""} ${parts.at(-1) as string}: ${content?.files.join(", ")}${content?.notUploaded ? ` (not ${content.notUploaded.map(({ file }) => file).join(", ")})` : ""}${targets.length < 2 ? ` in ${targets.join()}` : ""}`,
+        );
+
+  test("every type of resource, from a YAML file in a folder of its own", async () => {
+    const { me } = await branch(BEFORE);
+    // A blank line at the end changes a file and keeps it what it is.
+    await me.write(Object.fromEntries(code.map((file) => [file, `${BEFORE[file]}\n`])));
+    const diff = await me.compare();
+    BundleDiffSchema.parse(diff);
+    expect(uses(diff).sort()).toEqual([
+      "ask file_path: ask.geniespace.json",
+      "clean include: etl/transformations/silver/x.sql",
+      "clean path: src/load.py",
+      "clean path: src/q.sql",
+      "low file_path: low.dbalert.json",
+      "nightly dependencies: requirements.txt",
+      "nightly/dbt project_directory: dbt/dbt_project.yml",
+      "nightly/each notebook_path: src/inside.ipynb",
+      "nightly/library notebook_path: src/load.py",
+      "nightly/library requirements: requirements.txt",
+      "nightly/library whl: lib/a.whl",
+      "nightly/notebook notebook_path: src/load.py in dev",
+      "nightly/notebook notebook_path: src/prod.py in prod",
+      "nightly/python python_file: src/main.py",
+      "nightly/sql path: src/q.sql",
+      "sales file_path: sales.lvdash.json",
+      "shop source_code_path: web/app.py, web/tests/t.py (not web/tests/t.py)",
+    ]);
+    if (diff.status !== "compared") return;
+    expect(diff.files.map(({ file }) => file)).toEqual(code.filter((file) => !["src/helper.py", "etl/utilities/u.py", "README.md"].includes(file)).sort());
+    expect(diff.notAnalyzed.map(inWords)).toEqual(["codeFiles changed etl/utilities/u.py, changed src/helper.py", "gitSource from_git"]);
+  });
+
+  test("a file no resource names changes none of them", async () => {
+    const { me } = await branch(BEFORE);
+    await me.write({ "README.md": "2\n", "src/helper.py": "2\n", "web2/a.js": "1\n", "etl/transformations2/x.sql": "1\n" });
+    expect(uses(await me.compare())).toEqual([]);
   });
 });

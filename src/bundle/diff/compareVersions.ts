@@ -1,4 +1,3 @@
-import { posix } from "node:path";
 import type { ParsedBundleConfig } from "../graph/bundleGraph.js";
 import type { BundleDiagnostic } from "../parseBundleDiagnostics.js";
 import { own } from "../ownKeys.js";
@@ -6,12 +5,10 @@ import type { BundleChange, BundleSettingChange, ChangedFile, DiffResource, Diff
 import { bundleSettingChanges, editedName, isSensitive } from "./bundleSettingChanges.js";
 import { isCliDefault, withNewServingNames, withOldServingNames } from "./cliRewrites.js";
 import { compareValues, sameValue, type SameValue, type ValueChange } from "./compareValues.js";
-import { includeSelects } from "../goGlob.js";
-import { withoutWheelExtras } from "../localLibraries.js";
 import { editOf, withLocation } from "./edits.js";
 import { mayBeDeleted, mayBeRecreated, orderCanRecreate } from "./deployWarnings.js";
 import { layerOf } from "./layers.js";
-import { pathKind } from "./pathSettings.js";
+import { ChangedFiles, changeBehind, fileUses, listedFiles, useKey, type FileUse, type Links, type NotUploaded } from "./fileChanges.js";
 import { isOnlyReordered } from "./unorderedLists.js";
 import { RESOURCE_NAMES } from "../resources/resourceNames.js";
 import { isRecord, resolveResources, writtenOut, type Body, type BundleVersion, type ResolvedResources } from "./resolvedResources.js";
@@ -30,8 +27,12 @@ export interface VersionsToCompare {
   cliVersion?: string | undefined;
   /** Files left out of both versions, and why. */
   leftOut?: readonly { file: string; reason: FileReason }[];
-  /** Every file of the bundle folder that changed, bundle files too. */
+  /** Every file of the repository that changed, from the bundle folder, bundle files too. */
   changedFiles?: readonly ChangedFile[];
+  /** The links on disk, and where they lead. */
+  links?: Links;
+  /** Why a deploy to a target leaves a file on disk out. */
+  notUploaded?: (target: string | undefined) => NotUploaded;
 }
 
 /** The part of a job a setting belongs to. */
@@ -59,9 +60,13 @@ interface Side extends ResolvedResources {
   /** Each secret's value as text, or nothing when it is only known at deploy. */
   secrets: Map<string, string | undefined>;
   wiring: Wiring;
+  /** The files each resource names, by its type and key. Only looked for when a file changed. */
+  files: Map<string, readonly FileUse[]>;
 }
 
-function sideOf(version: VersionToCompare, target: string | undefined): Side {
+const idOf = (type: string, key: string) => JSON.stringify([type, key]);
+
+function sideOf(version: VersionToCompare, target: string | undefined, hasFiles: boolean): Side {
   const resolved = resolveResources(version, target);
   const secrets = new Map<string, string | undefined>();
   for (const [key, body] of resolved.resources.get("secrets") ?? []) {
@@ -69,7 +74,8 @@ function sideOf(version: VersionToCompare, target: string | undefined): Side {
     const text = typeof body.value === "object" ? JSON.stringify(body.value) : String(body.value);
     secrets.set(key, text.includes("${") ? undefined : text);
   }
-  return { ...resolved, secrets, wiring: wiringOf(resolved, target) };
+  const files = new Map([...(hasFiles ? resolved.resources : [])].flatMap(([type, group]) => [...group].map(([key, body]) => [idOf(type, key), fileUses(type, body)] as const)));
+  return { ...resolved, secrets, wiring: wiringOf(resolved, target), files };
 }
 
 /** Whether a target gives a preset a value of its own. For the structural preview, whether any target does. */
@@ -89,10 +95,11 @@ function hasPreset({ config }: VersionToCompare, target: string | undefined, pre
   );
 }
 
-function resourceChanges(versions: VersionsToCompare, target: string | undefined, old: Side, now: Side): Omit<BundleChange, "targets">[] {
+function resourceChanges(versions: VersionsToCompare, target: string | undefined, old: Side, now: Side, changedFiles: ChangedFiles): Omit<BundleChange, "targets">[] {
   const changes: Omit<BundleChange, "targets">[] = [];
   const add = (resource: DiffResource, change: Omit<BundleChange, "targets" | "resource" | "layer">, item?: unknown) =>
     changes.push({ resource, layer: layerOf(resource.type, change.path, item), ...change });
+  const notUploaded = versions.notUploaded?.(target) ?? (() => undefined);
   const isPreset = (preset: string) => [versions.old, versions.new].some((version) => hasPreset(version, target, preset));
 
   for (const type of new Set([...old.resources.keys(), ...now.resources.keys()])) {
@@ -115,6 +122,16 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
         return places.length > 0 ? { oldNameIn: places } : {};
       };
       const [oldBody, newBody] = [before?.get(key), after?.get(key)];
+      const namedBefore = new Set(old.files.get(idOf(type, key))?.map(useKey));
+      /** The files it names whose content changed, on the setting that names them. */
+      const addFiles = () => {
+        for (const use of now.files.get(idOf(type, key)) ?? []) {
+          const content = changeBehind(use, namedBefore.has(useKey(use)), changedFiles, notUploaded);
+          if (!content) continue;
+          const location = versions.new.written.setting(resource, use.path, target)?.location;
+          add(resource, { change: "changed", path: use.path, content, ...(type === "jobs" ? { jobPart: jobPart(use.path, undefined) } : {}), ...withLocation(location) });
+        }
+      };
       if (!oldBody || !newBody) {
         const { written } = oldBody ? versions.old : versions.new;
         add(resource, {
@@ -125,6 +142,7 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
           ...(twins.has(key) ? { sameSettingsAs: twins.get(key)! } : {}),
           ...oldNameIn(),
         });
+        addFiles();
         continue;
       }
       const { bodies, renamed } = withNewServingNames(type, oldBody, newBody);
@@ -139,6 +157,7 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
           value.item ? (value.after ?? value.before) : undefined,
         );
       }
+      addFiles();
     }
   }
   return changes;
@@ -285,53 +304,10 @@ function pythonModules(config: ParsedBundleConfig): string[] {
     .flatMap((entry) => (typeof entry === "string" && /^[\w.]+:\w+$/.test(entry) ? [entry.split(":")[0]!] : []));
 }
 
-/** Code, by the kinds of file Databricks runs or shows. Other files that changed, such as a README, are not listed. */
-const CODE_FILE = /\.(?:py|ipynb|sql|scala|r|sh|lvdash\.json|geniespace\.json)$/i;
-
 /** The changed files the `python` section names: each module as a file or a folder, at the bundle's top or in `src`. */
 function changedPythonFiles(changed: readonly ChangedFile[], modules: readonly string[]): string[] {
   const places = modules.flatMap((module) => [module.replaceAll(".", "/"), `src/${module.replaceAll(".", "/")}`]);
   return changed.map(({ file }) => file).filter((file) => file.endsWith(".py") && places.some((place) => file === `${place}.py` || file.startsWith(`${place}/`)));
-}
-
-/** Settings that name a folder where every file counts: these run more kinds of file than the list has. */
-const WHOLE_FOLDER = /^(?:source_code_path|tasks\.\[\]\.(?:for_each_task\.task\.)?dbt_task\.project_directory)$/;
-
-interface NamedPaths {
-  /** A file each, or a pattern such as `dist/*.whl`. */
-  files: Set<string>;
-  /** As Git names them, with a `/` at the end: no `./`, and nothing at all for the bundle's own folder. */
-  folders: Set<string>;
-}
-
-/** The local files and folders the resources name, counted from the bundle folder: a wheel, a requirements file, an alert's definition. */
-function namedPaths(sides: readonly Side[]): NamedPaths {
-  const found: NamedPaths = { files: new Set(), folders: new Set() };
-  const visit = (type: string, value: unknown, setting: string): void => {
-    if (Array.isArray(value)) return value.forEach((item) => visit(type, item, `${setting}.[]`));
-    if (isRecord(value)) return Object.entries(value).forEach(([key, item]) => visit(type, item, setting === "" ? key : `${setting}.${key}`));
-    const kind = typeof value === "string" ? pathKind(type, setting) : undefined;
-    if (kind === undefined) return;
-    const [, option = "", written = ""] = kind === "dependency" ? (/^(?:(-\w|--[\w-]+)(?:\s+|=))?(\.\.?\/.*)$/.exec(value as string) ?? []) : [undefined, "", value as string];
-    const path = withoutWheelExtras(written);
-    if (path === "" || path.startsWith("/") || path.includes("${")) return;
-    if (WHOLE_FOLDER.test(setting) || option === "-e" || option === "--editable") found.folders.add(posix.join(path, "/").replace(/^\.\//, ""));
-    else found.files.add(path);
-  };
-  for (const { resources } of sides) {
-    for (const [type, group] of resources) {
-      // A job that runs from a Git repository has its paths there, not here.
-      for (const body of group.values()) if (type !== "jobs" || !body.git_source) visit(type, body, "");
-    }
-  }
-  return found;
-}
-
-/** The changed code, and every other changed file the resources name, or have in a folder of theirs. */
-function changedCode(changed: readonly ChangedFile[], sides: readonly Side[], listed: ReadonlySet<string>): ChangedFile[] {
-  const named = namedPaths(sides);
-  const isNamed = (file: string) => [...named.folders].some((folder) => file.startsWith(folder)) || [...named.files].some((entry) => includeSelects(entry, file, { platform: "linux" }));
-  return changed.filter(({ file }) => !listed.has(file) && (CODE_FILE.test(file) || isNamed(file)));
 }
 
 const ORDER: readonly DiffVersion[] = ["old", "new"];
@@ -348,19 +324,28 @@ export interface ComparedScope {
  * for each target both have, and on its own the structural preview, which has no target applied. Pure: the versions are already
  * read. What it can't compare is listed, never left out.
  */
-export function compareVersions(versions: VersionsToCompare): { targets: string[]; preview: ComparedScope; notAnalyzed: NotAnalyzed[] } & ComparedScope {
+export function compareVersions(versions: VersionsToCompare): { targets: string[]; preview: ComparedScope; files: ChangedFile[]; notAnalyzed: NotAnalyzed[] } & ComparedScope {
   const targetsOf = ({ config }: VersionToCompare) => Object.keys(config.targets ?? {});
   const [oldTargets, newTargets] = [targetsOf(versions.old), targetsOf(versions.new)];
   const targets = newTargets.filter((target) => oldTargets.includes(target));
-  const bothSides = (target: string | undefined) => ({ target, old: sideOf(versions.old, target), new: sideOf(versions.new, target) });
+  const hasFiles = (versions.changedFiles ?? []).length > 0;
+  const bothSides = (target: string | undefined) => ({ target, old: sideOf(versions.old, target, hasFiles), new: sideOf(versions.new, target, hasFiles) });
   const previewSides = bothSides(undefined);
   const targetSides = targets.map(bothSides);
   const secrets = secretTexts(versions);
   const names = new SecretNames(secrets);
+
+  const changed = versions.changedFiles ?? [];
+  const pythonFiles = changedPythonFiles(changed, [...new Set(ORDER.flatMap((version) => pythonModules(versions[version].config)))]);
+  const pythonIn = ORDER.filter((version) => pythonSection(versions[version].config) !== undefined);
+  // The bundle's own files are compared setting by setting, also in the folder of an app or a dbt project.
+  const listed = new Set([...pythonFiles, ...ORDER.flatMap((version) => versions[version].written.files.map(({ file }) => file))]);
+  const changedFiles = new ChangedFiles(changed.filter(({ file }) => !listed.has(file)), versions.links);
+
   const scopeOf = (compared: readonly (typeof previewSides)[]): ComparedScope => ({
     changes: joinTargets<BundleChange>(
-      compared.map((side) => ({ target: side.target, changes: resourceChanges(versions, side.target, side.old, side.new) })),
-      ({ resource, change, path, before, after, warning, oldNameIn }) => [resource.type, resource.key, change, path, before, after, warning, oldNameIn],
+      compared.map((side) => ({ target: side.target, changes: resourceChanges(versions, side.target, side.old, side.new, changedFiles) })),
+      ({ resource, change, path, before, after, warning, oldNameIn, content }) => [resource.type, resource.key, change, path, before, after, warning, oldNameIn, content],
     ).map((change) => withoutSecrets(change, secrets, names)),
     settings: joinTargets<BundleSettingChange>(
       compared.map(({ target }) => ({ target, changes: bundleSettingChanges(versions, target) })),
@@ -368,6 +353,7 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
     ).map((change) => settingWithoutSecrets(versions, change, secrets, names)),
     wires: joinWires(compared.map((side) => ({ target: side.target, old: side.old.wiring, new: side.new.wiring }))).map((wire) => hideInWire(wire, names)),
   });
+  const [inTargets, preview] = [scopeOf(targetSides), scopeOf([previewSides])];
   // What isn't compared is about what is deployed. With no target in common, only the preview is left.
   const sides = targets.length > 0 ? targetSides : [previewSides];
 
@@ -389,24 +375,25 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
     }
   }
 
-  const changed = versions.changedFiles ?? [];
-  const pythonFiles = changedPythonFiles(changed, [...new Set(ORDER.flatMap((version) => pythonModules(versions[version].config)))]);
-  // The bundle's own files are compared setting by setting, also in the folder of an app or a dbt project.
-  const bundleFiles = ORDER.flatMap((version) => versions[version].written.files.map(({ file }) => file));
-  const codeFiles = changedCode(changed, sides.flatMap((side) => [side.old, side.new]), new Set([...pythonFiles, ...bundleFiles]));
-  const pythonIn = ORDER.filter((version) => pythonSection(versions[version].config) !== undefined);
+  const told = new Set([...inTargets.changes, ...preview.changes].flatMap(({ content }) => content?.files ?? []));
+  const usesIn = (version: DiffVersion) => [previewSides, ...targetSides].flatMap((side) => [...side[version].files.values()].flat());
+  const { named, others: codeFiles } = listedFiles(changedFiles, { old: usesIn("old"), new: usesIn("new") }, told);
+  const fromGit = new Set(sides.flatMap((side) => [...(side.new.resources.get("jobs") ?? [])].flatMap(([key, body]) => (body.git_source ? [key] : []))));
 
   return {
     targets,
-    ...scopeOf(targetSides),
-    preview: scopeOf([previewSides]),
+    ...inTargets,
+    preview,
+    files: named,
     notAnalyzed: [
+      ...[...changedFiles.offLimits].map(([file, reason]): NotAnalyzed => ({ code: "file", file, reason })),
       ...(versions.leftOut ?? []).map(({ file, reason }): NotAnalyzed => ({ code: "file", file, reason })),
       ...droppedByCli(versions, secrets),
       ...(pythonIn.length > 0
         ? [{ code: "pythonCode" as const, changedFiles: pythonFiles, versions: pythonIn }]
         : []),
       ...(codeFiles.length > 0 ? [{ code: "codeFiles" as const, files: codeFiles }] : []),
+      ...(codeFiles.length > 0 && fromGit.size > 0 ? [{ code: "gitSource" as const, resources: [...fromGit].map((key) => ({ type: "jobs", key })) }] : []),
       ...(lostNames.size > 0 ? [{ code: "oldNameInCode" as const, resources: [...lostNames.values()] }] : []),
       ...[...unknownSecrets].map((key): NotAnalyzed => ({ code: "secretValue", resource: { type: "secrets", key } })),
       ...[...signIn].map(([reference, uses]): NotAnalyzed => ({ code: "needsSignIn", reference, resources: [...uses.values()] })),

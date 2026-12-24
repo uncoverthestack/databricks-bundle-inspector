@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { boxMark, changeAsText, changedFiles, changesOn, checksOf, countEdits, editedFirst, foldAlike, joinedWords, markOf, onlyWords, reachOf, resourceLines, scopeOf, tasksFirst, type PlacedChange } from "../../../webview/lib/bundleChanges.js";
+import { boxMark, changeAsText, changedFiles, changesOn, checksOf, countEdits, editedFirst, filesNamed, foldAlike, joinedWords, markOf, onlyWords, reachOf, resourceLines, scopeOf, tasksFirst, type PlacedChange } from "../../../webview/lib/bundleChanges.js";
 import { changesAsText } from "../../../webview/lib/changesAsText.js";
 import { settingAsText } from "../../../webview/lib/bundleSettings.js";
 import { listed, plural, shortened, valueText } from "../../../webview/lib/changeWords.js";
@@ -281,6 +281,70 @@ describe("the files the changes are written in", () => {
   });
 });
 
+describe("files the resources name that changed", () => {
+  const lines = (added: number, removed: number) => ({ added, removed });
+  const task = (key: string, file: string) => `{ task_key: ${key}, notebook_task: { notebook_path: ${file} } }`;
+  const bundle = (retries = 1) => `resources:
+  jobs:
+    nightly: { max_concurrent_runs: ${retries}, tasks: [${task("load", "src/load.py")}, ${task("again", "src/load.py")}, ${task("other", "src/other.py")}] }
+    weekly: { tasks: [${task("load", "src/load.py")}] }
+  apps: { shop: { name: shop, source_code_path: ./web } }
+  dashboards: { sales: { display_name: s, file_path: ./sales.lvdash.json } }
+${TARGETS}`;
+  const load = { file: "src/load.py", change: "changed" as const, lines: lines(12, 3) };
+
+  test("are said by name, with the lines that came and went", async () => {
+    const { changes } = await changedBundle(bundle(), bundle(), {
+      changedFiles: [load, { file: "web/a.js", change: "changed", lines: lines(1, 0) }, { file: "web/logo.png", change: "added" }, { file: "web/b.js", change: "removed", lines: lines(0, 4) }, { file: "sales.lvdash.json", change: "removed", lines: lines(0, 1) }],
+    });
+    expect(said(changes, 2)).toEqual([
+      "job nightly, task load: src/load.py changed, 12 lines added, 3 removed",
+      "job nightly, task again: src/load.py changed, 12 lines added, 3 removed",
+      "job weekly, task load: src/load.py changed, 12 lines added, 3 removed",
+      "app shop: web/ has 3 changed files, 1 line added, 4 removed: web/a.js, web/logo.png, web/b.js",
+      "dashboard sales: sales.lvdash.json removed, 1 line removed",
+    ]);
+    expect(changes.map(({ layer }) => layer)).toEqual(Array(5).fill("code"));
+    // The setting's own line was not edited.
+    expect(changedFiles(changes)).toEqual([]);
+    expect(filesNamed(changes).map(({ file }) => file)).toEqual(["sales.lvdash.json", "src/load.py", "web/a.js", "web/b.js", "web/logo.png"]);
+  });
+
+  test("a file is one change, however many tasks and jobs use it, and is on each of them", async () => {
+    const { changes } = await changedBundle(bundle(), bundle(2), { changedFiles: [load] });
+    expect(countEdits(changes)).toBe(2);
+    expect([...tasksFirst(changes)].sort()).toEqual(["resources.jobs.nightly.tasks.again", "resources.jobs.nightly.tasks.load", "resources.jobs.weekly.tasks.load"]);
+    expect(boxMark(changes, changes, "resources.jobs.nightly").count).toBe(2);
+    expect(boxMark(changes, changes, "resources.jobs.weekly").count).toBe(1);
+    expect(boxMark(changes, changes, "resources.apps.shop").count).toBe(0);
+    expect(resourceLines(changes).map(({ owner, words }) => [owner, words])).toEqual([["resources.jobs.nightly", "2 changes"], ["resources.jobs.weekly", "src/load.py changed"]]);
+  });
+
+  test("the same file in three resources is one row", async () => {
+    const jobs = (...keys: string[]) => `resources: { jobs: { ${keys.map((key) => `${key}: { tasks: [${task("load", "src/load.py")}] }`).join(", ")} } }\n${TARGETS}`;
+    const { changes } = await changedBundle(jobs("a", "b", "c"), jobs("a", "b", "c"), { changedFiles: [load] });
+    expect(foldAlike(changes)).toMatchObject({ folds: [{ boxes: ["resources.jobs.a", "resources.jobs.b", "resources.jobs.c"] }], rest: [] });
+  });
+
+  test("a setting that names another file, and that file's own change, are two", async () => {
+    const jobs = (file: string) => job(`tasks: [${task("load", file)}]`);
+    const { changes } = await changedBundle(jobs("src/old.py"), jobs("src/load.py"), { changedFiles: [load], target: "dev" });
+    expect(said(changes, 2)).toEqual(["job nightly, task load: notebook_path changed: ~~src/old.py~~ → src/load.py", "job nightly, task load: src/load.py changed, 12 lines added, 3 removed"]);
+    expect(changes.every(({ differsIn }) => differsIn.length === 0)).toBe(true);
+  });
+
+  test("what a deploy may leave out has the rule that does it, for a file, and names for a folder", async () => {
+    const notes = async (files: string[], by: "gitignore" | "syncExclude" | "syncPaths" | "link" | "never") =>
+      (await changedBundle(bundle(), bundle(), { changedFiles: files.map((file) => ({ file, change: "changed" })), notUploaded: () => (file) => (file === "web/a.js" ? undefined : by) })).changes.map(({ note }) => note);
+    expect(await notes(["src/other.py"], "gitignore")).toEqual(["A deploy may not upload it: a Git ignore rule leaves it out."]);
+    expect(await notes(["src/other.py"], "syncExclude")).toEqual(["A deploy may not upload it: sync.exclude leaves it out."]);
+    expect(await notes(["src/other.py"], "syncPaths")).toEqual(["A deploy may not upload it: it is outside sync.paths."]);
+    expect(await notes(["web/a.js", "web/t1.js", "web/t2.js"], "syncExclude")).toEqual(["A deploy may not upload web/t1.js and web/t2.js."]);
+    expect(await notes(["web/t1.js", "web/t2.js", "web/t3.js", "web/t4.js"], "syncExclude")).toEqual(["A deploy may not upload 4 of these files."]);
+    expect(await notes(["web/a.js"], "syncExclude")).toEqual([undefined]);
+  });
+});
+
 describe("a variable that many resources use", () => {
   const KEYS = ["a", "b", "c", "d"];
   const bundle = (size: string, retries: number, extra = "") => `variables: { node: { default: ${size} } }
@@ -541,7 +605,7 @@ targets: { dev: {}, prod: { resources: { jobs: { a: { timeout_seconds: ${retries
 
 Not compared:
 
-- 2 code files changed: src/a.py, ~~src/b.py~~
+- 2 code files changed that no resource names. Code that runs may still use them: src/a.py, ~~src/b.py~~
 - Notebooks and other files may still use the old name of schema raw. Search for it there.`);
 });
 

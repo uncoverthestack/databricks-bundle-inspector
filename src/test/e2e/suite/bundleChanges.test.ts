@@ -350,15 +350,30 @@ export function bundleChangesSuite() {
       await sleep(800);
       await screenshot("diff");
       await backToTab();
-      await says("src/summary.ipynb", "[data-not-compared]");
-      const openCode = (name: string) => click(`[data-changed-file][title$="${name}"]`);
-      await openCode("summary.ipynb");
+      // The notebook of a task: on its job, on the task, and once in the list of files.
+      await click(box("jobs.weekly_summary"));
+      await says("src/summary.ipynb changed", "[data-change-section]");
+      assert.equal(await evaluate(`document.querySelector("[data-change-section] [data-line-count]").getAttribute("aria-label")`), "1 line added, 1 removed");
+      await screenshot("changed-notebook");
+      await click('[data-change-section] [data-open-diff="src/summary.ipynb"]');
       await until(() => activeTab()?.input instanceof vscode.TabInputNotebookDiff, "the notebook diff");
       await sleep(800);
       await screenshot("notebook-diff");
       await backToTab();
+      await click('[data-overview-open="resources.jobs.weekly_summary"]');
+      const summary = '.react-flow__node[data-id="resources.jobs.weekly_summary.tasks.summary"]';
+      await until(async () => (await evaluate(`document.querySelector('${summary} [data-change-badge]') !== null`)) as boolean, "the mark on the task");
+      assert.equal(await evaluate('document.querySelectorAll(".react-flow__node [data-change-badge]").length'), 1, "the other task has no mark");
+      await click(summary);
+      await says("src/summary.ipynb changed", "[data-change-section]");
+      await screenshot("changed-notebook-task");
+      await click('header button[aria-label="Back to bundle overview"]');
+      await until(async () => (await evaluate(`document.querySelector(${JSON.stringify(box("jobs.nightly"))}) !== null`)) as boolean, "the overview again");
+      await backToTab();
 
-      await openCode("export_csv.py");
+      // Gone together with its task: no change of its own, and still there to look at.
+      await says("src/export_csv.py", "[data-changed-files]");
+      await click('[data-changed-files] [data-open-diff="src/export_csv.py"]');
       await until(() => vscode.window.activeTextEditor?.document.uri.scheme === "dbi-old-version", "the removed file");
       assert.equal(activeTab()?.label, "export_csv.py (old version)");
       await backToTab();
@@ -409,9 +424,10 @@ export function bundleChangesSuite() {
       await edit("resources/data.yml", "schemas:\n", `schemas:\n${schemas}`);
       await until(async () => (await evaluate('document.querySelector("[data-short-list]") !== null')) as boolean, "the short list");
       const codeFiles = () => evaluate('document.querySelectorAll("[data-not-compared] [data-changed-file]").length');
+      await says("9 code files changed that no resource names. Code that runs may still use them:", "[data-not-compared]");
       assert.equal(await codeFiles(), 5);
       await click("[data-not-compared] [data-more]");
-      await until(async () => ((await codeFiles()) as number) > 9, "every code file");
+      await until(async () => ((await codeFiles()) as number) === 9, "every code file");
       await screenshot("every-code-file");
       await click("[data-not-compared] [data-more]");
       await until(async () => (await codeFiles()) === 5, "the first code files");

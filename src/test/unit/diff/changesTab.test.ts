@@ -86,6 +86,25 @@ ${many(7, (index) => `  t${index}: { resources: { jobs: { own_${index}: { name: 
     }
   });
 
+  test("shows a changed file on what uses it, once in the list of files, and the rest apart", async () => {
+    const { words, html, boxes } = await opened(bundle(), bundle(), { changedFiles: [{ file: "a.py", change: "changed", lines: { added: 12, removed: 3 } }, { file: "lib/x.py", change: "added", lines: { added: 5, removed: 0 } }] });
+    expect(boxes).toContain("jobs.job_40");
+    expect(words).toContain("1 change. Compared with");
+    expect(words).toContain("Changed files a.py +12 −3 Open diff");
+    expect(words).toContain("40 jobs, same change a.py changed +12 −3 job_1 job_2 job_3 and 37 more");
+    expect(words).toContain("Not compared 1 code file changed that no resource names. Code that runs may still use it: lib/x.py + new +5");
+    expect(html).toContain('aria-label="12 lines added, 3 removed"');
+    expect(html.match(/data-open-diff="a\.py"/g)).toHaveLength(1);
+  });
+
+  test("lists a file that went with its task among the changed files, and counts it as no change of its own", async () => {
+    const text = (...tasks: string[]) => `resources: { jobs: { a: { tasks: [${tasks.map((key) => `{ task_key: ${key}, notebook_task: { notebook_path: ${key}.py } }`).join(", ")}] } } }\ntargets: { dev: {} }\n`;
+    const { words } = await opened(text("load", "export"), text("load"), { changedFiles: [{ file: "export.py", change: "removed", lines: { added: 0, removed: 4 } }] });
+    expect(words).toContain("1 change. Compared with");
+    expect(words).toContain("Changed files databricks.yml 1 change Open diff export.py Removed −4 Open diff");
+    expect(words).not.toContain("Not compared");
+  });
+
   test("keeps every box in view when only the bundle's own settings changed, and never calls it a warning", async () => {
     const text = (folder: string) => `workspace: { root_path: /Shared/${folder} }\n${bundle()}`;
     const { boxes, words, html } = await opened(text("a"), text("b"));
