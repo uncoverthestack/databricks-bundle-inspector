@@ -1,5 +1,5 @@
 /** The changes in view as Markdown, for a pull request or a message: folded as in the tab, so one edit is one line. */
-import { changeAsText, checksOf, countEdits, foldAlike, joinedWords, onlyWords, onOneLine, variableWords, type MoreInTarget, type PlacedChange } from "./bundleChanges.js";
+import { causeWords, changeAsText, checksOf, countEdits, foldAlike, isEdited, joinedWords, onlyWords, onOneLine, type MoreInTarget, type PlacedChange } from "./bundleChanges.js";
 import { settingAsText, type PlacedSetting } from "./bundleSettings.js";
 import { plural } from "./changeWords.js";
 import type { NotComparedNote } from "./compareWords.js";
@@ -32,14 +32,14 @@ export function changesAsText({ bundleName, comparedWith, target, allTargets, ch
   const single = (change: PlacedChange): string => {
     const place = change.whole && change.taskId === undefined ? "" : `${change.ownerKind} ${change.ownerKey}${change.where ? `, ${change.whereKind} ${change.where}` : ""}: `;
     const code = change.check?.places.find((item) => item.code !== undefined)?.code;
-    const from = change.onlyVariables ? `, from ${variableWords(change.variables ?? [])}` : "";
+    const from = isEdited(change) ? "" : `, from ${causeWords(change)}`;
     return `- ${place}${changeAsText(change, allTargets)}${from}${change.check ? `. ${change.check.text}${code !== undefined ? ` \`${code}\`` : ""}` : ""}`;
   };
   const checks = checksOf(changes).map((check) => {
     if (!("kinds" in check)) return single(check);
     const [first] = check.list as [PlacedChange];
     const only = onlyWords(first, allTargets);
-    return `- ${variableWords(check.variables)}: ${check.isAlike.words && check.isAlike.values ? changeAsText(first, allTargets) : `changed${only ? ` (${only})` : ""}`}. ${joinedWords(check, true)}`;
+    return `- ${check.cause}: ${check.isAlike.words && check.isAlike.values ? changeAsText(first, allTargets) : `changed${only ? ` (${only})` : ""}`}. ${joinedWords(check, true)}`;
   });
   const notCompared = notes.map(({ text, files }) => `- ${text}${files.length > 0 ? ` ${files.map(({ name, change }) => (change === "added" ? `${name} (new)` : change === "removed" ? `~~${name}~~` : name)).join(", ")}` : ""}`);
   return [

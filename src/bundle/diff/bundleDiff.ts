@@ -132,6 +132,11 @@ const ChangeSchema = EditSchema.extend({
    * a resource `prevent_destroy` protects.
    */
   warning: z.enum(["mayBeDeleted", "mayBeRecreated", "mayStopDeploy"]).optional(),
+  /**
+   * The setting is written as it was, and takes its value from this resource, which changed. Only
+   * told when a deploy may create the resource again because of it: `warning` is always there too.
+   */
+  follows: ResourceSchema.optional(),
   /** After a rename or removal: the settings that named this resource in plain text, and still have the old name. */
   oldNameIn: z
     .array(z.strictObject({ resource: ResourceSchema, path: z.array(PathPartSchema), location: LocationSchema.optional() }))
