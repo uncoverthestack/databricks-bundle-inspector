@@ -749,6 +749,16 @@
       "line": 118,
       "column": 21,
       "yamlPath": "tasks.nb.notebook_task.base_parameters.typo"
+    },
+    {
+      "severity": "info",
+      "kind": "unused_parameter",
+      "title": "Parameter \"x\" may not be used: job \"one_trigger\" doesn't declare or read it.",
+      "taskKey": "run_other",
+      "file": "resources/jobs.yml",
+      "line": 125,
+      "column": 34,
+      "yamlPath": "tasks.run_other.run_job_task.job_parameters.x"
     }
   ],
   "detectedReferences": {
