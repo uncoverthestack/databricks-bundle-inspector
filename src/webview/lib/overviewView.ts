@@ -3,7 +3,7 @@
  * note beside its name, which boxes light up together, and which groups start folded.
  * Kept apart from the component so each rule has a unit test.
  */
-import type { BundleOverview, OverviewGroup, OverviewItem, OverviewLink } from "../../bundle/bundleOverview.js";
+import { CHECKED_RESOURCE_GROUPS, type BundleOverview, type OverviewGroup, type OverviewItem, type OverviewLink } from "../../bundle/bundleOverview.js";
 import { resourceGroupWords } from "../../shared/resourceGroupWords.js";
 
 /** Up to this many boxes, every line shows and no group is folded. Above it, lines show on demand. */
@@ -146,6 +146,23 @@ export function foldedGroupIds(overview: BundleOverview): Set<string> {
       )
       .map((group) => group.id),
   );
+}
+
+/** What was checked, for a type where the inspector checks only some settings (#1195): `Only its file is checked.` */
+export function checkedSentence(item: OverviewItem): string {
+  const parts = item.checkedParts ?? [];
+  if (parts.length === 0) return "";
+  const several = parts.length > 1 || parts[0] === "column names";
+  return `Only its ${parts.join(" and ")} ${several ? "are" : "is"} checked.`;
+}
+
+/**
+ * For a resource nothing was checked of. A type with a check or two still has resources they don't
+ * reach, such as a dashboard whose path comes from a variable, so those never hear it about the type.
+ */
+export function uncheckedSentence(item: OverviewItem): string {
+  const type = item.resourceGroup !== undefined && CHECKED_RESOURCE_GROUPS.includes(item.resourceGroup) ? "it" : "its type";
+  return `Not checked yet. The inspector shows this resource but has no checks for ${type} yet.`;
 }
 
 /** One line on where a box's name comes from, for its details. */

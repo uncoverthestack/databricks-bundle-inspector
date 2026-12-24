@@ -4,7 +4,7 @@
  */
 import type { InspectorIssue } from "./analysis/findings.js";
 import { closestName } from "./closestName.js";
-import type { BundleGraph, ParsedBundleConfig } from "./graph/bundleGraph.js";
+import type { BundleGraph, BundleGraphNode, ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { issueLocation } from "./issueParts.js";
 import { splitName } from "./pipelineDataFlow.js";
 import { queryOutputColumns } from "./sqlColumns.js";
@@ -197,6 +197,26 @@ export function continuousPipelineTaskIssues(graph: BundleGraph, parsedBundle: P
   return issues;
 }
 
+/** The columns an alert's query returns and the ones its condition names, when both can be read. */
+function alertColumns(alert: BundleGraphNode): { columns: string[]; named: Array<[field: string, name: string]> } | undefined {
+  if (alert.resourceGroup !== "alerts") return undefined;
+  const data = alert.data as {
+    query_text?: unknown;
+    evaluation?: { source?: { name?: unknown }; threshold?: { column?: { name?: unknown } } };
+  };
+  const columns = typeof data.query_text === "string" ? queryOutputColumns(data.query_text) : undefined;
+  if (!columns?.length) return undefined;
+  const fields: Array<[string, unknown]> = [
+    ["evaluation.source.name", data.evaluation?.source?.name],
+    ["evaluation.threshold.column.name", data.evaluation?.threshold?.column?.name],
+  ];
+  const named = fields.filter((field): field is [string, string] => typeof field[1] === "string" && field[1] !== "" && !field[1].includes("${"));
+  return named.length > 0 ? { columns, named } : undefined;
+}
+
+/** Whether {@link alertColumnIssues} could judge this resource. */
+export const checksAlertColumns = (node: BundleGraphNode): boolean => alertColumns(node) !== undefined;
+
 /**
  * An alert's condition names a column its query doesn't return (#572). `bundle validate` and
  * `bundle deploy` pass; the alert fails when it runs, with "Incompatible type in alert
@@ -207,20 +227,11 @@ export function continuousPipelineTaskIssues(graph: BundleGraph, parsedBundle: P
 export function alertColumnIssues(graph: BundleGraph): InspectorIssue[] {
   const issues: InspectorIssue[] = [];
   for (const alert of graph.nodes) {
-    if (alert.resourceGroup !== "alerts") continue;
-    const data = alert.data as {
-      query_text?: unknown;
-      evaluation?: { source?: { name?: unknown }; threshold?: { column?: { name?: unknown } } };
-    };
-    if (typeof data.query_text !== "string") continue;
-    const columns = queryOutputColumns(data.query_text);
-    if (!columns?.length) continue;
-    const fields = [
-      ["evaluation.source.name", data.evaluation?.source?.name],
-      ["evaluation.threshold.column.name", data.evaluation?.threshold?.column?.name],
-    ] as const;
-    for (const [field, name] of fields) {
-      if (typeof name !== "string" || !name || name.includes("${") || columns.includes(name)) continue;
+    const judged = alertColumns(alert);
+    if (!judged) continue;
+    const { columns } = judged;
+    for (const [field, name] of judged.named) {
+      if (columns.includes(name)) continue;
       const suggestion = columns.length === 1 ? columns[0] : closestName(name, columns);
       issues.push({
         id: `alert-column:${alert.id}:${field}`,

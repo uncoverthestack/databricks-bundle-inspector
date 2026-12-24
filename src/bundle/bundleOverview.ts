@@ -100,11 +100,36 @@ export const OTHER_GROUP: OverviewGroupDefinition = {
   resourceGroups: [],
 };
 
+/** A setting the inspector checks, in the words its details use. */
+export type CheckedPart = "name" | "file" | "folder" | "column names" | "value";
+
+/**
+ * Resource groups where only some settings are checked, and which (#1195). A resource says which of
+ * them it had checked (`checkedParts` on its graph node): an alert written without a file has no file
+ * to check. A unit test keeps this the same as the checks.
+ */
+export const PARTLY_CHECKED_GROUPS: Readonly<Record<string, readonly CheckedPart[]>> = {
+  dashboards: ["file"],
+  alerts: ["file", "column names"],
+  apps: ["name", "folder"],
+  schemas: ["name"],
+  volumes: ["name"],
+  secrets: ["value"],
+};
+
+/** Resource groups with checks of their own beyond a setting or two. */
+const FULLY_CHECKED_GROUPS: readonly string[] = ["jobs", "pipelines", "secret_scopes", "clusters"];
+
 /**
  * Resource groups the inspector has checks for: the first table of docs/supported-resources.md.
  * A unit test keeps the two the same.
  */
-export const CHECKED_RESOURCE_GROUPS: readonly string[] = ["jobs", "pipelines", "secret_scopes", "clusters"];
+export const CHECKED_RESOURCE_GROUPS: readonly string[] = [...FULLY_CHECKED_GROUPS, ...Object.keys(PARTLY_CHECKED_GROUPS)];
+
+/** Whether anything of this resource was checked. */
+export function hasChecks(node: { resourceGroup?: string; checkedParts?: readonly CheckedPart[] }): boolean {
+  return FULLY_CHECKED_GROUPS.includes(node.resourceGroup ?? "") || Boolean(node.checkedParts?.length);
+}
 
 const GROUP_OF = new Map<string, OverviewGroupDefinition>(
   OVERVIEW_GROUPS.flatMap((group) => group.resourceGroups.map((name) => [name, group] as const)),
@@ -147,8 +172,10 @@ export interface OverviewItem {
   usesId?: string;
   /** The job a job cluster belongs to. */
   definedIn?: string;
-  /** True when the inspector has checks for this resource group. */
+  /** True when the inspector checked this resource, or some of its settings. */
   hasChecks: boolean;
+  /** The settings that were checked, where the inspector checks only some (#1195). */
+  checkedParts?: readonly CheckedPart[];
   /** Jobs only. */
   taskCount?: number;
   /** A job's schedule or trigger (issue 733), or an alert's or a monitor's schedule (issue 541), in words. */
@@ -216,6 +243,7 @@ interface GraphNode {
   fieldLines?: Record<string, number>;
   fieldFiles?: Record<string, string>;
   data?: Record<string, unknown>;
+  checkedParts?: readonly CheckedPart[];
   pipelineRuntimeSecrets?: Array<{ file: string; line: number }>;
 }
 
@@ -365,7 +393,8 @@ export function buildBundleOverview(
         source: "bundle",
         resourceGroup: node.resourceGroup,
         resourceKey: node.resourceKey,
-        hasChecks: CHECKED_RESOURCE_GROUPS.includes(node.resourceGroup),
+        hasChecks: hasChecks(node),
+        ...(node.checkedParts?.length ? { checkedParts: node.checkedParts } : {}),
         ...(node.nodeType === "job" && typeof node.taskCount === "number" ? { taskCount: node.taskCount } : {}),
         ...(node.nodeType === "job" && node.triggerWords ? { trigger: node.triggerWords } : {}),
         ...(node.sourceFile ? { file: node.sourceFile } : {}),

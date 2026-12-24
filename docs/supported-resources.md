@@ -10,7 +10,15 @@ For bundle syntax and configuration examples, see the official [Databricks bundl
 | [`pipelines`](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#pipelines) | View and checks | A box on the bundle overview with its details in the side panel, links to jobs that run the pipeline, local library and source checks, and secret references in supported source code and cluster settings. Pipelines without a job are included. Its data flow, on its own page, is read from its SQL sources: the tables and views they create and what each one reads. Tables in Python sources are not shown yet. |
 | [`secret_scopes`](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#secret_scopes) | Some checks | Matches secret references against bundle scope names and reports code that uses a resource key instead of its scope name. No view of its own. |
 | [`clusters`](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#clusters) | Some checks | Links secret references in a cluster's settings to the tasks that use that cluster. No view of its own. |
+| [`dashboards`](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#dashboards) | Some checks | Checks that the file in `file_path` exists. |
+| [`alerts`](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#alerts) | Some checks | Checks that the file in `file_path` exists, and that the condition names columns the query returns. |
+| [`apps`](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#apps) | Some checks | Checks that the folder in `source_code_path` exists, and that Databricks accepts the name. |
+| [`schemas`](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#schemas) | Some checks | Checks that Databricks accepts the name. |
+| [`volumes`](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#volumes) | Some checks | Checks that Databricks accepts the name. |
+| [`secrets`](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#secrets) | Some checks | Checks that the value comes from a variable with no default. |
 | Every other resource group | No checks yet | No view or checks. They are listed under [Not supported yet](#not-supported-yet). When a bundle has no jobs and no pipelines, the panel shows the [bundle overview](usage.md#bundle-overview), where each of these resources is a box marked "not checked yet". |
+
+On the bundle overview, the details of a resource in the last six say what was checked, such as "Only its file is checked." A setting the inspector couldn't judge, such as a path from a variable in the structural preview, isn't named there.
 
 The graph's resource selector lists jobs and pipelines only.
 
@@ -34,7 +42,6 @@ These resource groups are in the bundle schema of the latest Databricks CLI, but
 | `model_services` | v1.17.0 |
 | `postgres_snapshot_schedules` | v1.16.0 |
 | `cluster_policies` | v1.14.0 |
-| `secrets` | v1.12.0 |
 | `instance_pools` | v1.9.0 |
 | `job_runs` | v1.7.0 |
 | `postgres_databases` | v1.4.0 |
@@ -43,10 +50,7 @@ These resource groups are in the bundle schema of the latest Databricks CLI, but
 | `vector_search_indexes` | v1.1.0 |
 | `postgres_catalogs` | v1.0.0 |
 | `postgres_synced_tables` | v1.0.0 |
-| `alerts` | v0.299.0 or earlier |
-| `apps` | v0.299.0 or earlier |
 | `catalogs` | v0.299.0 or earlier |
-| `dashboards` | v0.299.0 or earlier |
 | `database_catalogs` | v0.299.0 or earlier |
 | `database_instances` | v0.299.0 or earlier |
 | `experiments` | v0.299.0 or earlier |
@@ -58,11 +62,9 @@ These resource groups are in the bundle schema of the latest Databricks CLI, but
 | `postgres_projects` | v0.299.0 or earlier |
 | `quality_monitors` | v0.299.0 or earlier |
 | `registered_models` | v0.299.0 or earlier |
-| `schemas` | v0.299.0 or earlier |
 | `sql_warehouses` | v0.299.0 or earlier |
 | `synced_database_tables` | v0.299.0 or earlier |
 | `vector_search_endpoints` | v0.299.0 or earlier |
-| `volumes` | v0.299.0 or earlier |
 
 A test reads this list: when a new CLI release adds a resource group that is in neither table on this page, the test fails until the group is added here. A group moves to the table above once the inspector has a view or checks for it.
 
