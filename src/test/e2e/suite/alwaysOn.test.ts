@@ -97,6 +97,8 @@ export function alwaysOnSuite() {
       const shown = await statusBarText("$(warning) 2 bundles: 1 problem");
       assert.equal(shown.view?.text, "$(warning) 2 bundles: 1 problem");
       assert.deepEqual(shown.view?.tooltipList, ["sales: 1 problem", "marketing: no problems"]);
+      // With problems the total is on hover only (#1221). The sales include matches nothing, so the job is marketing's.
+      assert.equal(shown.view?.tooltip, "1 resource, a job");
       assert.equal(shown.folderCount.problems, inspectorProblemCount());
       assert.equal(shown.folderCount.graphOnly, 0);
       assert.deepEqual(
@@ -143,6 +145,7 @@ export function alwaysOnSuite() {
         // The fixed include brings in the sales job, which has no tasks, beside marketing's.
         const shown = await statusBarText("$(pass) 2 bundles: no problems · 2 resources");
         assert.equal(shown.view?.text, "$(pass) 2 bundles: no problems · 2 resources");
+        assert.equal(shown.view?.tooltip, "2 resources, all of them jobs");
         assert.equal(shown.folderCount.problems, 0);
       } finally {
         await vscode.workspace.fs.writeFile(bundleUri, original);

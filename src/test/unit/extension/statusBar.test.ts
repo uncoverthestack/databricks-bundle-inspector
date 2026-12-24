@@ -272,6 +272,72 @@ describe("statusBarView, several bundles", () => {
   });
 });
 
+describe("with problems the text keeps to problems and notes, and the tooltip has the rest (#1221)", () => {
+  const holding = (resources: Record<string, number>, extra: Partial<BundleStatus> = {}): BundleStatus =>
+    ({ name: "sales", state: "checked", count: none, contents: { resources, files: 1 }, ...extra });
+  const waiting = (problems: number, notes: number, pickTarget: number, other = 0): BundleCount =>
+    ({ problems, notes, notChecked: { pickTarget, other } });
+
+  test("several bundles: resources first, then what a target would check", () => {
+    const view = statusBarView([
+      holding({ jobs: 300, schemas: 930 }, { count: waiting(822, 126, 17) }),
+      holding({ jobs: 10 }, { name: "ops" }),
+    ]);
+    expect(view?.text).toBe("$(warning) 2 bundles: 822 problems, 126 notes");
+    expect(view?.tooltip).toBe("1,240 resources, 310 of them jobs");
+    expect(view?.tooltipEnd).toBe("17 not checked: pick a target");
+  });
+
+  test("one bundle: the tooltip ends with what a target would check", () => {
+    const view = statusBarView([holding({ jobs: 3 }, { count: waiting(3, 0, 2) })]);
+    expect(view?.text).toBe("$(warning) Bundle: 3 problems");
+    expect(view?.tooltip).toBe("3 resources: 3 jobs. 1 local file. 2 not checked: pick a target.");
+  });
+
+  test.each([
+    ["no problems", waiting(0, 0, 2), "no problems · 3 resources"],
+    ["only notes", waiting(0, 4, 2), "4 notes"],
+  ])("near miss, %s: the text still says to pick a target, and the tooltip doesn't repeat it", (_, count, result) => {
+    const view = statusBarView([holding({ jobs: 1 }, { count }), holding({ jobs: 2 })]);
+    expect(view?.text).toContain(` 2 bundles: ${result} · Pick a target to check 2 more`);
+    expect(view?.tooltipEnd).toBeUndefined();
+    const single = statusBarView([holding({ jobs: 1 }, { count })]);
+    expect(single?.text).toMatch(/ · Pick a target to check 2 more$/);
+    expect(single?.tooltip).not.toContain("not checked");
+  });
+
+  test("near miss: nothing about targets when picking one wouldn't help", () => {
+    expect(statusBarView([holding({ jobs: 1 }, { count: waiting(1, 0, 0, 5) }), holding({})])?.tooltipEnd).toBeUndefined();
+    expect(statusBarView([holding({ jobs: 1 }, { count: waiting(1, 0, 0, 5) })])?.tooltip).not.toContain("not checked");
+  });
+
+  test("says when the total covers only some of the bundles, and leaves the others out of it", () => {
+    const view = statusBarView([holding({ jobs: 2, schemas: 5 }), holding({ jobs: 9 }, { name: "later", state: "pending" })]);
+    expect(view?.tooltip).toBe("7 resources in the 1 checked, 2 of them jobs");
+  });
+
+  test.each([
+    [{ schemas: 5 }, "5 resources"],
+    [{ schemas: 4, jobs: 1 }, "5 resources, 1 of them a job"],
+    [{ jobs: 5 }, "5 resources, all of them jobs"],
+    [{ jobs: 1 }, "1 resource, a job"],
+    [{ schemas: 1 }, "1 resource"],
+    [{}, ""],
+  ])("words for %j", (resources, words) => {
+    expect(statusBarView([holding(resources), holding({})])?.tooltip).toBe(words);
+  });
+
+  test("jobs only targets write count as jobs, as they are in the total", () => {
+    const contents = { resources: { jobs: 2, schemas: 1 }, targetOnly: { count: 3, jobs: 2, targets: ["prod"] }, files: 0 };
+    expect(statusBarView([holding({}, { contents }), holding({})])?.tooltip).toBe("6 resources, 4 of them jobs");
+  });
+
+  test("while a check runs, the tooltip keeps its last line", () => {
+    const view = statusBarView([holding({ jobs: 1 }, { count: waiting(1, 0, 2) }), holding({})])!;
+    expect(checkingView(view, false)).toMatchObject({ tooltip: "Checking now. 1 resource, a job", tooltipEnd: "2 not checked: pick a target" });
+  });
+});
+
 describe("checkingView", () => {
   const view = { text: "$(pass) Bundle: no problems · 6 resources", tooltip: "Checked.", warning: false };
 
@@ -342,11 +408,11 @@ describe("describeContents", () => {
     [{ resources: { apps: 1, dashboards: 3 }, files: 0 }, "4 resources: 3 dashboards, 1 app"],
     [{ resources: { sql_warehouses: 1, postgres_branches: 2 }, files: 0 }, "3 resources: 2 Postgres branches, 1 SQL warehouse"],
     [{ resources: { postgres_data_apis: 2, mcp_services: 1 }, files: 0 }, "3 resources: 2 Postgres data APIs, 1 MCP service"],
-    [{ resources: { jobs: 2 }, targetOnly: { count: 3, targets: ["prod"] }, files: 1 }, "5 resources: 2 jobs, plus 3 only in prod. 1 local file"],
-    [{ resources: { jobs: 2 }, targetOnly: { count: 1, targets: ["dev", "prod"] }, files: 0 }, "3 resources: 2 jobs, plus 1 only in targets"],
-    [{ resources: {}, targetOnly: { count: 3, targets: ["prod"] }, files: 0 }, "3 resources, only in prod"],
+    [{ resources: { jobs: 2 }, targetOnly: { count: 3, jobs: 0, targets: ["prod"] }, files: 1 }, "5 resources: 2 jobs, plus 3 only in prod. 1 local file"],
+    [{ resources: { jobs: 2 }, targetOnly: { count: 1, jobs: 0, targets: ["dev", "prod"] }, files: 0 }, "3 resources: 2 jobs, plus 1 only in targets"],
+    [{ resources: {}, targetOnly: { count: 3, jobs: 0, targets: ["prod"] }, files: 0 }, "3 resources, only in prod"],
     [
-      { resources: { jobs: 1, apps: 1, alerts: 1, volumes: 2, schemas: 3 }, targetOnly: { count: 2, targets: ["dev"] }, files: 0 },
+      { resources: { jobs: 1, apps: 1, alerts: 1, volumes: 2, schemas: 3 }, targetOnly: { count: 2, jobs: 0, targets: ["dev"] }, files: 0 },
       "10 resources: 1 job, 3 schemas, 2 volumes, 1 app and 1 more, plus 2 only in dev",
     ],
     [{ resources: {}, files: 2 }, "2 local files"],
@@ -356,7 +422,7 @@ describe("describeContents", () => {
   });
 
   test("the text counts what only targets write too (#1192)", () => {
-    const contents = { resources: { jobs: 2 }, targetOnly: { count: 3, targets: ["prod"] }, files: 0 };
+    const contents = { resources: { jobs: 2 }, targetOnly: { count: 3, jobs: 0, targets: ["prod"] }, files: 0 };
     expect(one("checked", none, { contents })?.text).toBe("$(pass) Bundle: no problems · 5 resources");
   });
 
@@ -415,9 +481,9 @@ describe("what wasn't checked, in the status bar (#979)", () => {
     expect(view).toMatchObject({ text: "$(pass) Bundle: no problems · 6 resources · Pick a target to check 2 more", warning: false });
   });
 
-  test("keeps the problem count and icon when there are problems too", () => {
+  test("with problems, keeps to the problem count and icon (#1221)", () => {
     const view = one("checked", { problems: 1, errors: 1, notes: 0, notChecked: { pickTarget: 1, other: 0 } });
-    expect(view?.text).toBe("$(error) Bundle: 1 problem · Pick a target to check 1 more");
+    expect(view?.text).toBe("$(error) Bundle: 1 problem");
   });
 
   test("says nothing when picking a target would not help", () => {

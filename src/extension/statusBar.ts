@@ -53,10 +53,12 @@ export type BundleCheckState = "checked" | "cli_missing" | "failed" | "pending";
 export interface StatusBarView {
   text: string;
   tooltip: string;
-  /** With several bundles: one line per bundle, shown as a list under the tooltip. */
+  /** With several bundles: one line per bundle, shown as a list under `tooltip`. */
   tooltipList?: string[];
   /** How many bundles the list leaves out, for a "Show N more" link that opens the picker. */
   tooltipMore?: number;
+  /** With several bundles: the last line, under the list. */
+  tooltipEnd?: string;
   /** Highlighted when the extension cannot do its job at all. */
   warning: boolean;
 }
@@ -93,13 +95,25 @@ export function statusBarList(count: BundleCount | undefined): "issues" | "notCh
   return count !== undefined && count.problems + count.notes === 0 && pickTargetLine(count.notChecked) ? "notChecked" : "issues";
 }
 
-/** ` · Pick a target to check 2 more`, in plain text, only when picking a target would help (#979). */
+/**
+ * ` · Pick a target to check 2 more`, in plain text, only when picking a target would help (#979).
+ * With problems the text keeps to those, and the tooltip says it instead (#1221). Without any it
+ * stays, so "no problems" doesn't promise too much.
+ */
 function pickTargetLabel(count: BundleCount): string {
-  const line = pickTargetLine(count.notChecked);
+  const line = count.problems === 0 ? pickTargetLine(count.notChecked) : undefined;
   return line ? ` · ${line}` : "";
 }
 
-const plural = (count: number, word: string) => (count === 1 ? `1 ${word}` : `${count} ${word}s`);
+/** `17 not checked: pick a target`, for the tooltip when the text leaves it out (#1221). */
+function notCheckedTooltip(count: BundleCount): string | undefined {
+  const waiting = count.notChecked?.pickTarget ?? 0;
+  return count.problems > 0 && waiting > 0 ? `${digits(waiting)} not checked: pick a target` : undefined;
+}
+
+/** `1,240`: the interface is in English, whatever the system's own way to write numbers. */
+const digits = (count: number) => count.toLocaleString("en-US");
+const plural = (count: number, word: string) => (count === 1 ? `1 ${word}` : `${digits(count)} ${word}s`);
 
 /** "1 problem", or "1 problem, 12 notes" when there are notes too, so the count agrees with the Problems panel (#957). */
 function problemsAndNotes(count: BundleCount): string {
@@ -305,12 +319,13 @@ function singleBundleView(bundle: BundleStatus): StatusBarView {
   }
 
   const covered = contents ? describeContents(contents) : "";
+  const notChecked = notCheckedTooltip(count);
   const icon = count.problems > 0 ? problemIcon(count) : count.notes > 0 ? "$(info)" : "$(pass)";
   const label = count.problems > 0 || !contents ? "" : totalLabel(resourceTotal(contents));
   return {
     text: `${icon} Bundle: ${summary}${label}${pickTargetLabel(count)}`,
     // Not "Checked 5 schemas": the overview says of most types that they have no checks yet.
-    tooltip: covered ? `${covered}.` : `Checked "${name}".`,
+    tooltip: `${covered || `Checked "${name}"`}.${notChecked ? ` ${notChecked}.` : ""}`,
     warning: false,
   };
 }
@@ -323,7 +338,13 @@ function folderView(bundles: readonly BundleStatus[], count: BundleCount): Statu
   const total = bundles.length;
   const checked = bundles.filter(wasChecked).length;
   const more = bundles.length - TOOLTIP_BUNDLE_LIMIT;
-  const tooltip = { tooltip: "", tooltipList: bundleLines(bundles), ...(more > 0 ? { tooltipMore: more } : {}) };
+  const notChecked = notCheckedTooltip(count);
+  const tooltip = {
+    tooltip: folderContents(bundles),
+    tooltipList: bundleLines(bundles),
+    ...(more > 0 ? { tooltipMore: more } : {}),
+    ...(notChecked ? { tooltipEnd: notChecked } : {}),
+  };
 
   if (checked === 0) {
     return { text: `$(circle-large-outline) ${total} bundles: not checked yet`, ...tooltip, warning: false };
@@ -344,6 +365,26 @@ function checkedResources(bundles: readonly BundleStatus[]): number {
   return bundles
     .filter(wasChecked)
     .reduce((sum, bundle) => sum + (bundle.contents ? resourceTotal(bundle.contents) : 0), 0);
+}
+
+/** How many of a bundle's resources are jobs, those only targets write included. */
+function jobTotal(contents: BundleContents): number {
+  return (contents.resources.jobs ?? 0) + (contents.targetOnly?.jobs ?? 0);
+}
+
+/**
+ * The first line of the tooltip with several bundles: `34 resources, 20 of them jobs`. It names
+ * only jobs, as the overview has the rest, and says when it covers only some of the bundles (#1221).
+ */
+function folderContents(bundles: readonly BundleStatus[]): string {
+  const checked = bundles.filter(wasChecked);
+  const total = checkedResources(bundles);
+  if (total === 0) return "";
+  const jobs = checked.reduce((sum, { contents }) => sum + (contents ? jobTotal(contents) : 0), 0);
+  const where = checked.length < bundles.length ? ` in the ${checked.length} checked` : "";
+  const ofThem =
+    jobs === 0 ? "" : total === 1 ? ", a job" : jobs === total ? ", all of them jobs" : `, ${digits(jobs)} of them ${jobs === 1 ? "a job" : "jobs"}`;
+  return `${plural(total, "resource")}${where}${ofThem}`;
 }
 
 /** The first few bundles, those with problems first, then the rest in the order found. */
