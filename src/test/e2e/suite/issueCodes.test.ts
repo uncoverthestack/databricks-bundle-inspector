@@ -272,7 +272,8 @@ export function issueCodesSuite() {
         await replaceDocument(original.replace("notebook_path: ../src/etl", "notebook_path: ../notebooks/etl.py"));
         await waitFor(() => Boolean(finding(resource, "missing_file")), "missing_file finding");
         const diagnostic = finding(resource, "missing_file")!;
-        assert.equal(diagnostic.message, 'File not found: ../notebooks/etl.py. Did you mean "../src/etl.py"?');
+        // The fix is on a line of its own, and the quick fixes below still know the finding by its text (#1189).
+        assert.equal(diagnostic.message, 'File not found: ../notebooks/etl.py. Did you mean "../src/etl.py"?\nFix: Create the file or update the path in the task configuration.');
 
         const actions = await quickFixesWith('Change to "../src/etl.py"', resource, diagnostic.range);
         const titles = actions.map(action => action.title);

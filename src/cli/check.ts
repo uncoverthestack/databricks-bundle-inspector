@@ -8,6 +8,7 @@ import path from "node:path";
 import { firstLine, targetFallback } from "../bundle/fallbackReason.js";
 import { cliDiagnosticsOf, inspectorFindings, inspectorFindingsAt, targetResolutionOf } from "../bundle/inspectBundle.js";
 import { issueDocsUrl } from "../bundle/issueDocs.js";
+import { issueFix } from "../bundle/issueMessage.js";
 import { CHECK_WITH_TARGET_CLI, issueMessage, PICK_TARGET_IN_GRAPH, type InspectorIssue, type InspectorIssueKind } from "../bundle/issues.js";
 import { validateBundle, type BundleResult } from "../bundle/validateBundle.js";
 import { notCheckedIn, type NotChecked, type NotCheckedReason } from "../bundle/notChecked.js";
@@ -205,12 +206,9 @@ export function pythonResourcesNotChecked(bundle: object | undefined): NotChecke
     : [];
 }
 
-/** The generic hint on a CLI diagnostic the inspector has no advice for: it adds nothing to the message. */
-const GENERIC_FIX_HINT = "Review the Databricks CLI validation diagnostic.";
-
 export function findingFromIssue(issue: ListedFinding, cwd: string, version: string): Finding {
   const title = cliTitle(issue);
-  const fix = issue.fixHint?.trim();
+  const fix = issueFix(issue);
   return {
     severity: issue.severity,
     code: issue.kind,
@@ -221,7 +219,7 @@ export function findingFromIssue(issue: ListedFinding, cwd: string, version: str
     ...(issue.taskName ? { task: issue.taskName } : {}),
     ...(issue.tasks ? { tasks: issue.tasks } : {}),
     ...(issue.resourceId ? { resource: issue.resourceId } : {}),
-    ...(fix && fix !== GENERIC_FIX_HINT ? { fix: fix.replace(PICK_TARGET_IN_GRAPH, CHECK_WITH_TARGET_CLI) } : {}),
+    ...(fix ? { fix: fix.replace(PICK_TARGET_IN_GRAPH, CHECK_WITH_TARGET_CLI) } : {}),
     docs: issueDocsUrl(issue.kind, version),
   };
 }

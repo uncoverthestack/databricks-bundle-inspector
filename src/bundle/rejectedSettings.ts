@@ -89,7 +89,7 @@ function catalogNameProblem(what: "Schema" | "Volume", name: string): Problem | 
   const suggestion = name.includes("${") ? "" : own.replace(/[ ./\u0000-\u001f\u007f]+/g, "_").replace(/^_+|_+$/g, "");
   const rule = written.includes(".")
     ? `Write only the ${what.toLowerCase()}'s own name here, and ${parents}.`
-    : `A ${what.toLowerCase()} name can't have spaces, dots or slashes.`;
+    : `Use a name without spaces, dots or slashes.`;
   return { subject: `${what} name`, name, what: `has ${found.join(" and ")}`, rule, ...(suggestion ? { suggestion } : {}) };
 }
 

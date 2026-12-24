@@ -254,7 +254,7 @@ function fixHint(name: string, label: string, sql: boolean, otherCase: string | 
   if (otherCase) return `Write the name the same way in both places: "${name}" here, "${otherCase}" in ${label}.`;
   if (BUNDLE_REFERENCE.test(name)) {
     const short = name.split(".").at(-1)!;
-    return `Bundle variables are only filled in YAML files. Under configuration in ${label}, add ${short}: \${${name}}, then read ${sql ? `\${${short}}` : `"${short}"`} here.`;
+    return `Add ${short}: \${${name}} under configuration in ${label}, then read ${sql ? `\${${short}}` : `"${short}"`} here. Bundle variables are only filled in YAML files.`;
   }
   return `Add ${name} under configuration in ${label}${sql ? "" : `, or give the read a default: spark.conf.get("${name}", "...")`}.` +
     (close ? ` It has "${close}": if you meant that one, use the same name here.` : "");

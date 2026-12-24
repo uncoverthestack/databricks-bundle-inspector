@@ -236,7 +236,7 @@ describe("notebook path issues on the fixture bundle, CLI before v1.24.0", () =>
   test("a header that is close but not exact says why, and that a newer CLI takes it", () => {
     const issue = issues.find((i) => i.yamlPath?.endsWith("tasks.bom.notebook_task.notebook_path"));
     expect(issue?.fixHint).toBe(
-      'Its first line has "Databricks notebook source" but isn\'t exactly "# Databricks notebook source". Databricks CLI versions before v1.24.0 need it exact, so an invisible byte order mark or other text on that line makes it a plain file. Make the first line exactly "# Databricks notebook source", or update the Databricks CLI.',
+      'Make its first line exactly "# Databricks notebook source", or update the Databricks CLI. Versions before v1.24.0 need it exact, so an invisible byte order mark or other text on that line makes it a plain file.',
     );
   });
 

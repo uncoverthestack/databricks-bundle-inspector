@@ -198,7 +198,7 @@ describe("secret scope name warning", () => {
         taskId: "resources.jobs.j.tasks.t",
         taskName: "t",
         fixHint:
-          '"app_scope" is the resource key of the bundle\'s secret scope named "app-secrets". Unless a scope called "app_scope" exists outside this bundle, use "app-secrets".',
+          'Use "app-secrets", unless a scope called "app_scope" exists outside this bundle. "app_scope" is the resource key of the bundle\'s secret scope named "app-secrets".',
         file: "/b/src/nb.py",
         line: 2,
       },
