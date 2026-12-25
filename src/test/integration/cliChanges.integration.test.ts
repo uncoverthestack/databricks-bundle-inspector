@@ -196,6 +196,16 @@ const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name
     expect((await changes(me.root)).code).toBe(0);
   });
 
+  test.concurrent("a bundle that moved isn't called new, one with another name is (#1261)", async () => {
+    const as = (name: string) => bundle(START).replace("name: t", `name: ${name}`);
+    const me = await branch({ "etl_v1/databricks.yml": as("shop") }, { "etl_v1/databricks.yml": null, "teams/etl/databricks.yml": as("shop"), "teams/ml/databricks.yml": as("models") });
+    const { code, stdout } = await changes(me.root);
+    const [, etl, ml] = stdout.split(/^## Bundle changes: /m);
+    expect(etl).toContain("`teams/etl`\n\nThis bundle may have moved from etl\\_v1/databricks.yml. What changed in it isn't shown. Check for removed resources: the next deploy may delete them.\n");
+    expect(ml).toContain("This bundle is new: everything in it is added.");
+    expect(code).toBe(0);
+  });
+
   test.concurrent("a repository with nothing to compare with", async () => {
     const alone = await GitRepository.create(path.join(folder, String(made++), "alone"), { "databricks.yml": bundle(START) });
     await alone.git("checkout", "-q", "--detach");

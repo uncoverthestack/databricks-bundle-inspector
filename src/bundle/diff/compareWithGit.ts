@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { isAtLeastVersion } from "../../databricksCli/parsing.js";
 import { resolveCurrentDatabricksCli, type VerifiedDatabricksCli } from "../../databricksCli/validateDatabricksCli.js";
+import { selectBundleRoots } from "../bundleDiscovery.js";
+import { parseBundleYaml } from "../bundleYaml.js";
 import { includeSelects } from "../goGlob.js";
 import { BUNDLE_FILE_NAMES } from "../includeFiles.js";
 import { cliNotFoundMessage } from "../validateBundle.js";
@@ -32,9 +34,10 @@ import {
   trackedOffLimits,
   untrackedOffLimits,
   writeOldFiles,
+  type OldFiles,
 } from "./gitVersions.js";
 import { loadVersion, rootFileIn } from "./loadVersion.js";
-import type { BundleVersion } from "./resolvedResources.js";
+import { isRecord, type BundleVersion } from "./resolvedResources.js";
 import { uploadRules } from "./uploadedFiles.js";
 
 /**
@@ -111,6 +114,38 @@ async function copyFolder(temp: string, name: string): Promise<string> {
   return folder;
 }
 
+/** Whether a bundle file says that it is another bundle than `name`. Not so when a variable or a folder of its own decides where it is deployed. */
+function isOtherBundle(text: string, name: string): boolean {
+  if (/\b(?:root|state)_path\b/.test(text)) return false;
+  let parsed: unknown;
+  try {
+    parsed = parseBundleYaml(text);
+  } catch {
+    return false;
+  }
+  const written = isRecord(parsed) && isRecord(parsed.bundle) ? parsed.bundle.name : undefined;
+  return typeof written === "string" && !written.includes("${") && written !== name;
+}
+
+/**
+ * The bundle files the old version had that are gone now, in any folder: a bundle that wasn't in its
+ * folder before may be one of them, moved (#1261). A deploy goes by the bundle's name and not by its
+ * folder, so a file with another name in it is left out.
+ */
+async function goneBundles(root: string, { files, offLimits, notRead, read }: OldFiles, notOnDisk: ReadonlyMap<string, FileReason>, name: unknown): Promise<string[]> {
+  const isHere = (file: string) => notOnDisk.has(file) || existsSync(path.join(root, ...file.split("/")));
+  const bundleFiles = [...files.keys()].filter((file) => BUNDLE_FILE_NAMES.includes(path.posix.basename(file)));
+  const gone = selectBundleRoots(bundleFiles, Infinity).flatMap((folder) => {
+    const both = BUNDLE_FILE_NAMES.map((file) => fromTop(folder, file));
+    return both.some(isHere) ? [] : both.filter((file) => files.has(file)).slice(0, 1);
+  });
+  if (typeof name !== "string") return gone;
+  const readable = gone.filter((file) => !offLimits.has(file) && !notRead.includes(file));
+  const texts = await read(readable.map((file) => files.get(file)!));
+  const others = new Set(readable.filter((_, index) => isOtherBundle(texts[index]!.toString("utf8"), name)));
+  return gone.filter((file) => !others.has(file));
+}
+
 async function compare(options: CompareOptions, temp: string, onOldCommit: (commit: string) => void): Promise<Compared> {
   const { bundleRoot } = options;
   // Before Git is asked: in a folder that is gone, starting any program fails as if it weren't installed.
@@ -141,7 +176,10 @@ async function compare(options: CompareOptions, temp: string, onOldCommit: (comm
     const reason = offLimits.get(file);
     if (reason) throw new Stop({ code: "file", file, reason });
   }
-  if (!rootFileIn((name) => oldFiles.files.has(fromTop(folder, name)))) throw new Stop({ code: "noBundle", version: "old" });
+  if (!rootFileIn((name) => oldFiles.files.has(fromTop(folder, name)))) {
+    const movedFrom = await goneBundles(root, oldFiles, tracked, onDisk.ok ? onDisk.version.config.bundle?.name : undefined);
+    throw new Stop({ code: "noBundle", version: "old", ...(movedFrom.length > 0 ? { movedFrom } : {}) });
+  }
 
   const oldCopy = await copyFolder(temp, "old");
   await writeOldFiles(oldFiles, offLimits.keys(), oldCopy);

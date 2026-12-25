@@ -217,7 +217,8 @@ const CannotCompareSchema = z.discriminatedUnion("code", [
   z.strictObject({ code: z.literal("noBranch"), branch: z.string().optional(), lastCommit: z.string() }),
   /** The branch shares no commit with this one, as in a shallow clone. */
   z.strictObject({ code: z.literal("noCommonCommit"), branch: z.string(), lastCommit: z.string() }),
-  z.strictObject({ code: z.literal("noBundle"), version: VersionSchema }),
+  /** `movedFrom`: bundle files the old version had that are gone now. This bundle may be one of them, in another folder. */
+  z.strictObject({ code: z.literal("noBundle"), version: VersionSchema, movedFrom: z.array(z.string()).min(1).optional() }),
   z.strictObject({ code: z.literal("file"), file: z.string(), reason: FileReasonSchema }),
   /** The CLI can't load one version. Its own words. */
   z.strictObject({ code: z.literal("notLoaded"), version: VersionSchema, message: z.string(), location: LocationSchema.optional() }),

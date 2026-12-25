@@ -85,7 +85,7 @@ function shown(diff: BundleDiff): Shown {
   BundleDiffSchema.parse(diff);
   if (diff.status === "cannotCompare") {
     const { reason } = diff;
-    return { cannotCompare: [reason.code, "version" in reason && reason.code !== "cliTooOld" ? reason.version : "", "file" in reason ? `${reason.file}: ${reason.reason}` : ""].filter(Boolean).join(" ") };
+    return { cannotCompare: [reason.code, "version" in reason && reason.code !== "cliTooOld" ? reason.version : "", "movedFrom" in reason ? `from ${reason.movedFrom?.join(", ")}` : "", "file" in reason ? `${reason.file}: ${reason.reason}` : ""].filter(Boolean).join(" ") };
   }
   const rows: NonNullable<Shown["rows"]> = {};
   const warnings: Record<string, string> = {};
@@ -551,7 +551,7 @@ const cannotCompare: Case[] = [
   // The script is never run, and without it the CLI doesn't read the included files.
   ["a preinit script in a bundle with included files", { cannotCompare: "preinitScript new" }, edit(SPLIT, root(`${SPLIT["databricks.yml"]}experimental:\n  scripts:\n    preinit: echo hi\n`))],
   ["a bundle that is new on this branch", { cannotCompare: "noBundle old" }, edit({ "README.md": "x" }, root(bundle(TWO)))],
-  ["a bundle folder that moved", { cannotCompare: "noBundle old" }, async () => {
+  ["a bundle folder that moved", { cannotCompare: "noBundle old from x/databricks.yml" }, async () => {
     const { me } = await branch({ "x/databricks.yml": bundle(TWO) });
     await rename(path.join(me.root, "x"), path.join(me.root, "y"));
     return me.compare({ in: "y" });
