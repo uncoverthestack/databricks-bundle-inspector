@@ -1,0 +1,48 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      timeout_seconds: 900
+      performance_target: PERFORMANCE_OPTIMIZED
+      tasks:
+        - task_key: by_notebook
+          notebook_task:
+            notebook_path: ./by_notebook.py
+        - task_key: by_jupyter
+          notebook_task:
+            notebook_path: ./by_jupyter.ipynb
+        - task_key: by_script
+          environment_key: default
+          spark_python_task:
+            python_file: ./by_script.py
+        - task_key: by_package
+          notebook_task:
+            notebook_path: ./by_package.py
+        - task_key: at_import
+          notebook_task:
+            notebook_path: ./at_import.py
+        - task_key: by_dbutils_class
+          notebook_task:
+            notebook_path: ./by_dbutils_class.py
+        - task_key: report
+          depends_on:
+            - task_key: by_notebook
+            - task_key: by_jupyter
+            - task_key: by_script
+            - task_key: by_package
+            - task_key: at_import
+            - task_key: by_dbutils_class
+          notebook_task:
+            notebook_path: ./report.py
+            base_parameters:
+              rows: "{{tasks.by_notebook.values.rows}}"
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"

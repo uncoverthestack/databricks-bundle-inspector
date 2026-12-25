@@ -181,7 +181,7 @@ The inspector could not finish one or more checks on a local source file. This r
 
 ### `check_incomplete`
 
-A check stopped before it could examine all its inputs. This is a note about coverage, not a mistake in the bundle. Pipeline glob upload checks stop after 2,000 files and report folders they cannot read. They do not infer that all files are uploaded or supported from a partial listing. An import of a local module that isn't deployed gets this note when the run may get the module another way: see [`excluded_from_sync`](#excluded_from_sync).
+A check stopped before it could examine all its inputs. This is a note about coverage, not a mistake in the bundle. Pipeline glob upload checks stop after 2,000 files and report folders they cannot read. They do not infer that all files are uploaded or supported from a partial listing. An import of a local module that isn't deployed gets this note when the run may get the module another way: see [`excluded_from_sync`](#excluded_from_sync). So does a task value that may be set in code the task imports: see [`task_value_key_not_set`](#task_value_key_not_set).
 
 - **Severity:** note. Listed under **Not checked** in the graph, the sidebar and the status bar, apart from problems; it is not in VS Code's Problems panel.
 - **Fix:** narrow the pipeline glob or inspect its uploaded files separately. Make unreadable folders readable and check again.
@@ -1036,7 +1036,8 @@ A task reads a key that the other task's code never sets. Databricks reports a m
 - **Fix:** set the key in that task, or read the key it sets.
 - **For-each tasks:** values set inside a for-each loop are read by the inner task's key, as a list with one item per iteration ([For each docs](https://docs.databricks.com/aws/en/jobs/tasks/for-each)). After a for-each task `loop` whose inner task `inner` sets `result`, `get(taskKey="loop", key="result")` fails the run with `No task values with key "result" were found`, and `get(taskKey="inner", key="result")` works. `{{tasks.loop.values.result}}` in the YAML fails the same run with `Task value referenced by 'tasks.loop.values.result' was not found`, and `{{tasks.inner.values.result}}` works (checked with job runs on Databricks CLI v1.28.0). A read by the loop's key is reported, with the inner task's key as the suggestion.
 - **Own values:** a task reading its own key, `get(taskKey="<its own key>", key=...)`, fails the same way when its code never sets that key (checked with job runs on Databricks CLI v1.28.0).
-- **Limits:** only checked when all of that task's code was read, with no `%run` and no key known only at runtime. A read with a default is not reported. Reads inside a for-each task's own inner task are not checked.
+- **Files the code imports (#1263):** a key set in a `.py` file of the bundle that the task's notebook or Python script imports counts as set (checked with job runs on serverless, Databricks CLI v1.33.0, 2026-12-25, two runs). So does a key set in a file which that file imports. When the inspector can't tell which keys such a file sets, it says so with a [`check_incomplete`](#check_incomplete) note instead of this warning: the file builds the key's name or hands `dbutils` to other code, or the code changes where Python looks for modules, such as `sys.path.append(...)`.
+- **Limits:** only checked when all of that task's code was read, with no `%run` and no key known only at runtime. A read with a default is not reported. Reads inside a for-each task's own inner task are not checked. Installed packages and wheels are not read, so a key that only one of them sets is still reported. Values that an imported file reads are not checked.
 
 ### `task_value_not_primitive`
 

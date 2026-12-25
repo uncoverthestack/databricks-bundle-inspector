@@ -22,6 +22,7 @@ import {
   detectWidgetUsageInFile,
   runIncludedFiles,
   unsetNotebookRunWidgets,
+  type ImportWalk,
   type RunTarget,
   type SecretDetection,
   type WidgetDetection,
@@ -84,14 +85,15 @@ export async function collectFileFacts(
       byFile.set(file, checks);
     };
 
+    const imports: ImportWalk = {};
     const [secrets, widgets, widgetUsage, taskValueUsage, runTargets, sqlParameterMarkers, sqlTextParameters, qualifiedNames, schemaParameters] = await Promise.all([
       detectSecretInNotebook(resolvedPath, fileTypeHint).catch(() => { failed(resolvedPath, "secrets"); return []; }),
       detectWidgetsInFile(resolvedPath, fileTypeHint).catch(() => { failed(resolvedPath, "widget definitions"); return []; }),
       referenceType === "notebook"
-        ? detectWidgetUsageInFile(resolvedPath, fileTypeHint, undefined, options.notebookRule).catch(() => { failed(resolvedPath, "widget reads"); return undefined; })
+        ? detectWidgetUsageInFile(resolvedPath, fileTypeHint, undefined, options.notebookRule, imports).catch(() => { failed(resolvedPath, "widget reads"); return undefined; })
         : undefined,
       referenceType === "notebook" || referenceType === "python_script"
-        ? detectTaskValuesInFile(resolvedPath, fileTypeHint).catch(() => { failed(resolvedPath, "task values"); return undefined; })
+        ? detectTaskValuesInFile(resolvedPath, fileTypeHint, imports).catch(() => { failed(resolvedPath, "task values"); return undefined; })
         : undefined,
       referenceType === "notebook"
         ? detectRunTargetsInFile(resolvedPath, fileTypeHint).catch(() => { failed(resolvedPath, "notebook calls"); return undefined; })
