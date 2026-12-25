@@ -10,9 +10,9 @@ It checks your Declarative Automation Bundle (formerly Databricks Asset Bundle) 
 
 Available on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=UncoverTheStack.databricks-bundle-inspector) and on [Open VSX](https://open-vsx.org/extension/UncoverTheStack/databricks-bundle-inspector) for Cursor and Windsurf.
 
-[![What does Databricks Bundle Inspector do? Watch the 2-minute video](docs/media/what-it-does.png)](https://github.com/user-attachments/assets/05c68943-08c1-4121-b1f2-ddec00a63cd2)
+[![It passed validate. Then it failed. Watch the 1-minute video](docs/media/intro.png)](https://github.com/user-attachments/assets/1b79c3ab-05d5-419d-b700-f2c7c73320ae)
 
-[Watch the 2-minute video](https://github.com/user-attachments/assets/05c68943-08c1-4121-b1f2-ddec00a63cd2): what the inspector checks and shows, feature by feature.
+[Watch the 1-minute video](https://github.com/user-attachments/assets/1b79c3ab-05d5-419d-b700-f2c7c73320ae): problems that pass `validate`, how to fix them, and what your branch changes.
 
 ## What it catches
 
