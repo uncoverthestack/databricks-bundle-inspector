@@ -164,6 +164,8 @@ export class BundlesTreeProvider implements vscode.TreeDataProvider<BundlesEleme
         // remembers what the user opens or closes.
         const only = this.current().list.length === 1;
         const created = item(row.label, only ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed);
+        // Its right-click menu has no Reveal in Explorer View: there is nothing to select (#1257).
+        if (bundle.outsideFolders) created.contextValue = "bundle.outside";
         created.description = row.description;
         created.tooltip = row.tooltip;
         created.iconPath = statusIcon(row.status);

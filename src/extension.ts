@@ -1655,6 +1655,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         name,
         displayPath,
         ...(pathHint ? { pathHint } : {}),
+        ...(vscode.workspace.getWorkspaceFolder(vscode.Uri.file(root)) ? {} : { outsideFolders: true }),
         state: check?.state,
         count: bundleProblemCount(root),
         contents: check?.contents,
