@@ -75,6 +75,13 @@ export function cannotCompareWords(reason: CannotCompare, comparedWith: Compared
         offers: others,
       };
     case "noBundle":
+      if (reason.movedFrom) {
+        return {
+          title: `This bundle may have moved from ${listed(reason.movedFrom, "or")}.`,
+          next: "What changed in it isn't shown. Check for removed resources: the next deploy may delete them.",
+          offers: others,
+        };
+      }
       return reason.version === "old"
         ? { title: "This bundle is new.", next: `There was no databricks.yml ${inOldVersion(comparedWith)}, so everything in it is added.`, offers: others }
         : { title: "No databricks.yml was found.", next: "It may have been moved or deleted.", offers: [] };

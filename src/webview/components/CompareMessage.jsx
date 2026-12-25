@@ -49,12 +49,12 @@ export default function CompareMessage({ message, asRow = false, onCompareWith, 
   const content = (
     <>
       {asRow ? (
-        <div>
+        <div className="wrap-anywhere">
           Still showing the last comparison. {title} <span className="text-fg-soft">{next}</span>
         </div>
       ) : (
         <>
-          <div className="text-sm font-semibold text-fg">{title}</div>
+          <div className="wrap-anywhere text-sm font-semibold text-fg">{title}</div>
           <div className="text-xs leading-5 text-fg-soft">{next}</div>
         </>
       )}

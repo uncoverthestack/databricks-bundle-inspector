@@ -427,6 +427,39 @@ describe("when there is nothing to compare, the reason", () => {
     expect(names(await compare(new GitRepository(path.join(folder, "gone"))))).toEqual({ code: "noBundle", version: "new" });
   });
 
+  describe("a bundle that wasn't in its folder before (#1261)", () => {
+    const named = (name: string, more = "") => `bundle: { name: ${JSON.stringify(name)} }\n${more}${jobs({ a: "one" })}`;
+    const moved = async (before: Files, after: Files, now = "teams/etl") => {
+      const { root } = await branch(before, after);
+      return names(await compare(new GitRepository(path.join(root, now))));
+    };
+    const isNew = { code: "noBundle", version: "old" };
+    const from = (...movedFrom: string[]) => ({ ...isNew, movedFrom });
+
+    test.each<[string, Files, Files, object]>([
+      ["moved, with the same name", { "etl/databricks.yml": named("shop") }, { "etl/databricks.yml": null, "teams/etl/databricks.yml": named("shop") }, from("etl/databricks.yml")],
+      ["moved down from the top", { "databricks.yaml": named("shop") }, { "databricks.yaml": null, "teams/etl/databricks.yml": named("shop") }, from("databricks.yaml")],
+      ["several moved: only the one with its name", { "etl/databricks.yml": named("shop"), "ml/databricks.yml": named("models") }, { "etl/databricks.yml": null, "ml/databricks.yml": null, "teams/etl/databricks.yml": named("shop"), "teams/ml/databricks.yml": named("models") }, from("etl/databricks.yml")],
+      ["the old name is a variable, so it isn't known", { "etl/databricks.yml": named("${var.name}") }, { "etl/databricks.yml": null, "teams/etl/databricks.yml": named("shop") }, from("etl/databricks.yml")],
+      ["the old file can't be read as YAML", { "etl/databricks.yml": "bundle: [" }, { "etl/databricks.yml": null, "teams/etl/databricks.yml": named("shop") }, from("etl/databricks.yml")],
+      ["another name, but its own deploy folder", { "etl/databricks.yml": named("old", "workspace: { root_path: /Workspace/shop }\n") }, { "etl/databricks.yml": null, "teams/etl/databricks.yml": named("shop") }, from("etl/databricks.yml")],
+      ["moved, and it doesn't load now", { "etl/databricks.yml": named("shop") }, { "etl/databricks.yml": null, "teams/etl/databricks.yml": "bundle: [" }, from("etl/databricks.yml")],
+      ["new, and another bundle is gone", { "etl/databricks.yml": named("old") }, { "etl/databricks.yml": null, "teams/etl/databricks.yml": named("shop") }, isNew],
+      ["new, beside one that is still there", { "etl/databricks.yml": named("shop") }, { "teams/etl/databricks.yml": named("shop") }, isNew],
+      ["new, beside one whose file only got the other ending", { "etl/databricks.yml": named("shop") }, { "etl/databricks.yml": null, "etl/databricks.yaml": named("shop"), "teams/etl/databricks.yml": named("shop") }, isNew],
+      ["new, and an installed copy is gone", { "node_modules/x/databricks.yml": named("shop") }, { "node_modules/x/databricks.yml": null, "teams/etl/databricks.yml": named("shop") }, isNew],
+    ])("%s", async (_, before, after, expected) => {
+      expect(await moved(before, after)).toEqual(expected);
+    });
+
+    test("a bundle that a sparse checkout leaves out isn't gone", async () => {
+      const repository = await branch({ "etl/databricks.yml": named("shop"), "teams/README.md": "x" }, {});
+      await repository.git("sparse-checkout", "set", "teams");
+      await repository.write({ "teams/etl/databricks.yml": named("shop") });
+      expect(names(await compare(new GitRepository(path.join(repository.root, "teams/etl"))))).toEqual(isNew);
+    });
+  });
+
   test("YAML the CLI can't load, without the folder of our copy in its message", async () => {
     const broken = { "databricks.yml": "bundle: [\n" };
     const reason = names(await compare(await branch(broken)));

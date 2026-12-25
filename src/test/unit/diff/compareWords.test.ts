@@ -30,6 +30,7 @@ describe("why nothing could be compared", () => {
     { code: "noBranch", branch: "develop", lastCommit: "c" },
     { code: "noCommonCommit", branch: "main", lastCommit: "c" },
     { code: "noBundle", version: "old" },
+    { code: "noBundle", version: "old", movedFrom: ["etl/databricks.yml"] },
     { code: "noBundle", version: "new" },
     { code: "file", file: "databricks.yml", reason: "ignoredByGit" },
     { code: "notLoaded", version: "new", message: "yaml: line 3", location: { version: "new", file: "a.yml", line: 3, column: 1 } },
@@ -53,7 +54,7 @@ describe("why nothing could be compared", () => {
   test("something else is offered only when it can help", () => {
     const offersOf = (reason: CannotCompare) => cannotCompareWords(reason, FROM_MAIN).offers;
     expect(REASONS.filter((reason) => offersOf(reason).length > 0).map((reason) => ("version" in reason ? `${reason.code} ${reason.version}` : reason.code))).toEqual([
-      "noBranch", "noBranch", "noCommonCommit", "noBundle old", "notLoaded old", "preinitScript old",
+      "noBranch", "noBranch", "noCommonCommit", "noBundle old", "noBundle old", "notLoaded old", "preinitScript old",
     ]);
   });
 
@@ -77,6 +78,19 @@ describe("why nothing could be compared", () => {
   test("a new bundle is said to be new, with where it wasn't", () => {
     expect(cannotCompareWords({ code: "noBundle", version: "old" }, FROM_MAIN).next).toBe("There was no databricks.yml where your branch left main, so everything in it is added.");
     expect(cannotCompareWords({ code: "noBundle", version: "old" }, { choice: "lastCommit" }).next).toBe("There was no databricks.yml in your last commit, so everything in it is added.");
+  });
+});
+
+describe("a bundle that may have moved (#1261)", () => {
+  const titleOf = (...movedFrom: string[]) => cannotCompareWords({ code: "noBundle", version: "old", movedFrom }, FROM_MAIN).title;
+
+  test("is never said to be new, and names where it may come from", () => {
+    expect(cannotCompareWords({ code: "noBundle", version: "old", movedFrom: ["etl/databricks.yml"] }, FROM_MAIN)).toMatchObject({
+      title: "This bundle may have moved from etl/databricks.yml.",
+      next: "What changed in it isn't shown. Check for removed resources: the next deploy may delete them.",
+    });
+    expect(titleOf("a/databricks.yml", "b/databricks.yml")).toBe("This bundle may have moved from a/databricks.yml or b/databricks.yml.");
+    expect(titleOf("a", "b", "c", "d", "e")).toBe("This bundle may have moved from a, b, c or 2 more.");
   });
 });
 

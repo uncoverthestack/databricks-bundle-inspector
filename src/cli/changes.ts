@@ -65,7 +65,7 @@ function setupProblem(reason: CannotCompare, start: Start): string | undefined {
 
 /** Why one bundle can't be compared, when the others can. */
 function bundleProblem(reason: CannotCompare, name: string | undefined): string[] {
-  if (reason.code === "noBundle" && reason.version === "old") return ["This bundle is new: everything in it is added."];
+  if (reason.code === "noBundle" && reason.version === "old" && !reason.movedFrom) return ["This bundle is new: everything in it is added."];
   const { title, next, message } = cannotCompareWords(reason, { choice: "start", ...(name !== undefined ? { branch: name } : {}) });
   // What to do next is said for the tab, which has a menu for it.
   return [reason.code === "notLoaded" ? title : `${title} ${next}`, ...(message !== undefined ? ["", message] : [])];
