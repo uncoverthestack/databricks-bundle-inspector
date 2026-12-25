@@ -1745,15 +1745,15 @@ export function activate(extensionContext: vscode.ExtensionContext) {
    * The sidebar's Graph row. A graph already open on this bundle comes to the front as it
    * is, with the target it shows, as the row says; otherwise it opens on the structural preview.
    */
-  /** The graph of a bundle, from the sidebar. */
-  async function openGraph(root: string): Promise<void> {
+  /** The graph of a bundle, from the sidebar or a right-click in the Explorer. */
+  async function openGraph(root: string, trigger: InspectTrigger = "sidebar"): Promise<void> {
     const panel = livePanel();
     // Only a graph that shows this bundle: a failed check of it leaves the one before on screen.
     if (panel && displayedInspection.current?.data.bundleRoot === root && panelNavigation.current.bundleRoot === root) {
       panel.reveal();
       return;
     }
-    await inspectBundle(undefined, { trigger: "sidebar" }, root);
+    await inspectBundle(undefined, { trigger }, root);
   }
 
   /** Opens a problem where it is, with its explanation below the line, as F8 does. */
@@ -1993,6 +1993,15 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       logSidebarAction("open_bundle_file");
       return vscode.window.showTextDocument(vscode.Uri.file(bundleFilePath(element.root)));
     }),
+    // Only ever on a right-click: VS Code shows one sidebar at a time, so this hides the
+    // bundle list. It selects the bundle's file and does not open it (#1252).
+    vscode.commands.registerCommand("databricksBundleInspector.sidebar.revealInExplorer", (element?: BundlesElement) =>
+      element && vscode.commands.executeCommand("revealInExplorer", vscode.Uri.file(bundleFilePath(element.root))),
+    ),
+    // The file clicked in the Explorer, which need not be the one open in the editor (#1252).
+    vscode.commands.registerCommand("databricksBundleInspector.explorer.inspect", (file?: vscode.Uri) =>
+      file && openGraph(path.dirname(file.fsPath), "command"),
+    ),
   );
   refreshSidebar();
   void cliInUse.lookUp();

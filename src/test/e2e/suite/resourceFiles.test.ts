@@ -107,6 +107,35 @@ export function resourceFilesSuite() {
       await inspect("alpha/resources/jobs.yml", "default: alpha", "resource_alpha", "alpha_first");
     });
 
+    it("Open Graph in the Explorer opens the bundle of the file clicked, not of the file open in the editor (#1252)", async function () {
+      const shownBundle = async () => (await data())?.parsedBundle?.bundle?.name;
+      const checksRun = async () =>
+        (await realExecute<Array<{ event: string }>>("databricksBundleInspector.test.telemetryEvents")).filter(
+          (logged) => logged.event === "inspect_bundle",
+        ).length;
+      const click = (relative: string) => realExecute("databricksBundleInspector.explorer.inspect", uri(relative), [uri(relative)]);
+      await inspectAlpha();
+      assert.equal(await shownBundle(), "resource_alpha");
+      for (const [file, bundle] of [
+        ["beta/databricks.yaml", "resource_beta"],
+        ["alpha/teams/sales/databricks.yaml", "resource_sales"],
+      ] as const) {
+        await open("alpha/databricks.yml");
+        await click(file);
+        assert.equal(await shownBundle(), bundle);
+      }
+      // Already open on that bundle: it comes to the front as it is, without another check.
+      const before = await checksRun();
+      await open("alpha/databricks.yml");
+      await click("alpha/teams/sales/databricks.yaml");
+      assert.equal(await checksRun(), before);
+      await waitFor(() => vscode.window.activeTextEditor === undefined, "the graph in front");
+      // With the graph closed it opens again.
+      await realExecute("workbench.action.closeAllEditors");
+      await click("beta/databricks.yaml");
+      assert.equal(await shownBundle(), "resource_beta");
+    });
+
     it("disables Inspect for a YAML file no bundle loaded", async function () {
       await open("unloaded.yml");
       await waitFor(() => activeFileInBundle === false, "Inspect disabled for an unrelated YAML file");

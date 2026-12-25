@@ -156,6 +156,14 @@
         "icon": "$(go-to-file)"
       },
       {
+        "command": "databricksBundleInspector.sidebar.revealInExplorer",
+        "title": "Reveal in Explorer View"
+      },
+      {
+        "command": "databricksBundleInspector.explorer.inspect",
+        "title": "Open Graph"
+      },
+      {
         "command": "databricksBundleInspector.sidebar.checkAgain",
         "title": "Check Again",
         "icon": "$(refresh)"
@@ -293,6 +301,13 @@
           "when": "resourceFilename =~ /^databricks\\.ya?ml$/ || databricksBundleInspector.activeFileInBundle"
         }
       ],
+      "explorer/context": [
+        {
+          "command": "databricksBundleInspector.explorer.inspect",
+          "group": "navigation",
+          "when": "resourceFilename =~ /^databricks\\.ya?ml$/ && resourceScheme == file && !explorerResourceIsFolder"
+        }
+      ],
       "webview/context": [
         {
           "command": "databricksBundleInspector.copySelection",
@@ -340,6 +355,14 @@
         {
           "command": "databricksBundleInspector.sidebar.openBundleFile",
           "when": "false"
+        },
+        {
+          "command": "databricksBundleInspector.sidebar.revealInExplorer",
+          "when": "false"
+        },
+        {
+          "command": "databricksBundleInspector.explorer.inspect",
+          "when": "false"
         }
       ],
       "view/title": [
@@ -384,6 +407,11 @@
           "command": "databricksBundleInspector.sidebar.checkAgain",
           "when": "view == databricksBundleInspector.bundles && viewItem == bundle",
           "group": "navigation@3"
+        },
+        {
+          "command": "databricksBundleInspector.sidebar.revealInExplorer",
+          "when": "view == databricksBundleInspector.bundles && viewItem == bundle",
+          "group": "reveal"
         },
         {
           "command": "databricksBundleInspector.sidebar.openSignInTerminal",
