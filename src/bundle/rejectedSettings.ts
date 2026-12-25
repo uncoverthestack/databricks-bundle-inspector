@@ -197,9 +197,12 @@ export function findRejectedSettings(cliOutput: unknown, files: SourceFile[], ac
         ? ""
         : ` on ${on.length === 1 ? "target" : "targets"} ${quoted(on.map((each) => each.at.target))}`;
       const inTarget = inOverride ? at.target : resolved ? (activeTarget ?? undefined) : undefined;
+      const locateField = (path: string[]) =>
+        // A wrong name is the value itself, which is also the only place a quick fix may edit.
+        (field === "name" ? locate(path, "value") : undefined) ?? locate(path);
       const location =
-        (inTarget ? locate(["targets", inTarget, "resources", group, key, field]) : undefined) ??
-        locate(["resources", group, key, field]) ?? locate(["resources", group, key]) ??
+        (inTarget ? locateField(["targets", inTarget, "resources", group, key, field]) : undefined) ??
+        locateField(["resources", group, key, field]) ?? locate(["resources", group, key]) ??
         (inTarget ? locate(["targets", inTarget, "resources", group, key]) : undefined);
       findings.push({
         kind,

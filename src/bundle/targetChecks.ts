@@ -113,10 +113,13 @@ const has = (value: Record<string, unknown>, key: string) => Object.prototype.ha
  * Where a key is written, the first file that has it: the line of `host:`, not of its
  * value, so a missing or empty value still has a line. Keys reached through `<<` merges or
  * aliases aren't followed; those findings fall back to no line.
+ *
+ * With `"value"`, where its text is written instead, which is what a quick fix replaces:
+ * nothing when the value is empty, an alias, a map or a list.
  */
-export function keyLocator(files: SourceFile[]): (path: string[]) => YamlLocation | undefined {
+export function keyLocator(files: SourceFile[]): (path: string[], at?: "key" | "value") => YamlLocation | undefined {
   const parsed = new Map<SourceFile, { doc: ReturnType<typeof parseDocument>; lines: LineCounter }>();
-  return (path) => {
+  return (path, at = "key") => {
     for (const file of files) {
       if (file.text === undefined) continue;
       let entry = parsed.get(file);
@@ -142,7 +145,10 @@ export function keyLocator(files: SourceFile[]): (path: string[]) => YamlLocatio
         node = pair.value;
       }
       if (node === undefined || typeof keyOffset !== "number") continue;
-      const { line, col } = entry.lines.linePos(keyOffset);
+      const valueOffset = isScalar(node) && node.value !== null ? node.range?.[0] : undefined;
+      const offset = at === "value" ? valueOffset : keyOffset;
+      if (offset === undefined) continue;
+      const { line, col } = entry.lines.linePos(offset);
       return { file: file.file, line, column: col };
     }
     return undefined;
