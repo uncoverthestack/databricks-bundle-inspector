@@ -53,6 +53,7 @@ const NO_FINDINGS = /** @type {import("../bundle/issues").InspectorIssue[]} */ (
  * @param {{
  *   parsedBundle: import("../bundle/graph/bundleGraph").ParsedBundleConfig,
  *   bundleRoot: string | undefined,
+ *   bundleFileLabel?: string | undefined,
  *   resolutionBundle: import("../bundle/graph/bundleGraph").ParsedBundleConfig,
  *   graph: import("../bundle/graph/bundleGraph").BundleGraph | null,
  *   validationIssues?: import("../bundle/validateBundle").ValidationIssue[],
@@ -84,6 +85,7 @@ const NO_FINDINGS = /** @type {import("../bundle/issues").InspectorIssue[]} */ (
 export default function App({
   parsedBundle,
   bundleRoot,
+  bundleFileLabel,
   resolutionBundle,
   graph,
   validationIssues = [],
@@ -774,6 +776,7 @@ export default function App({
               onOpen={openFromOverview}
               onOpenFile={onOpenFile}
               hasTarget={Boolean(effectiveTargetName)}
+              bundleFileLabel={bundleFileLabel}
               find={searchValue}
               problemsOnly={graphMode === "issues"}
               onShowAll={() => handleGraphModeChange("all")}

@@ -38,6 +38,7 @@ function validSignIn(value) {
 export default function Bootstrap() {
   const [parsedBundle, setParsedBundle] = useState(/** @type {ParsedBundleConfig | null} */ (null));
   const [bundleRoot, setBundleRoot] = useState(/** @type {string | undefined} */ (undefined));
+  const [bundleFileLabel, setBundleFileLabel] = useState(/** @type {string | undefined} */ (undefined));
   const [resolutionBundle, setResolutionBundle] = useState(/** @type {ParsedBundleConfig | null} */ (null));
   const [bundleGraph, setBundleGraph] = useState(/** @type {import("../bundle/graph/bundleGraph").BundleGraph | null} */ (null));
   const [validationIssues, setValidationIssues] = useState(/** @type {import("../bundle/validateBundle").ValidationIssue[]} */ ([]));
@@ -84,6 +85,7 @@ export default function Bootstrap() {
       ) {
         setParsedBundle(data.parsedBundle);
         setBundleRoot(data.bundleRoot);
+        setBundleFileLabel(typeof data.bundleFileLabel === "string" ? data.bundleFileLabel : undefined);
         setResolutionBundle(
           typeof data.resolutionBundle === "object" &&
             data.resolutionBundle !== null
@@ -266,6 +268,7 @@ export default function Bootstrap() {
       key={panelResetKey(bundleRoot, focusIssuesNonce, resourceHere?.nonce)}
       parsedBundle={parsedBundle}
       bundleRoot={bundleRoot}
+      bundleFileLabel={bundleFileLabel}
       resolutionBundle={resolutionBundle ?? parsedBundle}
       graph={bundleGraph}
       validationIssues={validationIssues}

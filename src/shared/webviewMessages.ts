@@ -38,6 +38,8 @@ export interface SignInBanner {
 export interface BundleData {
   parsedBundle: ParsedBundleConfig;
   bundleRoot: string;
+  /** The bundle file as the settings card names it: its path from the open folder, such as `teams/sales/databricks.yml` (#1254). */
+  bundleFileLabel: string;
   /** The structural preview's bundle, for the review report only. */
   writtenBundle: ParsedBundleConfig | undefined;
   /** The CLI's version output, for the review report only. */

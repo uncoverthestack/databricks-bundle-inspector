@@ -911,6 +911,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     return {
       parsedBundle: bundleData,
       bundleRoot: root,
+      bundleFileLabel: bundleFileLabel(root),
       writtenBundle: inspection.structuralResolutionBundle,
       cliVersion: result.cliVersion,
       outsideVariables: inspection.outsideVariables,
@@ -1635,6 +1636,11 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   function bundleFilePath(root: string): string {
     const yml = path.join(root, "databricks.yml");
     return existsSync(yml) ? yml : path.join(root, "databricks.yaml");
+  }
+  /** The bundle file's path from the open folder; its name alone when it is outside every open folder. */
+  function bundleFileLabel(root: string): string {
+    const shown = vscode.workspace.asRelativePath(bundleFilePath(root));
+    return path.isAbsolute(shown) ? path.basename(shown) : shown;
   }
   function sidebarBundles(): SidebarBundle[] {
     // A target only applies to the row of the bundle the graph shows.
