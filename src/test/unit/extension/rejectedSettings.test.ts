@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { buildInspectorIssues } from "../../../bundle/issues.js";
+import { fixEdit } from "../../../bundle/quickFix.js";
 
 // Names and settings deploy rejects though validate passes (#238): live, CLI v1.33.0, 2026-12-24.
 // The fixture's JSON is what the CLI prints for the structural preview.
@@ -98,6 +99,12 @@ describe("settings deploy rejects though validate passes", () => {
       slash: ["raw/files", "raw_files"],
       renamed_in_prod: ["landing zone", "landing_zone"],
     });
+    // Each can be applied where the finding points (#1246): the light bulb looks nowhere else.
+    for (const issue of issues.filter(({ fix }) => fix)) {
+      const line = readFileSync(issue.file!, "utf8").split(/\r?\n/)[issue.line! - 1]!;
+      const edit = fixEdit(line, issue.fix!.oldText, issue.fix!.newText, issue.column!);
+      expect(edit && line.slice(0, edit.start) + edit.text + line.slice(edit.end)).toBe(line.replace(issue.fix!.oldText, issue.fix!.newText));
+    }
     // From a variable, the fix is in words only; a name that is too long isn't cut.
     expect(issues.find((issue) => keyOf(issue) === "bad_in_prod")!.fixHint).toBe('Use only lowercase letters, numbers and dashes. Try "shop-app".');
     expect(issues.find((issue) => keyOf(issue) === "too_long")!.fixHint).toBe("Use 2 to 30 characters.");
