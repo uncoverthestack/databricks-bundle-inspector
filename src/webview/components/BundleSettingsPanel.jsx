@@ -30,16 +30,18 @@ export function BundleProblemIcon({ problems }) {
  * @param {{
  *   bundle: import("../../bundle/bundleOverview").OverviewBundle,
  *   hasTarget?: boolean | undefined,
+ *   fileLabel?: string | undefined,
  *   onOpenFile?: ((file: string, line?: number | null, column?: number | null, resourceType?: string) => void) | undefined,
  *   openSections?: Set<string> | undefined,
  *   onToggleSection?: ((title: string) => void) | undefined,
  *   onCloseThanks?: (() => void) | undefined,
  * }} props
  */
-export default function BundleSettingsPanel({ bundle, hasTarget = false, onOpenFile, openSections, onToggleSection, onCloseThanks }) {
+export default function BundleSettingsPanel({ bundle, hasTarget = false, fileLabel, onOpenFile, openSections, onToggleSection, onCloseThanks }) {
   const [narrowOpen, setNarrowOpen] = useState(false);
   const file = bundle.settings.file;
-  const fileName = file ? file.split(/[\\/]/).pop() : "";
+  // The path from the open folder says which of many bundles this is (issue 1254).
+  const fileName = fileLabel || (file ? file.split(/[\\/]/).pop() : "");
   const hasSettings = bundle.settings.sections.length > 0 || bundle.settings.alsoSet.length > 0;
   const openFile = (/** @type {string | undefined} */ targetFile, /** @type {number | undefined} */ line) =>
     targetFile && onOpenFile?.(targetFile, line, undefined, "bundle");
@@ -89,7 +91,7 @@ export default function BundleSettingsPanel({ bundle, hasTarget = false, onOpenF
             type="button"
             onClick={() => openFile(file, 1)}
             data-overview-open-file
-            className="max-w-full self-start break-all text-left text-xs text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="max-w-full self-start break-words text-left text-xs text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             {fileName}
           </button>

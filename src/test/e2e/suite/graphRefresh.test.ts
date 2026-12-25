@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
-import { connectBrowser, panelSizer, STANDARD_PANEL, type PanelSizer } from "./browser.js";
+import { connectBrowser, findFrame, panelSizer, STANDARD_PANEL, type Frame, type PanelSizer } from "./browser.js";
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -504,6 +504,66 @@ export function graphRefreshSuite() {
         }
       } finally {
         await sizer?.release().catch(() => undefined);
+        browser.close();
+        await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      }
+    });
+
+    it("the bundle settings card says which folder the bundle is in, and its link opens that file (#1254)", async function () {
+      assert.ok(process.env.E2E_CDP_PORT, "run with npm run test:e2e:graph-refresh");
+      const file = path.join(vscode.workspace.workspaceFolders![0]!.uri.fsPath, "alpha/teams/sales/databricks.yaml");
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      await waitFor(
+        async () => !vscode.window.tabGroups.all.some((group) => group.tabs.some((tab) => tab.input instanceof vscode.TabInputWebview)),
+        "the previous graph to close",
+      );
+      await vscode.window.showTextDocument(vscode.Uri.file(file));
+      await idle();
+      await vscode.commands.executeCommand("databricksBundleInspector.inspectBundle");
+
+      const browser = await connectBrowser(process.env.E2E_CDP_PORT);
+      let sizer: PanelSizer | undefined;
+      try {
+        const link = `document.querySelector("[data-bundle-settings-panel] [data-overview-open-file]")`;
+        let graph: Frame | undefined;
+        await waitFor(async () => Boolean((graph = await findFrame(browser, `Boolean(${link})`))), "the bundle settings card");
+        const evaluate = async (expression: string) => {
+          const result = await browser.call("Runtime.evaluate", { expression, contextId: graph!.contextId, returnByValue: true }, graph!.sessionId);
+          assert.ok(!result.exceptionDetails, "graph script must execute");
+          return result.result?.value;
+        };
+        // Wide enough for the card to be open beside the boxes; below 1024px it folds to a line.
+        sizer = await panelSizer(browser, () => evaluate("({ width: innerWidth, height: innerHeight })"));
+        await sizer.set({ width: 1280, height: STANDARD_PANEL.height });
+        await waitFor(async () => await evaluate(`${link}.innerText`) === "alpha/teams/sales/databricks.yaml", "the path from the open folder");
+
+        // With less room than the path needs, it wraps after a slash and cuts no name in two.
+        const lines = await evaluate(`(() => {
+          const link = ${link};
+          link.style.width = "110px";
+          const text = link.firstChild;
+          const range = document.createRange();
+          const lines = new Map();
+          for (let i = 0; i < text.length; i++) {
+            range.setStart(text, i);
+            range.setEnd(text, i + 1);
+            const top = Math.round(range.getBoundingClientRect().top);
+            lines.set(top, (lines.get(top) ?? "") + text.data[i]);
+          }
+          link.style.width = "";
+          return [...lines.values()];
+        })()`) as string[];
+        assert.equal(lines.join(""), "alpha/teams/sales/databricks.yaml");
+        assert.ok(lines.length > 1, `the path wraps: ${JSON.stringify(lines)}`);
+        for (const line of lines.slice(0, -1)) assert.ok(line.endsWith("/"), `every line but the last ends after a slash: ${JSON.stringify(lines)}`);
+
+        await evaluate(`${link}.click()`);
+        await waitFor(async () => {
+          const shown = vscode.window.activeTextEditor?.document.uri.fsPath;
+          return shown !== undefined && path.relative(shown, file) === "";
+        }, "the bundle file the card names");
+      } finally {
+        await sizer?.release();
         browser.close();
         await vscode.commands.executeCommand("workbench.action.closeAllEditors");
       }

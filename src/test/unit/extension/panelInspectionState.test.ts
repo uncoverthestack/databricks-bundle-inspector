@@ -11,7 +11,7 @@ let graph: BundleGraph;
 beforeAll(async () => { graph = await extractBundleGraph(parsed, ROOT); });
 
 const data = (changes: Partial<BundleData> = {}): BundleData => ({
-  parsedBundle: parsed, bundleRoot: ROOT, writtenBundle: parsed, cliVersion: "v1.30.0",
+  parsedBundle: parsed, bundleRoot: ROOT, bundleFileLabel: "databricks.yml", writtenBundle: parsed, cliVersion: "v1.30.0",
   outsideVariables: undefined, resolutionBundle: parsed, graph, validationIssues: [], inspectorIssues: [],
   targetOptions: ["dev", "prod"], inspectedTarget: undefined, inspectedTargetMode: "probe", requestedTarget: null,
   targetFallbackMessage: null, targetFallbackReason: null, signIn: null, profileChoice: null,

@@ -490,6 +490,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
  *   onOpen: (item: OverviewItem) => void,
  *   onOpenFile?: OpenFile | undefined,
  *   hasTarget?: boolean | undefined,
+ *   bundleFileLabel?: string | undefined,
  *   find?: string,
  *   problemsOnly?: boolean,
  *   onShowAll?: () => void,
@@ -511,6 +512,7 @@ export default function BundleOverview({
   onOpenFile,
   // A target is picked, so the bundle settings card shows that target's values.
   hasTarget = false,
+  bundleFileLabel,
   // Typed in the header's search box: matching boxes stay lit, the rest fade.
   find = "",
   // The header's Issues switch: only boxes with a problem, and what they link to.
@@ -878,6 +880,7 @@ export default function BundleOverview({
         <BundleSettingsPanel
           bundle={overview.bundle}
           hasTarget={hasTarget}
+          fileLabel={bundleFileLabel}
           onOpenFile={onOpenFile}
           openSections={openSections}
           onToggleSection={toggleSection}

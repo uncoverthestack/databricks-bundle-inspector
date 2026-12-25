@@ -87,6 +87,20 @@ describe("BundleSettingsPanel", () => {
     expect(html).not.toContain("data-bundle-settings-empty");
   });
 
+  /** What the file link says. */
+  const fileLink = (props: Record<string, unknown>) => {
+    const html = render(props);
+    const link = html.slice(html.indexOf('data-overview-open-file="true"'));
+    return link.slice(link.indexOf(">") + 1, link.indexOf("</button>"));
+  };
+
+  test("the file link shows the path from the open folder (#1254)", () => {
+    expect(fileLink({ fileLabel: "teams/sales-eu/databricks.yml" })).toBe("teams/sales-eu/databricks.yml");
+    expect(fileLink({ fileLabel: "databricks.yml" })).toBe("databricks.yml");
+    // Without a path from the extension, the name alone.
+    expect(fileLink({})).toBe("databricks.yml");
+  });
+
   test("an artifact's name sits on its own line under the heading, whole and as written", () => {
     const html = render({});
     const section = html.slice(html.indexOf('data-bundle-section="Artifact wheel"'));
