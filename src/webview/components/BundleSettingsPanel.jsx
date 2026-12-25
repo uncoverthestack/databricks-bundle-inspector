@@ -1,5 +1,5 @@
 // @ts-check
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import FoldedSection from "./FoldedSection";
 import SettingsList from "./SettingsList";
 import SeverityIcon from "./SeverityIcon";
@@ -93,7 +93,13 @@ export default function BundleSettingsPanel({ bundle, hasTarget = false, fileLab
             data-overview-open-file
             className="max-w-full self-start break-words text-left text-xs text-link hover:text-link-active focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
-            {fileName}
+            {/* A line may end after a slash, never inside a folder's name that fits on one. */}
+            {fileName?.split("/").map((part, index) => (
+              <Fragment key={index}>
+                {index > 0 && <>/<wbr /></>}
+                {part}
+              </Fragment>
+            ))}
           </button>
         )}
         {hasSettings ? (

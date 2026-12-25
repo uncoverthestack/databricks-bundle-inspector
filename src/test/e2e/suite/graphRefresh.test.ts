@@ -537,25 +537,31 @@ export function graphRefreshSuite() {
         await sizer.set({ width: 1280, height: STANDARD_PANEL.height });
         await waitFor(async () => await evaluate(`${link}.innerText`) === "alpha/teams/sales/databricks.yaml", "the path from the open folder");
 
-        // With less room than the path needs, it wraps after a slash and cuts no name in two.
-        const lines = await evaluate(`(() => {
-          const link = ${link};
-          link.style.width = "110px";
-          const text = link.firstChild;
-          const range = document.createRange();
-          const lines = new Map();
-          for (let i = 0; i < text.length; i++) {
-            range.setStart(text, i);
-            range.setEnd(text, i + 1);
-            const top = Math.round(range.getBoundingClientRect().top);
-            lines.set(top, (lines.get(top) ?? "") + text.data[i]);
-          }
-          link.style.width = "";
-          return [...lines.values()];
-        })()`) as string[];
-        assert.equal(lines.join(""), "alpha/teams/sales/databricks.yaml");
-        assert.ok(lines.length > 1, `the path wraps: ${JSON.stringify(lines)}`);
-        for (const line of lines.slice(0, -1)) assert.ok(line.endsWith("/"), `every line but the last ends after a slash: ${JSON.stringify(lines)}`);
+        // With less room than the path needs, it wraps after a slash and cuts no name in two. At
+        // several widths: at a single one, the room can run out at a slash by chance.
+        for (const width of [120, 130, 140, 150, 160, 170]) {
+          const lines = await evaluate(`(() => {
+            const link = ${link};
+            link.style.width = "${width}px";
+            const range = document.createRange();
+            const lines = new Map();
+            const texts = document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+            while (texts.nextNode()) {
+              const text = texts.currentNode;
+              for (let i = 0; i < text.length; i++) {
+                range.setStart(text, i);
+                range.setEnd(text, i + 1);
+                const top = Math.round(range.getBoundingClientRect().top);
+                lines.set(top, (lines.get(top) ?? "") + text.data[i]);
+              }
+            }
+            link.style.width = "";
+            return [...lines.values()];
+          })()`) as string[];
+          assert.equal(lines.join(""), "alpha/teams/sales/databricks.yaml");
+          assert.ok(lines.length > 1, `the path wraps at ${width}px: ${JSON.stringify(lines)}`);
+          for (const line of lines.slice(0, -1)) assert.ok(line.endsWith("/"), `at ${width}px every line but the last ends after a slash: ${JSON.stringify(lines)}`);
+        }
 
         await evaluate(`${link}.click()`);
         await waitFor(async () => {
