@@ -61,9 +61,9 @@ async function main() {
   // and a clean profile means no leftover cliPath setting.
   const userData = await mkdtemp(path.join(os.tmpdir(), "dbi-e2e-"));
   const suite = options.suite;
-  // Only the suites that read the rendered graph need Chromium's loopback debugging interface.
+  // Only the suites that read the rendered graph, or VS Code's own rows, need Chromium's loopback debugging interface.
   let debuggingPort: number | undefined;
-  if (suite === "graphRefresh" || suite === "targets" || suite === "themes" || suite === "overview" || suite === "pipelineFlow" || suite === "runtimeSecrets" || suite === "lakebaseBranches" || suite === "jobIssues" || suite === "bundleChanges") {
+  if (suite === "graphRefresh" || suite === "targets" || suite === "themes" || suite === "overview" || suite === "pipelineFlow" || suite === "runtimeSecrets" || suite === "lakebaseBranches" || suite === "jobIssues" || suite === "bundleChanges" || suite === "sidebar") {
     const server = net.createServer();
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);

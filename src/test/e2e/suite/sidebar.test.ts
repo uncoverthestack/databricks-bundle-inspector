@@ -4,6 +4,7 @@ import { chmod, copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as vscode from "vscode";
+import { connectBrowser } from "./browser.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -280,6 +281,33 @@ export function sidebarSuite() {
       await vscode.commands.executeCommand("workbench.action.closeAllEditors");
       await vscode.commands.executeCommand("databricksBundleInspector.sidebar.openBundleFile", { kind: "bundle", root });
       assert.equal(vscode.window.activeTextEditor?.document.fileName, path.join(root, "databricks.yml"));
+    });
+
+    it("Reveal in Explorer View selects the bundle's file and leaves the editor as it is (#1252)", async () => {
+      const root = (await sidebarWhen(checked)).bundles[0]!.root;
+      const job = path.join(root, "resources", "job.yml");
+      await vscode.window.showTextDocument(vscode.Uri.file(job));
+      await vscode.commands.executeCommand("databricksBundleInspector.bundles.focus");
+      // The list selects the open file's bundle first; VS Code shows a list again when that lands late.
+      await sleep(500);
+      await vscode.commands.executeCommand("databricksBundleInspector.sidebar.revealInExplorer", { kind: "bundle", root });
+
+      // The API can't read the Explorer's rows, so this reads them from the window.
+      const browser = await connectBrowser(process.env.E2E_CDP_PORT!);
+      try {
+        const { targetInfos } = await browser.call("Target.getTargets");
+        const page = targetInfos.find((item: { type: string; url: string }) => item.type === "page" && item.url.includes("workbench"));
+        const { sessionId } = await browser.call("Target.attachToTarget", { targetId: page.targetId, flatten: true });
+        const expression = `[...document.querySelectorAll(".explorer-folders-view .monaco-list-row.selected")].map((row) => row.textContent.trim())`;
+        const selected = async () => (await browser.call("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result.value as string[];
+        for (let waited = 0; (await selected())[0] !== "databricks.yml" && waited < 10_000; waited += 250) await sleep(250);
+        // Still there a moment later: the Explorer selects the open file by itself when it shows.
+        await sleep(1_000);
+        assert.deepEqual(await selected(), ["databricks.yml"]);
+      } finally {
+        browser.close();
+      }
+      assert.equal(vscode.window.activeTextEditor?.document.fileName, job);
     });
 
     it("clicking the CLI row lists each CLI found with where it is from, the one in use ticked", async () => {

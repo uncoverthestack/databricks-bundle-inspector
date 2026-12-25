@@ -27,7 +27,7 @@ A folder with many bundles gets its first 10 checked on open (the ones closest t
 To see the graph:
 
 1. Open the bundle file, or a resource file it loads through `include` (for example `resources/etl_job.yml`).
-2. Click **Open Graph** (the cube and magnifier button in the editor title bar), or right-click and choose **Open Graph**. In the Command Palette it is **Databricks Bundle Inspector: Open Graph**.
+2. Click **Open Graph** (the cube and magnifier button in the editor title bar), or right-click and choose **Open Graph**. In the Explorer, right-click a `databricks.yml` or `databricks.yaml` file for the same, without opening it first. In the Command Palette it is **Databricks Bundle Inspector: Open Graph**.
 
 The graph opens in a new editor panel, on the [bundle overview](#bundle-overview). From a resource file, it opens on the job your cursor is in, otherwise the file's first job. With the cursor in a pipeline, or in a file with only pipelines, it opens on the overview with that pipeline selected. A resource file gets the button once the bundle has been checked, which happens when the folder opens; a file `include` doesn't load gets none. It refreshes automatically when you save a file the bundle uses and keeps the job you selected.
 
@@ -151,7 +151,7 @@ The same comparison is also a report for reviewers of a pull request: [`databric
 
 The **Databricks Bundle Inspector** icon in the Activity Bar (a cube with a magnifier) opens a sidebar with two sections.
 
-**Bundles** lists every bundle in the open folders, named by its folder, with the same result as the status bar (`2 problems`, `1 problem, 12 notes`, `no problems`, `not checked yet`, or why the Databricks CLI can't be used). When two bundles have the same folder name, each also shows where it is, for example `teams/sales/analytics`. The bundle of the file you have open is selected, as the Explorer selects the open file. Hover a bundle for **Open Bundle File** (its `databricks.yml`) and **Check Again**; right-click it for **Open Graph** too. **Check All Databricks Bundles Again**, at the top of the section, checks every bundle, one at a time.
+**Bundles** lists every bundle in the open folders, named by its folder, with the same result as the status bar (`2 problems`, `1 problem, 12 notes`, `no problems`, `not checked yet`, or why the Databricks CLI can't be used). When two bundles have the same folder name, each also shows where it is, for example `teams/sales/analytics`. The bundle of the file you have open is selected, as the Explorer selects the open file. Hover a bundle for **Open Bundle File** (its `databricks.yml`) and **Check Again**; right-click it for **Open Graph** too, or for **Reveal in Explorer View**, which shows its `databricks.yml` among your files without opening it. **Check All Databricks Bundles Again**, at the top of the section, checks every bundle, one at a time.
 
 Under each bundle (open already when the folder has only one):
 
