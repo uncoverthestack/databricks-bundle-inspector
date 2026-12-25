@@ -1232,6 +1232,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       const openPanel = livePanel();
       if (options?.focusIssues && openPanel && displayedInspection.current) {
         openPanel.reveal(vscode.ViewColumn.One);
+        // A page still loading would miss the message (#1256).
+        if (displayedInspection.openOnList(options.focusIssues === "notChecked" ? "notChecked" : null, Date.now())) return;
         void send(openPanel.webview, options.focusIssues === "notChecked" ? { type: "focusIssues", focusList: "notChecked" } : { type: "focusIssues" });
         return;
       }
@@ -1417,6 +1419,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
           routeWebviewMessage(message, {
             webviewReady: () => {
               sendDisplayedBundleData(created);
+              if (activePanel === created) displayedInspection.panelReady();
               if (showsYearEndThanks(extensionContext.globalState.get(THANKS_CLOSED_KEY) === true, new Date())) {
                 void send(created.webview, { type: "showThanks" });
               }
@@ -1494,6 +1497,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         // Kept even if the panel closes while its page loads (a quick close, or a close
         // still under way from before): the next panel then gets it on "webviewReady".
         displayedInspection.publish(withLatestSignIn(bundleMessageData), new Date());
+        displayedInspection.panelLoading();
         try {
           created.webview.html = await getWebviewContent(
             created.webview,

@@ -82,4 +82,59 @@ describe("the inspection retained for the panel and its reports", () => {
     expect(state.current?.data.signIn).toBeNull();
     expect(state.current?.checkedAt).toBe(firstTime);
   });
+
+  describe("a request to open somewhere, made while the page loads (#1256)", () => {
+    const job = { group: "jobs" as const, key: "nightly", nonce: 7 };
+    const loading = (opened: Partial<BundleData>) => {
+      const state = new PanelInspectionState();
+      state.publish(data(opened), firstTime);
+      state.panelLoading();
+      return state;
+    };
+    const refresh = (changes: Partial<BundleData> = {}) => data({ preserveView: true, targetOptions: ["fresh"], ...changes });
+
+    test("a refresh brings new results and keeps the list and the job asked for", () => {
+      const state = loading({ focusIssuesNonce: 5, focusList: "notChecked", initialResource: job });
+      state.publish(refresh(), nextTime);
+      expect(state.current).toEqual({
+        data: refresh({ focusIssuesNonce: 5, focusList: "notChecked", initialResource: job }),
+        checkedAt: nextTime,
+      });
+    });
+
+    test("once the page is ready it has opened there, so a refresh must not send it back", () => {
+      const state = loading({ focusIssuesNonce: 5, initialResource: job });
+      state.panelReady();
+      state.publish(refresh(), nextTime);
+      expect(state.current!.data).toEqual(refresh());
+    });
+
+    test("a new request or another bundle replaces it", () => {
+      const state = loading({ focusIssuesNonce: 5, initialResource: job });
+      state.publish(refresh({ bundleRoot: "/another-bundle" }), nextTime);
+      expect(state.current!.data).toMatchObject({ focusIssuesNonce: null, initialResource: null });
+      const again = loading({ focusIssuesNonce: 5, initialResource: job });
+      again.publish(data(), nextTime);
+      expect(again.current!.data).toMatchObject({ focusIssuesNonce: null, initialResource: null });
+    });
+
+    test("a list asked for after the graph opened waits for the page, also through a refresh", () => {
+      const state = loading({});
+      expect(state.openOnList("notChecked", 9)).toBe(true);
+      expect(state.current).toMatchObject({ data: { focusIssuesNonce: 9, focusList: "notChecked" }, checkedAt: firstTime });
+      state.publish(refresh(), nextTime);
+      expect(state.current!.data).toMatchObject({ focusIssuesNonce: 9, focusList: "notChecked" });
+      expect(state.openOnList(null, 10)).toBe(true);
+      expect(state.current!.data).toMatchObject({ focusIssuesNonce: 10, focusList: null });
+    });
+
+    test("a page that is ready is told directly, and the retained inspection stays as it was", () => {
+      const state = loading({});
+      state.panelReady();
+      const before = state.current;
+      expect(state.openOnList(null, 9)).toBe(false);
+      expect(state.current).toBe(before);
+      expect(new PanelInspectionState().openOnList(null, 9)).toBe(false);
+    });
+  });
 });
