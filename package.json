@@ -385,27 +385,27 @@
       "view/item/context": [
         {
           "command": "databricksBundleInspector.sidebar.openBundleFile",
-          "when": "view == databricksBundleInspector.bundles && viewItem == bundle",
+          "when": "view == databricksBundleInspector.bundles && viewItem =~ /^bundle(\\.outside)?$/",
           "group": "inline@1"
         },
         {
           "command": "databricksBundleInspector.sidebar.checkAgain",
-          "when": "view == databricksBundleInspector.bundles && viewItem == bundle",
+          "when": "view == databricksBundleInspector.bundles && viewItem =~ /^bundle(\\.outside)?$/",
           "group": "inline@2"
         },
         {
           "command": "databricksBundleInspector.sidebar.inspect",
-          "when": "view == databricksBundleInspector.bundles && viewItem == bundle",
+          "when": "view == databricksBundleInspector.bundles && viewItem =~ /^bundle(\\.outside)?$/",
           "group": "navigation@1"
         },
         {
           "command": "databricksBundleInspector.sidebar.openBundleFile",
-          "when": "view == databricksBundleInspector.bundles && viewItem == bundle",
+          "when": "view == databricksBundleInspector.bundles && viewItem =~ /^bundle(\\.outside)?$/",
           "group": "navigation@2"
         },
         {
           "command": "databricksBundleInspector.sidebar.checkAgain",
-          "when": "view == databricksBundleInspector.bundles && viewItem == bundle",
+          "when": "view == databricksBundleInspector.bundles && viewItem =~ /^bundle(\\.outside)?$/",
           "group": "navigation@3"
         },
         {

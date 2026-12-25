@@ -38,6 +38,8 @@ export interface SidebarBundle {
   checking: boolean;
   /** The targets the bundle's last check listed. Empty before its first check. */
   targets: readonly string[];
+  /** The bundle is in none of the open folders, so the Explorer doesn't list its file. */
+  outsideFolders?: boolean;
   /** Where the bundle is, when another bundle has the same folder name (see {@link pathHints}). */
   pathHint?: string;
   /** Set when this bundle is the one open in the graph with a real target picked. */

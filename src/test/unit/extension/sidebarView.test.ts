@@ -29,6 +29,7 @@ jest.mock(
   { virtual: true },
 );
 
+import { readFileSync } from "node:fs";
 import { BundlesTreeProvider } from "../../../extension/sidebarView.js";
 import type { RowStart } from "../../../extension/branchStarts.js";
 import { changesRow, type SidebarBundle } from "../../../extension/sidebar.js";
@@ -83,6 +84,24 @@ describe("BundlesTreeProvider", () => {
     const top = tree.getChildren();
     expect(top.map((element) => element.root)).toEqual(["/w/a", "/w/b"]);
     expect(tree.getTreeItem(top[1]!).label).toBe("b");
+  });
+
+  test("a bundle outside the open folders keeps every right-click entry but Reveal in Explorer View (#1257)", () => {
+    const bundles = [bundle("/w/a"), { ...bundle("/elsewhere/b"), outsideFolders: true }];
+    const tree = new BundlesTreeProvider(() => bundles, { light: {} as never, dark: {} as never }, () => undefined);
+    const { contributes } = JSON.parse(readFileSync("package.json", "utf8")) as {
+      contributes: { menus: Record<string, Array<{ command: string; when: string }>> };
+    };
+    const offered = tree.getChildren().map((element) => {
+      const { contextValue } = tree.getTreeItem(element);
+      const commands = contributes.menus["view/item/context"]!.filter(({ when }) => {
+        const [, exact, pattern] = /viewItem (?:== (\S+)|=~ \/(.+)\/)$/.exec(when)!;
+        return exact ? contextValue === exact : new RegExp(pattern!).test(contextValue!);
+      });
+      return new Set(commands.map(({ command }) => command.split(".").at(-1)));
+    });
+    const kept = ["openBundleFile", "checkAgain", "inspect"];
+    expect(offered).toEqual([new Set([...kept, "revealInExplorer"]), new Set(kept)]);
   });
 
   test("a bundle in a Git repository has a row that opens its changes, and only an open bundle asks for its branch", () => {
