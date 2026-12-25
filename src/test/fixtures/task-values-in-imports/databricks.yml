@@ -1,0 +1,87 @@
+bundle:
+  name: task-values-in-imports
+
+targets:
+  dev:
+    mode: development
+    default: true
+
+resources:
+  jobs:
+    notebook:
+      name: notebook
+      tasks:
+        - task_key: count
+          notebook_task:
+            notebook_path: ./src/count.py
+        - task_key: report
+          depends_on:
+            - task_key: count
+          notebook_task:
+            notebook_path: ./src/report.py
+
+    jupyter:
+      name: jupyter
+      tasks:
+        - task_key: count
+          notebook_task:
+            notebook_path: ./src/count_jupyter.ipynb
+        - task_key: report
+          depends_on:
+            - task_key: count
+          notebook_task:
+            notebook_path: ./src/report.py
+
+    script:
+      name: script
+      tasks:
+        - task_key: count
+          environment_key: default
+          spark_python_task:
+            python_file: ./src/count_script.py
+        - task_key: report
+          depends_on:
+            - task_key: count
+          notebook_task:
+            notebook_path: ./src/report.py
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+
+    own_value:
+      name: own_value
+      tasks:
+        - task_key: count
+          notebook_task:
+            notebook_path: ./src/own_value.py
+
+    loop:
+      name: loop
+      tasks:
+        - task_key: loop
+          for_each_task:
+            inputs: "[1, 2]"
+            task:
+              task_key: count
+              notebook_task:
+                notebook_path: ./src/count.py
+        - task_key: report
+          depends_on:
+            - task_key: loop
+          notebook_task:
+            notebook_path: ./src/report.py
+
+    condition:
+      name: condition
+      tasks:
+        - task_key: count
+          notebook_task:
+            notebook_path: ./src/count_list.py
+        - task_key: check
+          depends_on:
+            - task_key: count
+          condition_task:
+            op: EQUAL_TO
+            left: "{{tasks.count.values.rows}}"
+            right: "3"

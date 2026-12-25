@@ -69,10 +69,11 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
   }
 
   /**
-   * The keys a task sets, or `undefined` when the inspector can't know them all. With
-   * `innerOnly`, only a for-each task's inner task, which is what sets its values.
+   * The keys a task sets, in its own code or a file it imports (#1263), or `undefined` when the
+   * inspector can't know them all. With `innerOnly`, only a for-each task's inner task, which is
+   * what sets its values. `mayBeMore`: code it imports may set others.
    */
-  const keysSetBy = (task: BundleGraphNode, innerOnly = false): Set<string> | undefined => {
+  const keysSetBy = (task: BundleGraphNode, innerOnly = false): { keys: Set<string>; mayBeMore: boolean } | undefined => {
     const data = task.taskData;
     // Code in a job with git_source comes from Git, not the local files (#926).
     if (parentJobHasGitSource(graph, task)) return undefined;
@@ -88,15 +89,38 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
     if (usages.some((usage) => usage.runsOtherNotebooks || usage.dynamicSets || usage.sets.some((set) => set.key === null))) {
       return undefined;
     }
-    return new Set(usages.flatMap((usage) => usage.sets.map((set) => set.key!)));
+    return {
+      keys: new Set(usages.flatMap((usage) => [...usage.sets.map((set) => set.key!), ...(usage.importedKeys ?? [])])),
+      mayBeMore: usages.some((usage) => usage.importsMaySetMore === true),
+    };
+  };
+
+  /** What to say about a key that isn't among the ones a task is known to set. */
+  const keyNotSet = (set: { keys: ReadonlySet<string>; mayBeMore: boolean }, task: string, key: string, title: string): Pick<InspectorIssue, "kind" | "severity" | "title" | "fixHint"> => {
+    if (set.mayBeMore) {
+      return {
+        kind: "check_incomplete",
+        severity: "info",
+        title: `Not checked: task "${task}" may set value "${key}" in code it imports.`,
+        fixHint: `Make sure that code sets it with dbutils.jobs.taskValues.set(key="${key}", ...). Databricks reports a missing key as an error when the job runs.`,
+      };
+    }
+    const suggestion = suggestName(key, [...set.keys]);
+    return {
+      kind: "task_value_key_not_set",
+      severity: "warning",
+      title: `${title}${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
+      fixHint: `Set it in the task's code with dbutils.jobs.taskValues.set(key="${key}", ...), or read a key the task sets. Databricks reports a missing key as an error when the job runs.`,
+    };
   };
 
   /** What every `taskValues.set` of this key in the task's code writes as its value, when each is a dictionary or list. */
   const collectionSetBy = (task: BundleGraphNode, key: string): "dictionary" | "list" | undefined => {
-    if (!keysSetBy(task)?.has(key)) return undefined;
-    const sets = (task.taskData?.fileReferences ?? []).flatMap(
-      (ref) => nodeById.get(`file:${ref.resolvedPath ?? ref.path}`)?.codeFacts?.taskValueUsage?.sets.filter((set) => set.key === key) ?? [],
-    );
+    if (!keysSetBy(task)?.keys.has(key)) return undefined;
+    const usages = (task.taskData?.fileReferences ?? []).map((ref) => nodeById.get(`file:${ref.resolvedPath ?? ref.path}`)?.codeFacts?.taskValueUsage);
+    // An imported file sets it too, and what it writes isn't read.
+    if (usages.some((usage) => usage?.importedKeys?.includes(key))) return undefined;
+    const sets = usages.flatMap((usage) => usage?.sets.filter((set) => set.key === key) ?? []);
     return sets.every((set) => set.collection) ? sets[0]?.collection : undefined;
   };
 
@@ -210,14 +234,8 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         // A task reading a value it sets itself: no wait needed, but the key must be set (#601).
         if (read.taskKey === readerKey) {
           const own = read.key ? keysSetBy(reader) : undefined;
-          if (own && read.key && !read.hasDefault && !own.has(read.key)) {
-            const suggestion = suggestName(read.key, [...own]);
-            issues.push({
-              ...base,
-              kind: "task_value_key_not_set",
-              title: `This task reads its own value "${read.key}", which it may not set.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-              fixHint: `Set it in the task's code with dbutils.jobs.taskValues.set(key="${read.key}", ...), or read a key the task sets. Databricks reports a missing key as an error when the job runs.`,
-            });
+          if (own && read.key && !read.hasDefault && !own.keys.has(read.key)) {
+            issues.push({ ...base, ...keyNotSet(own, read.taskKey, read.key, `This task reads its own value "${read.key}", which it may not set.`) });
           }
           continue;
         }
@@ -244,15 +262,9 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             });
             continue;
           }
-          const keys = read.key ? keysSetBy(loopForInner, true) : undefined;
-          if (keys && read.key && !read.hasDefault && !keys.has(read.key)) {
-            const suggestion = suggestName(read.key, [...keys]);
-            issues.push({
-              ...base,
-              kind: "task_value_key_not_set",
-              title: `Task "${read.taskKey}" may not set value "${read.key}".${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-              fixHint: `Set it in the task's code with dbutils.jobs.taskValues.set(key="${read.key}", ...), or read a key the task sets. Databricks reports a missing key as an error when the job runs.`,
-            });
+          const set = read.key ? keysSetBy(loopForInner, true) : undefined;
+          if (set && read.key && !read.hasDefault && !set.keys.has(read.key)) {
+            issues.push({ ...base, ...keyNotSet(set, read.taskKey, read.key, `Task "${read.taskKey}" may not set value "${read.key}".`) });
             continue;
           }
           // A loop's values are collected into a list, which a condition can't compare (#922).
@@ -344,16 +356,10 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
           });
           continue;
         }
-        const keys = read.key ? keysSetBy(tasks.get(read.taskKey)!) : undefined;
+        const set = read.key ? keysSetBy(tasks.get(read.taskKey)!) : undefined;
         // A read with a default gets that default when the key isn't set, and the run goes on (#586).
-        if (keys && read.key && !read.hasDefault && !keys.has(read.key)) {
-          const suggestion = suggestName(read.key, [...keys]);
-          issues.push({
-            ...base,
-            kind: "task_value_key_not_set",
-            title: `Task "${read.taskKey}" may not set value "${read.key}".${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-            fixHint: `Set it in the task's code with dbutils.jobs.taskValues.set(key="${read.key}", ...), or read a key the task sets. Databricks reports a missing key as an error when the job runs.`,
-          });
+        if (set && read.key && !read.hasDefault && !set.keys.has(read.key)) {
+          issues.push({ ...base, ...keyNotSet(set, read.taskKey, read.key, `Task "${read.taskKey}" may not set value "${read.key}".`) });
           continue;
         }
         const side = conditionSide(reader, read.yamlPath);

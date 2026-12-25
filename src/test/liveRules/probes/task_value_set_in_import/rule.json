@@ -1,0 +1,25 @@
+{
+  "check": "task_value_key_not_set",
+  "issue": 1263,
+  "mistake": "A task's code imports a file that sets a task value under another name than the one read later",
+  "happens": "\"No task values with key\"",
+  "note": "A task value set in a .py file next to the notebook or script that imports it arrives, also from a Jupyter notebook, a package folder, a file that sets it while it is imported, and one that makes its own dbutils.",
+  "tested": {
+    "cli": "1.33.0",
+    "date": "2026-12-25",
+    "runs": 2
+  },
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "No task values with key"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

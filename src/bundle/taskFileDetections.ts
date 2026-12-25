@@ -1,6 +1,7 @@
 import { placeholderAt, placeholdersIn, type SqlPlaceholder } from "./sqlPlaceholders.js";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { changesImportPath } from "./code/importPath.js";
 import { notebookViews, type CodeLanguage, type NotebookViews } from "./code/notebookViews.js";
 import { textMemo } from "./code/textMemo.js";
 import {
@@ -1947,21 +1948,26 @@ export interface WidgetUsage {
   runFiles: string[];
 }
 
+/** A `.py` file of the bundle that a task's code imports, with what it does. */
+interface ImportedModule {
+  views: NotebookViews;
+  facts: PythonFacts;
+}
+
 /**
- * The widget names the local modules a notebook imports read by literal name (#956), and the
- * files read. Checked live on serverless (Databricks CLI v1.30.0, 2026-12-09, two runs): only
+ * The local modules a notebook or Python file imports, and the files read. Checked live on
+ * serverless (Databricks CLI v1.30.0, 2026-12-09, two runs): only
  * the notebook's own folder is searched, so `import a.b` runs `<folder>/a/__init__.py` and then
  * `<folder>/a/b.py` or `<folder>/a/b/__init__.py`, also from inside a module (see `resolveFrom`).
  * A relative import in the notebook fails the run ("no known parent package"), so it is
  * followed only inside a package (a module
  * that is not in the notebook's folder itself). A package at the bundle root fails from a
  * notebook in a subfolder ("No module named"), and a file with the notebook header can't be
- * imported, so neither is read. A module's read counts only when it imports `dbutils` from
- * `databricks.sdk.runtime`, and never a bare `getArgument`. Imports are followed MAX_IMPORT_DEPTH deep.
+ * imported, so neither is read. Imports are followed MAX_IMPORT_DEPTH deep.
  */
-async function importedModuleReads(notebook: string, imports: readonly string[]): Promise<{ names: string[]; files: string[] }> {
+async function importedModules(notebook: string, imports: readonly string[]): Promise<{ modules: ImportedModule[]; files: string[] }> {
   const root = path.dirname(path.resolve(notebook));
-  const names = new Set<string>();
+  const read: ImportedModule[] = [];
   const files: string[] = [];
   const seen = new Set<string>([path.resolve(notebook)]);
   const isFile = (file: string) => fs.stat(file).then((stat) => stat.isFile(), () => false);
@@ -2016,37 +2022,58 @@ async function importedModuleReads(notebook: string, imports: readonly string[])
             const views = viewsFor(file, text, "python");
             const moduleFacts = await factsFor(file, views, "python");
             if (!moduleFacts) continue;
-            // A module has no `dbutils` or `getArgument` of its own: without
-            // `from databricks.sdk.runtime import dbutils` the read fails the run with a NameError,
-            // and so does a bare `getArgument(...)` (live, same runs).
-            // `dbutils = DBUtils(spark)` after `from pyspark.dbutils import DBUtils` reads the task's
-            // parameters too (live, serverless, CLI v1.31.0, 2026-12-10, two runs, #1004). Only reads
-            // on a value made by that call count; a bare `dbutils` there is still a NameError.
-            const sdkRuntime = moduleFacts.imports?.includes("databricks.sdk.runtime.dbutils") === true;
-            const pysparkDbutils = moduleFacts.imports?.includes("pyspark.dbutils.DBUtils") === true;
-            if (sdkRuntime || pysparkDbutils) {
-              const offsets = new Map<WidgetDetection, number>();
-              const viaDBUtils = new Set(moduleFacts.calls.filter((call) => call.viaDBUtils).map((call) => call.start));
-              for (const read of factWidgets(moduleFacts, views.document, (offset) => sourceLineAt(views, offset), offsets)) {
-                const at = offsets.get(read) ?? -1;
-                const bare = views.document.startsWith("getArgument", at);
-                if (!sdkRuntime && !viaDBUtils.has(at)) continue;
-                if (read.name && read.method !== "getAll" && !bare) names.add(read.name);
-              }
-            }
+            read.push({ views, facts: moduleFacts });
             if (moduleFacts.imports?.length) next.push({ from: file, modules: moduleFacts.imports });
           } catch {
-            // An unreadable module is left out: its reads stay unknown, as before.
+            // An unreadable module is left out: what it does stays unknown.
           }
         }
       }
     }
     level = next;
   }
-  return { names: [...names], files };
+  return { modules: read, files };
 }
 
 const MAX_IMPORT_DEPTH = 5;
+
+/**
+ * The imports of one file, read once for all its checks in one run. Make a new one for each run:
+ * the imported files may have changed since.
+ */
+export interface ImportWalk {
+  modules?: ReturnType<typeof importedModules>;
+}
+
+/**
+ * The widget names the local modules a notebook imports read by literal name (#956), and the files
+ * read. A module's read counts only when it imports `dbutils` from `databricks.sdk.runtime`, and
+ * never a bare `getArgument`.
+ */
+async function importedModuleReads(notebook: string, imports: readonly string[], walk: ImportWalk): Promise<{ names: string[]; files: string[] }> {
+  const { modules, files } = await (walk.modules ??= importedModules(notebook, imports));
+  const names = new Set<string>();
+  for (const { views, facts } of modules) {
+    // A module has no `dbutils` or `getArgument` of its own: without
+    // `from databricks.sdk.runtime import dbutils` the read fails the run with a NameError,
+    // and so does a bare `getArgument(...)` (live, same runs).
+    // `dbutils = DBUtils(spark)` after `from pyspark.dbutils import DBUtils` reads the task's
+    // parameters too (live, serverless, CLI v1.31.0, 2026-12-10, two runs, #1004). Only reads
+    // on a value made by that call count; a bare `dbutils` there is still a NameError.
+    const sdkRuntime = facts.imports?.includes("databricks.sdk.runtime.dbutils") === true;
+    const pysparkDbutils = facts.imports?.includes("pyspark.dbutils.DBUtils") === true;
+    if (!sdkRuntime && !pysparkDbutils) continue;
+    const offsets = new Map<WidgetDetection, number>();
+    const viaDBUtils = new Set(facts.calls.filter((call) => call.viaDBUtils).map((call) => call.start));
+    for (const read of factWidgets(facts, views.document, (offset) => sourceLineAt(views, offset), offsets)) {
+      const at = offsets.get(read) ?? -1;
+      const bare = views.document.startsWith("getArgument", at);
+      if (!sdkRuntime && !viaDBUtils.has(at)) continue;
+      if (read.name && read.method !== "getAll" && !bare) names.add(read.name);
+    }
+  }
+  return { names: [...names], files };
+}
 
 /** Notebooks the widget scan can read; R and Scala notebooks are not scanned. */
 const SCANNED_NOTEBOOK_EXTENSIONS = [".py", ".sql", ".ipynb"];
@@ -2127,6 +2154,7 @@ export async function detectWidgetUsageInFile(
   fileTypeHint?: "sql" | "python" | "notebook",
   visited: ReadonlySet<string> = new Set([path.resolve(filePath)]),
   rule: NotebookHeaderRule = "contains",
+  walk: ImportWalk = {},
 ): Promise<WidgetUsage> {
   const views = viewsFor(filePath, await fs.readFile(filePath, "utf8"), fileTypeHint);
   const lineAt = (offset: number) => sourceLineAt(views, offset);
@@ -2187,7 +2215,7 @@ export async function detectWidgetUsageInFile(
   // Local modules this file imports (#956): their literal widget reads count as reads here.
   // Only for the file the task runs, not for notebooks it runs with %run.
   if (visited.size === 1 && facts?.imports?.length) {
-    const imported = await importedModuleReads(filePath, facts.imports);
+    const imported = await importedModuleReads(filePath, facts.imports, walk);
     usage.importedReadNames.push(...imported.names);
     if (imported.files.length > 0) usage.importFiles = imported.files;
   }
@@ -2311,6 +2339,13 @@ export interface TaskValueUsage {
   runsOtherNotebooks: boolean;
   /** A helper receiving dbutils may set keys the scanner cannot see. */
   dynamicSets?: true;
+  /** The keys the `.py` files it imports set, at any depth (#1263). See {@link importedModules}. */
+  importedKeys?: string[];
+  /**
+   * Code it imports may set keys the scanner can't see: an imported file builds a key's name or
+   * hands dbutils on, or the code changes where Python looks for modules (#1263).
+   */
+  importsMaySetMore?: true;
 }
 
 /**
@@ -2357,6 +2392,7 @@ function tokenArgument(arg: PythonArgument | undefined): { value: string | null;
 export async function detectTaskValuesInFile(
   filePath: string,
   fileTypeHint?: "sql" | "python" | "notebook",
+  walk: ImportWalk = {},
 ): Promise<TaskValueUsage> {
   const views = viewsFor(filePath, await fs.readFile(filePath, "utf8"), fileTypeHint);
   const usage: TaskValueUsage = { sets: [], gets: [], runsOtherNotebooks: views.runs.length > 0 };
@@ -2390,7 +2426,28 @@ export async function detectTaskValuesInFile(
       });
     }
   }
+  if (facts?.imports?.length) Object.assign(usage, await importedTaskValues(filePath, facts.imports, views.document, walk));
   return usage;
+}
+
+/**
+ * What the files a task's code imports set (#1263). Any `<receiver>.jobs.taskValues.set` with the
+ * key written out counts, whatever the receiver: how a module gets its `dbutils` has no closed list.
+ */
+async function importedTaskValues(filePath: string, imports: readonly string[], document: string, walk: ImportWalk): Promise<Pick<TaskValueUsage, "importedKeys" | "importsMaySetMore">> {
+  const { modules } = await (walk.modules ??= importedModules(filePath, imports));
+  const keys = new Set<string>();
+  let maySetMore = changesImportPath(document);
+  for (const { views, facts } of modules) {
+    if (facts.passesTaskValues || changesImportPath(views.document)) maySetMore = true;
+    for (const call of facts.calls) {
+      if (call.module !== "jobs.taskValues" || call.method !== "set" || call.inFalseBranch) continue;
+      const key = argumentFact(call.args, "key", 0)?.value;
+      if (key) keys.add(key);
+      else maySetMore = true;
+    }
+  }
+  return { ...(keys.size > 0 ? { importedKeys: [...keys] } : {}), ...(maySetMore ? { importsMaySetMore: true as const } : {}) };
 }
 
 export type SourceFormatNotebook = "SQLSourceNotebook" | "PythonSourceNotebook";

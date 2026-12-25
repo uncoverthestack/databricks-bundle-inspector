@@ -12,6 +12,7 @@
 import { statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { changesImportPath } from "./code/importPath.js";
 import { pythonFacts } from "./code/pythonFacts.js";
 import { sourceLineAt, viewsFor } from "./taskFileDetections.js";
 
@@ -51,8 +52,6 @@ export const STANDARD_LIBRARY = new Set((
   "winsound wsgiref xdrlib xml xmlrpc zipapp zipfile zipimport zlib zoneinfo"
 ).split(" "));
 
-/** Code that changes where Python looks for modules, or adds one by hand. */
-const CHANGES_IMPORT_PATH = /\bsys\s*\.\s*(?:path|modules|meta_path|path_hooks)\b|\bfrom\s+sys\s+import\b|\badd(?:PyFile|Artifacts?|sitedir)\b|\bPYTHONPATH\b|\bchdir\b|%cd\b/;
 /** Code that installs packages, with pip also as `[sys.executable, "-m", "pip", "install", name]` or `pip.main(["install", name])`. */
 const INSTALLS = /\bpip3?\s+install\b|\bpip3?\b[^#]{0,40}?["']install["']|\binstallPyPI\b|\bdbutils\.library\.install\b/;
 /** A notebook's own `%pip install` line. */
@@ -83,7 +82,7 @@ function sourcesIn(document: string): string[] {
   const isPlain = ({ packages }: (typeof lines)[number]) => packages.every((word) => !word.startsWith("-") || /^(?:-q+|-U|-qU|--quiet|--upgrade)$/.test(word));
   const named = lines.flatMap((line) => (isPlain(line) ? line.packages.filter((word) => !word.startsWith("-")).map((word) => installedName(word.replace(/^["']+|["']+$/g, ""))) : [SOMETHING_INSTALLED]));
   const others = lines.reduce((text, { line }) => text.replace(line, ""), document);
-  return [...named, ...(INSTALLS.test(others) ? [SOMETHING_INSTALLED] : []), ...(CHANGES_IMPORT_PATH.test(document) ? [ANOTHER_PLACE] : [])];
+  return [...named, ...(INSTALLS.test(others) ? [SOMETHING_INSTALLED] : []), ...(changesImportPath(document) ? [ANOTHER_PLACE] : [])];
 }
 
 const isFile = (file: string) => { try { return statSync(file).isFile(); } catch { return false; } };

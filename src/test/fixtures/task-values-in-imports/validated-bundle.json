@@ -1,0 +1,153 @@
+{
+  "bundle": {
+    "name": "task-values-in-imports"
+  },
+  "resources": {
+    "jobs": {
+      "condition": {
+        "name": "condition",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/count_list.py"
+            },
+            "task_key": "count"
+          },
+          {
+            "condition_task": {
+              "left": "{{tasks.count.values.rows}}",
+              "op": "EQUAL_TO",
+              "right": "3"
+            },
+            "depends_on": [
+              {
+                "task_key": "count"
+              }
+            ],
+            "task_key": "check"
+          }
+        ]
+      },
+      "jupyter": {
+        "name": "jupyter",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/count_jupyter.ipynb"
+            },
+            "task_key": "count"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "count"
+              }
+            ],
+            "notebook_task": {
+              "notebook_path": "./src/report.py"
+            },
+            "task_key": "report"
+          }
+        ]
+      },
+      "loop": {
+        "name": "loop",
+        "tasks": [
+          {
+            "for_each_task": {
+              "inputs": "[1, 2]",
+              "task": {
+                "notebook_task": {
+                  "notebook_path": "./src/count.py"
+                },
+                "task_key": "count"
+              }
+            },
+            "task_key": "loop"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "loop"
+              }
+            ],
+            "notebook_task": {
+              "notebook_path": "./src/report.py"
+            },
+            "task_key": "report"
+          }
+        ]
+      },
+      "notebook": {
+        "name": "notebook",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/count.py"
+            },
+            "task_key": "count"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "count"
+              }
+            ],
+            "notebook_task": {
+              "notebook_path": "./src/report.py"
+            },
+            "task_key": "report"
+          }
+        ]
+      },
+      "own_value": {
+        "name": "own_value",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/own_value.py"
+            },
+            "task_key": "count"
+          }
+        ]
+      },
+      "script": {
+        "environments": [
+          {
+            "environment_key": "default",
+            "spec": {
+              "environment_version": "4"
+            }
+          }
+        ],
+        "name": "script",
+        "tasks": [
+          {
+            "environment_key": "default",
+            "spark_python_task": {
+              "python_file": "./src/count_script.py"
+            },
+            "task_key": "count"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "count"
+              }
+            ],
+            "notebook_task": {
+              "notebook_path": "./src/report.py"
+            },
+            "task_key": "report"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "mode": "development"
+    }
+  }
+}
