@@ -6,7 +6,10 @@ import { extractBundleGraph, type ParsedBundleConfig } from "../../bundle/graph/
 import { changeAsText, placeChanges, scopeOf } from "../../bundle/diff/words/bundleChanges.js";
 import { placeSettings } from "../../bundle/diff/words/bundleSettings.js";
 import { OWN_NAMES } from "../../bundle/diff/ownNames.js";
+import { changesAsText } from "../../bundle/diff/words/changesAsText.js";
+import { changesMarkdown } from "../../bundle/diff/words/changesMarkdown.js";
 import { sentenceOf } from "../../bundle/diff/words/changeWords.js";
+import type { ComparedDiff } from "../../shared/changesMessages.js";
 import { BundleSchema, databricksCli, inParallel, valuePairs } from "./bundleSchemaSettings.js";
 import { cliIsAtLeast } from "./cliVersion.js";
 
@@ -21,6 +24,20 @@ beforeAll(async () => {
 const bundleOf = (type: string, resource: unknown) => ({ bundle: { name: "b" }, targets: { dev: {} }, resources: { [type]: { r: resource } } }) as unknown as ParsedBundleConfig;
 function version(name: "old" | "new", config: ParsedBundleConfig) {
   return { config, written: new WrittenBundle(name, [{ file: "databricks.yml", text: JSON.stringify(config) }], (text) => text), warnings: [] };
+}
+
+/** What is wrong with the two texts the tab copies for a comparison: a change that isn't told, or told with a hole in it. */
+function wrongInCopies(diff: ComparedDiff, target: string | null, { old, now }: Record<"old" | "now", ParsedBundleConfig>): string[] {
+  const [changes, settings] = [placeChanges(scopeOf(diff, target), () => true, now), placeSettings(diff, target, () => true)];
+  const texts = [
+    changesAsText({ bundleName: "b", comparedWith: "main", commit: "c", target, allTargets: 1, kind: "all", changes, settings, more: [], notes: [], now, noChanges: "Nothing in view." }),
+    changesMarkdown({ version: "1", bundles: [{ path: ".", name: "b", diff, versions: { old, now } }] }),
+  ];
+  return texts.flatMap((text) => {
+    const lines = text.split("\n").filter((line) => /^ *- |^\| (?!Resource|---)/.test(line));
+    const isEmpty = changes.length + settings.length > 0 && (lines.length === 0 || /Nothing in view|\*\*0 |: 0 /.test(text));
+    return [...(isEmpty ? [`nothing told: ${text}`] : []), ...lines.filter((line) => /undefined|\[object|~~~~|: $|\(\)|\.\.(?!\/)| {2}\S/.test(line.replace(/^ *- /, "")))];
+  });
 }
 
 describeDiff(`the words of the Bundle Changes tab (${databricksCli})`, () => {
@@ -49,7 +66,9 @@ describeDiff(`the words of the Bundle Changes tab (${databricksCli})`, () => {
         const [one, two] = pair.map((value) => bundleOf(type, schema.resourceWith(setting, { value }))) as [ParsedBundleConfig, ParsedBundleConfig];
         for (const [old, now] of [[one, two], [without, two], [one, without]] as const) {
           const compared = compareVersions({ old: version("old", old), new: version("new", now), cliVersion: "v1.33.0" });
-          const changes = placeChanges(scopeOf({ schemaVersion: 1, status: "compared", base: { commit: "c" }, ...compared }, null), () => false, now);
+          const diff: ComparedDiff = { schemaVersion: 1, status: "compared", base: { commit: "c" }, ...compared };
+          const changes = placeChanges(scopeOf(diff, null), () => false, now);
+          problems.push(...wrongInCopies(diff, null, { old, now }).map((line) => `copied ${type}.${setting.path.join(".")}: ${line}`));
           for (const change of changes) {
             sentences++;
             const { name, holdsValue } = sentenceOf(change);
@@ -79,7 +98,9 @@ describeDiff(`the words of the Bundle Changes tab (${databricksCli})`, () => {
         const [without, one, two] = [undefined, ...pair.map((value) => ({ value }))].map(bundleWith) as [ParsedBundleConfig, ParsedBundleConfig, ParsedBundleConfig];
         for (const [old, now] of [[one, two], [without, two], [one, without]] as const) {
           const compared = compareVersions({ old: version("old", old), new: version("new", now), cliVersion: "v1.33.0" });
-          for (const change of placeSettings({ schemaVersion: 1, status: "compared", base: { commit: "c" }, ...compared }, "dev", () => false)) {
+          const diff: ComparedDiff = { schemaVersion: 1, status: "compared", base: { commit: "c" }, ...compared };
+          problems.push(...wrongInCopies(diff, "dev", { old, now }).map((line) => `copied ${where} ${setting.path.join(".")}: ${line}`));
+          for (const change of placeSettings(diff, "dev", () => false)) {
             sentences++;
             const text = changeAsText(change, 1);
             const named = { variables: "variable k", artifacts: "artifact k", scripts: "script k" }[section] ?? section;

@@ -677,6 +677,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   const branchStarts = new BranchStarts({ onChange: () => refreshSidebar?.(), pickedBranch: (bundleRoot) => pickedBranches()[bundleRoot] });
   const changesPanel = new ChangesPanel({
     extensionUri: extensionContext.extensionUri,
+    version: extensionVersion,
     cliPath: currentConfiguredCliPath,
     branchStart: (bundleRoot) => branchStarts.look(bundleRoot),
     pickedBranch: (bundleRoot) => pickedBranches()[bundleRoot],

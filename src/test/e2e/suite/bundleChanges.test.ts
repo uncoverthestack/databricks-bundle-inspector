@@ -535,11 +535,24 @@ export function bundleChangesSuite() {
       await screenshot("remembered");
     });
 
-    it("Copy changes copies what is in view as Markdown", async () => {
+    it("Copy changes copies what is in view, or the report on the whole bundle, as Markdown", async () => {
       const previous = await vscode.env.clipboard.readText();
-      try {
+      const copy = async (item: string, start: string) => {
+        await vscode.env.clipboard.writeText("");
         await click('header button[aria-label="Copy changes"]');
-        await until(async () => (await vscode.env.clipboard.readText()).includes("sales_v3"), "the copied changes");
+        await until(async () => (await evaluate(`document.querySelectorAll('header [role="menuitem"]').length`)) === 2, "the menu");
+        await screenshot(`copy-${item}`);
+        await click(`header [role="menuitem"]:nth-child(${item === "summary" ? 1 : 2})`);
+        await until(async () => (await vscode.env.clipboard.readText()).startsWith(start), `the copied ${item}`);
+        assert.equal(await evaluate(`document.querySelectorAll('header [role="menuitem"]').length`), 0, "the menu closes");
+        return vscode.env.clipboard.readText();
+      };
+      try {
+        const summary = await copy("summary", "**Changes in ");
+        assert.match(summary, /~~\S+~~ → sales_v3 \(`[\w./]+:\d+`\)/);
+        const report = await copy("report", "## Bundle changes: ");
+        assert.match(report, /sales_v3 \(`[\w./]+:\d+`\)/);
+        assert.match(report, /Databricks Bundle Inspector \d+\.\d+\.\d+, Databricks CLI v\d/);
       } finally {
         await vscode.env.clipboard.writeText(previous);
       }

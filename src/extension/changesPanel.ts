@@ -17,6 +17,8 @@ const WATCH_DEBOUNCE_MS = 300;
 
 export interface ChangesPanelParts {
   extensionUri: vscode.Uri;
+  /** For the end of a copied report. */
+  version: string;
   cliPath(): string | undefined;
   branchStart(bundleRoot: string): Promise<BranchStart | undefined>;
   pickedBranch(bundleRoot: string): PickedBranch | undefined;
@@ -99,6 +101,14 @@ export class ChangesPanel implements vscode.Disposable {
     else showFile(oldVersionUri(bundleRoot, oldCommit, file), location.line, location.column, oldLabel(file));
   }
 
+  /** The report on the whole bundle, whatever job, target or kind of change the tab shows. */
+  private async copyReport(): Promise<void> {
+    const markdown = await this.session.report(this.parts.version);
+    if (markdown === undefined) throw new Error("there is no comparison yet.");
+    await vscode.env.clipboard.writeText(markdown);
+    void vscode.window.showInformationMessage("Report copied as Markdown. Paste it into GitHub or GitLab to see the tables and graphs.");
+  }
+
   /** Both versions of a file side by side, or the one there is when it is new or gone. */
   async openDiff(name: string): Promise<void> {
     const place = this.session.diffOf(name);
@@ -149,6 +159,7 @@ export class ChangesPanel implements vscode.Disposable {
         openDiff: ({ file }) => void this.openDiff(file).catch(sayWhy("open the two versions")),
         copyChanges: ({ markdown }) =>
           void vscode.env.clipboard.writeText(markdown).then(() => vscode.window.showInformationMessage("Changes copied as Markdown."), sayWhy("copy the changes")),
+        copyReport: () => void this.copyReport().catch(sayWhy("copy the report")),
         contextMenuSelection: ({ text }) => this.parts.onSelection(text),
       }),
     );

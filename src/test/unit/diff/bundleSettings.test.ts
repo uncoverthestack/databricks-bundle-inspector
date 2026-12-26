@@ -1,8 +1,7 @@
 import { describe, expect, test } from "@jest/globals";
 import { changedFiles, countEdits, foldAlike } from "../../../bundle/diff/words/bundleChanges.js";
 import { settingAsText, settingsBehind } from "../../../bundle/diff/words/bundleSettings.js";
-import { changesAsText } from "../../../bundle/diff/words/changesAsText.js";
-import { changedBundle } from "../../changedBundle.js";
+import { changedBundle, copiedLines } from "../../changedBundle.js";
 
 /** What the Bundle Changes tab says of a change to the bundle's own settings (#1136). */
 
@@ -145,11 +144,11 @@ variables: { size: { default: 1 } }
 resources: { jobs: { a: { max_concurrent_runs: ${size} } } }
 targets: { dev: {}, prod: { variables: { size: ${prod} } } }
 `;
-  const { changes, settings, more } = await changedBundle(bundle("/Shared/a", 1, 1), bundle("/Shared/b", 2, 2), { target: "dev" });
-  const text = changesAsText({ bundleName: "shop", comparedWith: "main", target: "dev", allTargets: 2, changes, settings, more, notes: [], noChanges: "" });
-  expect(text.split("\n").slice(2)).toEqual([
-    "- workspace.root_path changed: ~~/Shared/a~~ → /Shared/b. A deploy may create a second copy.",
-    "- job a: max_concurrent_runs changed: ~~1~~ → 2",
-    "- Target prod has 1 more change",
+  expect(copiedLines(await changedBundle(bundle("/Shared/a", 1, 1), bundle("/Shared/b", 2, 2), { target: "dev" }), { target: "dev" })).toEqual([
+    "**Changes**",
+    "- workspace.root_path changed: ~~/Shared/a~~ → /Shared/b (`databricks.yml:1`). A deploy may create a second copy.",
+    "- **job a**: max_concurrent_runs changed: ~~1~~ → 2 (`databricks.yml:3`)",
+    "**Target prod: 1 more change**",
+    "- variable size changed: ~~1~~ → 2 (`databricks.yml:4`)",
   ]);
 });

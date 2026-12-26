@@ -7,6 +7,7 @@ import { drawChanges } from "../bundle/diff/drawChanges.js";
 import { withHiddenValues } from "../bundle/diff/hiddenValues.js";
 import { VariableFiller } from "../bundle/diff/resolvedResources.js";
 import { WrittenBundle } from "../bundle/diff/writtenBundle.js";
+import { changesAsText, type ChangesInView } from "../bundle/diff/words/changesAsText.js";
 import type { ComparedDiff } from "../shared/changesMessages.js";
 import { placeOnDrawing } from "../webview/lib/changesView.js";
 import { signedOutConfig } from "./signedOutCli.js";
@@ -38,3 +39,13 @@ export async function changedBundle(old: BundleText, now: BundleText, { target =
     await rm(root, { recursive: true, force: true });
   }
 }
+
+/** What the tab copies for such a bundle, as `more` has it: a job, a kind of change, or other words. */
+export function copiedText({ diff, drawn, changes, settings, more }: Awaited<ReturnType<typeof changedBundle>>, view: Partial<ChangesInView> = {}): string {
+  return changesAsText({
+    bundleName: "shop", comparedWith: "where your branch left main", commit: diff.base.commit, target: null, allTargets: diff.targets.length,
+    kind: "all", changes, settings, more, notes: [], now: drawn.now.config, noChanges: "No settings changed", ...view,
+  });
+}
+/** Only its lists, without the first line. */
+export const copiedLines = (bundle: Awaited<ReturnType<typeof changedBundle>>, view?: Partial<ChangesInView>): string[] => copiedText(bundle, view).split("\n").slice(1).filter(Boolean);

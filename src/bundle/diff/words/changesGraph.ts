@@ -1,8 +1,8 @@
 /** The changed part of a job as a Mermaid graph, for the change report (#104). */
-import type { PlacedChange } from "../bundle/diff/words/bundleChanges.js";
-import { countEdits } from "../bundle/diff/words/bundleChanges.js";
-import { plural } from "../bundle/diff/words/changeWords.js";
-import type { ParsedBundleConfig } from "../bundle/graph/bundleGraph.js";
+import type { PlacedChange } from "./bundleChanges.js";
+import { countEdits } from "./bundleChanges.js";
+import { plural } from "./changeWords.js";
+import type { ParsedBundleConfig } from "../../graph/bundleGraph.js";
 
 /** The tasks of one version of a job, each with the tasks it waits for. */
 type Waits = ReadonlyMap<string, ReadonlySet<string>>;

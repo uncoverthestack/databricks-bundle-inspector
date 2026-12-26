@@ -12,11 +12,10 @@ import UsesRow from "./components/UsesRow";
 import { buildJobUses } from "../bundle/jobUses";
 import { oldVersionWords } from "../shared/comparedWith";
 import { boxesOf, boxMark, boxOf, changedFiles, changesOn, countEdits, editedFirst, filesWithSetting, markOf, reachOf, tasksFirst } from "../bundle/diff/words/bundleChanges";
-import { settingsBehind } from "../bundle/diff/words/bundleSettings";
 import { changesAsText } from "../bundle/diff/words/changesAsText";
 import { markWaits } from "./lib/changedDrawing";
-import { placeOnDrawing } from "./lib/changesView";
-import { noChangesWords, notComparedNotes } from "../bundle/diff/words/compareWords";
+import { moreOfKind, ofKind, placeOnDrawing } from "./lib/changesView";
+import { noChangesWords, notComparedNotes, outdatedWords } from "../bundle/diff/words/compareWords";
 import { buildDagFlow } from "./lib/dagFlow";
 import { buildDisplayEdges } from "./lib/displayEdges";
 import { buildDisplayNodes, buildDisplayVariants } from "./lib/displayNodes";
@@ -137,10 +136,8 @@ function Changes({ view, latest, post, actions }) {
   // The bundle's own settings are in no job.
   const settingsHere = jobId ? NO_SETTINGS : settings;
   const kind = (pickedKind === "settings" ? settingsHere.length > 0 : here.some((change) => change.layer === pickedKind)) ? pickedKind : "all";
-  // What the bundle's settings changed by themselves is shown with them.
-  const isPicked = useCallback((/** @type {PlacedChange} */ change) => kind === "all" || (kind === "settings" ? change.onlyVariables === true : change.layer === kind), [kind]);
-  const shown = useMemo(() => here.filter(isPicked), [here, isPicked]);
-  const shownSettings = useMemo(() => (kind === "all" || kind === "settings" ? settingsHere : settingsBehind(settingsHere, shown)), [settingsHere, kind, shown]);
+  const { changes: shown, settings: shownSettings } = useMemo(() => ofKind({ changes: here, settings: settingsHere }, kind), [here, settingsHere, kind]);
+  const allOfKind = useMemo(() => ofKind({ changes: all, settings: NO_SETTINGS }, kind).changes, [all, kind]);
   const mode = shown.length > 0 ? pickedMode : "all";
 
   const selectTask = useCallback((/** @type {string} */ nodeId) => {
@@ -262,6 +259,7 @@ function Changes({ view, latest, post, actions }) {
   }
 
   const noChanges = noChangesWords(diff.notAnalyzed, more.length > 0);
+  const outdated = latest === view ? undefined : outdatedWords(latest);
   const jobMore = jobId ? moreOn(jobId) : [];
   // The bundle's own notes, not a job's: they say nothing about which resource they are about.
   const notCompared = jobId ? [] : notComparedNotes(diff.notAnalyzed, kind);
@@ -323,19 +321,24 @@ function Changes({ view, latest, post, actions }) {
           post({
             type: "copyChanges",
             markdown: changesAsText({
-              bundleName,
+              bundleName: typeof config.bundle?.name === "string" && config.bundle.name !== "" ? config.bundle.name : bundleName,
               comparedWith: oldVersionWords(comparedWith),
+              commit: diff.base.commit,
               target,
               allTargets: targets.length,
+              ...(jobKey ? { job: jobKey } : {}),
+              kind,
               changes: shown,
               settings: shownSettings,
-              more: jobId ? jobMore : more,
+              more: moreOfKind(jobId ? jobMore : more, kind),
               notes: notCompared,
+              now: config,
               noChanges: jobKey ? "No changes in this job" : noChanges,
+              ...(outdated !== undefined ? { outdated } : {}),
             }),
           })
         }
-        copyReviewTitle="Copy the changes in view as Markdown"
+        onCopyReviewReport={() => post({ type: "copyReport" })}
       />
       {latest !== view && <CompareMessage message={latest} asRow {...actions} />}
       <KindRow changes={here} settings={settingsHere} kind={kind} onKind={setPickedKind} />
@@ -349,7 +352,7 @@ function Changes({ view, latest, post, actions }) {
             pinnedId={usesPinnedId}
             onHover={setUsesHoverId}
             onTogglePin={(id) => setUsesPin({ job: jobKey, id: usesPinnedId === id ? null : id })}
-            markOf={(item) => markOf(all, all.filter((change) => isPicked(change) && (change.box === item.id || change.owner === item.id)), item.id)}
+            markOf={(item) => markOf(all, allOfKind.filter((change) => change.box === item.id || change.owner === item.id), item.id)}
           />
         </>
       )}

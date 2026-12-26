@@ -1,56 +1,63 @@
 /** The changes in view as Markdown, for a pull request or a message: folded as in the tab, so one edit is one line. */
-import { causeWords, changeAsText, checksOf, countEdits, foldAlike, isEdited, joinedWords, onlyWords, onOneLine, type MoreInTarget, type PlacedChange } from "./bundleChanges.js";
-import { settingAsText, type PlacedSetting } from "./bundleSettings.js";
-import { plural } from "./changeWords.js";
+import type { ParsedBundleConfig } from "../../graph/bundleGraph.js";
+import { countEdits, foldAlike, type MoreInTarget, type PlacedChange } from "./bundleChanges.js";
+import type { PlacedSetting } from "./bundleSettings.js";
+import { checkLines, clean, cleanSentence, cutToFit, foldLine, lengthOf, LONGEST_TEXT, noteLines, part, resourceBullet, settingLine, targetParts, toList } from "./changeLines.js";
+import { KIND_WORDS, plural, type ChangeKind } from "./changeWords.js";
 import type { NotComparedNote } from "./compareWords.js";
 
 export interface ChangesInView {
   bundleName: string;
   /** Such as `where your branch left main`. */
   comparedWith: string;
+  /** The commit the old version is from. */
+  commit: string;
   target: string | null;
   allTargets: number;
+  /** The job that is open, when one is: only its changes are in view. */
+  job?: string;
+  /** The kind of change picked, when not all of them are in view. */
+  kind: ChangeKind | "all";
   changes: readonly PlacedChange[];
   /** The changes to the bundle's own settings. */
   settings: readonly PlacedSetting[];
   more: readonly MoreInTarget[];
   notes: readonly NotComparedNote[];
+  /** The bundle as it is now. */
+  now: ParsedBundleConfig;
   /** Said when there are no changes. */
   noChanges: string;
+  /** Said when a newer comparison failed, and this is the one before it. */
+  outdated?: string;
 }
 
-/** The stars a secret in a name is shown as, which Markdown would read as bold. In code they are plain text already. */
-const withPlainStars = (text: string): string => text.replace(/`[^`]*`|\*{4}/g, (found) => (found === "****" ? "\\*\\*\\*\\*" : found));
+export function changesAsText(view: ChangesInView): string {
+  const { bundleName, comparedWith, commit, target, allTargets, job, kind, changes, settings, more, notes, now, noChanges, outdated } = view;
+  const telling = { allTargets, now };
+  const { folds } = foldAlike(changes);
+  const folded = new Set(folds.flatMap(({ list }) => list.map(({ id }) => id)));
+  const byOwner = new Map<string, PlacedChange[]>();
+  for (const change of toList(changes, settings)) if (!folded.has(change.id)) byOwner.set(change.owner, [...(byOwner.get(change.owner) ?? []), change]);
 
-export function changesAsText({ bundleName, comparedWith, target, allTargets, changes, settings, more, notes, noChanges }: ChangesInView): string {
-  const { folds, rest } = foldAlike(changes);
-  const folded = folds.map(({ list }) => {
-    const [first] = list as [PlacedChange];
-    const owners = [...new Set(list.map(({ ownerKey }) => ownerKey))];
-    return `- ${plural(owners.length, first.ownerKind)} (${owners.join(", ")}): ${changeAsText(first, allTargets)}`;
-  });
-  const single = (change: PlacedChange): string => {
-    const place = change.whole && change.taskId === undefined ? "" : `${change.ownerKind} ${change.ownerKey}${change.where ? `, ${change.whereKind} ${change.where}` : ""}: `;
-    const code = change.check?.places.find((item) => item.code !== undefined)?.code;
-    const from = isEdited(change) ? "" : `, from ${causeWords(change)}`;
-    return `- ${place}${changeAsText(change, allTargets)}${from}${change.check ? `. ${change.check.text}${code !== undefined ? ` \`${code}\`` : ""}` : ""}`;
-  };
-  const checks = checksOf(changes).map((check) => {
-    if (!("kinds" in check)) return single(check);
-    const [first] = check.list as [PlacedChange];
-    const only = onlyWords(first, allTargets);
-    return `- ${check.cause}: ${check.isAlike.words && check.isAlike.values ? changeAsText(first, allTargets) : `changed${only ? ` (${only})` : ""}`}. ${joinedWords(check, true)}`;
-  });
-  const notCompared = notes.map(({ text, files }) => `- ${text}${files.length > 0 ? ` ${files.map(({ name, change }) => (change === "added" ? `${name} (new)` : change === "removed" ? `~~${name}~~` : name)).join(", ")}` : ""}`);
-  return [
-    `**Changes in ${bundleName}**, ${target === null ? "structural preview" : `target ${target}`}, compared with ${comparedWith}:`,
-    "",
-    ...(changes.length + settings.length > 0 ? [...checks, ...settings.map((setting) => `- ${settingAsText(setting, allTargets)}`), ...folded, ...rest.map(single)].map(withPlainStars).map(onOneLine) : [`- ${noChanges}`]),
-    ...more.map((item) => {
-      const toCheck = checksOf(item.changes).length;
-      return `- Target ${item.target} has ${plural(countEdits(item.changes, item.settings), "more change")}${toCheck > 0 ? `, ${toCheck} to check before you deploy` : ""}`;
-    }),
-    ...(notCompared.length > 0 ? ["", "Not compared:", "", ...notCompared.map(onOneLine)] : []),
-  ].join("\n");
+  const what = `**Changes in ${job !== undefined ? `job ${clean(job)}** of ${clean(bundleName)}` : `${clean(bundleName)}**`}`;
+  const scope = `${target === null ? "structural preview" : `target ${clean(target)}`}${kind === "all" ? "" : `, filtered to ${KIND_WORDS[kind]}`}`;
+  const touched = job === undefined ? new Set(changes.map(({ owner }) => owner)).size : 0;
+  const count = `: ${plural(countEdits(changes, settings) || changes.length, "change")}${touched > 0 ? ` in ${plural(touched, "resource")}` : ""}`;
+  const every = Infinity;
+  const head = `${what}, ${scope}${changes.length + settings.length > 0 ? count : `. ${noChanges}`}. Compared with ${clean(comparedWith)} (${commit.slice(0, 7)}).`;
+  const { lines, isCut } = cutToFit(
+    [
+      ...(outdated !== undefined ? ["", cleanSentence(outdated)] : []),
+      ...part("Check before you deploy", checkLines(changes, telling), every),
+      ...part("Changes", [
+        ...settings.map((setting) => settingLine(setting, allTargets)),
+        ...folds.map((fold) => foldLine(fold, allTargets)),
+        ...[...byOwner.values()].flatMap((list) => resourceBullet(list, telling)),
+      ], every),
+      ...targetParts(more, every),
+      ...part("Not compared", noteLines(notes, every), every),
+    ],
+    LONGEST_TEXT - lengthOf([head]) - 100,
+  );
+  return [head, ...lines, ...(isCut ? ["", "The list was too long and stops here."] : [])].join("\n");
 }
-

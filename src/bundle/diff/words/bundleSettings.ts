@@ -57,10 +57,10 @@ export function settingsBehind(settings: readonly PlacedSetting[], changes: read
   return settings.filter(({ variable }) => variable !== undefined && names.has(variable));
 }
 
-/** A change on one line of plain Markdown. */
-export function settingAsText(setting: PlacedSetting, allTargets: number, clean: CleanText = (text) => text): string {
+/** A change on one line of plain Markdown. `writtenAt` says where it is. */
+export function settingAsText(setting: PlacedSetting, allTargets: number, clean: CleanText = (text) => text, writtenAt = ""): string {
   const { onlyVariables, variables = [], usedBy, note } = setting;
   const from = onlyVariables ? `, from ${clean(variableWords(variables))}` : "";
   const users = usedBy.length > 0 ? `, used by ${plural(usedBy.length, "resource")}` : "";
-  return `${changeAsText(setting, allTargets, clean)}${from}${users}${note ? `. ${note}` : ""}`;
+  return `${changeAsText(setting, allTargets, clean)}${from}${users}${writtenAt}${note ? `. ${note}` : ""}`;
 }

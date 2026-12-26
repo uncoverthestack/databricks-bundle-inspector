@@ -6,7 +6,7 @@ function route(raw: unknown): ChangesRequest[] {
   const got: ChangesRequest[] = [];
   const take = (request: ChangesRequest) => void got.push(request);
   const handlers: ChangesHandlers = {
-    webviewReady: take, selectTarget: take, compareWith: take, compareAgain: take, openFile: take, openLocation: take, openDiff: take, copyChanges: take, contextMenuSelection: take,
+    webviewReady: take, selectTarget: take, compareWith: take, compareAgain: take, openFile: take, openLocation: take, openDiff: take, copyChanges: take, copyReport: take, contextMenuSelection: take,
   };
   routeChangesRequest(raw, handlers);
   return got;
@@ -26,6 +26,7 @@ describe("a request from the Bundle Changes tab", () => {
     { type: "openLocation", location },
     { type: "openDiff", file: "a.yml" },
     { type: "copyChanges", markdown: "# x" },
+    { type: "copyReport" },
     { type: "contextMenuSelection", text: "abc" },
   ])("$type reaches its handler as it was sent", (request) => {
     expect(route(request)).toEqual([request]);

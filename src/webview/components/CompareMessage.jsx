@@ -1,7 +1,7 @@
 // @ts-check
 import { GitBranch } from "lucide-react";
 import { oldVersionWords, versusWords } from "../../shared/comparedWith";
-import { cannotCompareWords } from "../../bundle/diff/words/compareWords";
+import { failedWords } from "../../bundle/diff/words/compareWords";
 
 /** @typedef {import("../../shared/changesMessages").ChangesMessage} ChangesMessage */
 /** @typedef {import("../../shared/changesMessages").CompareChoice} CompareChoice */
@@ -16,14 +16,6 @@ const offerWords = ({ startBranch }) => ({
   lastCommit: "Last commit",
 });
 
-/** What went wrong, in words. Nothing while a comparison is running. */
-/** @param {ChangesMessage} message @returns {import("../../bundle/diff/words/compareWords").CannotCompareWords | undefined} */
-function wordsOf(message) {
-  if (message.state === "cannotCompare") return cannotCompareWords(message.reason, message.comparedWith);
-  if (message.state === "failed") return { title: "The inspector couldn't finish the comparison.", next: "This is a fault in the inspector, not in the bundle.", message: message.message, offers: [] };
-  return undefined;
-}
-
 /**
  * Why there is no comparison, or no newer one, and what to do about it. `asRow` stands above the
  * last comparison that worked; without it, this is all the tab shows.
@@ -36,7 +28,7 @@ function wordsOf(message) {
  * }} props
  */
 export default function CompareMessage({ message, asRow = false, onCompareWith, onCompareAgain, onOpenLocation }) {
-  const words = wordsOf(message);
+  const words = failedWords(message);
   if (!words) {
     return asRow ? null : (
       <div role="status" data-compare-state={message.state} className="flex flex-1 items-center justify-center p-6 text-sm text-fg-soft">

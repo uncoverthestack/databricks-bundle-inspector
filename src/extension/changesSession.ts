@@ -7,6 +7,8 @@ import type { BundleDiff, DiffLocation } from "../bundle/diff/bundleDiff.js";
 import type { Compared, CompareOptions } from "../bundle/diff/compareWithGit.js";
 import type { DrawnChanges } from "../bundle/diff/drawChanges.js";
 import type { Branch, BranchStart } from "../bundle/diff/gitVersions.js";
+import { changesMarkdown } from "../bundle/diff/words/changesMarkdown.js";
+import { outdatedWords } from "../bundle/diff/words/compareWords.js";
 import type { ChangesMessage, ChangesState, ComparedDiff, ComparedWith } from "../shared/changesMessages.js";
 import path from "node:path";
 
@@ -31,6 +33,7 @@ interface Comparison {
   diff: ComparedDiff;
   comparedWith: ComparedWith;
   oldCommit: string;
+  cliVersion: string | undefined;
   draw(target: string | null): Promise<DrawnChanges>;
 }
 
@@ -46,6 +49,8 @@ interface Asked {
   /** The last view the tab was given, and what came after it: that a newer one is on its way, or can't be made. */
   view?: ChangesMessage;
   since?: ChangesMessage;
+  /** The comparison behind `view`: a newer one may be there already, and not drawn yet. */
+  shown?: Comparison;
   /** The lines a failed comparison names, and the commit an old one is from. */
   failedAt?: { location: DiffLocation; oldCommit: string | undefined };
   isRunning: boolean;
@@ -134,6 +139,28 @@ export class ChangesSession {
     return bundleRoot !== undefined && comparison && filesOf(comparison.diff).has(file) ? { bundleRoot, file, oldCommit: comparison.oldCommit } : undefined;
   }
 
+  /** The report on the bundle, from the comparison the tab shows. Nothing when it shows none. */
+  async report(version: string): Promise<string | undefined> {
+    const { shown, since, bundleRoot } = this.asked ?? {};
+    if (!shown || bundleRoot === undefined) return undefined;
+    const outdated = since && outdatedWords(since);
+    const { now, old } = await shown.draw(null);
+    const name: unknown = now.config.bundle?.name;
+    const { choice, branch } = shown.comparedWith;
+    return changesMarkdown({
+      version,
+      ...(shown.cliVersion !== undefined ? { databricksCli: shown.cliVersion } : {}),
+      bundles: [{
+        ...(typeof name === "string" && name !== "" ? { path: ".", name } : { path: path.basename(bundleRoot) }),
+        diff: shown.diff,
+        // The last commit has no name of its own, only its number.
+        ...(choice !== "lastCommit" && branch !== undefined ? { comparedWith: branch } : {}),
+        versions: { old, now: now.config },
+        ...(outdated !== undefined ? { outdated } : {}),
+      }],
+    });
+  }
+
   private ask(asked: Omit<Asked, "isRunning" | "runAgain">): Promise<void> {
     this.asked = { ...asked, isRunning: false, runAgain: false };
     return this.compareAgain();
@@ -175,9 +202,14 @@ export class ChangesSession {
         diff,
         comparedWith: comparedWith(question, asked.start),
         oldCommit,
+        cliVersion: compared.cliVersion,
         draw: (target) => {
-          const drawn = drawings.get(target) ?? this.parts.draw({ ...compared, versions }, bundleRoot, target ?? undefined);
+          const kept = drawings.get(target);
+          if (kept) return kept;
+          const drawn = this.parts.draw({ ...compared, versions }, bundleRoot, target ?? undefined);
           drawings.set(target, drawn);
+          // One that failed can be asked for again.
+          drawn.catch(() => drawings.delete(target));
           return drawn;
         },
       };
@@ -199,6 +231,7 @@ export class ChangesSession {
     const drawn = await comparison.draw(target);
     if (this.asked !== asked || asked.comparison !== comparison || asked.target !== target) return;
     asked.view = message(asked, comparison.comparedWith, { state: "compared", diff: comparison.diff, target, drawn });
+    asked.shown = comparison;
     this.parts.publish(asked.view);
     // Another target of the last comparison that worked: that a newer one failed is still so.
     if (asked.since) this.parts.publish(asked.since);

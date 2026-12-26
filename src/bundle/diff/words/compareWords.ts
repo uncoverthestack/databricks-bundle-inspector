@@ -6,7 +6,7 @@
 import type { CannotCompare, ChangedFile, DiffLocation, DiffResource, DiffVersion, FileReason, NotAnalyzed } from "../bundleDiff.js";
 import type { Layer } from "../layers.js";
 import type { ChangeKind } from "./changeWords.js";
-import type { ComparedWith, CompareChoice } from "../../../shared/changesMessages.js";
+import type { ChangesState, ComparedWith, CompareChoice } from "../../../shared/changesMessages.js";
 import { needsBranch, oldVersionWords } from "../../../shared/comparedWith.js";
 import { plural } from "./changeWords.js";
 import { resourceGroupWords } from "../../../shared/resourceGroupWords.js";
@@ -102,6 +102,19 @@ export function cannotCompareWords(reason: CannotCompare, comparedWith: Compared
         offers: reason.version === "old" ? others : [],
       };
   }
+}
+
+/** Why there is no comparison, or no newer one. Nothing while one is running, or when it worked. */
+export function failedWords(message: { comparedWith: ComparedWith } & ChangesState): CannotCompareWords | undefined {
+  if (message.state === "cannotCompare") return cannotCompareWords(message.reason, message.comparedWith);
+  if (message.state === "failed") return { title: "The inspector couldn't finish the comparison.", next: "This is a fault in the inspector, not in the bundle.", message: message.message, offers: [] };
+  return undefined;
+}
+
+/** For text copied while the tab still shows the comparison before the one that failed. */
+export function outdatedWords(message: { comparedWith: ComparedWith } & ChangesState): string | undefined {
+  const words = failedWords(message);
+  return words && `From the last comparison that worked, not the newest files. ${words.title}`;
 }
 
 export interface NotComparedNote {

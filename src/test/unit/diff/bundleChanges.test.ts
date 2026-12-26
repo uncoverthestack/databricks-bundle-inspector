@@ -1,12 +1,11 @@
 import { describe, expect, test } from "@jest/globals";
 import { boxMark, changeAsText, changedFiles, changesOn, checksOf, countEdits, editedFirst, filesNamed, foldAlike, joinedWords, markOf, onlyWords, reachOf, resourceLines, scopeOf, tasksFirst, type PlacedChange } from "../../../bundle/diff/words/bundleChanges.js";
-import { changesAsText } from "../../../bundle/diff/words/changesAsText.js";
 import { settingAsText } from "../../../bundle/diff/words/bundleSettings.js";
 import { listed, plural, shortened, valueText } from "../../../bundle/diff/words/changeWords.js";
 import { goneSentence, resourceGroupWords } from "../../../webview/lib/overviewView.js";
 import { RECREATE_SETTINGS } from "../../../bundle/diff/recreateSettings.js";
 import { notComparedNotes } from "../../../bundle/diff/words/compareWords.js";
-import { changedBundle } from "../../changedBundle.js";
+import { changedBundle, copiedLines, copiedText } from "../../changedBundle.js";
 
 /** Each change as `where: sentence`, as the tab says it. */
 const said = (changes: readonly PlacedChange[], targets = 1) =>
@@ -166,6 +165,7 @@ describe("what to check before a deploy", () => {
     expect(removed?.check).toEqual({
       tag: "may be deleted",
       text: "The next deploy may delete this schema. landing has the same settings, so this may be a rename. To keep the same schema, keep the key raw.",
+      warns: "The next deploy may delete this schema. landing has the same settings, so this may be a rename. To keep the same schema, keep the key raw.",
       places: [],
     });
     expect(added?.note).toBe("Same settings as raw.");
@@ -417,11 +417,10 @@ targets: { dev: {} }
     const text = (env: string) => `variables: { env: { default: ${env} } }
 resources: { jobs: { ${KEYS.map((key) => `${key}: { name: "${key}-\${var.env}" }`).join(", ")} } }
 ${TARGETS}`;
-    const { changes, settings } = await changedBundle(text("one"), text("two"));
-    expect(changes).toHaveLength(4);
-    expect(foldAlike(changes)).toEqual({ folds: [], rest: [] });
-    const copied = changesAsText({ bundleName: "b", comparedWith: "main", target: null, allTargets: 2, changes, settings, more: [], notes: [], noChanges: "" });
-    expect(copied.split("\n").slice(2)).toEqual(["- variable env changed: ~~one~~ → two, used by 4 resources"]);
+    const bundle = await changedBundle(text("one"), text("two"));
+    expect(bundle.changes).toHaveLength(4);
+    expect(foldAlike(bundle.changes)).toEqual({ folds: [], rest: [] });
+    expect(copiedLines(bundle)).toEqual(["**Changes**", "- variable env changed: ~~one~~ → two, used by 4 resources (`databricks.yml:1`)"]);
   });
 
   test("never takes a fixed item in the same list with it", async () => {
@@ -457,7 +456,7 @@ resources:
 ${targets}
 `;
   /** Each card: the resource, or all the names on it. */
-  const cards = (changes: readonly PlacedChange[]) => checksOf(changes).map((check) => ("kinds" in check ? joinedWords(check, true) : `${check.ownerKey}: ${check.check!.text}`));
+  const cards = (changes: readonly PlacedChange[]) => checksOf(changes).map((check) => ("kinds" in check ? joinedWords(check, (names) => names.join(", ")) : `${check.ownerKey}: ${check.check!.text}`));
 
   test("one edited variable is one warning, with every resource by name", async () => {
     const { changes } = await changedBundle(bundle("shop"), bundle("store"));
@@ -544,9 +543,12 @@ ${TARGETS}`;
   });
 
   test("the copied text has the same warnings, with every name", async () => {
-    const { changes } = await changedBundle(bundle("shop"), bundle("store"));
-    const text = changesAsText({ bundleName: "b", comparedWith: "main", target: null, allTargets: 2, changes, settings: [], more: [], notes: [], noChanges: "" });
-    expect(text.split("\n").slice(2)).toEqual(["- variable c: catalog_name changed: ~~shop~~ → store. The next deploy may delete and recreate 2 schemas (raw, clean) and 1 volume (files)."]);
+    expect(copiedLines(await changedBundle(bundle("shop"), bundle("store")))).toEqual([
+      "**Check before you deploy**",
+      "- variable c: catalog_name changed: ~~shop~~ → store. The next deploy may delete and recreate 2 schemas (raw and clean) and 1 volume (files).",
+      "**Changes**",
+      "- variable c changed: ~~shop~~ → store, used by 3 resources (`databricks.yml:1`)",
+    ]);
   });
 
   test("every type of resource has a right word for several", () => {
@@ -605,19 +607,23 @@ resources:
   jobs: { ${["a", "b", "c"].map((key) => `${key}: { max_concurrent_runs: ${retries}, tasks: [{ task_key: q, sql_task: { warehouse_id: "\${var.w}" } }] }`).join(", ")} }
 targets: { dev: {}, prod: { resources: { jobs: { a: { timeout_seconds: ${retries} } } } } }
 `;
-  const { changes, settings, more, diff } = await changedBundle(bundle("raw", 1, "one"), bundle("landing", 2, "two"), { target: "dev", changedFiles: [{ file: "src/a.py", change: "changed" }, { file: "src/b.py", change: "removed" }] });
-  const text = changesAsText({
-    bundleName: "shop", comparedWith: "where your branch left main", target: "dev", allTargets: 2, changes, settings,
-    more, notes: notComparedNotes(diff.notAnalyzed), noChanges: "No settings changed",
-  });
-  expect(text).toBe(`**Changes in shop**, target dev, compared with where your branch left main:
+  const shop = await changedBundle(bundle("raw", 1, "one"), bundle("landing", 2, "two"), { target: "dev", changedFiles: [{ file: "src/a.py", change: "changed" }, { file: "src/b.py", change: "removed" }] });
+  expect(copiedText(shop, { target: "dev", notes: notComparedNotes(shop.diff.notAnalyzed) })).toBe(`**Changes in shop**, target dev: 5 changes in 4 resources. Compared with where your branch left main (c).
 
-- schema raw: name changed: ~~raw~~ → landing. clean still uses the old name. To follow the rename, write: \`schema: \${resources.schemas.raw.name}\`
-- variable w changed: ~~one~~ → two, used by 3 resources
-- 3 jobs (a, b, c): max_concurrent_runs changed: ~~1~~ → 2
-- Target prod has 1 more change
+**Check before you deploy**
 
-Not compared:
+- schema raw: name changed: ~~raw~~ → landing (\`databricks.yml:3\`). pipeline clean (\`databricks.yml:4\`) still uses the old name. To follow the rename, write: \`schema: \${resources.schemas.raw.name}\`
+
+**Changes**
+
+- variable w changed: ~~one~~ → two, used by 3 resources (\`databricks.yml:1\`)
+- 3 jobs (a, b and c): max_concurrent_runs changed: ~~1~~ → 2
+
+**Target prod: 1 more change**
+
+- job a: timeout_seconds changed: ~~1~~ → 2 (\`databricks.yml:6\`)
+
+**Not compared**
 
 - 2 code files changed that no resource names. Code that runs may still use them: src/a.py, ~~src/b.py~~
 - Notebooks and other files may still use the old name of schema raw. Search for it there.`);
@@ -628,17 +634,18 @@ test("the copied text says that another target has something to check before a d
 resources: { schemas: { raw: { name: raw, catalog_name: "\${var.c}" } } }
 targets: { dev: {}, prod: { variables: { c: ${catalog} } } }
 `;
-  const { changes, settings, more } = await changedBundle(bundle("one"), bundle("two"), { target: "dev" });
-  const text = changesAsText({ bundleName: "shop", comparedWith: "main", target: "dev", allTargets: 2, changes, settings, more, notes: [], noChanges: "No settings changed" });
-  expect(text.split("\n").at(-1)).toBe("- Target prod has 1 more change, 1 to check before you deploy");
+  expect(copiedText(await changedBundle(bundle("one"), bundle("two"), { target: "dev" }), { target: "dev", noChanges: "No changes here" })).toBe(`**Changes in shop**, target dev. No changes here. Compared with where your branch left main (c).
+
+**Target prod: 1 more change**
+
+- schema raw: catalog_name changed: ~~one~~ → two, from variable c (\`databricks.yml:2\`). The next deploy may delete and recreate this schema.
+- variable c changed: ~~one~~ → two, used by 1 resource (\`databricks.yml:3\`)`);
 });
 
 test("a text with several lines stays in its bullet", async () => {
   const text = (description: string) => job(`description: ${JSON.stringify(description)}`);
-  const { changes } = await changedBundle(text("Loads sales\n# Owner\nme\n"), text("Loads sales\r\n\r\n- daily\n"));
-  const message = "a: b\n# c";
-  const copied = changesAsText({ bundleName: "b", comparedWith: "main", target: null, allTargets: 2, changes, settings: [], more: [], notes: [{ text: message, files: [] }], noChanges: "" });
-  expect(copied.split("\n").slice(2)).toEqual(["- job nightly: description changed: ~~Loads sales # Owner me~~ → Loads sales - daily", "", "Not compared:", "", "- a: b # c"]);
+  const loads = await changedBundle(text("Loads sales\n# Owner\nme\n"), text("Loads sales\r\n\r\n- daily\n"));
+  expect(copiedLines(loads, { notes: [{ text: "a: b\n# c", files: [] }] })).toEqual(["**Changes**", "- **job nightly**: description changed: ~~Loads sales # Owner me~~ → Loads sales - daily (`databricks.yml:1`)", "**Not compared**", "- a: b # c"]);
   expect(said((await changedBundle(text("\n"), text("x"))).changes, 2)).toEqual(['job nightly: description changed: ~~"\\n"~~ → x']);
 });
 
@@ -746,8 +753,9 @@ resources:
       tasks: [{ task_key: "${secret}", notebook_task: { notebook_path: n } }, { task_key: b, depends_on: [{ task_key: "${secret}" }], notebook_task: { notebook_path: n } }]
     other: { tasks: [{ task_key: "t-\${var.key}", notebook_task: { notebook_path: n } }, { task_key: c, depends_on: [{ task_key: "t-\${var.key}" }], notebook_task: { notebook_path: n } }] }
 ${TARGETS}`;
-  const { diff, drawn, changes, graph, overview } = await changedBundle(bundle("sentinel-old"), bundle("sentinel-new"), { target });
-  const text = changesAsText({ bundleName: "b", comparedWith: "main", target, allTargets: 2, changes, settings: [], more: [], notes: [], noChanges: "" });
+  const secret = await changedBundle(bundle("sentinel-old"), bundle("sentinel-new"), { target });
+  const { diff, drawn, changes, graph, overview } = secret;
+  const text = copiedText(secret, { target });
   expect(JSON.stringify([diff, drawn, changes, graph, text, [...overview.links], overview.overview])).not.toMatch(/sentinel/);
   const tasks = changes.filter(({ whole, taskId }) => whole && taskId?.startsWith("resources.jobs.nightly."));
   expect(tasks.map(({ change }) => change)).toEqual(["removed", "added"]);
@@ -810,15 +818,17 @@ resources:
   volumes: { ${volumes.map((key) => `${key}: { name: ${key}, catalog_name: "\${resources.schemas.raw.catalog_name}", schema_name: raw }`).join(", ")} }
 targets: { dev: {}, prod: {} }
 `;
-  const texts = (changes: Parameters<typeof checksOf>[0]) => changesAsText({ bundleName: "shop", comparedWith: "main", target: null, allTargets: 2, changes, settings: [], more: [], notes: [], noChanges: "" }).split("\n").slice(2);
 
   test("is told, with what it follows, and is no edit", async () => {
-    const { changes } = await changedBundle(bundle("one", ["files"]), bundle("two", ["files"]));
+    const follows = await changedBundle(bundle("one", ["files"]), bundle("two", ["files"]));
+    const { changes } = follows;
     expect(countEdits(changes)).toBe(2);
-    expect(texts(changes)).toEqual([
-      "- schema raw: catalog_name changed: ~~one~~ → two. The next deploy may delete and recreate this schema.",
-      "- volume files: catalog_name changed: ~~one~~ → two, from schema raw. The next deploy may delete and recreate this volume.",
-      "- schema raw: comment changed: ~~one~~ → two",
+    expect(copiedLines(follows, { settings: [] })).toEqual([
+      "**Check before you deploy**",
+      "- schema raw: catalog_name changed: ~~one~~ → two (`databricks.yml:3`). The next deploy may delete and recreate this schema.",
+      "- volume files: catalog_name changed: ~~one~~ → two, from schema raw (`databricks.yml:4`). The next deploy may delete and recreate this volume.",
+      "**Changes**",
+      "- **schema raw**: comment changed: ~~one~~ → two (`databricks.yml:3`)",
     ]);
     const files = changes.filter(({ owner }) => owner === "resources.volumes.files");
     expect(markOf(changes, files, "resources.volumes.files")).toEqual({ count: 0, via: "via raw", tag: "may be recreated", isNew: false, gone: false });
@@ -828,9 +838,9 @@ targets: { dev: {}, prod: {} }
   });
 
   test("several of them are one warning", async () => {
-    const { changes } = await changedBundle(bundle("one", ["a", "b", "d"]), bundle("two", ["a", "b", "d"]));
-    expect(checksOf(changes)).toMatchObject([{ owner: "resources.schemas.raw" }, { cause: "schema raw", variables: [], does: "mayBeRecreated", isAlike: { words: true, values: true }, boxes: ["resources.volumes.a", "resources.volumes.b", "resources.volumes.d"] }]);
-    expect(texts(changes)[1]).toBe("- schema raw: catalog_name changed: ~~one~~ → two. The next deploy may delete and recreate 3 volumes (a, b, d).");
+    const follows = await changedBundle(bundle("one", ["a", "b", "d"]), bundle("two", ["a", "b", "d"]));
+    expect(checksOf(follows.changes)).toMatchObject([{ owner: "resources.schemas.raw" }, { cause: "schema raw", variables: [], does: "mayBeRecreated", isAlike: { words: true, values: true }, boxes: ["resources.volumes.a", "resources.volumes.b", "resources.volumes.d"] }]);
+    expect(copiedLines(follows)).toContain("- schema raw: catalog_name changed: ~~one~~ → two. The next deploy may delete and recreate 3 volumes (a, b and d).");
   });
 
   test("with an edited variable behind all of it, there is one warning for the variable", async () => {
