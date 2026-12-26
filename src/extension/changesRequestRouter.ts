@@ -61,6 +61,8 @@ export function routeChangesRequest(raw: unknown, handlers: ChangesHandlers): vo
     case "copyChanges":
       if (typeof request.markdown === "string") handlers.copyChanges({ type, markdown: request.markdown });
       return;
+    case "copyReport":
+      return handlers.copyReport({ type });
     case "contextMenuSelection":
       if (typeof request.text === "string") handlers.contextMenuSelection({ type, text: request.text });
       return;

@@ -139,7 +139,9 @@ It compares the files on your disk, saved but not necessarily committed, with wh
 - **Bundle settings** come first in the changes after that: everything outside the resources, such as a variable, a workspace folder, `run_as`, `permissions`, `sync`, or a target that is new or gone. Each has its old and new value and its line. A variable and the bundle's name also list the resources that use them. When a change to the bundle's name, `root_path` or `state_path` moves the folder where the Databricks CLI keeps its record of what it deployed, the row says that a deploy may create a second copy. A changed `include` list has no row: what it brings in or leaves out shows as resources.
 - **Other changes** are those of each resource. With more than ten changed resources, each gets one line; click it to see its changes.
 - Click a file and line to open it. A line that is gone opens in the old version, which is read-only. What changed inside a code file is only in its diff.
-- **Copy changes** copies what is in view as Markdown.
+- **Copy changes** is a menu, and both texts are Markdown:
+  - **Short summary**: what is in view now, so only the open job or the picked kind of change when there is one. It starts with what to check before you deploy, then has each change with its old and new value and its file and line. An old name that is still used comes with every resource that has it and what to write there. For Slack, Teams or Jira, which don't draw diagrams.
+  - **Full report**: the whole bundle, whatever is in view, with a graph of the changed tasks of each job. It is what [the `changes` command](https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/cli/README.md#what-a-pull-request-changes) writes. Paste it into GitHub or GitLab.
 
 A bundle you moved to another folder on your branch isn't compared. The tab says where it may have moved from, so check for resources you removed: by default a deploy goes by the bundle's name, not its folder in the repository, and may delete them.
 

@@ -1,0 +1,3 @@
+Added
+
+- **Copy changes in Bundle Changes is a menu: a short summary or the full report** ([#1267](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/1267)). **Short summary** has what is in view, for a chat or a ticket. **Full report** has the whole bundle with a graph of the changed tasks, for a pull request, and is what `databricks-bundle-inspector changes` writes. Both give the file and line of each change. After a rename, both name every resource that still has the old name and what to write there. Text from the bundle stays text when you paste it into GitHub: a value such as `@name` or `#12` mentions no one and links to nothing.

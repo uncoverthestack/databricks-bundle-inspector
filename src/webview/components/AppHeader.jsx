@@ -239,7 +239,7 @@ export default function AppHeader({
           </button>
         )}
         {onCopyReviewSummary && onCopyReviewReport ? (
-          <CopyReviewMenu onCopySummary={onCopyReviewSummary} onCopyReport={onCopyReviewReport} />
+          <CopyMenu name={copyWords} words={changes ? COPY_CHANGES_WORDS : COPY_REVIEW_WORDS} onCopySummary={onCopyReviewSummary} onCopyReport={onCopyReviewReport} />
         ) : (
           onCopyReviewSummary && (
             <button
@@ -300,12 +300,21 @@ const COPY_BUTTON =
 // target are cut (issues 551, 553). The tooltip still names it.
 const COPY_LABEL = "hidden lg:inline";
 
+const COPY_REVIEW_WORDS = {
+  summary: "Problems labelled as errors or warnings. For Slack, Teams or Jira.",
+  report: "Adds a picture of the job and tables. Paste into GitHub or GitLab.",
+};
+const COPY_CHANGES_WORDS = {
+  summary: "What is in view now. For Slack, Teams or Jira.",
+  report: "The whole bundle, with graphs of the changed jobs. Paste into GitHub or GitLab.",
+};
+
 /**
- * Copy review, as a menu: the short summary, or the full report with the task graph.
+ * Copy review or Copy changes, as a menu: the short summary, or the full report with the task graph.
  * Shown only when both actions exist.
- * @param {{ onCopySummary: () => void, onCopyReport: () => void }} props
+ * @param {{ name: string, words: { summary: string, report: string }, onCopySummary: () => void, onCopyReport: () => void }} props
  */
-function CopyReviewMenu({ onCopySummary, onCopyReport }) {
+function CopyMenu({ name, words, onCopySummary, onCopyReport }) {
   const [open, setOpen] = useState(false);
   const menu = useRef(/** @type {HTMLDivElement | null} */ (null));
   useEffect(() => {
@@ -331,12 +340,12 @@ function CopyReviewMenu({ onCopySummary, onCopyReport }) {
         onClick={() => setOpen((value) => !value)}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label="Copy review"
-        title="Copy review"
+        aria-label={name}
+        title={name}
         className={COPY_BUTTON}
       >
         <ClipboardCopy size={13} />
-        <span className={COPY_LABEL}>Copy review</span>
+        <span className={COPY_LABEL}>{name}</span>
         <ChevronDown size={12} />
       </button>
       {open && (
@@ -349,14 +358,14 @@ function CopyReviewMenu({ onCopySummary, onCopyReport }) {
               <span className="font-medium">Short summary</span>
               <MarkdownTag />
             </span>
-            <span className="block text-fg-soft">Problems labelled as errors or warnings. For Slack, Teams or Jira.</span>
+            <span className="block text-fg-soft">{words.summary}</span>
           </button>
           <button type="button" role="menuitem" onClick={() => choose(onCopyReport)} className={MENU_ITEM}>
             <span className="flex items-center justify-between gap-2">
               <span className="font-medium">Full report</span>
               <MarkdownTag />
             </span>
-            <span className="block text-fg-soft">Adds a picture of the job and tables. Paste into GitHub or GitLab.</span>
+            <span className="block text-fg-soft">{words.report}</span>
           </button>
         </div>
       )}

@@ -9,7 +9,7 @@ import { compareToDraw, type Compared, type CompareOptions } from "../bundle/dif
 import { versionToDraw } from "../bundle/diff/drawnVersion.js";
 import { commitOf, lastCommit } from "../bundle/diff/gitVersions.js";
 import { SecretNames, secretTexts } from "../bundle/diff/secretNames.js";
-import type { BundleChanges, ChangesReport } from "./changesMarkdown.js";
+import type { BundleChanges, ChangesReport } from "../bundle/diff/words/changesMarkdown.js";
 import { displayPath } from "./discover.js";
 
 export type ChangesOutcome =

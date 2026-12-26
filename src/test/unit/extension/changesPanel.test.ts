@@ -105,10 +105,11 @@ jest.mock("../../../bundle/diff/compareWithGit.js", () => ({
   compareToDraw: ({ branch, commit }: { branch?: string; commit?: string }) => {
     mockCompared.push({ ...(branch ? { branch } : {}), ...(commit ? { commit } : {}) });
     const changes = [{ location: { version: "old", file: "a.yml", line: 2, column: 1 } }, { location: { version: "new", file: "nb.ipynb", line: 3, column: 1 } }];
-    return Promise.resolve({ diff: { status: "compared", targets: [], changes, settings: [], notAnalyzed: [] }, versions: {}, oldCommit: "HEAD" });
+    return Promise.resolve({ diff: { status: "compared", base: { commit: "0123456789" }, targets: [], changes, settings: [], files: [], wires: [], preview: { changes: [], settings: [], wires: [] }, notAnalyzed: [] }, versions: {}, oldCommit: "HEAD" });
   },
 }));
-jest.mock("../../../bundle/diff/drawChanges.js", () => ({ drawChanges: () => Promise.resolve({}) }));
+jest.mock("../../../bundle/diff/drawChanges.js", () => ({ drawChanges: () => mockDrawn() }));
+let mockDrawn = (): Promise<unknown> => Promise.resolve({ now: { config: { bundle: { name: "shop" } } }, old: {} });
 
 import { branchStart } from "../../../bundle/diff/gitVersions.js";
 import { ChangesPanel } from "../../../extension/changesPanel.js";
@@ -146,6 +147,7 @@ function changesPanel() {
   const picked: Record<string, PickedBranch | undefined> = {};
   const panel = new ChangesPanel({
     extensionUri: {} as never,
+    version: "1.2.3",
     cliPath: () => undefined,
     branchStart,
     pickedBranch: (root) => picked[root],
@@ -193,6 +195,20 @@ describe("the tab", () => {
     await panel.pickBranch(root);
     await until(() => mockCompared.length === 2 && lastState() === "compared");
     expect([mockCompared[1], picked[root], mockPanels[0]!.revealed]).toEqual([{}, undefined, 1]);
+    panel.dispose();
+  });
+
+  test("copies the report, and says why when it can't", async () => {
+    const { panel, root } = changesPanel();
+    await panel.open(root);
+    const { ask } = mockPanels[0]!;
+    ask({ type: "copyReport" });
+    await until(() => mockShown.some(({ command }) => command === "warning"));
+    expect(mockShown).toContainEqual({ command: "warning", args: ["Could not copy the report: there is no comparison yet."] });
+    await until(() => lastState() === "compared");
+    ask({ type: "copyReport" });
+    await until(() => mockShown.some(({ command }) => command === "copy"));
+    expect(mockShown.find(({ command }) => command === "copy")!.args[0]).toMatch(/^## Bundle changes[\s\S]*Databricks Bundle Inspector 1\.2\.3\.<\/sub>\n$/);
     panel.dispose();
   });
 

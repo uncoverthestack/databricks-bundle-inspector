@@ -158,6 +158,8 @@ export interface DeployCheck {
   /** The words on the box, when a deploy may delete something, or stop. */
   tag?: string;
   text: string;
+  /** The same without who still uses an old name, for text that names each of `places`. */
+  warns: string;
   /** What the next deploy may do because of it, when that is all there is to say. */
   does?: DeployDoes;
   /** Where the old name still is, and the line to write there when the comparison knows it. */
@@ -226,6 +228,7 @@ function checkOf(change: BundleChange, kind: string, now: ParsedBundleConfig): D
   if (warning && sameSettingsAs !== undefined) {
     sentences.push(`${sameSettingsAs} has the same settings, so this may be a rename. To keep the same ${kind}, keep the key ${resource.key}.`);
   }
+  const warns = sentences.join(" ");
   const renamed = path.length === 1 && path[0] === "name" && change.change !== "removed";
   const places = oldNameIn.map((place) => {
     // Only when the setting is that name and nothing else: a longer text needs more than the reference.
@@ -244,7 +247,7 @@ function checkOf(change: BundleChange, kind: string, now: ParsedBundleConfig): D
     sentences.push(`${who} the old name.${followed ? " To follow the rename, write:" : ""}`);
   }
   if (sentences.length === 0) return undefined;
-  return { ...(warning ? { tag: DEPLOY_DOES[warning].tag } : {}), text: sentences.join(" "), ...(warning && sentences.length === 1 ? { does: warning } : {}), places };
+  return { ...(warning ? { tag: DEPLOY_DOES[warning].tag } : {}), text: sentences.join(" "), warns, ...(warning && sentences.length === 1 ? { does: warning } : {}), places };
 }
 
 /** Where a change is written, and in which targets. */
@@ -560,9 +563,9 @@ export function checksOf(changes: readonly PlacedChange[]): (PlacedChange | Join
   });
 }
 
-/** Such as `The next deploy may delete and recreate 8 schemas and 2 volumes.` */
-export const joinedWords = ({ does, kinds }: JoinedCheck, withNames = false): string =>
-  DEPLOY_DOES[does].says(listed(kinds.map(({ kind, resources }) => `${plural(resources.length, kind)}${withNames ? ` (${resources.map(({ ownerKey }) => ownerKey).join(", ")})` : ""}`)));
+/** Such as `The next deploy may delete and recreate 8 schemas and 2 volumes.`, with the names when `listNames` says how to list them. */
+export const joinedWords = ({ does, kinds }: JoinedCheck, listNames?: (names: readonly string[]) => string): string =>
+  DEPLOY_DOES[does].says(listed(kinds.map(({ kind, resources }) => `${plural(resources.length, kind)}${listNames ? ` (${listNames(resources.map(({ ownerKey }) => ownerKey))})` : ""}`)));
 
 /**
  * The edits to list resource by resource, below what to check first: the same one in three or more

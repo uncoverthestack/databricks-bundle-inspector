@@ -47,4 +47,6 @@ export type ChangesRequest =
   /** The old and new text of a file side by side. */
   | { type: "openDiff"; file: string }
   | { type: "copyChanges"; markdown: string }
+  /** The report on the whole bundle, which the extension writes. */
+  | { type: "copyReport" }
   | { type: "contextMenuSelection"; text: string };

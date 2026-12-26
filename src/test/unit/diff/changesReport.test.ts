@@ -1,7 +1,8 @@
 import { describe, expect, test } from "@jest/globals";
 import type { ChangedFile } from "../../../bundle/diff/bundleDiff.js";
-import { mermaidText } from "../../../cli/changesGraph.js";
-import { changesMarkdown, LONGEST_REPORT, type BundleChanges } from "../../../cli/changesMarkdown.js";
+import { mermaidText } from "../../../bundle/diff/words/changesGraph.js";
+import { LONGEST_TEXT } from "../../../bundle/diff/words/changeLines.js";
+import { changesMarkdown, type BundleChanges } from "../../../bundle/diff/words/changesMarkdown.js";
 import { neutraliseCommands } from "../../../cli/formats.js";
 import { changedBundle } from "../../changedBundle.js";
 
@@ -29,12 +30,12 @@ Compared with \`main\` (c): **8 changes** in 2 resources. No changes found in 1 
 
 **Check before you deploy**
 
-- volume ~~files~~ removed. The next deploy may delete this volume.
+- volume ~~files~~ removed (was at \`databricks.yml:2\`). The next deploy may delete this volume.
 
 | Resource | Changes |
 | --- | --- |
 | job nightly | 7 changes |
-| volume files | removed |
+| volume files | removed (was at \`databricks.yml:2\`) |
 
 <details open><summary><b>job nightly</b>: 7 changes</summary>
 
@@ -52,12 +53,12 @@ flowchart LR
   classDef removed stroke:#cf222e,stroke-width:3px,stroke-dasharray:5
 \`\`\`
 
-- task load: max\\_retries added: 2
-- task clean: no longer waits for task ~~load~~
-- task clean: timeout\\_seconds added: 60
-- task ~~export~~ removed
-- task check added
-- max\\_concurrent\\_runs added: 3
+- task load: max_retries added: 2 (\`databricks.yml:2\`)
+- task clean: no longer waits for task ~~load~~ (was at \`databricks.yml:2\`)
+- task clean: timeout_seconds added: 60 (\`databricks.yml:2\`)
+- task ~~export~~ removed (was at \`databricks.yml:2\`)
+- task check added (\`databricks.yml:2\`)
+- max_concurrent_runs added: 3 (\`databricks.yml:2\`)
 - task load: load.py changed, 4 lines added, 1 removed
 
 </details>
@@ -73,25 +74,25 @@ flowchart LR
   test("a bundle without a job has no graph, and every change in it", async () => {
     const text = await report(bundle("schemas: { a: { name: a, catalog_name: c, comment: one } }, dashboards: { d: { display_name: d, warehouse_id: w, file_path: ./d.lvdash.json } }"), bundle("schemas: { a: { name: a, catalog_name: c, comment: two } }, dashboards: { d: { display_name: d, warehouse_id: x, file_path: ./d.lvdash.json } }"));
     expect(graphsIn(text)).toEqual([]);
-    expect(linesWith(text, "| ")).toEqual(["| Resource | Changes |", "| --- | --- |", "| schema a | comment changed: ~~one~~ → two |", expect.stringMatching(/^\| dashboard d \| warehouse.*~~w~~ → x \|$/)]);
+    expect(linesWith(text, "| ")).toEqual(["| Resource | Changes |", "| --- | --- |", "| schema a | comment changed: ~~one~~ → two (`databricks.yml:2`) |", "| dashboard d | warehouse_id changed: ~~w~~ → x (`databricks.yml:2`) |"]);
   });
 
   test("one shared cluster of a thousand tasks is one line, and says how many use it", async () => {
     const tasks = Array.from({ length: 1000 }, (_, index) => task(`t${index}`, "job_cluster_key: main", index > 0 ? `t${index - 1}` : ""));
     const at = (workers: number) => bundle(job(tasks, `job_clusters: [{ job_cluster_key: main, new_cluster: { num_workers: ${workers} } }], `));
     const text = await report(at(2), at(8));
-    expect(linesWith(text, "num")).toEqual(["| job nightly | cluster main: num\\_workers changed: ~~2~~ → 8, used by 1000 tasks |"]);
+    expect(linesWith(text, "num")).toEqual(["| job nightly | cluster main: num_workers changed: ~~2~~ → 8, used by 1000 tasks (`databricks.yml:2`) |"]);
     expect([graphsIn(text), text.length < 1000]).toEqual([[], true]);
   }, 30_000);
 
   test("a commit that touches every task says the same change once, and leaves the graph out with the reason", async () => {
     const all = (more: (index: number) => string) => bundle(job(Array.from({ length: 60 }, (_, index) => task(`t${index}`, more(index), index > 0 ? `t${index - 1}` : ""))));
     const same = await report(all(() => ""), all(() => "max_retries: 2"));
-    expect(linesWith(same, "max")).toEqual(["| job nightly | 60 tasks (t0, t1, t2, t3, t4 and 55 more): max\\_retries added: 2 |"]);
+    expect(linesWith(same, "max")).toEqual(["| job nightly | 60 tasks (t0, t1, t2, t3, t4, t5, t6, t7, t8, t9 and 50 more): max_retries added: 2 |"]);
     const each = await report(all(() => ""), all((index) => `max_retries: ${index + 1}, timeout_seconds: 60`));
     expect(linesWith(each, "No graph here")).toEqual(["No graph here: with its 60 tasks, the graphs of this report would have more than 30."]);
     expect(linesWith(each, "- task t")).toHaveLength(39);
-    expect(linesWith(each, "timeout")).toEqual(["- 60 tasks (t0, t1, t2, t3, t4 and 55 more): timeout\\_seconds added: 60"]);
+    expect(linesWith(each, "timeout")).toEqual(["- 60 tasks (t0, t1, t2, t3, t4, t5, t6, t7, t8, t9 and 50 more): timeout_seconds added: 60"]);
     expect([linesWith(each, " more"), graphsIn(each)]).toEqual([expect.arrayContaining(["- and 21 more"]), []]);
   });
 
@@ -110,17 +111,16 @@ flowchart LR
     const text = await report(at("one"), at("two"));
     expect(text).toContain("**1 change** in 8 resources.");
     expect(linesWith(text, "variable catalog")).toEqual([
-      "- variable catalog: catalog\\_name changed: ~~one~~ → two. The next deploy may delete and recreate 6 schemas and 1 volume. (s0, s1, s2, s3, s4 and 2 more)",
-      "- pipeline p: catalog changed: ~~one~~ → two, from variable catalog. The next deploy may delete and recreate this pipeline.",
-      "- variable catalog changed: ~~one~~ → two, used by 8 resources",
-    ].filter((line) => text.includes(line)));
+      "- variable catalog: catalog_name changed: ~~one~~ → two. The next deploy may delete and recreate 6 schemas (s0, s1, s2, s3, s4 and s5) and 1 volume (v).",
+      "- variable catalog changed: ~~one~~ → two, used by 8 resources (`databricks.yml:2`)",
+    ]);
     expect(linesWith(text, "| ")).toEqual([]);
   });
 
   test("the same edit in three resources is one line, not three rows", async () => {
     const at = (more: string) => bundle(`jobs: { ${["a", "b", "c"].map((key) => `${key}: { name: ${key}${more} }`).join(", ")} }`);
     const text = await report(at(""), at(", max_concurrent_runs: 2"));
-    expect(linesWith(text, "max")).toEqual(["- 3 jobs (a, b and c): max\\_concurrent\\_runs added: 2"]);
+    expect(linesWith(text, "max")).toEqual(["- 3 jobs (a, b and c): max_concurrent_runs added: 2"]);
     expect(linesWith(text, "| ")).toEqual([]);
   });
 
@@ -128,7 +128,7 @@ flowchart LR
     const at = (runs: string) => `bundle: { name: shop }\nresources: { jobs: { a: { name: a } } }\ntargets: { dev: {}, ${["test", "prod"].map((name) => `${name}: { resources: { jobs: { a: { ${runs} } } } }`).join(", ")} }\n`;
     const text = await report(at("max_concurrent_runs: 1"), at("max_concurrent_runs: 4"));
     expect(text).toContain("No changes here.");
-    expect(text).toContain("**Targets test and prod: 1 more change**\n\n- job a: max\\_concurrent\\_runs changed: ~~1~~ → 4\n");
+    expect(text).toContain("**Targets test and prod: 1 more change**\n\n- job a: max_concurrent_runs changed: ~~1~~ → 4 (`databricks.yml:3`)\n");
   });
 
   test("what a deploy to one target may delete is said there too, also when only its variable changed", async () => {
@@ -140,16 +140,16 @@ resources:
   jobs: { a: { name: a, tags: { catalog: "\${var.catalog}" } } }
 targets: { dev: {}, prod: { variables: { catalog: ${catalog} }, resources: { jobs: { a: { max_concurrent_runs: ${runs} } } } } }
 `;
-    const variable = "- variable catalog changed: ~~old~~ → new, used by 3 resources";
-    const check = "- variable catalog: catalog\\_name changed: ~~old~~ → new. The next deploy may delete and recreate 1 schema and 1 volume. (raw and files)";
+    const variable = "- variable catalog changed: ~~old~~ → new, used by 3 resources (`databricks.yml:7`)";
+    const check = "- variable catalog: catalog_name changed: ~~old~~ → new. The next deploy may delete and recreate 1 schema (raw) and 1 volume (files).";
     expect(await report(at("old"), at("new"))).toContain(`**Target prod: 1 more change**\n\n${check}\n${variable}\n\n`);
     // Beside an edit made by hand too, and that one is told once.
-    expect(await report(at("old"), at("new", 4))).toContain(`**Target prod: 2 more changes**\n\n${check}\n${variable}\n- job a: max\\_concurrent\\_runs changed: ~~1~~ → 4\n\n`);
+    expect(await report(at("old"), at("new", 4))).toContain(`**Target prod: 2 more changes**\n\n${check}\n${variable}\n- job a: max_concurrent_runs changed: ~~1~~ → 4 (\`databricks.yml:7\`)\n\n`);
   });
 
   test("a warning in one target that has no variable behind it is told once", async () => {
     const at = (catalog: string) => `bundle: { name: shop }\nresources: { schemas: { raw: { name: raw, catalog_name: dev_cat } } }\ntargets: { dev: {}, prod: { resources: { schemas: { raw: { catalog_name: ${catalog} } } } } }\n`;
-    expect(linesWith(await report(at("old"), at("new")), "catalog")).toEqual(["- schema raw: catalog\\_name changed: ~~old~~ → new. The next deploy may delete and recreate this schema."]);
+    expect(linesWith(await report(at("old"), at("new")), "catalog")).toEqual(["- schema raw: catalog_name changed: ~~old~~ → new (`databricks.yml:3`). The next deploy may delete and recreate this schema."]);
   });
 
   test("text from a bundle stays text", async () => {
@@ -173,13 +173,13 @@ targets: { dev: {}, prod: { variables: { catalog: ${catalog} }, resources: { job
     const many = (value: string) => bundle(`volumes: { ${value === "a" ? "gone: { name: g, catalog_name: c, schema_name: s }, " : ""}keep: { name: k, catalog_name: c, schema_name: s } }, jobs: { ${Array.from({ length: 12 }, (_, index) => `j${index}: { tasks: [${Array.from({ length: 20 }, (__, at) => task(`t${at}`, `description: ${value}${index}${at}${long}`)).join(", ")}] }`).join(", ")} }`);
     const one = await compared(many("a"), many("b"), [], { path: "x" });
     const text = written(one);
-    expect(text.length).toBeLessThanOrEqual(LONGEST_REPORT);
+    expect(text.length).toBeLessThanOrEqual(LONGEST_TEXT);
     expect(text).toContain("The next deploy may delete this volume.");
     expect(text).toMatch(/The details of \d+ more resources are left out: the report would be too long for a comment\./);
     expect(text.match(/<details/g)!.length).toBe(text.match(/<\/details>/g)!.length);
     // Hundreds of such bundles: still one report that fits, and says where it stops.
     const all = written(...Array.from({ length: 250 }, () => one));
-    expect(all.length).toBeLessThanOrEqual(LONGEST_REPORT);
+    expect(all.length).toBeLessThanOrEqual(LONGEST_TEXT);
     expect(all).toContain("The report was too long and stops here.");
   });
 

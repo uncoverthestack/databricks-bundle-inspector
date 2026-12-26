@@ -6,7 +6,8 @@ import { resolveExpressionForPreview } from "../../bundle/targetResolution.js";
 import type { ChangesMessage } from "../../shared/changesMessages.js";
 import { needsBranch } from "../../shared/comparedWith.js";
 import { moreIn, placeChanges, scopeOf, type MoreInTarget, type PlacedChange } from "../../bundle/diff/words/bundleChanges.js";
-import { placeSettings, type PlacedSetting } from "../../bundle/diff/words/bundleSettings.js";
+import { placeSettings, settingsBehind, type PlacedSetting } from "../../bundle/diff/words/bundleSettings.js";
+import type { ChangeKind } from "../../bundle/diff/words/changeWords.js";
 import { mergeGraphs, mergeOverviews, type ChangedGraph, type ChangedOverview } from "./changedDrawing.js";
 import { displayResolvedValue } from "./headerItems.js";
 
@@ -62,6 +63,18 @@ export interface PlacedOnDrawing {
   merged: ChangedGraph;
   /** A name as the inspector shows it, with the target's values filled in. */
   resolveName: (value: string) => string;
+}
+
+/** The changes of one kind, or all of them. What the bundle's settings changed by themselves is shown with them. */
+export function ofKind({ changes, settings }: Omit<MoreInTarget, "target">, kind: ChangeKind | "all"): Omit<MoreInTarget, "target"> {
+  if (kind === "all") return { changes, settings };
+  const shown = changes.filter((change) => (kind === "settings" ? change.onlyVariables === true : change.layer === kind));
+  return { changes: shown, settings: kind === "settings" ? settings : settingsBehind(settings, shown) };
+}
+
+/** The same for what the other targets have on top, without the targets that have none of that kind. */
+export function moreOfKind(more: readonly MoreInTarget[], kind: ChangeKind | "all"): MoreInTarget[] {
+  return more.map((item) => ({ target: item.target, ...ofKind(item, kind) })).filter(({ changes, settings }) => changes.length + settings.length > 0);
 }
 
 /** The changes of one target on the drawing of both versions. */

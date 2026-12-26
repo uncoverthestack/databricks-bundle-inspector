@@ -69,15 +69,15 @@ Compared with `main` (1d0c774): **3 changes** in 2 resources. No changes found i
 
 **Check before you deploy**
 
-- volume ~~raw\_files~~ removed. The next deploy may delete this volume.
+- volume ~~raw_files~~ removed (was at `resources/data.yml:12`). The next deploy may delete this volume.
 
 | Resource | Changes |
 | --- | --- |
 | job nightly | 2 changes |
-| volume raw\_files | removed |
+| volume raw_files | removed (was at `resources/data.yml:12`) |
 ```
 
-Below the table, each job has its changes one by one, also those of notebooks and other files its tasks use, and a graph of the changed tasks with the tasks before and after them. A setting that differs for one target is listed under that target, below what a deploy to it may delete or create again. What the report can't compare, such as jobs defined in Python, is listed at the end.
+Below the table, each job has its changes one by one with their file and line, also those of notebooks and other files its tasks use, and a graph of the changed tasks with the tasks before and after them. A setting that differs for one target is listed under that target, below what a deploy to it may delete or create again. What the report can't compare, such as jobs defined in Python, is listed at the end.
 
 To put it on the summary page of every pull request's run:
 

@@ -94,7 +94,7 @@ async function checkout(origin: GitRepository, sha: string, depth: number): Prom
 }
 
 /** The report of the pull request above: its own change, and not the one made on the base since. */
-const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name changed: ~~one~~ → renamed \|\n/;
+const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name changed: ~~one~~ → renamed \(`databricks\.yml:\d+`\) \|\n/;
 
 (hasDiff ? describe : describe.skip)(`the report on a pull request (${databricksCli})`, () => {
   test.concurrent.each([["main"], ["release"]])("two commits are enough, also when it is for branch %s", async (base) => {
@@ -201,7 +201,7 @@ const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name
     const me = await branch({ "etl_v1/databricks.yml": as("shop") }, { "etl_v1/databricks.yml": null, "teams/etl/databricks.yml": as("shop"), "teams/ml/databricks.yml": as("models") });
     const { code, stdout } = await changes(me.root);
     const [, etl, ml] = stdout.split(/^## Bundle changes: /m);
-    expect(etl).toContain("`teams/etl`\n\nThis bundle may have moved from etl\\_v1/databricks.yml. What changed in it isn't shown. Check for removed resources: the next deploy may delete them.\n");
+    expect(etl).toContain("`teams/etl`\n\nThis bundle may have moved from etl_v1/databricks.yml. What changed in it isn't shown. Check for removed resources: the next deploy may delete them.\n");
     expect(ml).toContain("This bundle is new: everything in it is added.");
     expect(code).toBe(0);
   });

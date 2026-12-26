@@ -1,6 +1,7 @@
 // @ts-check
 import { useState } from "react";
 import { causeWords, changedFiles, checksOf, countEdits, filesNamed, foldAlike, joinedWords, linesOf, onlyWords, resourceLines, variableWords } from "../../bundle/diff/words/bundleChanges";
+import { moreWords } from "../../bundle/diff/words/changeLines";
 import { KIND_WORDS, plural, sentenceOf } from "../../bundle/diff/words/changeWords";
 import { taskWords } from "../lib/overviewView";
 import { Before, LineCount, MoreButton, OldNew, OpenDiff } from "./ChangeBits";
@@ -276,9 +277,8 @@ export function MoreIn({ more, where = "", onTarget, row = false }) {
         return (
           <span key={target} className="flex flex-wrap items-center gap-x-2 text-xs text-fg-soft">
             <span className="min-w-0 wrap-anywhere">
-              <span className="font-semibold text-fg">{target}</span> has {plural(countEdits(changes, settings), "more change")}
-              {where}
-              {checks > 0 && `, ${checks} to check before you deploy`}
+              <span className="font-semibold text-fg">{target}</span> has {moreWords({ changes, settings }, where)}
+              {checks > 0 && countEdits(changes, settings) > 0 && `, ${checks} to check before you deploy`}
             </span>
             <button type="button" data-go-to-target={target} className={`ml-auto ${GO}`} onClick={() => onTarget(target)}>
               Show in {target} ›

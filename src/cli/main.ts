@@ -4,7 +4,7 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { HELP, parseCliArgs, type ChangesOptions, type CheckOptions } from "./args.js";
 import { changesIn, summaryFile } from "./changes.js";
-import { changesMarkdown } from "./changesMarkdown.js";
+import { changesMarkdown } from "../bundle/diff/words/changesMarkdown.js";
 import { checkBundles, findDatabricksCli } from "./check.js";
 import { discoverBundles } from "./discover.js";
 import { exitCodeFor, formatMarkdown, formatReport, neutraliseCommands } from "./formats.js";

@@ -39,7 +39,7 @@ const settle = async () => {
 const DEV = { name: "dev", ref: "refs/remotes/origin/dev", isOnServer: true };
 const MAIN: BranchStart = { current: "feat", branch: "main", ref: "refs/remotes/origin/main", leftIt: true, others: [DEV] };
 
-function start(options: { start?: BranchStart | undefined; picked?: Record<string, PickedBranch | undefined> } = { start: MAIN }) {
+function start(options: { start?: BranchStart | undefined; picked?: Record<string, PickedBranch | undefined> } = { start: MAIN }, drawing?: DrawnChanges) {
   const picked = options.picked ?? {};
   const sent: ChangesMessage[] = [];
   const comparisons: { options: CompareOptions; answer: (compared: Compared) => Promise<void>; break: (error: Error) => Promise<void> }[] = [];
@@ -52,7 +52,7 @@ function start(options: { start?: BranchStart | undefined; picked?: Record<strin
       }),
     draw: (_compared, _root, target) =>
       new Promise((resolve, reject) => {
-        drawings.push({ target, answer: () => (resolve({ target } as unknown as DrawnChanges), settle()), break: () => (reject(new Error("no drawing")), settle()) });
+        drawings.push({ target, answer: () => (resolve(drawing ?? ({ target } as unknown as DrawnChanges)), settle()), break: () => (reject(new Error("no drawing")), settle()) });
       }),
     branchStart: () => (options.start ? Promise.resolve(options.start) : Promise.reject(new Error("no git"))),
     pickedBranch: (root) => picked[root],
@@ -134,6 +134,80 @@ describe("what the tab is told", () => {
     said();
     session.replay();
     expect(said()).toEqual(["compared one null", "cannotCompare"]);
+  });
+});
+
+describe("the report on the bundle", () => {
+  const drawn = (name?: string) => ({ now: { config: { ...(name !== undefined ? { bundle: { name } } : {}), resources: {} } }, old: { resources: {} } }) as unknown as DrawnChanges;
+
+  test("there is none before a comparison worked, nor after another one was asked for", async () => {
+    const { session, comparisons } = start();
+    expect(await session.report("1.2.3")).toBeUndefined();
+    void session.open("/w/shop");
+    expect(await session.report("1.2.3")).toBeUndefined();
+    await comparisons[0]!.answer(works("one"));
+    expect(await session.report("1.2.3")).toBeUndefined();
+  });
+
+  test("it is of the whole bundle with no target applied, whatever target is in view", async () => {
+    const { session, comparisons, drawings } = start({ start: MAIN }, drawn("shop_bundle"));
+    void session.open("/w/shop");
+    await comparisons[0]!.answer({ ...works("0123456789"), cliVersion: "v1.33.0" });
+    await drawings[0]!.answer();
+    void session.selectTarget("prod");
+    await drawings[1]!.answer();
+    const text = await session.report("1.2.3");
+    expect(text).toMatch(/^## Bundle changes: shop\\?_bundle\n\nCompared with `main` \(0123456\): /);
+    expect(text).toContain("Databricks Bundle Inspector 1.2.3, Databricks CLI v1.33.0.</sub>");
+    // The preview was drawn already.
+    expect(drawings.map(({ target }) => target)).toEqual([undefined, "prod"]);
+  });
+
+  test("a bundle without a name has its folder's, and the last commit its number", async () => {
+    const { session, comparisons, drawings } = start({ start: MAIN }, drawn());
+    void session.open("/w/shop");
+    await comparisons[0]!.answer(works("one"));
+    await drawings[0]!.answer();
+    void session.compareWith({ choice: "lastCommit" });
+    await comparisons[1]!.answer(works("0123456789"));
+    await drawings[1]!.answer();
+    expect(await session.report("1.2.3")).toMatch(/^## Bundle changes: `shop`\n\nCompared with commit 0123456: /);
+  });
+
+  test("after a save that doesn't load it is the one the tab still shows, and says so", async () => {
+    const { session, comparisons, drawings } = start({ start: MAIN }, drawn("shop"));
+    void session.open("/w/shop");
+    await comparisons[0]!.answer(works("one"));
+    await drawings[0]!.answer();
+    void session.compareAgain();
+    expect(await session.report("1.2.3")).not.toContain("not the newest files");
+    await comparisons[1]!.answer(fails({ code: "notLoaded", version: "new", message: "yaml: bad" }));
+    expect(await session.report("1.2.3")).toMatch(/^## Bundle changes: shop\n\nFrom the last comparison that worked, not the newest files\. .+\n\nCompared with `main` \(one\)/);
+  });
+
+  test("a newer comparison that isn't drawn yet, or can't be, isn't in it", async () => {
+    const { session, comparisons, drawings } = start({ start: MAIN }, drawn("shop"));
+    void session.open("/w/shop");
+    await comparisons[0]!.answer(works("one"));
+    await drawings[0]!.answer();
+    void session.compareAgain();
+    await comparisons[1]!.answer(works("two"));
+    expect(await session.report("1.2.3")).toContain("Compared with `main` (one)");
+    await drawings[1]!.break();
+    const text = await session.report("1.2.3");
+    expect(text).toContain("Compared with `main` (one)");
+    expect(text).toContain("The inspector couldn't finish the comparison.");
+  });
+
+  test("a drawing that failed is tried again", async () => {
+    const { session, comparisons, drawings } = start({ start: MAIN }, drawn("shop"));
+    void session.open("/w/shop");
+    await comparisons[0]!.answer(works("one"));
+    await drawings[0]!.answer();
+    void session.selectTarget("prod");
+    await drawings[1]!.break();
+    void session.selectTarget("prod");
+    expect(drawings).toHaveLength(3);
   });
 });
 
