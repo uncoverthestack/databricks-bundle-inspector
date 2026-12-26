@@ -3,6 +3,7 @@
  * couldn't look at, apart from Issues, with no severity, each with what the user can do.
  */
 import { issueGroupName } from "../../bundle/issueLabels.js";
+import { issueLines } from "../../bundle/issueMessage.js";
 import {
   NOT_CHECKED_STEP_TEXT,
   notCheckedStep,
@@ -48,7 +49,7 @@ export function buildNotCheckedItems(
     .map(({ issue, tasks, isJoined }) => ({
       id: issue.id,
       group: issueGroupName(issue.kind),
-      title: withoutPickTarget(issue.detail ?? issue.title ?? ""),
+      title: withoutPickTarget(issueLines(issue).main ?? ""),
       subtitle: isJoined && tasks > 1 ? `${tasks} tasks` : issue.taskName,
       taskId: isJoined ? undefined : issue.taskId,
       severity: undefined,

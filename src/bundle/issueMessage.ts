@@ -9,6 +9,17 @@ export function issueMessage(issue: Pick<InspectorIssue, "title"> & { detail?: s
   return issue.detail ? `${title.replace(/\.$/, "")}: ${issue.detail}` : title;
 }
 
+/**
+ * The same two parts for a list, where the second line is small and cut at the edge. A title that
+ * is a sentence says what is wrong, so it comes first. One that is only a label, such as "File not
+ * found", comes after what it is about.
+ */
+export function issueLines(issue: { title?: string | undefined; detail?: string | undefined }): { main: string | undefined; other?: string } {
+  const { title, detail } = issue;
+  if (!title || !detail || title === detail) return { main: detail || title };
+  return /[.?]$/.test(title) ? { main: title, other: detail } : { main: detail, other: title };
+}
+
 /** The hint on a Databricks CLI diagnostic the inspector has no advice for: it adds nothing to the message. */
 export const GENERIC_FIX_HINT = "Review the Databricks CLI validation diagnostic.";
 

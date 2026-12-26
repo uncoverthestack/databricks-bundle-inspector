@@ -2,7 +2,7 @@
  * The list under Issues for a job, or for the whole bundle when there is no job.
  */
 import { issueGroupName } from "../../bundle/issueLabels.js";
-import { issueMessage } from "../../bundle/issueMessage.js";
+import { issueLines, issueMessage } from "../../bundle/issueMessage.js";
 import type { ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
 import { getCurrentJobTaskNodes, type GraphLike, type TaskIssue } from "./taskIssues.js";
 
@@ -51,16 +51,20 @@ export function buildIssueItems(
               ? jobTaskIds.has(issue.taskId)
               : issue.resourceId === jobNode.id || (withBundleWide && !issue.resourceId),
         )
-        .map((issue) => ({
+        .map((issue) => ({ issue, lines: issueLines(issue) }))
+        .map(({ issue, lines }) => ({
           id: issue.id,
           group: issueGroupName(issue.kind),
-          title: issue.detail ?? issue.title,
+          title: lines.main,
           // The note names its job in the title, so a second line would only repeat it.
           // A bundle-wide finding has no task name; repeating its title as the subtitle printed the message twice (#953).
           subtitle:
             issue.kind === "job_only_in_target"
               ? undefined
-              : (issue.taskName ?? (issue.title !== (issue.detail ?? issue.title) ? issue.title : undefined)),
+              : issue.taskName === undefined
+                ? lines.other
+                : // The group's name says what a label says, so only a detail goes after the task.
+                  [issue.taskName, lines.other === issue.detail ? lines.other : undefined].filter(Boolean).join(" · "),
           taskId: issue.taskId,
           severity: issue.severity,
           kind: "file",
