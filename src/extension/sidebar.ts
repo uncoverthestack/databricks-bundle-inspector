@@ -193,8 +193,8 @@ export interface ChangesRow extends ChildRow {
 }
 
 /** The row that opens the Bundle Changes tab (#1145). It counts nothing: comparing takes the CLI, and nobody asked yet. */
-export function changesRow({ start, picked, isOnPicked }: RowStart): ChangesRow {
-  const compared = comparedWith(picked ? questionFor(picked, isOnPicked === true, start) : { choice: "start" }, start);
+export function changesRow({ start, picked, onPicked }: RowStart): ChangesRow {
+  const compared = comparedWith(picked ? questionFor(picked, onPicked, start) : { choice: "start" }, start);
   const canPick = compared.others !== undefined || picked !== undefined || start?.ref !== undefined;
   if (needsBranch(compared)) {
     return { description: "pick a branch", tooltip: "This repository has no main or master branch. Click to pick the branch to compare this bundle with.", canPick };

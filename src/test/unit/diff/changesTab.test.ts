@@ -150,29 +150,49 @@ ${many(7, (index) => `  t${index}: { resources: { jobs: { own_${index}: { name: 
 
 describe("which branch the changes are on, and which one they are compared with", () => {
   const text = (name: string) => `resources: { schemas: { raw: { name: ${name}, catalog_name: shop } } }\ntargets: { dev: {} }\n`;
-  const picked: ComparedWith = { choice: "branch", branch: "example/work", current: "main", leftIt: false, onlyThere: { commits: 5, showsThere: true } };
-  /** The names drawn as branches, in order. */
+  const picked: ComparedWith = { choice: "branch", branch: "example/work", current: "main", leftIt: false, commitsAhead: 5 };
+  /** The names in sentences, drawn as branches, in order. */
   const branches = (html: string) => [...html.matchAll(/<span title="([^"]+)" data-branch-name/g)].map(([, name]) => name);
+  /** The names that open a list, with what a screen reader says of them. */
+  const buttons = (html: string) => [...html.matchAll(/<button[^>]*aria-label="([^"]*: (?:switch|compare)[^"]*)"/g)].map(([, label]) => label);
 
-  test("both are drawn as branches, and pointed at, the second says from which commit", async () => {
+  test("both open a list, and pointed at, the second says from which commit", async () => {
     const { html, words } = await opened(text("raw"), text("raw_v2"), {}, picked);
     expect(words).toContain("You are on main Compared with example/work 1 change.");
-    expect(branches(html)).toEqual(["main", "example/work"]);
-    expect(html).toContain('title="Compared with the last commit shared with example/work."');
-    // There are changes to look at here.
-    expect(words).not.toContain("Switch to");
+    expect(buttons(html)).toEqual(["main: switch to another branch", "example/work: compare with another branch"]);
+    expect(html).toContain('title="Compared with the last commit shared with example/work. Click to pick another branch."');
   });
 
-  test("with nothing changed here, one line says where the work is", async () => {
-    const { html, words } = await opened(text("raw"), text("raw"), {}, picked);
-    expect(words).toContain("No settings changed on main . example/work is 5 commits ahead for this bundle. Switch to it to see them.");
-    expect(branches(html)).toEqual(["main", "example/work", "main", "example/work"]);
-    expect((await opened(text("raw"), text("raw"), {}, { ...picked, onlyThere: { commits: 5, showsThere: false } })).words).toContain("Switch to it and compare it with main to see them.");
+  test("what the other branch has is one line and a way to see it, with changes here or without", async () => {
+    const none = await opened(text("raw"), text("raw"), {}, picked);
+    expect(none.words).toContain("No settings changed on main . example/work is 5 commits ahead for this bundle. Show what&#x27;s ahead ›");
+    expect(branches(none.html)).toEqual(["main", "example/work"]);
+    expect((await opened(text("raw"), text("raw_v2"), {}, picked)).words).toContain("1 change. example/work is 5 commits ahead for this bundle. Show what&#x27;s ahead ›");
+    const { commitsAhead: _, ...level } = picked;
+    const plain = await opened(text("raw"), text("raw"), {}, level);
+    expect([plain.words.includes("No settings changed."), plain.html.includes("data-is-ahead")]).toEqual([true, false]);
+  });
+
+  test("shown, a strip says whose changes they are, and nothing calls them yours to deploy", async () => {
+    const { commitsAhead: _, ...rest } = picked;
+    // Another catalog: the schema may be recreated.
+    const { html, words } = await opened(text("raw"), text("raw").replace("catalog_name: shop", "catalog_name: store"), {}, { ...rest, showsAhead: true });
+    expect(words).toContain("Ahead on example/work , not on main yet ‹ Back to your changes");
+    expect(words).toContain("Ahead in shop");
+    expect(words).toContain("You are on main Looking at example/work 1 change ahead.");
+    expect(words).toContain("Check before this is deployed");
+    expect(words).not.toContain("before you deploy");
+    expect(html).toContain('title="Compared with the last commit shared with main. Click to pick another branch."');
+    expect(html).not.toContain("data-is-ahead");
+    expect((await opened(text("raw"), text("raw"), {}, { ...rest, showsAhead: true })).words).toContain("No settings changed on example/work .");
+    // No branch checked out: there is none to name.
+    const { current: __, ...detached } = rest;
+    expect((await opened(text("raw"), text("raw_v2"), {}, { ...detached, showsAhead: true })).words).toContain("Ahead on example/work ‹ Back to your changes");
   });
 
   test("the last commit is no branch, and with none checked out nothing is made up", async () => {
     const last = await opened(text("raw"), text("raw_v2"), {}, { choice: "lastCommit", current: "main" });
-    expect([last.words.includes("You are on main Compared with your last commit 1 change."), branches(last.html)]).toEqual([true, ["main"]]);
+    expect([last.words.includes("You are on main Compared with your last commit 1 change."), buttons(last.html)]).toEqual([true, ["main: switch to another branch", "your last commit: compare with another branch"]]);
     const detached = await opened(text("raw"), text("raw_v2"), {}, { choice: "start", branch: "main" });
     expect(detached.words).not.toContain("You are on");
   });

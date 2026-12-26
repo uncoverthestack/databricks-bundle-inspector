@@ -1,4 +1,4 @@
-import { branchStart, commitOf, isPickCheckedOut, type BranchStart, type PickedBranch } from "../bundle/diff/gitVersions.js";
+import { branchStart, commitOf, onPickedBranch, type BranchStart, type OnPicked, type PickedBranch } from "../bundle/diff/gitVersions.js";
 import { gitHead } from "../telemetry/bundleProgress.js";
 
 /** What a bundle is compared with, as its row in the sidebar knows it. */
@@ -8,7 +8,7 @@ export interface RowStart {
   /** The branch the user picked, while it exists. */
   picked?: PickedBranch;
   /** It is the branch checked out. */
-  isOnPicked?: true;
+  onPicked?: OnPicked;
 }
 
 export interface BranchStartsParts {
@@ -16,7 +16,7 @@ export interface BranchStartsParts {
   pickedBranch(bundleRoot: string): PickedBranch | undefined;
   branchStart: typeof branchStart;
   commitOf: typeof commitOf;
-  isPickCheckedOut: typeof isPickCheckedOut;
+  onPickedBranch: typeof onPickedBranch;
 }
 
 /**
@@ -28,7 +28,7 @@ export class BranchStarts {
   private readonly parts: BranchStartsParts;
 
   constructor(parts: Pick<BranchStartsParts, "onChange" | "pickedBranch"> & Partial<BranchStartsParts>) {
-    this.parts = { branchStart, commitOf, isPickCheckedOut, ...parts };
+    this.parts = { branchStart, commitOf, onPickedBranch, ...parts };
   }
 
   /** Nothing outside a Git repository. The branch comes later, when it isn't known yet. */
@@ -47,14 +47,14 @@ export class BranchStarts {
     this.found.set(bundleRoot, asked);
     const pick = this.parts.pickedBranch(bundleRoot);
     // Without Git there is no branch to name. The tab says what is wrong.
-    const [start, exists, isOnPicked] = await Promise.all([
+    const [start, exists, onPicked] = await Promise.all([
       this.parts.branchStart(bundleRoot).catch(() => undefined),
       pick ? this.parts.commitOf(bundleRoot, pick.ref).catch(() => undefined) : undefined,
-      pick ? this.parts.isPickCheckedOut(bundleRoot, pick).catch(() => false) : false,
+      pick ? this.parts.onPickedBranch(bundleRoot, pick).catch(() => undefined) : undefined,
     ]);
     // Asked again meanwhile, after a switch or for another pick: that answer is the one to show.
     if (this.found.get(bundleRoot) !== asked) return start;
-    const row: RowStart = { ...(start ? { start } : {}), ...(pick && exists !== undefined ? { picked: pick, ...(isOnPicked ? { isOnPicked: true as const } : {}) } : {}) };
+    const row: RowStart = { ...(start ? { start } : {}), ...(pick && exists !== undefined ? { picked: pick, ...(onPicked ? { onPicked } : {}) } : {}) };
     this.found.set(bundleRoot, { head, row });
     if (JSON.stringify(row) !== JSON.stringify(before)) this.parts.onChange();
     return start;

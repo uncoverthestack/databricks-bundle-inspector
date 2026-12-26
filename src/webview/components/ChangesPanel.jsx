@@ -1,11 +1,12 @@
 // @ts-check
-import { GitBranch } from "lucide-react";
 import { useState } from "react";
 import { causeWords, changedFiles, checksOf, countEdits, filesNamed, foldAlike, joinedWords, linesOf, onlyWords, resourceLines, variableWords } from "../../bundle/diff/words/bundleChanges";
-import { moreWords } from "../../bundle/diff/words/changeLines";
+import { beforeDeploy, moreWords } from "../../bundle/diff/words/changeLines";
 import { KIND_WORDS, plural, sentenceOf } from "../../bundle/diff/words/changeWords";
-import { oldVersionWords, onlyThereWords } from "../../shared/comparedWith";
+import { aheadWords } from "../../shared/comparedWith";
 import { taskWords } from "../lib/overviewView";
+import { useKeptFocus } from "../hooks/useKeptFocus";
+import { Branches, BranchName, GO, LastBranchName } from "./BranchNames";
 import { Before, LineCount, MoreButton, OldNew, OpenDiff } from "./ChangeBits";
 
 /** @typedef {import("../../bundle/diff/words/bundleChanges").PlacedChange} PlacedChange */
@@ -21,8 +22,6 @@ import { Before, LineCount, MoreButton, OldNew, OpenDiff } from "./ChangeBits";
 const HEADING = "text-[10px] font-semibold uppercase tracking-[0.16em] text-muted";
 const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 const LINK = `max-w-full self-start break-all text-left text-[11px] text-link hover:text-link-active ${FOCUS}`;
-// Leads to another view: as heavy as "and 3 more", so it isn't passed over beside plain text. A long target name wraps.
-const GO = `max-w-full rounded text-left text-[13px] font-medium text-link wrap-anywhere hover:text-link-active ${FOCUS}`;
 // It names targets, which can be many: it wraps, and never makes the panel scroll sideways.
 const PILL = "ml-auto max-w-full shrink-0 rounded-lg border border-line-strong px-1.5 text-[10px] text-fg-soft";
 
@@ -264,9 +263,9 @@ export function OnTheJob({ count, onShow }) {
 
 /**
  * What other targets have and this view does not, so nobody takes one view for everything.
- * @param {{ more: readonly MoreInTarget[], where?: string, onTarget: (target: string) => void, row?: boolean }} props
+ * @param {{ more: readonly MoreInTarget[], where?: string, onTarget: (target: string) => void, row?: boolean, isAhead?: boolean | undefined }} props `isAhead`: these are another branch's.
  */
-export function MoreIn({ more, where = "", onTarget, row = false }) {
+export function MoreIn({ more, where = "", onTarget, row = false, isAhead = false }) {
   const [open, setOpen] = useState(false);
   if (more.length === 0) return null;
   return (
@@ -279,8 +278,8 @@ export function MoreIn({ more, where = "", onTarget, row = false }) {
         return (
           <span key={target} className="flex flex-wrap items-center gap-x-2 text-xs text-fg-soft">
             <span className="min-w-0 wrap-anywhere">
-              <span className="font-semibold text-fg">{target}</span> has {moreWords({ changes, settings }, where)}
-              {checks > 0 && countEdits(changes, settings) > 0 && `, ${checks} to check before you deploy`}
+              <span className="font-semibold text-fg">{target}</span> has {moreWords({ changes, settings }, where, isAhead)}
+              {checks > 0 && countEdits(changes, settings) > 0 && `, ${checks} to check ${beforeDeploy(isAhead)}`}
             </span>
             <button type="button" data-go-to-target={target} className={`ml-auto ${GO}`} onClick={() => onTarget(target)}>
               Show in {target} ›
@@ -499,43 +498,19 @@ function NotCompared({ notes, onOpenLocation, onOpenDiff }) {
   );
 }
 
-/** A branch by its name, which can be any word: the icon and the frame say that it is a branch. @param {{ name: string }} props */
-function BranchName({ name }) {
+/** What the picked branch has and this tab doesn't show, and how to see it. @param {{ comparedWith: import("../../shared/changesMessages").ComparedWith, cameBack: { current: boolean }, onShow: () => void }} props `cameBack`: the user was just there. */
+function IsAhead({ comparedWith, cameBack, onShow }) {
+  const show = useKeptFocus(cameBack);
+  const { branch } = comparedWith;
+  const words = aheadWords(comparedWith);
+  if (branch === undefined || words === undefined) return null;
   return (
-    // No flex: selected and copied, a sentence would break into a line before the name and one after it.
-    <span title={name} data-branch-name className="inline-block max-w-full truncate rounded border border-line bg-widget px-1 align-middle text-[11px] font-medium leading-4 text-fg">
-      <GitBranch size={11} aria-hidden="true" className="mr-1 inline align-[-1px]" />
-      {name}
-    </span>
-  );
-}
-
-/** At the end of a sentence: a name that fills its line keeps the full stop beside it. @param {{ name: string }} props */
-const LastBranchName = ({ name }) => (
-  <span className="inline-block max-w-full whitespace-nowrap pr-1">
-    <BranchName name={name} />.
-  </span>
-);
-
-/** Which branch the changes are on, and which one they are compared with. Pointed at, it says from which commit. @param {import("../../shared/changesMessages").ComparedWith} comparedWith */
-function Branches(comparedWith) {
-  const { choice, branch, current } = comparedWith;
-  const words = oldVersionWords(comparedWith);
-  return (
-    <dl className="my-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-1">
-      {current !== undefined && (
-        <>
-          <dt className="text-muted">You are on</dt>
-          <dd className="min-w-0" data-you-are-on={current}>
-            <BranchName name={current} />
-          </dd>
-        </>
-      )}
-      <dt className="text-muted">Compared with</dt>
-      <dd className="min-w-0" data-compared-with={words} title={`Compared with ${words}.`}>
-        {choice === "lastCommit" || branch === undefined ? words : <BranchName name={branch} />}
-      </dd>
-    </dl>
+    <div data-is-ahead className="mt-1 wrap-anywhere">
+      <BranchName name={branch} /> {words}
+      <button ref={show} type="button" data-show-ahead className={`block ${GO}`} onClick={onShow}>
+        Show what's ahead ›
+      </button>
+    </div>
   );
 }
 
@@ -545,6 +520,7 @@ function Branches(comparedWith) {
  *   bundle: string,
  *   comparedWith: import("../../shared/changesMessages").ComparedWith,
  *   comparing: boolean,
+ *   cameBack: { current: boolean },
  *   changes: readonly PlacedChange[],
  *   settings: readonly PlacedSetting[],
  *   total: number,
@@ -561,14 +537,19 @@ function Branches(comparedWith) {
  *   onOpenLocation: OpenLocation,
  *   onOpenDiff: (file: string) => void,
  *   openLists: OpenLists,
- * }} props `changes` and `settings` are those of the kind in view, of `total`. `otherFiles` came or went with the setting that names them. `comparing`: a newer comparison is on its way.
+ *   onSwitchBranch: () => void,
+ *   onPickBranch: () => void,
+ *   onShowAhead: () => void,
+ * }} props `cameBack`: the user was just looking at what is ahead on the other branch. `changes` and `settings` are those of the kind in view, of `total`. `otherFiles` came or went with the setting that names them. `comparing`: a newer comparison is on its way.
  */
-export function ChangesPanel({ bundle, comparedWith, comparing, changes, settings, total, noChanges, target, targets, more, notes, otherFiles, boxLabel, onPick, onPickBox, onTarget, onOpenLocation, onOpenDiff, openLists }) {
+export function ChangesPanel({ bundle, comparedWith, comparing, cameBack, changes, settings, total, noChanges, target, targets, more, notes, otherFiles, boxLabel, onPick, onPickBox, onTarget, onOpenLocation, onOpenDiff, openLists, onSwitchBranch, onPickBranch, onShowAhead }) {
   const count = countEdits(changes, settings);
   const allTargets = targets.length;
   const others = targets.filter((name) => name !== target);
   const checks = checksOf(changes);
-  const onlyThere = total === 0 && more.length === 0 ? onlyThereWords(comparedWith) : undefined;
+  const isAhead = comparedWith.showsAhead === true;
+  // Which branch has no changes, when there is another one that may have some.
+  const without = isAhead ? comparedWith.branch : comparedWith.commitsAhead ? comparedWith.current : undefined;
   const { folds, rest } = foldAlike(changes);
   const owners = [...new Set(rest.map(({ owner }) => owner))];
   return (
@@ -578,7 +559,7 @@ export function ChangesPanel({ bundle, comparedWith, comparing, changes, setting
       className="flex max-h-[45%] min-h-0 shrink-0 flex-col gap-3 overflow-y-auto border-t border-line bg-panel p-4 @5xl:max-h-none @5xl:w-80 @5xl:border-l @5xl:border-t-0"
     >
       <div>
-        <div className="text-[11px] text-muted">Changes in</div>
+        <div className="text-[11px] text-muted">{isAhead ? "Ahead in" : "Changes in"}</div>
         <div className="truncate text-base font-semibold text-fg" title={bundle}>{bundle}</div>
       </div>
       <div className="text-xs leading-5 text-fg-soft">
@@ -586,20 +567,16 @@ export function ChangesPanel({ bundle, comparedWith, comparing, changes, setting
           <span className="font-semibold text-fg">{target === null ? "Structural preview" : `Target: ${target}`}</span>
           {target === null && " · no target applied"}
         </div>
-        <Branches {...comparedWith} />
+        <Branches comparedWith={comparedWith} onSwitch={onSwitchBranch} onPick={onPickBranch} />
         <div role="status">
           <span data-change-total={total} className="font-semibold text-fg">
-            {total > 0 ? `${count === total ? plural(total, "change") : `${count} of ${plural(total, "change")}`}.` : onlyThere && comparedWith.current !== undefined ? <>{noChanges} on <LastBranchName name={comparedWith.current} /></> : `${noChanges}.`}
+            {total > 0 ? `${count === total ? plural(total, "change") : `${count} of ${plural(total, "change")}`}${isAhead ? " ahead" : ""}.` : without !== undefined ? <>{noChanges} on <LastBranchName name={without} /></> : `${noChanges}.`}
           </span>
           {comparing && <span className="text-[11px] text-muted"> Comparing again…</span>}
         </div>
-        {onlyThere && (
-          <div data-only-there className="mt-1 wrap-anywhere">
-            {onlyThere.map((part) => (typeof part === "string" ? part : <BranchName key={part.branch} name={part.branch} />))}
-          </div>
-        )}
+        <IsAhead comparedWith={comparedWith} cameBack={cameBack} onShow={onShowAhead} />
       </div>
-      <MoreIn more={more} onTarget={onTarget} />
+      <MoreIn more={more} onTarget={onTarget} isAhead={isAhead} />
       {more.length === 0 && others.length > 0 && (
         <div className="text-[11px] text-muted">
           {others.length > 3 ? "No other target has more changes." : `${others.join(" and ")} ${others.length === 1 ? "has" : "have"} no other changes.`}
@@ -608,7 +585,7 @@ export function ChangesPanel({ bundle, comparedWith, comparing, changes, setting
       <ChangedFiles changes={changes} settings={settings} others={otherFiles} onOpenDiff={onOpenDiff} />
       {checks.length > 0 && (
         <div className="flex flex-col gap-1.5" data-check-before-deploy>
-          <div className={HEADING}>Check before you deploy</div>
+          <div className={HEADING}>Check {beforeDeploy(isAhead)}</div>
           {checks.map((change) =>
             "kinds" in change ? (
               <JoinedCard key={change.id} check={change} boxLabel={boxLabel} openLists={openLists} onPick={onPick} onOpenLocation={onOpenLocation} allTargets={allTargets} />

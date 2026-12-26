@@ -25,10 +25,11 @@ function starts(answer: () => Promise<BranchStart>, pick: { branch?: PickedBranc
       pickedBranch: () => pick.branch,
       branchStart: () => (counts.asked++, answer()),
       commitOf: () => Promise.resolve(pick.exists ? "c" : undefined),
-      isPickCheckedOut: () => Promise.resolve(pick.isCheckedOut === true),
+      onPickedBranch: () => Promise.resolve(pick.isCheckedOut ? { cameFrom: MAIN } : undefined),
     }),
   };
 }
+const MAIN = { name: "main", ref: "refs/heads/main", isOnServer: false };
 const from = (branch: string): BranchStart => ({ branch, leftIt: true, others: [] });
 
 test("outside a repository there is no row, and Git isn't asked", async () => {
@@ -94,7 +95,7 @@ test("the picked branch shows while it exists", async () => {
   expect(found.known(root)).toEqual({ start: from("main"), picked: pick.branch });
   pick.isCheckedOut = true;
   await found.look(root);
-  expect(found.known(root)).toEqual({ start: from("main"), picked: pick.branch, isOnPicked: true });
+  expect(found.known(root)).toEqual({ start: from("main"), picked: pick.branch, onPicked: { cameFrom: MAIN } });
   pick.exists = false;
   await found.look(root);
   expect([found.known(root), counts.changed]).toEqual([{ start: from("main") }, 3]);

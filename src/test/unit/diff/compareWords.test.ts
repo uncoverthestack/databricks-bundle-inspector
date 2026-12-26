@@ -1,6 +1,6 @@
 import { describe, expect, test } from "@jest/globals";
 import type { CannotCompare, NotAnalyzed } from "../../../bundle/diff/bundleDiff.js";
-import { needsBranch, oldVersionWords, onlyThereWords, versusWords } from "../../../shared/comparedWith.js";
+import { aheadWords, needsBranch, oldVersionWords, versusWords } from "../../../shared/comparedWith.js";
 import { cannotCompareWords, listed, noChangesWords, notComparedNotes } from "../../../bundle/diff/words/compareWords.js";
 import type { ComparedWith } from "../../../shared/changesMessages.js";
 
@@ -19,15 +19,13 @@ describe("what the bundle is compared with", () => {
   });
 });
 
-test("work only the picked branch has is counted, with the branch to switch to and, when that alone wouldn't show it, what to compare with", () => {
-  const picked = { choice: "branch", branch: "example/work", current: "main" } as const;
-  const said = (comparedWith: ComparedWith) => onlyThereWords(comparedWith)?.map((part) => (typeof part === "string" ? part : `<${part.branch}>`)).join("");
-  expect(said({ ...picked, onlyThere: { commits: 5, showsThere: true } })).toBe("<example/work> is 5 commits ahead for this bundle. Switch to it to see them.");
-  expect(said({ ...picked, onlyThere: { commits: 1, showsThere: true } })).toBe("<example/work> is 1 commit ahead for this bundle. Switch to it to see what changed.");
-  expect(said({ choice: "branch", branch: "main", current: "work", onlyThere: { commits: 2, showsThere: false } })).toBe("<main> is 2 commits ahead for this bundle. Switch to it and compare it with <work> to see them.");
-  // No branch checked out: there is one to switch to, and none to compare with.
-  expect(said({ choice: "branch", branch: "dev", onlyThere: { commits: 2, showsThere: true } })).toBe("<dev> is 2 commits ahead for this bundle. Switch to it to see them.");
-  expect([said({ choice: "branch", branch: "main", onlyThere: { commits: 2, showsThere: false } }), said(picked), said({ choice: "start" })]).toEqual([undefined, undefined, undefined]);
+test("work only the picked branch has is counted, and shown it is compared with what both have", () => {
+  const picked: ComparedWith = { choice: "branch", branch: "example/work", current: "main" };
+  expect(aheadWords({ ...picked, commitsAhead: 5 })).toBe("is 5 commits ahead for this bundle.");
+  expect(aheadWords({ ...picked, commitsAhead: 1 })).toBe("is 1 commit ahead for this bundle.");
+  expect([aheadWords(picked), aheadWords({ choice: "start", commitsAhead: 2 })]).toEqual([undefined, undefined]);
+  expect(oldVersionWords({ ...picked, showsAhead: true })).toBe("the last commit shared with main");
+  expect(oldVersionWords({ choice: "branch", branch: "dev", showsAhead: true })).toBe("the last commit shared with yours");
 });
 
 describe("why nothing could be compared", () => {
@@ -49,6 +47,16 @@ describe("why nothing could be compared", () => {
     { code: "preinitScript", version: "new" },
     { code: "preinitScript", version: "old" },
   ];
+
+  test("for another branch it names that one, and asks nobody to fix or pick anything", () => {
+    const ahead: ComparedWith = { choice: "branch", branch: "work", current: "main", showsAhead: true };
+    const said = REASONS.map((reason) => cannotCompareWords(reason, ahead));
+    expect(said.flatMap(({ offers }) => offers)).toEqual([]);
+    for (const { title, next } of said) expect(`${title} ${next}`).not.toMatch(/undefined|save the file|Pick something/);
+    expect(cannotCompareWords({ code: "noBundle", version: "new" }, ahead).title).toBe("There is no databricks.yml on work.");
+    expect(cannotCompareWords({ code: "notLoaded", version: "new", message: "x" }, ahead)).toMatchObject({ title: "The bundle on work can't be loaded.", next: "The Databricks CLI found this error in it." });
+    expect(cannotCompareWords({ code: "noBundle", version: "old" }, ahead).next).toBe("There was no databricks.yml in the last commit shared with main, so everything in it is added.");
+  });
 
   test.each(REASONS.map((reason) => [reason] as const))("%j says what happened and what to do", (reason) => {
     for (const comparedWith of [FROM_MAIN, { choice: "lastCommit" } as const, { choice: "start" } as const]) {

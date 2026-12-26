@@ -121,11 +121,11 @@ export function bundleChangesSuite() {
         return editor !== undefined && line.test(editor.document.lineAt(editor.selection.active.line).text);
       }, what);
     /** Back to the tab, with no box picked: opening a file leaves an editor over it, and VS Code may rebuild a page it shows again. */
-    const backToTab = async () => {
+    const backToTab = async (shows = "Compared with") => {
       for (const group of vscode.window.tabGroups.all) await vscode.window.tabGroups.close(group.tabs.filter((tab) => !(tab.input instanceof vscode.TabInputWebview)));
       await attach();
       await evaluate(`document.querySelector('[data-overview-item][aria-pressed="true"]')?.click()`);
-      await says("Compared with", "[data-changes-panel]");
+      await says(shows, "[data-changes-panel]");
     };
     /** The Changes row, once it says this beside its name. */
     const sidebarRow = async (description: string) => {
@@ -506,27 +506,88 @@ export function bundleChangesSuite() {
       assert.equal((await sidebarRow("vs trunk")).canPick, true);
     });
 
-    it("a pick stays on the next branch, says where the changes are when this one has none, and is not used on the picked branch itself", async () => {
+    it("what is ahead on the picked branch is shown in the tab, read-only, and nothing is switched for it", async () => {
       git("checkout", "-q", "trunk");
+      // It was picked on feature, so the two trade places.
+      await comparedWith("the last commit shared with feature");
+      await pick("Compare with", "start");
       await comparedWith("your last commit");
       await pick("Compare with", "offered:feature");
       await comparedWith("the last commit shared with feature");
       await says("No settings changed on trunk.", "[data-changes-panel]");
-      assert.match(await text("[data-you-are-on]"), /^trunk$/);
-      assert.match(await text("[data-only-there]"), /^feature is \d+ commits ahead for this bundle\. Switch to it to see them\.$/);
+      assert.match(await text("[data-is-ahead]"), /^feature is \d+ commits? ahead for this bundle\.\s+Show what's ahead ›$/);
       await sidebarRow("vs feature");
-      await screenshot("changes-on-the-other-branch");
-      git("checkout", "-q", "feature");
+      await screenshot("nothing-here-but-ahead");
+      const files = git("status", "--porcelain");
+
+      await click("[data-show-ahead]");
+      await until(async () => (await text("[data-ahead-strip]")).replace(/\s+/g, " ").includes("Ahead on feature, not on trunk yet"), "whose changes these are");
+      await comparedWith("the last commit shared with trunk");
+      await says("sales_v3", "[data-changes-panel]");
+      await screenshot("ahead");
+      await click(box("schemas.sales"));
+      await click('[data-change-section] [data-change-line="new"]');
+      await cursorOn(/schema: sales$/, "the first line that still uses the old name, as feature has it");
+      const { document } = vscode.window.activeTextEditor!;
+      assert.deepEqual([document.uri.scheme, activeTab()?.label, document.getText().includes("sales_v3")], ["dbi-old-version", "data.yml (feature)", true]);
+      assert.ok(!readFileSync(file("resources/data.yml"), "utf8").includes("sales_v3"), "the file on disk is trunk's");
+      await screenshot("ahead-file");
+      await backToTab("Looking at");
+      assert.deepEqual([git("branch", "--show-current"), git("status", "--porcelain")], ["trunk", files]);
+
+      // A save here changes nothing on that branch.
+      await edit("resources/data.yml", "schemas:\n", "schemas:\n  # Saved.\n");
+      await sleep(1_500);
+      assert.equal((await lastSent()).state, "compared");
+      await says("sales_v3", "[data-changes-panel]");
+      git("checkout", "-q", "--", ".");
+
+      await click("[data-back-to-own]");
+      await says("No settings changed on trunk.", "[data-changes-panel]");
+      await comparedWith("the last commit shared with feature");
+      assert.equal(await evaluate('document.querySelector("[data-ahead-strip]") === null'), true);
+      // The row in the sidebar leads to your own changes too.
+      await click("[data-show-ahead]");
+      await says("sales_v3", "[data-changes-panel]");
+      await vscode.commands.executeCommand("databricksBundleInspector.sidebar.openChanges", { kind: "changes", root });
+      await says("No settings changed on trunk.", "[data-changes-panel]");
+    });
+
+    it("the branch you are on opens VS Code's own list, and after a switch to the picked branch the two trade places", async () => {
+      await click("[data-you-are-on]");
+      await inWindow(async (sessionId) => {
+        const inPage = async (expression: string) => (await browser.call("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result.value;
+        const list = `[...document.querySelectorAll(".quick-input-widget")].find((item) => item.checkVisibility())`;
+        const listed = `[...(${list}?.querySelectorAll(".monaco-list-row .label-name") ?? [])].map((item) => item.textContent.trim())`;
+        await until(async () => ((await inPage(listed)) as string[]).some((name) => name.endsWith("feature")), "VS Code's list of branches");
+        const { data } = await browser.call("Page.captureScreenshot", { format: "png" }, sessionId);
+        writeFileSync(path.join(shots, "switch-list.png"), Buffer.from(data, "base64"));
+        await browser.call("Input.insertText", { text: "feature" }, sessionId);
+        await until(async () => ((await inPage(listed)) as string[])[0]?.endsWith("feature") === true, "feature first in it");
+        for (const type of ["keyDown", "keyUp"]) await browser.call("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, sessionId);
+      });
+      await until(() => git("branch", "--show-current") === "feature", "the switch");
       await comparedWith("where your branch left trunk");
       await says("sales_v3", "[data-changes-panel]");
-      assert.equal(await evaluate('document.querySelector("[data-only-there]") === null'), true);
+      assert.deepEqual([await text("[data-you-are-on]"), await text("[data-compared-with]")], ["feature", "trunk"]);
+      assert.equal(await evaluate('document.querySelector("[data-is-ahead]") === null'), true);
       await sidebarRow("vs trunk");
+      await screenshot("switched");
+
       git("checkout", "-q", "other");
       await comparedWith("the last commit shared with feature");
+      assert.deepEqual([await text("[data-you-are-on]"), await text("[data-compared-with]")], ["other", "feature"]);
       await sidebarRow("vs feature");
-      await pick("Compare with", "start");
-      await comparedWith("where your branch left trunk");
+      git("checkout", "-q", "feature");
+      await comparedWith("the last commit shared with other");
+      await says("sales_v3", "[data-changes-panel]");
+      await sidebarRow("vs other");
+      git("checkout", "-q", "other");
+      await comparedWith("the last commit shared with feature");
+      // The other name opens the list of branches to compare with.
+      await pickInList("trunk", () => click("[data-compared-with]"), () => comparedWith("where your branch left trunk"));
       await sidebarRow("vs trunk");
+      await pick("Compare with", "start");
       git("checkout", "-q", "feature");
       await says("sales_v3", "[data-changes-panel]");
     });

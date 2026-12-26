@@ -2,6 +2,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import AppHeader from "./components/AppHeader";
 import BundleOverview from "./components/BundleOverview";
+import { AheadStrip } from "./components/BranchNames";
 import { OpenDiff } from "./components/ChangeBits";
 import { ChangesPanel, ChangeSection, FurtherAlong, KindRow, MoreIn, OnTheJob } from "./components/ChangesPanel";
 import CompareMessage from "./components/CompareMessage";
@@ -45,14 +46,23 @@ const CANVAS = {
  * @param {ChangesInTab & { post: (request: ChangesRequest) => void }} props
  */
 export default function ChangesApp({ latest, view, post }) {
+  // Back from what is ahead, the keyboard is on the link that led there.
+  const cameBack = useRef(false);
   /** @param {CompareChoice} choice @param {string} [branch] */
   const onCompareWith = (choice, branch) => post({ type: "compareWith", choice, ...(branch !== undefined ? { branch } : {}) });
   const actions = {
     onCompareWith,
     onCompareAgain: () => post({ type: "compareAgain" }),
     onOpenLocation: (/** @type {DiffLocation} */ location) => post({ type: "openLocation", location }),
+    onShowAhead: (/** @type {boolean} */ ahead) => post({ type: "showAhead", ahead }),
   };
-  if (view) return <Changes view={view} latest={latest} post={post} actions={actions} />;
+  const isAhead = latest.comparedWith.showsAhead === true;
+  const onBack = () => {
+    cameBack.current = true;
+    actions.onShowAhead(false);
+  };
+  // What is picked and opened in one is not in the other.
+  if (view) return <Changes key={isAhead ? "ahead" : "own"} cameBack={cameBack} onBack={onBack} view={view} latest={latest} post={post} actions={actions} />;
   return (
     <div className="flex h-screen flex-col overflow-hidden" style={{ backgroundColor: UI_COLOR.surface }}>
       <AppHeader
@@ -60,6 +70,7 @@ export default function ChangesApp({ latest, view, post }) {
         bundleName={latest.bundleName}
         changes={{ comparedWith: latest.comparedWith, onCompareWith }}
       />
+      {isAhead && <AheadStrip comparedWith={latest.comparedWith} onBack={onBack} />}
       <CompareMessage message={latest} {...actions} />
     </div>
   );
@@ -92,14 +103,17 @@ const NO_PLACES = {
  * @param {{
  *   view: ComparedMessage,
  *   latest: ChangesInTab["latest"],
+ *   cameBack: { current: boolean },
+ *   onBack: () => void,
  *   post: (request: ChangesRequest) => void,
- *   actions: { onCompareWith: (choice: CompareChoice, branch?: string) => void, onCompareAgain: () => void, onOpenLocation: (location: DiffLocation) => void },
+ *   actions: { onCompareWith: (choice: CompareChoice, branch?: string) => void, onCompareAgain: () => void, onOpenLocation: (location: DiffLocation) => void, onShowAhead: (ahead: boolean) => void },
  * }} props
  */
-function Changes({ view, latest, post, actions }) {
+function Changes({ view, latest, cameBack, onBack, post, actions }) {
   const { diff, target, drawn, comparedWith, bundleName } = view;
   const { graph, config } = drawn.now;
   const { targets } = diff;
+  const isAhead = comparedWith.showsAhead === true;
   const { all, settings, more, wires, changed, merged, resolveName } = useMemo(() => placeOnDrawing(view), [view]);
   const { overview, gone, notes, links } = changed;
   const itemById = useMemo(() => new Map(overview.groups.flatMap(({ items }) => items).map((item) => [item.id, item])), [overview]);
@@ -246,7 +260,7 @@ function Changes({ view, latest, post, actions }) {
             selectTask(taskId);
           }}
         />
-        <MoreIn more={moreOn(id)} where=" here" onTarget={goToTarget} />
+        <MoreIn more={moreOn(id)} where=" here" onTarget={goToTarget} isAhead={isAhead} />
       </>
     );
   }
@@ -322,6 +336,7 @@ function Changes({ view, latest, post, actions }) {
             type: "copyChanges",
             markdown: changesAsText({
               bundleName: typeof config.bundle?.name === "string" && config.bundle.name !== "" ? config.bundle.name : bundleName,
+              ...(isAhead && comparedWith.branch !== undefined ? { onBranch: comparedWith.branch } : {}),
               comparedWith: oldVersionWords(comparedWith),
               commit: diff.base.commit,
               target,
@@ -340,12 +355,13 @@ function Changes({ view, latest, post, actions }) {
         }
         onCopyReviewReport={() => post({ type: "copyReport" })}
       />
+      {isAhead && <AheadStrip comparedWith={comparedWith} onBack={onBack} />}
       {latest !== view && <CompareMessage message={latest} asRow {...actions} />}
       <KindRow changes={here} settings={settingsHere} kind={kind} onKind={setPickedKind} />
       {jobKey && (
         <>
           <OnTheJob count={countEdits(shown.filter(({ taskId }) => taskId === undefined))} onShow={() => { setSelectedBox(jobId); openPlace(""); }} />
-          <MoreIn row more={jobMore} where=" in this job" onTarget={goToTarget} />
+          <MoreIn row more={jobMore} where=" in this job" onTarget={goToTarget} isAhead={isAhead} />
           <UsesRow
             items={jobUses}
             activeId={usesHoverId ?? usesPinnedId}
@@ -394,6 +410,7 @@ function Changes({ view, latest, post, actions }) {
                     // The view is the last one drawn, which can be from before a switch.
                     comparedWith={{ ...comparedWith, current: latest.comparedWith.current }}
                     comparing={latest.state === "comparing"}
+                    cameBack={cameBack}
                     changes={shown}
                     settings={shownSettings}
                     total={countEdits(all, settings)}
@@ -410,6 +427,9 @@ function Changes({ view, latest, post, actions }) {
                     onOpenLocation={actions.onOpenLocation}
                     onOpenDiff={openDiff}
                     openLists={openLists}
+                    onSwitchBranch={() => post({ type: "switchBranch" })}
+                    onPickBranch={() => actions.onCompareWith("branch")}
+                    onShowAhead={() => actions.onShowAhead(true)}
                   />
                 ),
               }}

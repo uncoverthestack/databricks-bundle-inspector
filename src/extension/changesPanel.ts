@@ -4,12 +4,13 @@ import * as vscode from "vscode";
 import type { DiffLocation } from "../bundle/diff/bundleDiff.js";
 import { compareToDraw } from "../bundle/diff/compareWithGit.js";
 import { drawChanges } from "../bundle/diff/drawChanges.js";
-import { gitChangePlaces, hasUnignored, isPickCheckedOut, oldFile, onlyOnPicked, otherBranches, type Branch, type BranchStart, type PickedBranch } from "../bundle/diff/gitVersions.js";
+import { aheadOn, gitChangePlaces, hasUnignored, oldFile, onPickedBranch, otherBranches, type Branch, type BranchStart, type PickedBranch } from "../bundle/diff/gitVersions.js";
 import type { ChangesMessage, CompareChoice } from "../shared/changesMessages.js";
 import { routeChangesRequest } from "./changesRequestRouter.js";
 import { ChangesSession } from "./changesSession.js";
 import { OLD_VERSION_SCHEME, OldVersionFiles, oldVersionUri } from "./oldVersionFiles.js";
 import { openFileFromPanel, showFile } from "./openFile.js";
+import { switchBranch } from "./switchBranch.js";
 import { getWebviewContent, getWebviewPaths } from "./webviewPanel.js";
 
 /** Git writes several files for one commit or switch, and so does an editor for "save all". */
@@ -43,8 +44,8 @@ export class ChangesPanel implements vscode.Disposable {
       branchStart: parts.branchStart,
       pickedBranch: parts.pickedBranch,
       pickBranch: parts.pickBranch,
-      isPickCheckedOut,
-      onlyOnPicked,
+      onPickedBranch,
+      aheadOn,
       cliPath: parts.cliPath,
       publish: (message) => {
         this.lastSent = message;
@@ -55,8 +56,8 @@ export class ChangesPanel implements vscode.Disposable {
 
   async open(bundleRoot: string): Promise<void> {
     const { panel } = this;
-    // A hidden tab compares again when it shows.
-    if (!panel || panel.visible || this.session.bundleRoot !== bundleRoot) void this.session.open(bundleRoot);
+    // A hidden tab compares again when it shows, but only the session can leave what is ahead on another branch.
+    if (!panel || panel.visible || this.session.bundleRoot !== bundleRoot || this.session.showsAhead) void this.session.open(bundleRoot);
     this.watch(bundleRoot);
     if (panel) panel.reveal();
     else await this.create();
@@ -64,7 +65,7 @@ export class ChangesPanel implements vscode.Disposable {
 
   /** A file of the bundle changed, or the CLI did. While the tab is hidden, nothing is run for it. */
   bundleChanged(bundleRoot?: string): void {
-    if (this.panel?.visible && (bundleRoot === undefined || bundleRoot === this.session.bundleRoot)) void this.session.compareAgain();
+    if (this.panel?.visible && (bundleRoot === undefined || bundleRoot === this.session.bundleRoot)) void this.session.compareAgain(bundleRoot === undefined);
   }
 
   selectTarget(target: string | null): Promise<void> {
@@ -93,13 +94,30 @@ export class ChangesPanel implements vscode.Disposable {
     else await this.open(bundleRoot);
   }
 
-  /** Either version's line. The old version opens read-only, and its tab says that it is the old one. */
+  showAhead(ahead: boolean): Promise<void> {
+    return ahead ? this.session.showAhead() : this.session.showOwn();
+  }
+
+  /** Either version's line. One that isn't on disk opens read-only, and its tab says which version it is. */
   openLocation(location: DiffLocation): void {
     const place = this.session.placeOf(location);
     if (!place) return;
-    const { bundleRoot, file, oldCommit } = place;
-    if (oldCommit === undefined) showFile(onDisk(bundleRoot, file), location.line, location.column);
-    else showFile(oldVersionUri(bundleRoot, oldCommit, file), location.line, location.column, oldLabel(file));
+    const { bundleRoot, file, commit } = place;
+    if (commit === undefined) showFile(onDisk(bundleRoot, file), location.line, location.column);
+    else showFile(oldVersionUri(bundleRoot, commit, file), location.line, location.column, location.version === "old" ? oldLabel(file) : this.newLabel(file));
+  }
+
+  private newLabel(file: string): string {
+    return `${path.basename(file)} (${this.session.branchInView ?? "other branch"})`;
+  }
+
+  /** A file the drawing names. For what is ahead on another branch, that is the file as the branch has it. */
+  async openFile(request: { path: string; line: number | undefined; column: number | undefined }): Promise<void> {
+    const { bundleRoot, commitInView } = this.session;
+    if (bundleRoot === undefined || commitInView === undefined) return void openFileFromPanel(request, bundleRoot);
+    const file = path.relative(bundleRoot, request.path).split(path.sep).join("/");
+    if (path.isAbsolute(file) || (await oldFile(bundleRoot, commitInView, file)) === undefined) return;
+    showFile(oldVersionUri(bundleRoot, commitInView, file), request.line, request.column, this.newLabel(file));
   }
 
   /** The report on the whole bundle, whatever job, target or kind of change the tab shows. */
@@ -114,13 +132,22 @@ export class ChangesPanel implements vscode.Disposable {
   async openDiff(name: string): Promise<void> {
     const place = this.session.diffOf(name);
     if (!place) return;
-    const { bundleRoot, file, oldCommit } = place;
-    const now = onDisk(bundleRoot, file);
+    const { bundleRoot, file, oldCommit, newCommit } = place;
+    const now = newCommit === undefined ? onDisk(bundleRoot, file) : oldVersionUri(bundleRoot, newCommit, file);
     const old = oldVersionUri(bundleRoot, oldCommit, file);
-    const hadIt = (await oldFile(bundleRoot, oldCommit, file)) !== undefined;
-    if (!hadIt) showFile(now, undefined, undefined);
-    else if (!existsSync(now.fsPath)) showFile(old, undefined, undefined, oldLabel(file));
-    else await vscode.commands.executeCommand("vscode.diff", old, now, `${path.basename(file)} (old version ↔ now)`);
+    const newLabel = newCommit === undefined ? undefined : this.newLabel(file);
+    const [hadIt, hasIt] = await Promise.all([
+      oldFile(bundleRoot, oldCommit, file).then((found) => found !== undefined),
+      newCommit === undefined ? existsSync(now.fsPath) : oldFile(bundleRoot, newCommit, file).then((found) => found !== undefined),
+    ]);
+    if (!hadIt) showFile(now, undefined, undefined, newLabel);
+    else if (!hasIt) showFile(old, undefined, undefined, oldLabel(file));
+    else await vscode.commands.executeCommand("vscode.diff", old, now, `${path.basename(file)} (old version ↔ ${newCommit === undefined ? "now" : (this.session.branchInView ?? "other branch")})`);
+  }
+
+  private async switchBranch(): Promise<void> {
+    const { bundleRoot } = this.session;
+    if (bundleRoot !== undefined) await switchBranch(bundleRoot);
   }
 
   dispose(): void {
@@ -154,8 +181,10 @@ export class ChangesPanel implements vscode.Disposable {
         webviewReady: () => this.session.replay(),
         selectTarget: ({ target }) => void this.selectTarget(target),
         compareWith: ({ choice, branch }) => void this.compareWith(choice, branch).catch(sayWhy("list the branches")),
-        compareAgain: () => void this.session.compareAgain(),
-        openFile: (request) => void openFileFromPanel(request, this.session.bundleRoot),
+        showAhead: ({ ahead }) => void this.showAhead(ahead),
+        switchBranch: () => void this.switchBranch().catch(sayWhy("switch the branch")),
+        compareAgain: () => void this.session.compareAgain(true),
+        openFile: (request) => void this.openFile(request).catch(sayWhy("open the file")),
         openLocation: ({ location }) => this.openLocation(location),
         openDiff: ({ file }) => void this.openDiff(file).catch(sayWhy("open the two versions")),
         copyChanges: ({ markdown }) =>

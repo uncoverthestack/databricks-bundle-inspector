@@ -38,6 +38,11 @@ export function routeChangesRequest(raw: unknown, handlers: ChangesHandlers): vo
         handlers.compareWith({ type, choice: request.choice as CompareChoice, ...(typeof request.branch === "string" ? { branch: request.branch } : {}) });
       }
       return;
+    case "showAhead":
+      if (typeof request.ahead === "boolean") handlers.showAhead({ type, ahead: request.ahead });
+      return;
+    case "switchBranch":
+      return handlers.switchBranch({ type });
     case "compareAgain":
       return handlers.compareAgain({ type });
     case "openFile":

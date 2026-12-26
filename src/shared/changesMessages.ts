@@ -4,7 +4,6 @@
  */
 import type { BundleDiff, CannotCompare, DiffLocation } from "../bundle/diff/bundleDiff.js";
 import type { DrawnChanges } from "../bundle/diff/drawChanges.js";
-import type { OnlyThere } from "../bundle/diff/gitVersions.js";
 
 export type ComparedDiff = Extract<BundleDiff, { status: "compared" }>;
 
@@ -23,8 +22,10 @@ export interface ComparedWith {
   others?: string[];
   /** The branch checked out, if there is one. */
   current?: string | undefined;
-  /** What only the picked branch has. Not there when it has nothing of its own. */
-  onlyThere?: OnlyThere;
+  /** Commits for this bundle that `branch` has and yours doesn't. Not there when it has none. */
+  commitsAhead?: number;
+  /** The tab shows what those commits change instead of your own changes: the new version is `branch`. */
+  showsAhead?: true;
 }
 
 export type ChangesState =
@@ -44,6 +45,10 @@ export type ChangesRequest =
   | { type: "selectTarget"; target: string | null }
   /** `branch` is one of the names offered, or opens the list of every branch without one. */
   | { type: "compareWith"; choice: CompareChoice; branch?: string }
+  /** What the picked branch has and yours doesn't, or your own changes again. */
+  | { type: "showAhead"; ahead: boolean }
+  /** Opens VS Code's own list of branches to check out. */
+  | { type: "switchBranch" }
   | { type: "compareAgain" }
   /** A file of today's bundle, as the graph names it. */
   | { type: "openFile"; path: string; line: number | undefined; column: number | undefined }

@@ -2,7 +2,8 @@
 import type { ComparedWith } from "./changesMessages.js";
 
 /** Where the old version is from, to stand after "compared with". */
-export function oldVersionWords({ choice, branch, leftIt }: ComparedWith): string {
+export function oldVersionWords({ choice, branch, leftIt, showsAhead, current }: ComparedWith): string {
+  if (showsAhead) return `the last commit shared with ${current ?? "yours"}`;
   if (choice === "lastCommit") return "your last commit";
   if (branch === undefined) return "where your branch started";
   return leftIt ? `where your branch left ${branch}` : `the last commit shared with ${branch}`;
@@ -13,18 +14,9 @@ export function versusWords({ choice, branch }: ComparedWith): string | undefine
   return choice === "lastCommit" ? "vs last commit" : branch === undefined ? undefined : `vs ${branch}`;
 }
 
-/**
- * Where to look when nothing changed on this branch and the picked one has work of its own: this
- * tab shows this branch's changes, as a pull request does, so that work is not in it. The branches
- * in it are drawn as such. Nothing is said when switching alone wouldn't show the work, and there is
- * no branch here to compare with.
- */
-export function onlyThereWords({ branch, current, onlyThere }: ComparedWith): (string | { branch: string })[] | undefined {
-  if (branch === undefined || !onlyThere || (!onlyThere.showsThere && current === undefined)) return undefined;
-  const { commits, showsThere } = onlyThere;
-  const ahead = ` is ${commits === 1 ? "1 commit" : `${commits} commits`} ahead for this bundle. Switch to it`;
-  const toSee = ` to see ${commits === 1 ? "what changed" : "them"}.`;
-  return showsThere || current === undefined ? [{ branch }, ahead + toSee] : [{ branch }, `${ahead} and compare it with `, { branch: current }, toSee];
+/** What the picked branch has that this tab doesn't show: it shows this branch's changes, as a pull request does. To stand after the branch's name. */
+export function aheadWords({ branch, commitsAhead }: ComparedWith): string | undefined {
+  return branch === undefined || !commitsAhead ? undefined : `is ${commitsAhead === 1 ? "1 commit" : `${commitsAhead} commits`} ahead for this bundle.`;
 }
 
 /** Git has no record of the branch this one was made from, and there is no `main` or `master`: only the user can say. */

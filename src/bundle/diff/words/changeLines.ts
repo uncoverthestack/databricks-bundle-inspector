@@ -192,15 +192,18 @@ export function toList(changes: readonly PlacedChange[], settings: readonly Plac
   return changes.filter((change) => !change.check && (isEdited(change) || !hasVariableRow(change, settings)));
 }
 
+/** When to look at a warning. What another branch has isn't the user's own to deploy yet. */
+export const beforeDeploy = (isAhead: boolean): string => (isAhead ? "before this is deployed" : "before you deploy");
+
 /** Such as `2 more changes in this job`. One that only follows a change said elsewhere is no edit, but may still need a look. */
-export function moreWords({ changes, settings }: Omit<MoreInTarget, "target">, where = ""): string {
+export function moreWords({ changes, settings }: Omit<MoreInTarget, "target">, where = "", isAhead = false): string {
   const edits = countEdits(changes, settings);
   const checks = checksOf(changes).length;
-  return edits === 0 && checks > 0 ? `${checks} to check${where} before you deploy` : `${plural(edits || changes.length + settings.length, "more change")}${where}`;
+  return edits === 0 && checks > 0 ? `${checks} to check${where} ${beforeDeploy(isAhead)}` : `${plural(edits || changes.length + settings.length, "more change")}${where}`;
 }
 
 /** Changes only some targets have. Targets with the same ones are said together. */
-export function targetParts(more: readonly MoreInTarget[], most: number): string[] {
+export function targetParts(more: readonly MoreInTarget[], most: number, isAhead = false): string[] {
   const linesOf = ({ changes, settings }: Omit<MoreInTarget, "target">): string[] => [
     ...checkLines(changes, { allTargets: 0 }),
     ...settings.map((setting) => settingLine(setting, 0)),
@@ -215,7 +218,7 @@ export function targetParts(more: readonly MoreInTarget[], most: number): string
     const bare = linesOf({ changes: changes.map(withoutLines), settings: settings.map((setting): PlacedSetting => withoutLine(setting)) });
     const key = bare.join("\n");
     const group = groups.get(key);
-    if (!group) groups.set(key, { targets: [target], words: moreWords({ changes, settings }), lines, bare });
+    if (!group) groups.set(key, { targets: [target], words: moreWords({ changes, settings }, "", isAhead), lines, bare });
     // Each target can have it on a line of its own.
     else groups.set(key, { ...group, targets: [...group.targets, target], lines: group.lines.join("\n") === lines.join("\n") ? lines : bare });
   }

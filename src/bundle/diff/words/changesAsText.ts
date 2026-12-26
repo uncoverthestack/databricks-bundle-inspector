@@ -2,12 +2,14 @@
 import type { ParsedBundleConfig } from "../../graph/bundleGraph.js";
 import { countEdits, foldAlike, type MoreInTarget, type PlacedChange } from "./bundleChanges.js";
 import type { PlacedSetting } from "./bundleSettings.js";
-import { checkLines, clean, cleanSentence, cutToFit, foldLine, lengthOf, LONGEST_TEXT, noteLines, part, resourceBullet, settingLine, targetParts, toList } from "./changeLines.js";
+import { beforeDeploy, checkLines, clean, cleanSentence, cutToFit, foldLine, lengthOf, LONGEST_TEXT, noteLines, part, resourceBullet, settingLine, targetParts, toList } from "./changeLines.js";
 import { KIND_WORDS, plural, type ChangeKind } from "./changeWords.js";
 import type { NotComparedNote } from "./compareWords.js";
 
 export interface ChangesInView {
   bundleName: string;
+  /** The branch these changes are on, when it isn't the one checked out. */
+  onBranch?: string;
   /** Such as `where your branch left main`. */
   comparedWith: string;
   /** The commit the old version is from. */
@@ -32,14 +34,14 @@ export interface ChangesInView {
 }
 
 export function changesAsText(view: ChangesInView): string {
-  const { bundleName, comparedWith, commit, target, allTargets, job, kind, changes, settings, more, notes, now, noChanges, outdated } = view;
+  const { bundleName, onBranch, comparedWith, commit, target, allTargets, job, kind, changes, settings, more, notes, now, noChanges, outdated } = view;
   const telling = { allTargets, now };
   const { folds } = foldAlike(changes);
   const folded = new Set(folds.flatMap(({ list }) => list.map(({ id }) => id)));
   const byOwner = new Map<string, PlacedChange[]>();
   for (const change of toList(changes, settings)) if (!folded.has(change.id)) byOwner.set(change.owner, [...(byOwner.get(change.owner) ?? []), change]);
 
-  const what = `**Changes in ${job !== undefined ? `job ${clean(job)}** of ${clean(bundleName)}` : `${clean(bundleName)}**`}`;
+  const what = `**Changes in ${job !== undefined ? `job ${clean(job)}** of ${clean(bundleName)}` : `${clean(bundleName)}**`}${onBranch !== undefined ? ` on branch ${clean(onBranch)}` : ""}`;
   const scope = `${target === null ? "structural preview" : `target ${clean(target)}`}${kind === "all" ? "" : `, filtered to ${KIND_WORDS[kind]}`}`;
   const touched = job === undefined ? new Set(changes.map(({ owner }) => owner)).size : 0;
   const count = `: ${plural(countEdits(changes, settings) || changes.length, "change")}${touched > 0 ? ` in ${plural(touched, "resource")}` : ""}`;
@@ -48,13 +50,13 @@ export function changesAsText(view: ChangesInView): string {
   const { lines, isCut } = cutToFit(
     [
       ...(outdated !== undefined ? ["", cleanSentence(outdated)] : []),
-      ...part("Check before you deploy", checkLines(changes, telling), every),
+      ...part(`Check ${beforeDeploy(onBranch !== undefined)}`, checkLines(changes, telling), every),
       ...part("Changes", [
         ...settings.map((setting) => settingLine(setting, allTargets)),
         ...folds.map((fold) => foldLine(fold, allTargets)),
         ...[...byOwner.values()].flatMap((list) => resourceBullet(list, telling)),
       ], every),
-      ...targetParts(more, every),
+      ...targetParts(more, every, onBranch !== undefined),
       ...part("Not compared", noteLines(notes, every), every),
     ],
     LONGEST_TEXT - lengthOf([head]) - 100,

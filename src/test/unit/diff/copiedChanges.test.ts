@@ -25,7 +25,7 @@ test("text from a bundle stays text: a value, a job, a target, a file, the bundl
   const changed = await changedBundle(bundle("one"), bundle(`${evil}\n# Title`), { changedFiles: [{ file: "@a/#3.py", change: "changed" }] });
   const notes = [{ text: "1 code file changed:", files: [{ name: "@a/#3_.py", change: "changed" as const }] }];
   for (const view of [{}, { job: "@job" }, { target: "@prod" }]) {
-    const text = copiedText(changed, { ...view, bundleName: "@shop", comparedWith: "where your branch left fix/#12-@me", notes });
+    const text = copiedText(changed, { ...view, bundleName: "@shop", onBranch: "@you/#9_a", comparedWith: "where your branch left fix/#12-@me", notes });
     expect(text).not.toMatch(/<b>|(?<!\\)\]\(|@(?=\w)|#\d|https:\/\/|^# |(?<!\\)__init/m);
   }
 });
@@ -45,6 +45,17 @@ targets: { dev: {}, prod: { resources: { jobs: { b: { max_concurrent_runs: ${run
 
 - **job a**: task t: node_type_id changed: ~~small~~ → big, from variable size (\`databricks.yml:2\`)`);
     expect(copiedText(changed, { ...inJob(changed, "b"), noChanges: "No changes in this job" })).toBe("**Changes in job b** of shop, structural preview. No changes in this job. Compared with where your branch left main (c).");
+  });
+
+  test("what is ahead on another branch, with whose it is, and never as yours to deploy", async () => {
+    const schema = (catalog: string, prod: string) => `resources: { schemas: { raw: { name: raw, catalog_name: ${catalog} } } }\ntargets: { dev: {}, prod: { resources: { schemas: { raw: { comment: ${prod} } } } } }\n`;
+    const changed = await changedBundle(schema("shop", "one"), schema("store", "two"));
+    const text = copiedText(changed, { onBranch: "feature/new_catalog", comparedWith: "the last commit shared with trunk" });
+    expect(text.split("\n").slice(0, 3)).toEqual(["**Changes in shop** on branch feature/new_catalog, structural preview: 1 change in 1 resource. Compared with the last commit shared with trunk (c).", "", "**Check before this is deployed**"]);
+    expect(text).not.toContain("before you deploy");
+    const whole = changesMarkdown({ version: "1.2.3", bundles: [{ path: ".", name: "shop", diff: changed.diff, onBranch: "feature/new_catalog", comparedWith: "trunk", versions: { old: changed.drawn.old, now: changed.drawn.now.config } }] });
+    expect(whole).toContain("\n\nChanges on `feature/new_catalog`, compared with `trunk` (c): **1 change** in 1 resource.\n\n**Check before this is deployed**\n");
+    expect(whole).not.toContain("before you deploy");
   });
 
   test("one kind of change, here and in the other targets", async () => {

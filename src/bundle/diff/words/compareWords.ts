@@ -21,7 +21,7 @@ const FILE_REASONS: Readonly<Record<FileReason, string>> = {
   notOnDisk: "it isn't in this checkout",
   inSubmodule: "it is in a Git submodule",
   gitFilter: "Git stores it in another form, as Git LFS does",
-  notDownloaded: "its old version isn't in this clone",
+  notDownloaded: "one of its versions isn't in this clone",
   outsideRepository: "it is outside this repository",
   tooLarge: "it is too large",
   brokenLink: "it is a link to a file or folder that isn't in its version",
@@ -41,8 +41,10 @@ export interface CannotCompareWords {
 }
 
 export function cannotCompareWords(reason: CannotCompare, comparedWith: ComparedWith): CannotCompareWords {
-  const inVersion = (version: DiffVersion) => (version === "old" ? "The old version" : "This bundle");
-  const others = (["start", "branch", "lastCommit"] as const).filter((choice) => choice === "branch" || (choice !== comparedWith.choice && (choice !== "start" || comparedWith.startBranch !== undefined)));
+  // What is ahead on another branch: only someone on that branch can change it, and the way back is above this.
+  const ahead = comparedWith.showsAhead ? comparedWith.branch : undefined;
+  const inVersion = (version: DiffVersion) => (version === "old" ? "The old version" : ahead !== undefined ? `The bundle on ${ahead}` : "This bundle");
+  const others = ahead !== undefined ? [] : (["start", "branch", "lastCommit"] as const).filter((choice) => choice === "branch" || (choice !== comparedWith.choice && (choice !== "start" || comparedWith.startBranch !== undefined)));
   switch (reason.code) {
     case "noCli":
       return { title: "The Databricks CLI is needed to compare.", next: reason.message, offers: [] };
@@ -84,13 +86,18 @@ export function cannotCompareWords(reason: CannotCompare, comparedWith: Compared
       }
       return reason.version === "old"
         ? { title: "This bundle is new.", next: `There was no databricks.yml ${inOldVersion(comparedWith)}, so everything in it is added.`, offers: others }
-        : { title: "No databricks.yml was found.", next: "It may have been moved or deleted.", offers: [] };
+        : { title: ahead !== undefined ? `There is no databricks.yml on ${ahead}.` : "No databricks.yml was found.", next: "It may have been moved or deleted.", offers: [] };
     case "file":
       return { title: `${reason.file} can't be compared.`, next: `Reason: ${FILE_REASONS[reason.reason]}.`, offers: [] };
     case "notLoaded":
       return {
         title: `${inVersion(reason.version)} can't be loaded.`,
-        next: reason.version === "old" ? `The Databricks CLI found an error in the bundle ${inOldVersion(comparedWith)}. Pick something else to compare with.` : "Fix this error, then save the file.",
+        next:
+          reason.version === "old"
+            ? `The Databricks CLI found an error in the bundle ${inOldVersion(comparedWith)}.${ahead !== undefined ? "" : " Pick something else to compare with."}`
+            : ahead !== undefined
+              ? "The Databricks CLI found this error in it."
+              : "Fix this error, then save the file.",
         message: reason.message,
         ...(reason.location ? { location: reason.location } : {}),
         offers: reason.version === "old" ? others : [],

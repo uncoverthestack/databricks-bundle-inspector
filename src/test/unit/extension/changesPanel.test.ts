@@ -100,12 +100,12 @@ jest.mock(
   { virtual: true },
 );
 jest.mock("../../../extension/webviewPanel.js", () => ({ getWebviewPaths: () => ({ webviewRoot: "" }), getWebviewContent: () => Promise.resolve("<html>") }));
-const mockCompared: { branch?: string; commit?: string }[] = [];
+const mockCompared: { branch?: string; commit?: string; newCommit?: string }[] = [];
 jest.mock("../../../bundle/diff/compareWithGit.js", () => ({
-  compareToDraw: ({ branch, commit }: { branch?: string; commit?: string }) => {
-    mockCompared.push({ ...(branch ? { branch } : {}), ...(commit ? { commit } : {}) });
+  compareToDraw: ({ branch, commit, newCommit }: { branch?: string; commit?: string; newCommit?: string }) => {
+    mockCompared.push({ ...(branch ? { branch } : {}), ...(commit ? { commit } : {}), ...(newCommit ? { newCommit } : {}) });
     const changes = [{ location: { version: "old", file: "a.yml", line: 2, column: 1 } }, { location: { version: "new", file: "nb.ipynb", line: 3, column: 1 } }];
-    return Promise.resolve({ diff: { status: "compared", base: { commit: "0123456789" }, targets: [], changes, settings: [], files: [], wires: [], preview: { changes: [], settings: [], wires: [] }, notAnalyzed: [] }, versions: {}, oldCommit: "HEAD" });
+    return Promise.resolve({ diff: { status: "compared", base: { commit: "0123456789" }, targets: [], changes, settings: [], files: [], wires: [], preview: { changes: [], settings: [], wires: [] }, notAnalyzed: [] }, versions: {}, oldCommit: "HEAD", ...(newCommit ? { newCommit } : {}) });
   },
 }));
 jest.mock("../../../bundle/diff/drawChanges.js", () => ({ drawChanges: () => mockDrawn() }));
@@ -181,26 +181,94 @@ describe("the tab", () => {
     panel.dispose();
   });
 
-  test("a pick stays on the next branch, and on the picked one it is where that started", async () => {
+  test("a pick stays on the next branch, and on the picked one the two trade places", async () => {
     const { panel, picked, root } = changesPanel();
     mockPick = "other";
     await panel.pickBranch(root);
     await until(() => lastState() === "compared");
     expect(picked[root]).toMatchObject({ ref: "refs/heads/other", on: "mine" });
+    const switchedTo = async (name: string) => {
+      const count = mockCompared.length + 1;
+      await repository.git("checkout", "-q", name);
+      panel.bundleChanged(root);
+      await until(() => mockCompared.length === count && lastState() === "compared");
+      return [mockCompared.at(-1), mockPanels[0]!.sent.at(-1)?.comparedWith];
+    };
     try {
-      await repository.git("checkout", "-q", "other");
-      panel.bundleChanged(root);
-      await until(() => mockCompared.length === 2 && lastState() === "compared");
-      expect([mockCompared[1], mockPanels[0]!.sent.at(-1)?.comparedWith]).toMatchObject([{}, { choice: "start", branch: "trunk" }]);
-      expect(mockCompared[1]).not.toHaveProperty("branch");
-      await repository.git("checkout", "-q", "trunk");
-      panel.bundleChanged(root);
-      await until(() => mockCompared.length === 3 && lastState() === "compared");
-      expect([mockCompared[2], mockPanels[0]!.sent.at(-1)?.comparedWith]).toMatchObject([{ branch: "refs/heads/other" }, { choice: "branch", branch: "other", current: "trunk" }]);
+      expect(await switchedTo("other")).toMatchObject([{ branch: "refs/heads/mine" }, { choice: "branch", branch: "mine", current: "other" }]);
+      expect(await switchedTo("trunk")).toMatchObject([{ branch: "refs/heads/other" }, { choice: "branch", branch: "other", current: "trunk" }]);
+      // Where it started, so no pick is needed for it.
+      expect(await switchedTo("other")).toMatchObject([{}, { choice: "start", branch: "trunk", current: "other" }]);
+      expect(picked[root]).toMatchObject({ ref: "refs/heads/other", on: "mine" });
     } finally {
       await repository.git("checkout", "-q", "mine");
     }
     panel.dispose();
+  });
+
+  describe("shows what is ahead on the picked branch", () => {
+    let from: string;
+    let to: string;
+    beforeAll(async () => {
+      await repository.git("checkout", "-qb", "ahead");
+      await repository.commit({ "a.yml": null, "nb.ipynb": '{"cells":[]}', "src/new.py": "1\n" });
+      [from, to] = [await repository.git("rev-parse", "mine"), await repository.git("rev-parse", "ahead")];
+      await repository.git("checkout", "-q", "mine");
+    });
+    afterAll(async () => {
+      await repository.git("branch", "-D", "ahead");
+    });
+    const shown = async () => {
+      const { panel, picked, root } = changesPanel();
+      picked[root] = { name: "ahead", ref: "refs/heads/ahead", on: "mine" };
+      await panel.open(root);
+      await until(() => lastState() === "compared");
+      expect(mockPanels[0]!.sent.at(-1)?.comparedWith).toMatchObject({ branch: "ahead", commitsAhead: 1 });
+      const { ask } = mockPanels[0]!;
+      ask({ type: "showAhead", ahead: true });
+      await until(() => mockCompared.length === 2 && lastState() === "compared");
+      expect([mockCompared[1], mockPanels[0]!.sent.at(-1)?.comparedWith]).toMatchObject([{ commit: from, newCommit: to }, { branch: "ahead", showsAhead: true }]);
+      return { panel, root, ask };
+    };
+
+    test("its files open read-only, as that branch has them, and say whose they are", async () => {
+      const { panel, root, ask } = await shown();
+      const there = (file: string) => ({ scheme: OLD_VERSION_SCHEME, query: JSON.stringify({ bundleRoot: root, commit: to, file }) });
+      ask({ type: "openLocation", location: { version: "new", file: "nb.ipynb", line: 3, column: 1 } });
+      ask({ type: "openFile", path: path.join(root, "src", "new.py"), line: 7 });
+      ask({ type: "openFile", path: path.join(root, "src", "gone.py"), line: 1 });
+      ask({ type: "openFile", path: path.join(folder, "empty"), line: 1 });
+      ask({ type: "openDiff", file: "nb.ipynb" });
+      ask({ type: "openDiff", file: "a.yml" });
+      await until(() => mockShown.length === 4);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(mockShown).toHaveLength(4);
+      const of = (label: string) => mockShown.find(({ args }) => args.at(-1) === label);
+      expect(mockShown.find(({ command, args }) => command === "vscode.open" && args.at(-1) === "nb.ipynb (ahead)")?.args[0]).toMatchObject(there("nb.ipynb"));
+      expect(of("new.py (ahead)")?.args).toMatchObject([there("src/new.py"), { selection: { start: { line: 6 } } }, "new.py (ahead)"]);
+      expect(of("nb.ipynb (old version ↔ ahead)")?.args[1]).toMatchObject(there("nb.ipynb"));
+      // Gone on that branch, though it is on disk here.
+      expect(of("a.yml (old version)")?.args[0]).toMatchObject({ scheme: OLD_VERSION_SCHEME });
+      panel.dispose();
+    });
+
+    test("a save changes nothing there, another CLI does, and the row in the sidebar leads back", async () => {
+      const { panel, root } = await shown();
+      const sent = mockPanels[0]!.sent.length;
+      panel.bundleChanged(root);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect([mockCompared.length, mockPanels[0]!.sent.length]).toEqual([2, sent]);
+      panel.bundleChanged();
+      await until(() => mockCompared.length === 3 && lastState() === "compared");
+      expect(mockCompared[2]).toEqual({ commit: from, newCommit: to });
+      // Hidden behind another tab, too.
+      mockPanels[0]!.show(false);
+      await panel.open(root);
+      await until(() => mockCompared.length === 4 && lastState() === "compared");
+      expect([mockCompared[3], mockPanels[0]!.sent.at(-1)?.comparedWith]).toMatchObject([{ branch: "refs/heads/ahead" }, { branch: "ahead", commitsAhead: 1 }]);
+      expect(mockPanels[0]!.sent.at(-1)?.comparedWith).not.toHaveProperty("showsAhead");
+      panel.dispose();
+    });
   });
 
   test("a branch picked from the sidebar opens it with that one, and the one it starts with is compared as before", async () => {
