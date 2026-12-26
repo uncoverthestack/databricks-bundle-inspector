@@ -6,6 +6,7 @@ import { compareToDraw } from "../bundle/diff/compareWithGit.js";
 import { drawChanges } from "../bundle/diff/drawChanges.js";
 import { aheadOn, gitChangePlaces, hasUnignored, oldFile, onPickedBranch, otherBranches, type Branch, type BranchStart, type PickedBranch } from "../bundle/diff/gitVersions.js";
 import type { ChangesMessage, CompareChoice } from "../shared/changesMessages.js";
+import type { PanelSize, PanelSizeMessage } from "../shared/panelSize.js";
 import { routeChangesRequest } from "./changesRequestRouter.js";
 import { ChangesSession } from "./changesSession.js";
 import { OLD_VERSION_SCHEME, OldVersionFiles, oldVersionUri } from "./oldVersionFiles.js";
@@ -26,6 +27,9 @@ export interface ChangesPanelParts {
   pickBranch(bundleRoot: string, branch: PickedBranch | undefined): void;
   /** Text selected in the tab when it was right-clicked, for the menu's Copy. */
   onSelection(text: string): void;
+  /** The side panel's size, which both tabs share (#1271). */
+  panelSize(): PanelSize;
+  onPanelSize(size: PanelSize): void;
 }
 
 /** The Bundle Changes tab (#1145): one tab, for the bundle it was last opened on. It opens only when asked. */
@@ -66,6 +70,11 @@ export class ChangesPanel implements vscode.Disposable {
   /** A file of the bundle changed, or the CLI did. While the tab is hidden, nothing is run for it. */
   bundleChanged(bundleRoot?: string): void {
     if (this.panel?.visible && (bundleRoot === undefined || bundleRoot === this.session.bundleRoot)) void this.session.compareAgain(bundleRoot === undefined);
+  }
+
+  /** The side panel was dragged in the other tab, or this one just opened. */
+  showPanelSize(size: PanelSize): void {
+    void this.panel?.webview.postMessage({ type: "panelSize", size } satisfies PanelSizeMessage);
   }
 
   selectTarget(target: string | null): Promise<void> {
@@ -178,7 +187,11 @@ export class ChangesPanel implements vscode.Disposable {
     });
     panel.webview.onDidReceiveMessage((message: unknown) =>
       routeChangesRequest(message, {
-        webviewReady: () => this.session.replay(),
+        webviewReady: () => {
+          // Before what the panel says, so that it never opens at one size and jumps to another.
+          this.showPanelSize(this.parts.panelSize());
+          this.session.replay();
+        },
         selectTarget: ({ target }) => void this.selectTarget(target),
         compareWith: ({ choice, branch }) => void this.compareWith(choice, branch).catch(sayWhy("list the branches")),
         showAhead: ({ ahead }) => void this.showAhead(ahead),
@@ -191,6 +204,7 @@ export class ChangesPanel implements vscode.Disposable {
           void vscode.env.clipboard.writeText(markdown).then(() => vscode.window.showInformationMessage("Changes copied as Markdown."), sayWhy("copy the changes")),
         copyReport: () => void this.copyReport().catch(sayWhy("copy the report")),
         contextMenuSelection: ({ text }) => this.parts.onSelection(text),
+        panelSize: ({ size }) => this.parts.onPanelSize(size),
       }),
     );
     const html = await getWebviewContent(panel.webview, this.parts.extensionUri);

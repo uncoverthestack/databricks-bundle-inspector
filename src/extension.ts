@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { routeWebviewMessage } from "./extension/webviewMessageRouter.js";
 import { showsYearEndThanks, THANKS_CLOSED_KEY } from "./extension/yearEndThanks.js";
+import { PANEL_SIZE_KEY, panelSizeIn, type PanelSize } from "./shared/panelSize.js";
 import type { BundleData, ExtensionMessage } from "./shared/webviewMessages.js";
 import path from "path";
 import os from "os";
@@ -671,6 +672,10 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   // The text selected in the graph when it was last right-clicked, for the menu's Copy.
   let contextMenuSelection = "";
 
+  // The size the user dragged the side panel to: one for both tabs, for every folder (#1271).
+  const panelSize = () => panelSizeIn(extensionContext.globalState.get(PANEL_SIZE_KEY)) ?? {};
+  const keepPanelSize = (size: PanelSize) => void extensionContext.globalState.update(PANEL_SIZE_KEY, size);
+
   // The branch each bundle's changes are counted from, and the tab that shows them (#1145).
   const PICKED_BRANCHES_KEY = "bundleChanges.pickedBranches";
   const pickedBranches = () => extensionContext.workspaceState.get<Record<string, PickedBranch>>(PICKED_BRANCHES_KEY, {});
@@ -688,6 +693,12 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       void branchStarts.look(bundleRoot);
     },
     onSelection: (text) => (contextMenuSelection = text),
+    panelSize,
+    onPanelSize: (size) => {
+      keepPanelSize(size);
+      const panel = livePanel();
+      if (panel) void send(panel.webview, { type: "panelSize", size });
+    },
   });
   extensionContext.subscriptions.push(changesPanel);
 
@@ -1420,6 +1431,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         created.webview.onDidReceiveMessage((message: unknown) => {
           routeWebviewMessage(message, {
             webviewReady: () => {
+              // Before the bundle, so that the panel never opens at one size and jumps to another.
+              void send(created.webview, { type: "panelSize", size: panelSize() });
               sendDisplayedBundleData(created);
               if (activePanel === created) displayedInspection.panelReady();
               if (showsYearEndThanks(extensionContext.globalState.get(THANKS_CLOSED_KEY) === true, new Date())) {
@@ -1489,6 +1502,10 @@ export function activate(extensionContext: vscode.ExtensionContext) {
               contextMenuSelection = m.text;
             },
             closeThanks: () => void extensionContext.globalState.update(THANKS_CLOSED_KEY, true),
+            panelSize: ({ size }) => {
+              keepPanelSize(size);
+              changesPanel.showPanelSize(size);
+            },
             telemetry: (m) => {
               const parsed = parseWebviewTelemetryMessage(m);
               if (parsed) telemetry?.logUsage(parsed.event, parsed.properties);

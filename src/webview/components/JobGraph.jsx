@@ -43,22 +43,27 @@ function RecenterJobControl() {
   );
 }
 
-function FocusViewportSync({ focusRequest, flowNodes }) {
+function FocusViewportSync({ focusRequest, flowNodes, userLeftRef }) {
   const { setCenter } = useReactFlow();
   // Opening the task details narrows the graph after the click, so the task is centred
   // again once the graph has its new size (issue 952).
   const width = useViewportStore((state) => state.width);
   const height = useViewportStore((state) => state.height);
+  const centred = useRef(null);
 
   useEffect(() => {
     if (!focusRequest) return;
+    // Once the user has moved the graph since, a new size of the details panel leaves it there (issue 1271).
+    if (centred.current !== focusRequest) userLeftRef.current = false;
+    else if (userLeftRef.current) return;
+    centred.current = focusRequest;
     const node = flowNodes.find((item) => item.id === focusRequest.nodeId);
     if (!node) return;
     void setCenter(node.position.x + NODE_W / 2, node.position.y + NODE_H / 2, {
       zoom: 1,
       duration: 350,
     });
-  }, [focusRequest, flowNodes, setCenter, width, height]);
+  }, [focusRequest, flowNodes, setCenter, width, height, userLeftRef]);
 
   return null;
 }
@@ -120,6 +125,12 @@ export default function JobGraph({ jobId, nodes, edges, flowNodes, hasSelection,
   const colorMode = useVscodeColorMode();
   // Set when the user drags or zooms the job graph, so it is never refitted under them (issue 552).
   const graphMovedByUser = useRef(false);
+  // The same since a task was last centred.
+  const leftFocusedTask = useRef(false);
+  const userMovedGraph = () => {
+    graphMovedByUser.current = true;
+    leftFocusedTask.current = true;
+  };
   // A new or removed line's sign opens into a word while the pointer is on the line.
   const hasChanged = edges.some((edge) => edge.data?.changed);
   const [pointedLine, setPointedLine] = useState(null);
@@ -148,11 +159,11 @@ export default function JobGraph({ jobId, nodes, edges, flowNodes, hasSelection,
       defaultViewport={{ x: 0, y: 0, zoom: 1 }}
       // A move with an event is the user's (drag, wheel, pinch); ours have none.
       onMoveStart={(event) => {
-        if (event) graphMovedByUser.current = true;
+        if (event) userMovedGraph();
       }}
       // Dragging the minimap moves the view with no event either.
       onPointerDownCapture={(event) => {
-        if (event.target.closest?.(".react-flow__minimap")) graphMovedByUser.current = true;
+        if (event.target.closest?.(".react-flow__minimap")) userMovedGraph();
       }}
       proOptions={{ hideAttribution: true }}
       style={background}
@@ -165,14 +176,15 @@ export default function JobGraph({ jobId, nodes, edges, flowNodes, hasSelection,
       <FocusViewportSync
         focusRequest={focusRequest}
         flowNodes={flowNodes}
+        userLeftRef={leftFocusedTask}
       />
       <Background color="transparent" bgColor={UI_COLOR.surface} gap={16} />
       <Controls
         position="bottom-left"
         showFitView={false}
         showInteractive={false}
-        onZoomIn={() => (graphMovedByUser.current = true)}
-        onZoomOut={() => (graphMovedByUser.current = true)}
+        onZoomIn={userMovedGraph}
+        onZoomOut={userMovedGraph}
       >
         <RecenterJobControl />
       </Controls>

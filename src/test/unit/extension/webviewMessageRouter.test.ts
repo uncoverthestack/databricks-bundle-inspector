@@ -21,6 +21,7 @@ function recorder(): { calls: Array<[string, unknown]>; handlers: WebviewHandler
     copyReviewSummary: on("copyReviewSummary"),
     contextMenuSelection: on("contextMenuSelection"),
     closeThanks: on("closeThanks"),
+    panelSize: on("panelSize"),
     telemetry: on("telemetry"),
   };
   return { calls, handlers };
@@ -42,6 +43,7 @@ describe("routeWebviewMessage", () => {
     routeWebviewMessage({ type: "copyReviewSummary", markdown: "# x" }, handlers);
     routeWebviewMessage({ type: "contextMenuSelection", text: "abc" }, handlers);
     routeWebviewMessage({ type: "closeThanks" }, handlers);
+    routeWebviewMessage({ type: "panelSize", size: { width: 480 } }, handlers);
     routeWebviewMessage({ type: "telemetry", event: "graph_mode_changed", properties: { mode: "a" } }, handlers);
     expect(calls.map(([type]) => type)).toEqual([
       "webviewReady",
@@ -57,6 +59,7 @@ describe("routeWebviewMessage", () => {
       "copyReviewSummary",
       "contextMenuSelection",
       "closeThanks",
+      "panelSize",
       "telemetry",
     ]);
     expect(calls[7]![1]).toEqual({ type: "openFile", path: "/b/a.py", line: 3, column: 2, resourceType: "job" });
@@ -84,6 +87,7 @@ describe("routeWebviewMessage", () => {
     routeWebviewMessage({ type: "copyReviewReport", jobKey: 1 }, handlers);
     routeWebviewMessage({ type: "copyReviewSummary", markdown: {} }, handlers);
     routeWebviewMessage({ type: "contextMenuSelection", text: null }, handlers);
+    routeWebviewMessage({ type: "panelSize", size: 480 }, handlers);
     expect(calls).toEqual([]);
   });
 

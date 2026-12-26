@@ -8,6 +8,7 @@ import { taskWords } from "../lib/overviewView";
 import { useKeptFocus } from "../hooks/useKeptFocus";
 import { Branches, BranchName, GO, LastBranchName } from "./BranchNames";
 import { Before, LineCount, MoreButton, OldNew, OpenDiff } from "./ChangeBits";
+import SidePanel from "./SidePanel";
 
 /** @typedef {import("../../bundle/diff/words/bundleChanges").PlacedChange} PlacedChange */
 /** @typedef {import("../../bundle/diff/words/bundleChanges").ToldChange} ToldChange */
@@ -553,10 +554,10 @@ export function ChangesPanel({ bundle, comparedWith, comparing, cameBack, change
   const { folds, rest } = foldAlike(changes);
   const owners = [...new Set(rest.map(({ owner }) => owner))];
   return (
-    <aside
+    <SidePanel
       aria-label={`Changes in ${bundle}`}
       data-changes-panel
-      className="flex max-h-[45%] min-h-0 shrink-0 flex-col gap-3 overflow-y-auto border-t border-line bg-panel p-4 @5xl:max-h-none @5xl:w-80 @5xl:border-l @5xl:border-t-0"
+      className="gap-3 overflow-y-auto p-4"
     >
       <div>
         <div className="text-[11px] text-muted">{isAhead ? "Ahead in" : "Changes in"}</div>
@@ -644,6 +645,6 @@ export function ChangesPanel({ bundle, comparedWith, comparing, cameBack, change
         </div>
       )}
       <NotCompared notes={notes} onOpenLocation={onOpenLocation} onOpenDiff={onOpenDiff} />
-    </aside>
+    </SidePanel>
   );
 }

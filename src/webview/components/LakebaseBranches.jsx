@@ -2,6 +2,7 @@
 import { useMemo, useRef } from "react";
 import { branchById, branchCountWords, branchStates, holdsWords, sourceWords } from "../../bundle/lakebaseBranches";
 import { UI_COLOR } from "../lib/vscodeTheme";
+import SidePanel from "./SidePanel";
 
 const HEADING = "text-[10px] font-semibold uppercase tracking-[0.16em] text-muted";
 /** Each level of the tree steps in this far; the line to a branch runs down this column. */
@@ -366,16 +367,17 @@ export default function LakebaseBranches({ project, selectedBranchId, onSelectBr
             )}
           </div>
         </div>
-        <aside
+        <SidePanel
           aria-label={selected ? `Branch ${selected.label}` : `Project ${project.label}`}
-          className="flex max-h-[45%] min-h-0 shrink-0 flex-col gap-3 overflow-y-auto border-t border-line bg-panel p-4 @3xl:max-h-none @3xl:w-80 @3xl:border-l @3xl:border-t-0"
+          beside="3xl"
+          className="gap-3 overflow-y-auto p-4 [--drawing-keeps:448px]"
         >
           {selected ? (
             <BranchDetails branch={selected} project={project} onOpenFile={onOpenFile} onClose={() => onSelectBranch(null)} resolveName={resolveName} />
           ) : (
             <ProjectFacts project={project} onOpenFile={onOpenFile} resolveName={resolveName} />
           )}
-        </aside>
+        </SidePanel>
       </div>
     </div>
   );

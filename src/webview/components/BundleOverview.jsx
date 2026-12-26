@@ -7,6 +7,7 @@ import PipelineDetails from "./PipelineDetails";
 import ProblemBadge from "./ProblemBadge";
 import SeverityIcon from "./SeverityIcon";
 import SettingsList from "./SettingsList";
+import SidePanel from "./SidePanel";
 import TypeDot from "./TypeDot";
 import { problemTone, problemWords as wordsForProblems } from "../lib/taskProblems";
 import { CHANGED_COLOR, linkKey, nearestLine } from "../lib/changedDrawing";
@@ -313,10 +314,10 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
       </div>
     );
   return (
-    <aside
+    <SidePanel
       aria-label={`${typeWords(item)} ${item.label}`}
       data-overview-details={item.id}
-      className="flex max-h-[45%] min-h-0 shrink-0 flex-col gap-3 overflow-y-auto border-t border-line bg-panel p-4 @5xl:max-h-none @5xl:w-80 @5xl:border-l @5xl:border-t-0"
+      className="gap-3 overflow-y-auto p-4"
     >
       {bundle && (
         <button
@@ -472,7 +473,7 @@ function OverviewDetails({ overview, item, itemById, onSelect, onOpen, onOpenFil
           {uncheckedSentence(item)}
         </div>
       )}
-    </aside>
+    </SidePanel>
   );
 }
 

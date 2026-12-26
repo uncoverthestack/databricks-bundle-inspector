@@ -8,6 +8,7 @@
  * calls the handler. A message that fails its check, or has an unknown type, does nothing.
  * Nothing here needs VS Code, so it is unit tested.
  */
+import { panelSizeIn } from "../shared/panelSize.js";
 import type { WebviewMessage } from "../shared/webviewMessages.js";
 
 type MessageOf<T extends WebviewMessage["type"]> = Extract<WebviewMessage, { type: T }>;
@@ -68,6 +69,11 @@ export function routeWebviewMessage(raw: unknown, handlers: WebviewHandlers): vo
     case "closeThanks":
       handlers.closeThanks({ type });
       return;
+    case "panelSize": {
+      const size = panelSizeIn(message.size);
+      if (size) handlers.panelSize({ type, size });
+      return;
+    }
     case "telemetry":
       // The telemetry code checks the event and properties against its own list.
       handlers.telemetry({ type, event: message.event as string, properties: message.properties as Record<string, unknown> | undefined });

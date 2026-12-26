@@ -3,6 +3,7 @@ import { Fragment, useState } from "react";
 import FoldedSection from "./FoldedSection";
 import SettingsList from "./SettingsList";
 import SeverityIcon from "./SeverityIcon";
+import SidePanel from "./SidePanel";
 import ThanksCard from "./ThanksCard";
 
 /**
@@ -49,10 +50,10 @@ export default function BundleSettingsPanel({ bundle, hasTarget = false, fileLab
   const heading = "text-[10px] font-semibold uppercase tracking-[0.16em] text-muted";
 
   return (
-    <aside
+    <SidePanel
       aria-label={`Bundle ${bundle.label} settings`}
       data-bundle-settings-panel=""
-      className={`flex min-h-0 shrink-0 flex-col border-t border-line bg-panel @5xl:max-h-none @5xl:w-80 @5xl:border-l @5xl:border-t-0 ${narrowOpen ? "max-h-[45%]" : ""}`}
+      folded={!narrowOpen}
     >
       {onCloseThanks && <ThanksCard onClose={onCloseThanks} />}
       <button
@@ -124,6 +125,6 @@ export default function BundleSettingsPanel({ bundle, hasTarget = false, fileLab
           </div>
         )}
       </div>
-    </aside>
+    </SidePanel>
   );
 }

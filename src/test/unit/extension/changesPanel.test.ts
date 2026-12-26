@@ -113,6 +113,7 @@ let mockDrawn = (): Promise<unknown> => Promise.resolve({ now: { config: { bundl
 
 import { branchStart, type PickedBranch } from "../../../bundle/diff/gitVersions.js";
 import { ChangesPanel } from "../../../extension/changesPanel.js";
+import type { PanelSize } from "../../../shared/panelSize.js";
 import { OLD_VERSION_SCHEME, OldVersionFiles, oldVersionUri } from "../../../extension/oldVersionFiles.js";
 import { openFileFromPanel } from "../../../extension/openFile.js";
 import { GitRepository, useEmptyGitSettings } from "../../gitRepository.js";
@@ -144,6 +145,7 @@ beforeEach(() => {
 
 function changesPanel() {
   const picked: Record<string, PickedBranch | undefined> = {};
+  let size: PanelSize = { width: 480 };
   const panel = new ChangesPanel({
     extensionUri: {} as never,
     version: "1.2.3",
@@ -152,8 +154,10 @@ function changesPanel() {
     pickedBranch: (root) => picked[root],
     pickBranch: (root, branch) => (picked[root] = branch),
     onSelection: () => {},
+    panelSize: () => size,
+    onPanelSize: (next) => (size = next),
   });
-  return { panel, picked, root: repository.root };
+  return { panel, picked, root: repository.root, size: () => size };
 }
 const until = async (isSo: () => boolean) => {
   for (const end = Date.now() + 20_000; !isSo() && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 10));
@@ -178,6 +182,25 @@ describe("the tab", () => {
     mockPanels[0]!.close();
     panel.bundleChanged(root);
     expect([mockCompared.length, panel.lastSent]).toEqual([2, undefined]);
+    panel.dispose();
+  });
+
+  test("the side panel's size is there before what the panel says, and one dragged here isn't sent back (#1271)", async () => {
+    const { panel, root, size } = changesPanel();
+    // Closed: there is no tab to tell.
+    panel.showPanelSize({ width: 300 });
+    await panel.open(root);
+    await until(() => lastState() === "compared");
+    const { sent, ask } = mockPanels[0]!;
+    sent.length = 0;
+    ask({ type: "webviewReady" });
+    expect(sent).toEqual([{ type: "panelSize", size: { width: 480 } }, expect.objectContaining({ type: "bundleChanges" })]);
+    sent.length = 0;
+    ask({ type: "panelSize", size: { width: 512, height: 300 } });
+    expect([size(), sent]).toEqual([{ width: 512, height: 300 }, []]);
+    // Dragged in the other tab.
+    panel.showPanelSize({});
+    expect(sent).toEqual([{ type: "panelSize", size: {} }]);
     panel.dispose();
   });
 

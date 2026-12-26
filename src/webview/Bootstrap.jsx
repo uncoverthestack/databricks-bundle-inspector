@@ -3,14 +3,19 @@ import { useEffect, useState } from "react";
 import App from "./App";
 import ChangesApp from "./ChangesApp";
 import { isChangesMessage, nextChanges } from "./lib/changesView";
+import { KeepPanelSize, showPanelSize } from "./lib/panelSize";
 import { contextMenuContext } from "./lib/textSelection";
 import { PROFILE_SOURCES } from "./lib/signsInAs";
 import { nextInitialResource, panelResetKey, resourceForBundle } from "./lib/jobSelection";
+import { panelSizeIn } from "../shared/panelSize";
 
 // acquireVsCodeApi is injected by VS Code into webview scripts at runtime.
 // It is declared as a global in eslint.config.js so the linter doesn't flag it.
 const vscodeApi =
   typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : undefined;
+
+/** @param {import("../shared/panelSize").PanelSize} size */
+const keepPanelSize = (size) => vscodeApi?.postMessage({ type: "panelSize", size });
 
 const SIGN_IN_STAGES = ["needed", "terminal", "updated", "checking"];
 
@@ -67,7 +72,7 @@ export default function Bootstrap() {
     /**
      * The fields are typed from what the extension sends (shared/webviewMessages.ts), and still
      * checked here: a message is data from another process.
-     * @param {MessageEvent<Partial<import("../shared/webviewMessages").BundleData & { type: import("../shared/webviewMessages").ExtensionMessage["type"] }> | null>} event
+     * @param {MessageEvent<Partial<import("../shared/webviewMessages").BundleData & Pick<import("../shared/panelSize").PanelSizeMessage, "size"> & { type: import("../shared/webviewMessages").ExtensionMessage["type"] }> | null>} event
      */
     function handleMessage(event) {
       const { data } = event;
@@ -153,6 +158,8 @@ export default function Bootstrap() {
         setSignIn(validSignIn(data.signIn));
       }
       if (data.type === "showThanks") setShowThanks(true);
+      // Kept from last time, or dragged in the other tab. Straight to the CSS: nothing here draws it.
+      if (data.type === "panelSize") showPanelSize(panelSizeIn(data.size) ?? {});
       if (data.type === "focusIssues") {
         setFocusList(data.focusList === "notChecked" ? "notChecked" : null);
         setFocusIssuesNonce(Date.now());
@@ -181,7 +188,13 @@ export default function Bootstrap() {
     };
   }, []);
 
-  if (changes) return <ChangesApp key={changes.latest.bundleRoot} {...changes} post={(request) => vscodeApi?.postMessage(request)} />;
+  if (changes) {
+    return (
+      <KeepPanelSize.Provider value={keepPanelSize}>
+        <ChangesApp key={changes.latest.bundleRoot} {...changes} post={(request) => vscodeApi?.postMessage(request)} />
+      </KeepPanelSize.Provider>
+    );
+  }
 
   if (!parsedBundle) {
     return (
@@ -264,37 +277,39 @@ export default function Bootstrap() {
 
   const resourceHere = resourceForBundle(initialResource, bundleRoot);
   return (
-    <App
-      key={panelResetKey(bundleRoot, focusIssuesNonce, resourceHere?.nonce)}
-      parsedBundle={parsedBundle}
-      bundleRoot={bundleRoot}
-      bundleFileLabel={bundleFileLabel}
-      resolutionBundle={resolutionBundle ?? parsedBundle}
-      graph={bundleGraph}
-      validationIssues={validationIssues}
-      inspectorIssues={inspectorIssues}
-      ignoredIssues={ignoredIssues}
-      inspectedTarget={inspectedTarget}
-      inspectedTargetMode={inspectedTargetMode}
-      requestedTarget={requestedTarget}
-      targetOptions={targetOptions}
-      targetFallbackMessage={targetFallbackMessage}
-      targetFallbackReason={targetFallbackReason}
-      profileChoice={profileChoice}
-      onChooseProfile={handleChooseProfile}
-      signIn={signIn}
-      onOpenSignInTerminal={handleOpenSignInTerminal}
-      onCheckTargetAgain={handleCheckTargetAgain}
-      onOpenSignInGuide={handleOpenSignInGuide}
-      focusIssuesNonce={focusIssuesNonce}
-      focusList={focusList}
-      initialResource={resourceHere ? { group: resourceHere.group, key: resourceHere.key } : undefined}
-      onSelectTarget={handleSelectTarget}
-      onOpenFile={handleOpenFile}
-      onCopyReviewSummary={handleCopyReviewSummary}
-      onCopyReviewReport={handleCopyReviewReport}
-      onTelemetry={handleTelemetry}
-      onCloseThanks={showThanks ? handleCloseThanks : undefined}
-    />
+    <KeepPanelSize.Provider value={keepPanelSize}>
+      <App
+        key={panelResetKey(bundleRoot, focusIssuesNonce, resourceHere?.nonce)}
+        parsedBundle={parsedBundle}
+        bundleRoot={bundleRoot}
+        bundleFileLabel={bundleFileLabel}
+        resolutionBundle={resolutionBundle ?? parsedBundle}
+        graph={bundleGraph}
+        validationIssues={validationIssues}
+        inspectorIssues={inspectorIssues}
+        ignoredIssues={ignoredIssues}
+        inspectedTarget={inspectedTarget}
+        inspectedTargetMode={inspectedTargetMode}
+        requestedTarget={requestedTarget}
+        targetOptions={targetOptions}
+        targetFallbackMessage={targetFallbackMessage}
+        targetFallbackReason={targetFallbackReason}
+        profileChoice={profileChoice}
+        onChooseProfile={handleChooseProfile}
+        signIn={signIn}
+        onOpenSignInTerminal={handleOpenSignInTerminal}
+        onCheckTargetAgain={handleCheckTargetAgain}
+        onOpenSignInGuide={handleOpenSignInGuide}
+        focusIssuesNonce={focusIssuesNonce}
+        focusList={focusList}
+        initialResource={resourceHere ? { group: resourceHere.group, key: resourceHere.key } : undefined}
+        onSelectTarget={handleSelectTarget}
+        onOpenFile={handleOpenFile}
+        onCopyReviewSummary={handleCopyReviewSummary}
+        onCopyReviewReport={handleCopyReviewReport}
+        onTelemetry={handleTelemetry}
+        onCloseThanks={showThanks ? handleCloseThanks : undefined}
+      />
+    </KeepPanelSize.Provider>
   );
 }

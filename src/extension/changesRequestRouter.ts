@@ -5,6 +5,7 @@
  */
 import type { DiffLocation } from "../bundle/diff/bundleDiff.js";
 import type { ChangesRequest, CompareChoice } from "../shared/changesMessages.js";
+import { panelSizeIn } from "../shared/panelSize.js";
 
 type RequestOf<T extends ChangesRequest["type"]> = Extract<ChangesRequest, { type: T }>;
 export type ChangesHandlers = { [T in ChangesRequest["type"]]: (request: RequestOf<T>) => void };
@@ -71,6 +72,11 @@ export function routeChangesRequest(raw: unknown, handlers: ChangesHandlers): vo
     case "contextMenuSelection":
       if (typeof request.text === "string") handlers.contextMenuSelection({ type, text: request.text });
       return;
+    case "panelSize": {
+      const size = panelSizeIn(request.size);
+      if (size) handlers.panelSize({ type, size });
+      return;
+    }
     default:
       noCaseFor(type);
   }

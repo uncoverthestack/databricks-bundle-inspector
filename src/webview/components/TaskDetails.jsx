@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Info } from "lucide-react";
 import SeverityIcon from "./SeverityIcon";
+import SidePanel from "./SidePanel";
 import MoreToggle from "./MoreToggle";
 import { resolveVariableForTarget } from "../../bundle/targetResolution";
 import { kindMeta } from "../lib/kindMeta";
@@ -534,7 +535,7 @@ function IssueSummarySection({ items, onOpenFile, title = "Issue Summary", noun 
                   </div>
                 )}
                 {item.fixHint && (
-                  <div className="mt-1 whitespace-pre-line text-[11px] leading-snug text-fg-soft">
+                  <div className="mt-1 whitespace-pre-line break-words text-[11px] leading-snug text-fg-soft">
                     {item.fixHint}
                   </div>
                 )}
@@ -602,7 +603,7 @@ function NotCheckedSection({ items, onOpenFile }) {
                 </div>
                 <div className="mt-0.5 break-words text-xs font-medium text-fg">{item.title}</div>
                 {item.fixHint && (
-                  <div className="mt-1 whitespace-pre-line text-[11px] leading-snug text-fg-soft">
+                  <div className="mt-1 whitespace-pre-line break-words text-[11px] leading-snug text-fg-soft">
                     {item.fixHint}
                   </div>
                 )}
@@ -765,11 +766,11 @@ function ComputeSection({ items }) {
               Runs on
             </span>
             <span className="min-w-0 text-xs text-fg">
-              <span title={item.expression} className="block break-all">
+              <span title={item.expression} className="block [overflow-wrap:anywhere]">
                 {item.name}
               </span>
               {item.expression && item.expression !== item.name && (
-                <span className="mt-0.5 block break-all text-[11px] text-muted">
+                <span className="mt-0.5 block [overflow-wrap:anywhere] text-[11px] text-muted">
                   {item.expression}
                 </span>
               )}
@@ -1344,9 +1345,9 @@ export default function TaskDetails({
     .filter(Boolean);
 
   return (
-    <aside
-      className="flex w-[400px] shrink-0 flex-col overflow-hidden border-l border-line"
-      style={{ backgroundColor: UI_COLOR.panel }}
+    <SidePanel
+      beside="always"
+      className="overflow-hidden [--drawing-keeps:480px] [--panel-normal:400px]"
     >
       {/* Header */}
       <div className="flex items-start justify-between border-b border-line px-5 pb-4 pt-5">
@@ -1572,6 +1573,6 @@ export default function TaskDetails({
           onOpenFile={onOpenFile}
         />
       </div>
-    </aside>
+    </SidePanel>
   );
 }

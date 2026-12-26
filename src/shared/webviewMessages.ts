@@ -12,6 +12,7 @@ import type { OutsideReportVariable } from "../bundle/reportVariableSources.js";
 import type { GraphResource } from "../bundle/resourceFiles.js";
 import type { ValidationIssue } from "../bundle/validateBundle.js";
 import type { ProfileSource } from "../databricksCli/signIn.js";
+import type { PanelSizeMessage } from "./panelSize.js";
 
 /**
  * Where a sign-in for a target stands, as the graph's banner shows it. One state at a time:
@@ -77,7 +78,8 @@ export type ExtensionMessage =
   | { type: "signIn"; signIn: SignInBanner | null }
   | { type: "focusIssues"; focusList?: "notChecked" }
   /** Show the year-end thank-you card (#1132). Sent only while there is one to show. */
-  | { type: "showThanks" };
+  | { type: "showThanks" }
+  | PanelSizeMessage;
 
 /** Webview to extension. */
 export type WebviewMessage =
@@ -93,6 +95,7 @@ export type WebviewMessage =
   | { type: "copyReviewSummary"; markdown: string }
   | { type: "contextMenuSelection"; text: string }
   | { type: "closeThanks" }
+  | PanelSizeMessage
   | { type: "telemetry"; event: string; properties?: Record<string, unknown> | undefined };
 
 /**
