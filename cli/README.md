@@ -54,6 +54,30 @@ jobs:
 
 In other CI systems, install the Databricks CLI the way you do for `bundle deploy`, then run the same command with `--format text`, `markdown` or `json`.
 
+## With an AI assistant
+
+An AI assistant that can run commands can check the bundles it edits. The machine it runs on needs the [Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install), `v0.299.0` or newer, and Node.js 22 or newer. No sign-in is needed.
+
+Paste this into the file it reads for instructions, such as `CLAUDE.md` or `AGENTS.md`:
+
+```markdown
+## Databricks bundles
+
+After you change a bundle, or a notebook, SQL or Python file it uses, run this from the repository root:
+
+    npx --yes @uncoverthestack/databricks-bundle-inspector check --format json
+
+- Read `findings`, not only the exit code: it is `0` when there are only warnings and notes.
+- Fix the errors and warnings your change caused. `fix` says how. "May" means it isn't certain, so read the code first.
+- Tell me about the other findings, and everything in `notChecked`. Not checked means unknown, not correct.
+- Ask me before you add a `dabi-ignore` comment, or use `--target`, which contacts a workspace.
+- Exit code `2`, `3` or `4` means the check didn't finish. Tell me why, and don't install anything without asking.
+```
+
+To run the same checks everywhere, put an exact version after the package name, as in GitHub Actions above.
+
+In VS Code, the extension shows its findings in the Problems panel, which some assistants can read.
+
 ## What a pull request changes
 
 `changes` writes what a branch adds, removes and changes in each bundle, as Markdown a reviewer can read without knowing the YAML. It is the [Bundle Changes tab](https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/docs/usage.md#bundle-changes) of the VS Code extension as a report:
