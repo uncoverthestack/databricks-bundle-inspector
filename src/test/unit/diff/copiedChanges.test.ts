@@ -145,8 +145,11 @@ test("the same edit in two tasks has two lines, in three it is one, and a cluste
 });
 
 test("a `|` in a file name doesn't end its cell in the report, and is as it is in a list", async () => {
-  const files = (name: string) => ({ "databricks.yml": TARGETS, "a|b.yml": `resources: { jobs: { a: { name: ${name} } } }\n` });
-  const changed = await changedBundle(files("one"), files("two"));
+  const files = (name: string) => ({ "databricks.yml": TARGETS, "a_b.yml": `resources: { jobs: { a: { name: ${name} } } }\n` });
+  const written = await changedBundle(files("one"), files("two"));
+  // Windows can't write a file with this name, but a repository can have one: it is only put in the result.
+  const renamed = <Part,>(part: Part): Part => JSON.parse(JSON.stringify(part).replaceAll("a_b.yml", "a|b.yml")) as Part;
+  const changed = { ...written, diff: renamed(written.diff), changes: renamed(written.changes) };
   expect(report(changed)).toContain("| job a | name changed: ~~one~~ → two (`a\\|b.yml:1`) |");
   expect(copiedLines(changed)).toContain("- **job a**: name changed: ~~one~~ → two (`a|b.yml:1`)");
 });
