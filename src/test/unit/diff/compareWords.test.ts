@@ -1,6 +1,6 @@
 import { describe, expect, test } from "@jest/globals";
 import type { CannotCompare, NotAnalyzed } from "../../../bundle/diff/bundleDiff.js";
-import { needsBranch, oldVersionWords, versusWords } from "../../../shared/comparedWith.js";
+import { needsBranch, oldVersionWords, onlyThereWords, versusWords } from "../../../shared/comparedWith.js";
 import { cannotCompareWords, listed, noChangesWords, notComparedNotes } from "../../../bundle/diff/words/compareWords.js";
 import type { ComparedWith } from "../../../shared/changesMessages.js";
 
@@ -17,6 +17,17 @@ describe("what the bundle is compared with", () => {
   ])("%j", (comparedWith, label, words) => {
     expect([versusWords(comparedWith), oldVersionWords(comparedWith)]).toEqual([label, words]);
   });
+});
+
+test("work only the picked branch has is counted, with the branch to switch to and, when that alone wouldn't show it, what to compare with", () => {
+  const picked = { choice: "branch", branch: "example/work", current: "main" } as const;
+  const said = (comparedWith: ComparedWith) => onlyThereWords(comparedWith)?.map((part) => (typeof part === "string" ? part : `<${part.branch}>`)).join("");
+  expect(said({ ...picked, onlyThere: { commits: 5, showsThere: true } })).toBe("Switch to <example/work> to see its 5 commits.");
+  expect(said({ ...picked, onlyThere: { commits: 1, showsThere: true } })).toBe("Switch to <example/work> to see its commit.");
+  expect(said({ choice: "branch", branch: "main", current: "work", onlyThere: { commits: 2, showsThere: false } })).toBe("Switch to <main> and compare it with <work> to see its 2 commits.");
+  // No branch checked out: there is one to switch to, and none to compare with.
+  expect(said({ choice: "branch", branch: "dev", onlyThere: { commits: 2, showsThere: true } })).toBe("Switch to <dev> to see its 2 commits.");
+  expect([said({ choice: "branch", branch: "main", onlyThere: { commits: 2, showsThere: false } }), said(picked), said({ choice: "start" })]).toEqual([undefined, undefined, undefined]);
 });
 
 describe("why nothing could be compared", () => {

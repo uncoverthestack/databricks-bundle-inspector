@@ -3,8 +3,8 @@ import path from "node:path";
 import type { DiffLocation } from "../../../bundle/diff/bundleDiff.js";
 import type { Compared, CompareOptions } from "../../../bundle/diff/compareWithGit.js";
 import type { DrawnChanges } from "../../../bundle/diff/drawChanges.js";
-import type { BranchStart } from "../../../bundle/diff/gitVersions.js";
-import { ChangesSession, comparedWith, type PickedBranch } from "../../../extension/changesSession.js";
+import type { BranchStart, OnlyThere, PickedBranch } from "../../../bundle/diff/gitVersions.js";
+import { ChangesSession, comparedWith } from "../../../extension/changesSession.js";
 import type { ChangesMessage, ComparedDiff } from "../../../shared/changesMessages.js";
 import { nextChanges, type ChangesInTab } from "../../../webview/lib/changesView.js";
 
@@ -39,7 +39,7 @@ const settle = async () => {
 const DEV = { name: "dev", ref: "refs/remotes/origin/dev", isOnServer: true };
 const MAIN: BranchStart = { current: "feat", branch: "main", ref: "refs/remotes/origin/main", leftIt: true, others: [DEV] };
 
-function start(options: { start?: BranchStart | undefined; picked?: Record<string, PickedBranch | undefined> } = { start: MAIN }, drawing?: DrawnChanges) {
+function start(options: { start?: BranchStart | undefined; picked?: Record<string, PickedBranch | undefined>; isOnPicked?: boolean; onlyThere?: OnlyThere } = { start: MAIN }, drawing?: DrawnChanges) {
   const picked = options.picked ?? {};
   const sent: ChangesMessage[] = [];
   const comparisons: { options: CompareOptions; answer: (compared: Compared) => Promise<void>; break: (error: Error) => Promise<void> }[] = [];
@@ -57,6 +57,8 @@ function start(options: { start?: BranchStart | undefined; picked?: Record<strin
     branchStart: () => (options.start ? Promise.resolve(options.start) : Promise.reject(new Error("no git"))),
     pickedBranch: (root) => picked[root],
     pickBranch: (root, branch) => (picked[root] = branch),
+    isPickCheckedOut: () => Promise.resolve(options.isOnPicked === true),
+    onlyOnPicked: () => Promise.resolve(options.onlyThere),
     cliPath: () => "/cli",
     publish: (message) => {
       sent.push(message);
@@ -103,7 +105,7 @@ describe("what the tab is told", () => {
     expect(comparisons[1]!.options).not.toHaveProperty("commit");
     await comparisons[1]!.answer(works("two"));
     await drawings[1]!.answer();
-    expect(sent.at(-1)?.comparedWith).toEqual({ choice: "start", branch: "trunk", startBranch: "trunk", leftIt: true });
+    expect(sent.at(-1)?.comparedWith).toEqual({ choice: "start", current: "feat", branch: "trunk", startBranch: "trunk", leftIt: true });
   });
 
   test("no message has the two versions, which hold secrets' values", async () => {
@@ -318,6 +320,7 @@ describe("something else to compare with", () => {
     expect(tab()).toMatchObject({ latest: { state: "comparing", comparedWith: { choice: "lastCommit", startBranch: "main" } } });
     expect(tab()?.view).toBeUndefined();
     void session.compareWith({ choice: "branch", branch: { name: "origin/dev", ref: "refs/remotes/origin/dev" } });
+    await settle();
     expect(comparisons[2]!.options).toMatchObject({ branch: "refs/remotes/origin/dev" });
     await comparisons[2]!.answer(works("two"));
     await drawings[1]!.answer();
@@ -342,6 +345,7 @@ describe("something else to compare with", () => {
   test("the kept one is used when the bundle is opened, and dropped when that branch is gone", async () => {
     const { session, comparisons, drawings, sent, picked } = start({ start: MAIN, picked: { "/w/shop": DEV } });
     void session.open("/w/shop");
+    await settle();
     expect(comparisons[0]!.options).toMatchObject({ branch: "refs/remotes/origin/dev" });
     await comparisons[0]!.answer(fails({ code: "noBranch", branch: "refs/remotes/origin/dev", lastCommit: "x" }));
     expect(comparisons[1]!.options).not.toHaveProperty("branch");
@@ -352,10 +356,106 @@ describe("something else to compare with", () => {
     expect(sent.at(-1)?.comparedWith).toMatchObject({ choice: "start", branch: "main" });
   });
 
-  test("on the picked branch itself: what isn't committed, or isn't pushed when the server's copy was picked", () => {
+  test("the server's copy of the branch checked out is named with its server", () => {
     const onDev: BranchStart = { ...MAIN, current: "dev", others: [] };
-    expect(comparedWith({ choice: "branch", branch: { name: "dev", ref: "refs/heads/dev" } }, onDev)).toEqual({ choice: "lastCommit", startBranch: "main" });
-    expect(comparedWith({ choice: "branch", branch: DEV }, onDev)).toEqual({ choice: "branch", branch: "origin/dev", leftIt: false, startBranch: "main" });
+    expect(comparedWith({ choice: "branch", branch: DEV }, onDev)).toEqual({ choice: "branch", branch: "origin/dev", leftIt: false, startBranch: "main", current: "dev" });
+  });
+
+  test("the pick stays when another branch is checked out; on the picked one it is where that started, and then it is back", async () => {
+    const git: { start: BranchStart; picked: Record<string, PickedBranch | undefined>; isOnPicked: boolean } = { start: { ...MAIN, current: "one" }, picked: { "/w/shop": DEV }, isOnPicked: false };
+    const { session, comparisons, drawings, sent, picked, tab } = start(git);
+    void session.open("/w/shop");
+    await settle();
+    await comparisons[0]!.answer(works("one"));
+    await drawings[0]!.answer();
+    expect(sent.at(-1)?.comparedWith).toMatchObject({ choice: "branch", branch: "dev", current: "one" });
+
+    git.start = { ...MAIN, current: "two" };
+    void session.compareAgain();
+    await settle();
+    expect(comparisons[1]!.options).toMatchObject({ branch: DEV.ref });
+    await comparisons[1]!.answer(works("two"));
+    await drawings[1]!.answer();
+    expect(sent.at(-1)?.comparedWith).toMatchObject({ choice: "branch", branch: "dev", current: "two" });
+
+    git.start = { ...MAIN, current: "dev", others: [] };
+    git.isOnPicked = true;
+    void session.compareAgain();
+    await settle();
+    expect(comparisons[2]!.options).toEqual({ bundleRoot: "/w/shop", cliPath: "/cli" });
+    // It says so before the answer is there.
+    expect(tab()?.latest).toMatchObject({ state: "comparing", comparedWith: { choice: "start", branch: "main" } });
+    await comparisons[2]!.answer(works("three"));
+    await drawings[2]!.answer();
+    expect(sent.at(-1)?.comparedWith).toEqual({ choice: "start", current: "dev", branch: "main", startBranch: "main", leftIt: true });
+    expect(picked).toEqual({ "/w/shop": DEV });
+
+    git.start = { ...MAIN, current: "one" };
+    git.isOnPicked = false;
+    void session.compareAgain();
+    await settle();
+    expect(comparisons[3]!.options).toMatchObject({ branch: DEV.ref });
+  });
+
+  test("opened on the picked branch: the last commit when nothing says where it started, and the pick is never dropped for it", async () => {
+    const git = { start: { current: "dev", leftIt: false, others: [] } as BranchStart, picked: { "/w/shop": DEV }, isOnPicked: true };
+    const { session, comparisons, drawings, sent, picked } = start(git);
+    void session.open("/w/shop");
+    await settle();
+    expect(comparisons[0]!.options).toMatchObject({ commit: "HEAD" });
+    await comparisons[0]!.answer(works("one"));
+    await drawings[0]!.answer();
+    git.start = { ...MAIN, current: "dev", others: [] };
+    void session.compareAgain();
+    await settle();
+    await comparisons[1]!.answer(fails({ code: "noBranch", lastCommit: "x" }));
+    expect(sent.at(-1)).toMatchObject({ state: "cannotCompare", comparedWith: { choice: "start" } });
+    expect(picked).toEqual({ "/w/shop": DEV });
+  });
+
+  test("picked, the branch this one was made from stays the pick on a branch made from another", async () => {
+    const main = { name: "origin/main", ref: "refs/remotes/origin/main", on: "feat" };
+    const git = { start: MAIN, picked: { "/w/shop": main } };
+    const { session, comparisons, drawings, sent } = start(git);
+    void session.open("/w/shop");
+    await settle();
+    // Compared as without a pick, which also knows when the server's copy here is behind.
+    expect(comparisons[0]!.options).toEqual({ bundleRoot: "/w/shop", cliPath: "/cli" });
+    await comparisons[0]!.answer(works("one"));
+    await drawings[0]!.answer();
+    expect(sent.at(-1)?.comparedWith).toMatchObject({ choice: "start", branch: "main" });
+    git.start = { current: "hotfix", branch: "release", ref: "refs/remotes/origin/release", leftIt: true, others: [] };
+    void session.compareAgain();
+    await settle();
+    expect(comparisons[1]!.options).toMatchObject({ branch: main.ref });
+  });
+
+  test("another branch checked out is named at once, and when its comparison fails the old view is gone", async () => {
+    const git = { start: MAIN };
+    const { session, comparisons, drawings, tab } = start(git);
+    void session.open("/w/shop");
+    await comparisons[0]!.answer(works("one"));
+    await drawings[0]!.answer();
+    git.start = { ...MAIN, current: "next" };
+    void session.compareAgain();
+    await settle();
+    expect(tab()).toMatchObject({ latest: { state: "comparing", comparedWith: { current: "next" } }, view: { comparedWith: { current: "feat" } } });
+    await comparisons[1]!.break(new Error("unexpected"));
+    expect(tab()?.latest).toMatchObject({ state: "failed", comparedWith: { current: "next" } });
+    expect(tab()?.view).toBeUndefined();
+  });
+
+  test("the commits only the picked branch has go with the comparison, for a pick alone", async () => {
+    const { session, comparisons, drawings, sent } = start({ start: { ...MAIN, current: "main" }, picked: { "/w/shop": DEV }, onlyThere: { commits: 5, showsThere: true } });
+    void session.open("/w/shop");
+    await settle();
+    await comparisons[0]!.answer(works("one"));
+    await drawings[0]!.answer();
+    expect(sent.at(-1)?.comparedWith).toMatchObject({ branch: "dev", current: "main", onlyThere: { commits: 5, showsThere: true } });
+    void session.compareWith({ choice: "start" });
+    await comparisons[1]!.answer(works("two"));
+    await drawings[1]!.answer();
+    expect(sent.at(-1)?.comparedWith).not.toHaveProperty("onlyThere");
   });
 
   test("an answer to the question before never shows", async () => {
@@ -371,6 +471,7 @@ describe("something else to compare with", () => {
   test("a picked branch that is gone is named as it was picked", async () => {
     const { session, comparisons, sent } = await shown();
     void session.compareWith({ choice: "branch", branch: { name: "origin/dev", ref: "refs/remotes/origin/dev" } });
+    await settle();
     await comparisons[1]!.answer(fails({ code: "noBranch", branch: "refs/remotes/origin/dev", lastCommit: "x" }));
     expect(sent.at(-1)).toMatchObject({ state: "cannotCompare", reason: { branch: "origin/dev" } });
   });

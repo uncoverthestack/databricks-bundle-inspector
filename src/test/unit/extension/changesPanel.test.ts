@@ -111,9 +111,8 @@ jest.mock("../../../bundle/diff/compareWithGit.js", () => ({
 jest.mock("../../../bundle/diff/drawChanges.js", () => ({ drawChanges: () => mockDrawn() }));
 let mockDrawn = (): Promise<unknown> => Promise.resolve({ now: { config: { bundle: { name: "shop" } } }, old: {} });
 
-import { branchStart } from "../../../bundle/diff/gitVersions.js";
+import { branchStart, type PickedBranch } from "../../../bundle/diff/gitVersions.js";
 import { ChangesPanel } from "../../../extension/changesPanel.js";
-import type { PickedBranch } from "../../../extension/changesSession.js";
 import { OLD_VERSION_SCHEME, OldVersionFiles, oldVersionUri } from "../../../extension/oldVersionFiles.js";
 import { openFileFromPanel } from "../../../extension/openFile.js";
 import { GitRepository, useEmptyGitSettings } from "../../gitRepository.js";
@@ -182,7 +181,29 @@ describe("the tab", () => {
     panel.dispose();
   });
 
-  test("a branch picked from the sidebar opens it with that one, and the one it starts with is nothing to remember", async () => {
+  test("a pick stays on the next branch, and on the picked one it is where that started", async () => {
+    const { panel, picked, root } = changesPanel();
+    mockPick = "other";
+    await panel.pickBranch(root);
+    await until(() => lastState() === "compared");
+    expect(picked[root]).toMatchObject({ ref: "refs/heads/other", on: "mine" });
+    try {
+      await repository.git("checkout", "-q", "other");
+      panel.bundleChanged(root);
+      await until(() => mockCompared.length === 2 && lastState() === "compared");
+      expect([mockCompared[1], mockPanels[0]!.sent.at(-1)?.comparedWith]).toMatchObject([{}, { choice: "start", branch: "trunk" }]);
+      expect(mockCompared[1]).not.toHaveProperty("branch");
+      await repository.git("checkout", "-q", "trunk");
+      panel.bundleChanged(root);
+      await until(() => mockCompared.length === 3 && lastState() === "compared");
+      expect([mockCompared[2], mockPanels[0]!.sent.at(-1)?.comparedWith]).toMatchObject([{ branch: "refs/heads/other" }, { choice: "branch", branch: "other", current: "trunk" }]);
+    } finally {
+      await repository.git("checkout", "-q", "mine");
+    }
+    panel.dispose();
+  });
+
+  test("a branch picked from the sidebar opens it with that one, and the one it starts with is compared as before", async () => {
     const { panel, picked, root } = changesPanel();
     await panel.pickBranch(root);
     expect([mockPanels.length, picked]).toEqual([0, {}]);
@@ -194,7 +215,8 @@ describe("the tab", () => {
     mockPick = "trunk";
     await panel.pickBranch(root);
     await until(() => mockCompared.length === 2 && lastState() === "compared");
-    expect([mockCompared[1], picked[root], mockPanels[0]!.revealed]).toEqual([{}, undefined, 1]);
+    expect([mockCompared[1], picked[root]?.ref, mockPanels[0]!.revealed]).toEqual([{}, "refs/heads/trunk", 1]);
+    expect(mockPanels[0]!.sent.at(-1)?.comparedWith).toMatchObject({ choice: "start", branch: "trunk" });
     panel.dispose();
   });
 
@@ -227,7 +249,7 @@ describe("the tab", () => {
     mockPick = "trunk";
     ask({ type: "compareWith", choice: "branch" });
     await until(() => mockCompared.length === 4 && lastState() === "compared");
-    expect(picked[root]).toBeUndefined();
+    expect(picked[root]?.ref).toBe("refs/heads/trunk");
     panel.dispose();
   });
 

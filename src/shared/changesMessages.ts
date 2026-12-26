@@ -4,6 +4,7 @@
  */
 import type { BundleDiff, CannotCompare, DiffLocation } from "../bundle/diff/bundleDiff.js";
 import type { DrawnChanges } from "../bundle/diff/drawChanges.js";
+import type { OnlyThere } from "../bundle/diff/gitVersions.js";
 
 export type ComparedDiff = Extract<BundleDiff, { status: "compared" }>;
 
@@ -20,6 +21,10 @@ export interface ComparedWith {
   leftIt?: boolean;
   /** Other branches to offer, by name. */
   others?: string[];
+  /** The branch checked out, if there is one. */
+  current?: string | undefined;
+  /** What only the picked branch has. Not there when it has nothing of its own. */
+  onlyThere?: OnlyThere;
 }
 
 export type ChangesState =

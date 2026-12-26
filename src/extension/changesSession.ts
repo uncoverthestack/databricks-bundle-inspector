@@ -6,7 +6,7 @@
 import type { BundleDiff, DiffLocation } from "../bundle/diff/bundleDiff.js";
 import type { Compared, CompareOptions } from "../bundle/diff/compareWithGit.js";
 import type { DrawnChanges } from "../bundle/diff/drawChanges.js";
-import type { Branch, BranchStart } from "../bundle/diff/gitVersions.js";
+import type { BranchStart, OnlyThere, PickedBranch } from "../bundle/diff/gitVersions.js";
 import { changesMarkdown } from "../bundle/diff/words/changesMarkdown.js";
 import { outdatedWords } from "../bundle/diff/words/compareWords.js";
 import type { ChangesMessage, ChangesState, ComparedDiff, ComparedWith } from "../shared/changesMessages.js";
@@ -14,7 +14,6 @@ import path from "node:path";
 
 /** What to compare with: where the branch started, a picked branch, or what isn't committed yet. */
 export type Question = { choice: "start" | "lastCommit" } | { choice: "branch"; branch: PickedBranch };
-export type PickedBranch = Pick<Branch, "name" | "ref">;
 
 export interface ChangesSessionParts {
   compare(options: CompareOptions): Promise<Compared>;
@@ -24,6 +23,10 @@ export interface ChangesSessionParts {
   /** The branch picked for a bundle, kept for the next time. Nothing when none was, or the pick was undone. */
   pickedBranch(bundleRoot: string): PickedBranch | undefined;
   pickBranch(bundleRoot: string, branch: PickedBranch | undefined): void;
+  /** The picked branch is the one checked out. */
+  isPickCheckedOut(bundleRoot: string, branch: PickedBranch): Promise<boolean>;
+  /** What the picked branch has and this one doesn't. */
+  onlyOnPicked(bundleRoot: string, branch: PickedBranch): Promise<OnlyThere | undefined>;
   cliPath(): string | undefined;
   publish(message: ChangesMessage): void;
 }
@@ -40,7 +43,10 @@ interface Comparison {
 /** One bundle compared with one thing. Something else to compare with is a new one, so an answer that comes late has nowhere to go. */
 interface Asked {
   readonly bundleRoot: string;
+  /** What was asked for. It stays when another branch is checked out. */
   question: Question;
+  /** What that comes to on the branch checked out now. */
+  used: Question;
   /** The question is a pick from another time, and that branch may be gone since. */
   isRemembered: boolean;
   target: string | null;
@@ -161,33 +167,44 @@ export class ChangesSession {
     });
   }
 
-  private ask(asked: Omit<Asked, "isRunning" | "runAgain">): Promise<void> {
-    this.asked = { ...asked, isRunning: false, runAgain: false };
+  private ask(asked: Omit<Asked, "used" | "isRunning" | "runAgain">): Promise<void> {
+    this.asked = { ...asked, used: asked.question, isRunning: false, runAgain: false };
     return this.compareAgain();
   }
 
   private async compare(asked: Asked): Promise<void> {
-    const { bundleRoot, question } = asked;
+    const { bundleRoot } = asked;
     this.say(asked, { state: "comparing" });
     try {
+      // Without Git, the comparison says what is wrong.
+      const starting = this.parts.branchStart(bundleRoot).then((start) => this.startsAt(asked, start), () => undefined);
+      let { question } = asked;
+      if (question.choice === "branch") {
+        const [isOnPicked, start] = await Promise.all([this.parts.isPickCheckedOut(bundleRoot, question.branch).catch(() => false), starting]);
+        question = questionFor(question.branch, isOnPicked, start);
+      }
+      if (this.asked !== asked) return;
+      const isOther = question.choice !== asked.used.choice;
+      asked.used = question;
+      if (isOther) this.say(asked, { state: "comparing" });
       const cliPath = this.parts.cliPath();
-      const [compared, start] = await Promise.all([
+      const [compared, onlyThere] = await Promise.all([
         this.parts.compare({
           bundleRoot,
           ...(question.choice === "branch" ? { branch: question.branch.ref } : question.choice === "lastCommit" ? { commit: "HEAD" } : {}),
           ...(cliPath !== undefined ? { cliPath } : {}),
         }),
-        this.parts.branchStart(bundleRoot).catch(() => undefined),
+        question.choice === "branch" ? this.parts.onlyOnPicked(bundleRoot, question.branch).catch(() => undefined) : undefined,
+        starting,
       ]);
       // Something else was asked meanwhile, or the tab is closed: nothing to draw.
       if (this.asked !== asked) return;
-      if (start) asked.start = start;
       const { diff, versions, oldCommit } = compared;
       if (diff.status === "cannotCompare" || !versions || oldCommit === undefined) {
         if (diff.status === "compared") throw new Error("The comparison came back without its two versions.");
-        if (diff.reason.code === "noBranch" && asked.isRemembered) {
+        if (diff.reason.code === "noBranch" && asked.isRemembered && question.choice === "branch") {
           this.parts.pickBranch(bundleRoot, undefined);
-          asked.question = { choice: "start" };
+          asked.question = asked.used = { choice: "start" };
           asked.isRemembered = false;
           asked.runAgain = true;
           return;
@@ -200,7 +217,7 @@ export class ChangesSession {
       const drawings = new Map<string | null, Promise<DrawnChanges>>();
       asked.comparison = {
         diff,
-        comparedWith: comparedWith(question, asked.start),
+        comparedWith: { ...comparedWith(question, asked.start), ...(onlyThere ? { onlyThere } : {}) },
         oldCommit,
         cliVersion: compared.cliVersion,
         draw: (target) => {
@@ -215,7 +232,7 @@ export class ChangesSession {
       };
       // The target in view may be gone from the bundle since.
       if (asked.target !== null && !diff.targets.includes(asked.target)) asked.target = null;
-      asked.isRemembered = false;
+      if (question.choice === "branch") asked.isRemembered = false;
       delete asked.since;
       delete asked.failedAt;
       await this.show(asked);
@@ -237,9 +254,18 @@ export class ChangesSession {
     if (asked.since) this.parts.publish(asked.since);
   }
 
+  /** Told at once when another branch is checked out: a comparison takes a while, and can fail. */
+  private startsAt(asked: Asked, start: BranchStart | undefined): BranchStart | undefined {
+    if (!start || this.asked !== asked) return start;
+    const hasSwitched = asked.start !== undefined && asked.start.current !== start.current;
+    asked.start = start;
+    if (hasSwitched) this.say(asked, { state: "comparing" });
+    return start;
+  }
+
   private say(asked: Asked, state: Exclude<ChangesState, { state: "compared" }>): void {
     if (this.asked !== asked) return;
-    asked.since = message(asked, comparedWith(asked.question, asked.start), state);
+    asked.since = message(asked, comparedWith(asked.used, asked.start), state);
     this.parts.publish(asked.since);
   }
 
@@ -256,14 +282,23 @@ const message = ({ bundleRoot }: Asked, compared: ComparedWith, state: ChangesSt
   ...state,
 });
 
+/**
+ * What a remembered pick comes to on the branch checked out now. On the picked branch itself, it is
+ * where that one started, as without a pick, or the last commit when there is no record of that. The
+ * same when the pick is the branch this one was made from.
+ */
+export function questionFor(branch: PickedBranch, isOnPicked: boolean, start: BranchStart | undefined): Question {
+  if (isOnPicked) return { choice: start?.ref === undefined ? "lastCommit" : "start" };
+  return branch.ref === start?.ref ? { choice: "start" } : { choice: "branch", branch };
+}
+
 export function comparedWith(question: Question, start: BranchStart | undefined): ComparedWith {
   const picked = question.choice === "branch" ? question.branch : undefined;
   const others = (start?.others ?? []).filter(({ ref }) => ref !== picked?.ref).map(({ name }) => name);
-  const offers = { ...(start?.branch !== undefined ? { startBranch: start.branch } : {}), ...(others.length > 0 ? { others } : {}) };
-  // On a branch made from no other, or on the picked one itself, what isn't committed yet is the difference.
+  const offers = { ...(start?.current !== undefined ? { current: start.current } : {}), ...(start?.branch !== undefined ? { startBranch: start.branch } : {}), ...(others.length > 0 ? { others } : {}) };
+  // On a branch made from no other, what isn't committed yet is the difference.
   // Asked again after each commit and switch, so a branch made later is compared with a branch.
-  const isOnIt = start?.current !== undefined && picked?.ref === `refs/heads/${start.current}`;
-  if (question.choice === "lastCommit" || isOnIt || (question.choice === "start" && start?.isLastCommit)) return { choice: "lastCommit", ...offers };
+  if (question.choice === "lastCommit" || (question.choice === "start" && start?.isLastCommit)) return { choice: "lastCommit", ...offers };
   if (picked) {
     // `trunk` is the name of the branch checked out: its copy on the server needs its own.
     const name = start?.current !== undefined && picked.name === start.current ? picked.ref.replace(/^refs\/remotes\//, "") : picked.name;

@@ -1,8 +1,10 @@
 // @ts-check
+import { GitBranch } from "lucide-react";
 import { useState } from "react";
 import { causeWords, changedFiles, checksOf, countEdits, filesNamed, foldAlike, joinedWords, linesOf, onlyWords, resourceLines, variableWords } from "../../bundle/diff/words/bundleChanges";
 import { moreWords } from "../../bundle/diff/words/changeLines";
 import { KIND_WORDS, plural, sentenceOf } from "../../bundle/diff/words/changeWords";
+import { oldVersionWords, onlyThereWords } from "../../shared/comparedWith";
 import { taskWords } from "../lib/overviewView";
 import { Before, LineCount, MoreButton, OldNew, OpenDiff } from "./ChangeBits";
 
@@ -497,11 +499,44 @@ function NotCompared({ notes, onOpenLocation, onOpenDiff }) {
   );
 }
 
+/** A branch by its name, which can be any word: the icon and the frame say that it is a branch. @param {{ name: string }} props */
+function BranchName({ name }) {
+  return (
+    // No flex: selected and copied, a sentence would break into a line before the name and one after it.
+    <span title={name} data-branch-name className="inline-block max-w-full truncate rounded border border-line bg-widget px-1 align-middle text-[11px] font-medium leading-4 text-fg">
+      <GitBranch size={11} aria-hidden="true" className="mr-1 inline align-[-1px]" />
+      {name}
+    </span>
+  );
+}
+
+/** Which branch the changes are on, and which one they are compared with. Pointed at, it says from which commit. @param {import("../../shared/changesMessages").ComparedWith} comparedWith */
+function Branches(comparedWith) {
+  const { choice, branch, current } = comparedWith;
+  const words = oldVersionWords(comparedWith);
+  return (
+    <dl className="my-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-1">
+      {current !== undefined && (
+        <>
+          <dt className="text-muted">You are on</dt>
+          <dd className="min-w-0" data-you-are-on={current}>
+            <BranchName name={current} />
+          </dd>
+        </>
+      )}
+      <dt className="text-muted">Compared with</dt>
+      <dd className="min-w-0" data-compared-with={words} title={`Compared with ${words}.`}>
+        {choice === "lastCommit" || branch === undefined ? words : <BranchName name={branch} />}
+      </dd>
+    </dl>
+  );
+}
+
 /**
  * What the side panel shows while no box is selected: which target this is, then every change.
  * @param {{
  *   bundle: string,
- *   comparedWith: string,
+ *   comparedWith: import("../../shared/changesMessages").ComparedWith,
  *   comparing: boolean,
  *   changes: readonly PlacedChange[],
  *   settings: readonly PlacedSetting[],
@@ -526,6 +561,7 @@ export function ChangesPanel({ bundle, comparedWith, comparing, changes, setting
   const allTargets = targets.length;
   const others = targets.filter((name) => name !== target);
   const checks = checksOf(changes);
+  const onlyThere = total === 0 && more.length === 0 ? onlyThereWords(comparedWith) : undefined;
   const { folds, rest } = foldAlike(changes);
   const owners = [...new Set(rest.map(({ owner }) => owner))];
   return (
@@ -543,8 +579,16 @@ export function ChangesPanel({ bundle, comparedWith, comparing, changes, setting
           <span className="font-semibold text-fg">{target === null ? "Structural preview" : `Target: ${target}`}</span>
           {target === null && " · no target applied"}
         </div>
-        <span data-change-total={total}>{total === 0 ? noChanges : count === total ? plural(total, "change") : `${count} of ${plural(total, "change")}`}.</span>
-        <div className="text-[11px] text-muted" role="status">{comparing ? "Comparing again…" : `Compared with ${comparedWith}.`}</div>
+        <Branches {...comparedWith} />
+        <div role="status">
+          <span data-change-total={total} className="font-semibold text-fg">{total === 0 ? noChanges : count === total ? plural(total, "change") : `${count} of ${plural(total, "change")}`}.</span>
+          {comparing && <span className="text-[11px] text-muted"> Comparing again…</span>}
+        </div>
+        {onlyThere && (
+          <div data-only-there className="wrap-anywhere">
+            {onlyThere.map((part) => (typeof part === "string" ? part : <BranchName key={part.branch} name={part.branch} />))}
+          </div>
+        )}
       </div>
       <MoreIn more={more} onTarget={onTarget} />
       {more.length === 0 && others.length > 0 && (

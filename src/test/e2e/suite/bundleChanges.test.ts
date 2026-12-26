@@ -45,6 +45,9 @@ export function bundleChangesSuite() {
     }
     const text = (selector = "body") => evaluate(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? ""`) as Promise<string>;
     const says = (words: string, selector?: string) => until(async () => (await text(selector)).includes(words), `"${words}" in ${selector ?? "the tab"}`);
+    /** What the panel says the bundle is compared with, once no newer comparison is on its way. */
+    const comparedWith = (words: string) =>
+      until(async () => (await evaluate(`document.querySelector("[data-compared-with]")?.dataset.comparedWith`)) === words && !(await text("[data-changes-panel]")).includes("Comparing again"), `compared with ${words}`);
     /** Waits for it first: a save can start two comparisons, and what the first one drew is gone while the second runs. */
     const click = (selector: string) =>
       until(async () => (await evaluate(`document.querySelector(${JSON.stringify(selector)}) !== null && (document.querySelector(${JSON.stringify(selector)}).click(), true)`)) as boolean, `${selector} to click`);
@@ -197,7 +200,7 @@ export function bundleChangesSuite() {
       await attach();
       sizer = await panelSizer(browser, () => evaluate("({ width: innerWidth, height: innerHeight })") as Promise<PanelSize>);
       await sizer.set({ width: 1280, height: STANDARD_PANEL.height });
-      await says("Compared with where your branch left trunk.");
+      await comparedWith("where your branch left trunk");
       assert.equal(activeTab()?.label, "Bundle Changes");
       const changed = (await evaluate(`[...document.querySelectorAll("[data-change-badge]")].map((badge) => badge.closest("[data-overview-item]")?.dataset.overviewItem).filter(Boolean)`)) as string[];
       assert.ok(changed.includes("resources.jobs.nightly") && changed.includes("resources.schemas.sales"), JSON.stringify(changed));
@@ -391,7 +394,7 @@ export function bundleChangesSuite() {
       await backToTab();
       await edit("resources/data.yml", "schemas: [", "schemas:");
       await until(async () => !(await text()).includes("Still showing"), "the comparison to work again");
-      await says("Compared with where your branch left trunk.");
+      await comparedWith("where your branch left trunk");
     });
 
     it("a change to the bundle's own settings opens its line and what uses it, and says when a deploy may create a second copy", async () => {
@@ -454,7 +457,7 @@ export function bundleChangesSuite() {
 
     it("a commit made elsewhere is seen: nothing is left to compare with the last commit", async () => {
       await pick("Compare with", "lastCommit");
-      await says("Compared with your last commit.");
+      await comparedWith("your last commit");
       await says("sales_v3", "[data-changes-panel]");
       git("add", "-A");
       git("commit", "-qm", "work");
@@ -488,28 +491,53 @@ export function bundleChangesSuite() {
 
     it("another branch is picked from VS Code's own list, by its name", async () => {
       git("branch", "other", "trunk");
-      const sharedWithOther = () => says("Compared with the last commit shared with other.");
+      const sharedWithOther = () => comparedWith("the last commit shared with other");
       assert.deepEqual(await pickInList("other", () => pick("Compare with", "another"), sharedWithOther), ["other", "trunk"]);
       await says("sales_v3", "[data-changes-panel]");
       await sidebarRow("vs other");
       await pick("Compare with", "start");
-      await says("Compared with where your branch left trunk.");
+      await comparedWith("where your branch left trunk");
       await sidebarRow("vs trunk");
       // The menu in the tab has it by name now, and the row in the sidebar has a button for the same list.
       await pick("Compare with", "offered:other");
       await sharedWithOther();
       const compareWith = async () => vscode.commands.executeCommand("databricksBundleInspector.sidebar.compareWith", { kind: "changes", root });
-      await pickInList("trunk", compareWith, () => says("Compared with where your branch left trunk."));
+      await pickInList("trunk", compareWith, () => comparedWith("where your branch left trunk"));
       assert.equal((await sidebarRow("vs trunk")).canPick, true);
+    });
+
+    it("a pick stays on the next branch, says where the changes are when this one has none, and is not used on the picked branch itself", async () => {
+      git("checkout", "-q", "trunk");
+      await comparedWith("your last commit");
+      await pick("Compare with", "offered:feature");
+      await comparedWith("the last commit shared with feature");
+      await says("No settings changed", "[data-changes-panel]");
+      assert.match(await text("[data-you-are-on]"), /^trunk$/);
+      assert.match(await text("[data-only-there]"), /^Switch to feature to see its \d+ commits\.$/);
+      await sidebarRow("vs feature");
+      await screenshot("changes-on-the-other-branch");
+      git("checkout", "-q", "feature");
+      await comparedWith("where your branch left trunk");
+      await says("sales_v3", "[data-changes-panel]");
+      assert.equal(await evaluate('document.querySelector("[data-only-there]") === null'), true);
+      await sidebarRow("vs trunk");
+      git("checkout", "-q", "other");
+      await comparedWith("the last commit shared with feature");
+      await sidebarRow("vs feature");
+      await pick("Compare with", "start");
+      await comparedWith("where your branch left trunk");
+      await sidebarRow("vs trunk");
+      git("checkout", "-q", "feature");
+      await says("sales_v3", "[data-changes-panel]");
     });
 
     it("on the branch the others are made from, the last commit is what it is compared with", async () => {
       git("checkout", "-q", "trunk");
-      await says("Compared with your last commit.");
+      await comparedWith("your last commit");
       await says("No settings changed", "[data-changes-panel]");
       await screenshot("on-trunk");
       git("checkout", "-q", "feature");
-      await says("Compared with where your branch left trunk.");
+      await comparedWith("where your branch left trunk");
       await says("sales_v3", "[data-changes-panel]");
     });
 
@@ -524,14 +552,14 @@ export function bundleChangesSuite() {
       assert.deepEqual(await buttonsOnRow(), ["Compare with Another Branch"]);
       await screenshot("pick-a-branch");
       await click('[data-compare-with-branch="trunk"]');
-      await says("Compared with the last commit shared with trunk.");
+      await comparedWith("the last commit shared with trunk");
       await says("sales_v3", "[data-changes-panel]");
       await sidebarRow("vs trunk");
       // Closed and opened again, it is still that one.
       await vscode.commands.executeCommand("workbench.action.closeAllEditors");
       await vscode.commands.executeCommand("databricksBundleInspector.sidebar.openChanges", { kind: "changes", root });
       await attach();
-      await says("Compared with the last commit shared with trunk.");
+      await comparedWith("the last commit shared with trunk");
       await screenshot("remembered");
     });
 

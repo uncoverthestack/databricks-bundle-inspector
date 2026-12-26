@@ -13,5 +13,19 @@ export function versusWords({ choice, branch }: ComparedWith): string | undefine
   return choice === "lastCommit" ? "vs last commit" : branch === undefined ? undefined : `vs ${branch}`;
 }
 
+/**
+ * Where to look when nothing changed on this branch and the picked one has work of its own: this
+ * tab shows this branch's changes, as a pull request does, so that work is not in it. The branches
+ * in it are drawn as such. Nothing is said when switching alone wouldn't show the work, and there is
+ * no branch here to compare with.
+ */
+export function onlyThereWords({ branch, current, onlyThere }: ComparedWith): (string | { branch: string })[] | undefined {
+  if (branch === undefined || !onlyThere || (!onlyThere.showsThere && current === undefined)) return undefined;
+  const { commits, showsThere } = onlyThere;
+  const toSee = ` to see its ${commits === 1 ? "commit" : `${commits} commits`}.`;
+  // No comma after a name: a long one fills its line, and the comma would start the next.
+  return showsThere || current === undefined ? ["Switch to ", { branch }, toSee] : ["Switch to ", { branch }, " and compare it with ", { branch: current }, toSee];
+}
+
 /** Git has no record of the branch this one was made from, and there is no `main` or `master`: only the user can say. */
 export const needsBranch = ({ choice, branch, others }: ComparedWith): boolean => choice === "start" && branch === undefined && others !== undefined;

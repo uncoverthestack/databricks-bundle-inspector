@@ -391,7 +391,8 @@ function Changes({ view, latest, post, actions }) {
                 panel: (
                   <ChangesPanel
                     bundle={bundleName}
-                    comparedWith={oldVersionWords(comparedWith)}
+                    // The view is the last one drawn, which can be from before a switch.
+                    comparedWith={{ ...comparedWith, current: latest.comparedWith.current }}
                     comparing={latest.state === "comparing"}
                     changes={shown}
                     settings={shownSettings}

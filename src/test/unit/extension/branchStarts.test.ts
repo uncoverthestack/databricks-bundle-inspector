@@ -2,9 +2,8 @@ import { afterEach, beforeEach, expect, test } from "@jest/globals";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { BranchStart } from "../../../bundle/diff/gitVersions.js";
+import type { BranchStart, PickedBranch } from "../../../bundle/diff/gitVersions.js";
 import { BranchStarts } from "../../../extension/branchStarts.js";
-import type { PickedBranch } from "../../../extension/changesSession.js";
 
 let root: string;
 beforeEach(() => {
@@ -17,7 +16,7 @@ const checkOut = (branch: string) => {
 };
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-function starts(answer: () => Promise<BranchStart>, pick: { branch?: PickedBranch; exists: boolean } = { exists: false }) {
+function starts(answer: () => Promise<BranchStart>, pick: { branch?: PickedBranch; exists: boolean; isCheckedOut?: boolean } = { exists: false }) {
   const counts = { asked: 0, changed: 0 };
   return {
     counts,
@@ -26,6 +25,7 @@ function starts(answer: () => Promise<BranchStart>, pick: { branch?: PickedBranc
       pickedBranch: () => pick.branch,
       branchStart: () => (counts.asked++, answer()),
       commitOf: () => Promise.resolve(pick.exists ? "c" : undefined),
+      isPickCheckedOut: () => Promise.resolve(pick.isCheckedOut === true),
     }),
   };
 }
@@ -71,13 +71,31 @@ test("without Git on the computer the row still opens the tab, which says why", 
   expect([found.known(root), counts.asked]).toEqual([{}, 1]);
 });
 
+test("a slow answer for the pick before never replaces the new one", async () => {
+  checkOut("feat");
+  const pick: { branch?: PickedBranch; exists: boolean } = { branch: { name: "one", ref: "refs/heads/one" }, exists: true };
+  const answers: ((start: BranchStart) => void)[] = [];
+  const { starts: found } = starts(() => new Promise((resolve) => answers.push(resolve)), pick);
+  const slow = found.look(root);
+  pick.branch = { name: "two", ref: "refs/heads/two" };
+  const quick = found.look(root);
+  answers[1]!(from("main"));
+  await quick;
+  answers[0]!(from("main"));
+  expect(await slow).toEqual(from("main"));
+  expect(found.known(root)?.picked?.name).toBe("two");
+});
+
 test("the picked branch shows while it exists", async () => {
   checkOut("feat");
-  const pick = { branch: { name: "dev", ref: "refs/heads/dev" }, exists: true };
+  const pick = { branch: { name: "dev", ref: "refs/heads/dev" }, exists: true, isCheckedOut: false };
   const { counts, starts: found } = starts(() => Promise.resolve(from("main")), pick);
   await found.look(root);
   expect(found.known(root)).toEqual({ start: from("main"), picked: pick.branch });
+  pick.isCheckedOut = true;
+  await found.look(root);
+  expect(found.known(root)).toEqual({ start: from("main"), picked: pick.branch, isOnPicked: true });
   pick.exists = false;
   await found.look(root);
-  expect([found.known(root), counts.changed]).toEqual([{ start: from("main") }, 2]);
+  expect([found.known(root), counts.changed]).toEqual([{ start: from("main") }, 3]);
 });

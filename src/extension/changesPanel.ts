@@ -4,10 +4,10 @@ import * as vscode from "vscode";
 import type { DiffLocation } from "../bundle/diff/bundleDiff.js";
 import { compareToDraw } from "../bundle/diff/compareWithGit.js";
 import { drawChanges } from "../bundle/diff/drawChanges.js";
-import { gitChangePlaces, hasUnignored, oldFile, otherBranches, type Branch, type BranchStart } from "../bundle/diff/gitVersions.js";
+import { gitChangePlaces, hasUnignored, isPickCheckedOut, oldFile, onlyOnPicked, otherBranches, type Branch, type BranchStart, type PickedBranch } from "../bundle/diff/gitVersions.js";
 import type { ChangesMessage, CompareChoice } from "../shared/changesMessages.js";
 import { routeChangesRequest } from "./changesRequestRouter.js";
-import { ChangesSession, type PickedBranch } from "./changesSession.js";
+import { ChangesSession } from "./changesSession.js";
 import { OLD_VERSION_SCHEME, OldVersionFiles, oldVersionUri } from "./oldVersionFiles.js";
 import { openFileFromPanel, showFile } from "./openFile.js";
 import { getWebviewContent, getWebviewPaths } from "./webviewPanel.js";
@@ -43,6 +43,8 @@ export class ChangesPanel implements vscode.Disposable {
       branchStart: parts.branchStart,
       pickedBranch: parts.pickedBranch,
       pickBranch: parts.pickBranch,
+      isPickCheckedOut,
+      onlyOnPicked,
       cliPath: parts.cliPath,
       publish: (message) => {
         this.lastSent = message;
@@ -82,11 +84,10 @@ export class ChangesPanel implements vscode.Disposable {
   async pickBranch(bundleRoot: string, opens = true): Promise<void> {
     const [branch, start] = await Promise.all([askForBranch(bundleRoot), this.parts.branchStart(bundleRoot)]);
     if (!branch) return;
-    // The branch it is compared with anyway is no pick to remember.
-    const isStart = branch.ref === start?.ref;
+    const picked = { ...branch, ...(start?.current !== undefined ? { on: start.current } : {}) };
     const isOpen = this.session.bundleRoot === bundleRoot;
-    if (isOpen) void this.session.compareWith(isStart ? { choice: "start" } : { choice: "branch", branch });
-    else if (opens) this.parts.pickBranch(bundleRoot, isStart ? undefined : branch);
+    if (isOpen) void this.session.compareWith({ choice: "branch", branch: picked });
+    else if (opens) this.parts.pickBranch(bundleRoot, picked);
     if (!opens) return;
     if (isOpen) this.panel?.reveal();
     else await this.open(bundleRoot);

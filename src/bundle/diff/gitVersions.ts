@@ -142,6 +142,12 @@ export interface Branch {
 
 const branchOf = (ref: string): Branch => ({ name: ref.replace(/^refs\/(?:heads|remotes)\//, ""), ref, isOnServer: ref.startsWith("refs/remotes/") });
 
+/** As people say it: `trunk` for `origin/trunk`. */
+function shortName({ name, isOnServer }: Branch, servers: readonly string[]): string {
+  const server = isOnServer ? servers.find((candidate) => name.startsWith(`${candidate}/`)) : undefined;
+  return server === undefined ? name : name.slice(server.length + 1);
+}
+
 /**
  * The branch the current one was made from: VS Code's record in the Git settings, then Git's own log
  * of how the branch was made. The steps of `getBranchBase` in VS Code's Git extension, but nothing is
@@ -286,10 +292,7 @@ export async function branchStart(folder: string): Promise<BranchStart> {
   const [head, current, servers] = await Promise.all([lastCommit(folder), checkedOutBranch(folder), serverNames(folder)]);
   if (head === undefined) return { leftIt: false, others: [] };
   const [base, branches, defaults] = await Promise.all([defaultBase(folder, current, servers), otherBranches(folder), serverDefaults(folder, servers)]);
-  const short = ({ name, isOnServer }: Branch) => {
-    const server = isOnServer ? servers.find((candidate) => name.startsWith(`${candidate}/`)) : undefined;
-    return server === undefined ? name : name.slice(server.length + 1);
-  };
+  const short = (branch: Branch) => shortName(branch, servers);
   const baseName = base === undefined || base === "lastCommit" ? undefined : short(base);
   // One entry for a branch and its copy on the server, which is where a pull request goes.
   const byName = new Map<string, Branch>();
@@ -306,6 +309,48 @@ export async function branchStart(folder: string): Promise<BranchStart> {
     ...(base === "lastCommit" ? { isLastCommit: true as const } : base ? { branch: baseName === current ? base.name : baseName!, ref: base.ref } : {}),
     others: [...byName.values()].slice(0, BRANCHES_TO_OFFER),
   };
+}
+
+/** A branch someone picked to compare with. `on` is the branch that was checked out then. */
+export type PickedBranch = Pick<Branch, "name" | "ref"> & { on?: string };
+
+/**
+ * The branch checked out, or its copy on the server. In a fork, `upstream/main` is no copy of a
+ * `main` that follows `origin/main`.
+ */
+async function isCurrentBranch(folder: string, ref: string, current: string | undefined): Promise<boolean> {
+  if (current === undefined) return false;
+  if (ref === `refs/heads/${current}`) return true;
+  const copies = (await serverNames(folder)).map((server) => `refs/remotes/${server}/${current}`);
+  if (!copies.includes(ref)) return false;
+  const followed = await ask(folder, "rev-parse", "--symbolic-full-name", "@{upstream}");
+  return followed === undefined || !copies.includes(followed) || followed === ref;
+}
+
+/**
+ * The pick stays when another branch is checked out, which can be the picked one: then there is
+ * nothing to compare. The server's copy is meant when it was picked on that very branch, to see what
+ * isn't pushed.
+ */
+export async function isPickCheckedOut(folder: string, { ref, on }: PickedBranch): Promise<boolean> {
+  const current = await checkedOutBranch(folder);
+  return (ref === `refs/heads/${current}` || on !== current) && isCurrentBranch(folder, ref, current);
+}
+
+/** Commits to the bundle's folder that only the picked branch has. */
+export interface OnlyThere {
+  commits: number;
+  /** On that branch, the comparison nobody picked has every one of them. Not so on `main`, or for work that branch took over from it. */
+  showsThere: boolean;
+}
+
+/** Nothing when it has none, or when it is a copy of the branch checked out, which nobody switches to. */
+export async function onlyOnPicked(folder: string, { ref }: PickedBranch): Promise<OnlyThere | undefined> {
+  const count = async (...without: string[]) => Number((await ask(folder, "rev-list", "--count", ref, ...without.map((other) => `^${other}`), "--", ".")) ?? 0);
+  const [current, servers, commits] = await Promise.all([checkedOutBranch(folder), serverNames(folder), count("HEAD")]);
+  if (commits === 0 || (await isCurrentBranch(folder, ref, current))) return undefined;
+  const base = await defaultBase(folder, shortName(branchOf(ref), servers), servers);
+  return { commits, showsThere: base !== undefined && base !== "lastCommit" && (await count("HEAD", base.ref)) === commits };
 }
 
 /** Every branch but the one checked out, the last one worked on first. */
