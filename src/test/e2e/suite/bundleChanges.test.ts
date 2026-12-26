@@ -433,7 +433,8 @@ export function bundleChangesSuite() {
         frame = found;
       };
       const graph = () => inTab("databricksBundleInspector.inspectBundle", "document.querySelector('[data-bundle-settings-panel]') !== null", vscode.Uri.file(file("databricks.yml")));
-      const changes = () => inTab("databricksBundleInspector.sidebar.openChanges", TAB, { kind: "changes", root });
+      // A tab just opened says that it compares, and has no panel until it has.
+      const changes = () => inTab("databricksBundleInspector.sidebar.openChanges", `${TAB} && document.querySelector("aside") !== null`, { kind: "changes", root });
       const before = (await telemetryEvents()).length;
       await graph();
       await has("width", 440, "in Open Graph");
@@ -696,12 +697,20 @@ export function bundleChangesSuite() {
     });
 
     it("the branch you are on opens VS Code's own list, and after a switch to the picked branch the two trade places", async () => {
-      await click("[data-you-are-on]");
       await inWindow(async (sessionId) => {
         const inPage = async (expression: string) => (await browser.call("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result.value;
         const list = `[...document.querySelectorAll(".quick-input-widget")].find((item) => item.checkVisibility())`;
         const listed = `[...(${list}?.querySelectorAll(".monaco-list-row .label-name") ?? [])].map((item) => item.textContent.trim())`;
-        await until(async () => ((await inPage(listed)) as string[]).some((name) => name.endsWith("feature")), "VS Code's list of branches");
+        // VS Code closes its list when the tab takes the focus, which the row in the sidebar gave it a
+        // moment ago: a slow machine does so after the list opened. Then it is clicked again.
+        const hasFeature = async () => ((await inPage(listed)) as string[]).some((name) => name.endsWith("feature"));
+        let isListed = false;
+        for (let clicks = 0; !isListed && clicks < 4; clicks += 1) {
+          await click("[data-you-are-on]");
+          for (const end = Date.now() + 5_000; !isListed && Date.now() < end; await sleep(100)) isListed = (await hasFeature()) && (await sleep(500), await hasFeature());
+        }
+        const said = `[...document.querySelectorAll(".notification-list-item-message")].map((item) => item.textContent)`;
+        assert.ok(isListed, `VS Code's list of branches has feature: ${JSON.stringify({ listed: await inPage(listed), isOpen: await inPage(`${list} !== undefined`), said: await inPage(said) })}`);
         const { data } = await browser.call("Page.captureScreenshot", { format: "png" }, sessionId);
         writeFileSync(path.join(shots, "switch-list.png"), Buffer.from(data, "base64"));
         await browser.call("Input.insertText", { text: "feature" }, sessionId);
