@@ -2,7 +2,8 @@
 import type { ComparedWith } from "./changesMessages.js";
 
 /** Where the old version is from, to stand after "compared with". */
-export function oldVersionWords({ choice, branch, leftIt }: ComparedWith): string {
+export function oldVersionWords({ choice, branch, leftIt, showsAhead, current }: ComparedWith): string {
+  if (showsAhead) return `the last commit shared with ${current ?? "yours"}`;
   if (choice === "lastCommit") return "your last commit";
   if (branch === undefined) return "where your branch started";
   return leftIt ? `where your branch left ${branch}` : `the last commit shared with ${branch}`;
@@ -11,6 +12,11 @@ export function oldVersionWords({ choice, branch, leftIt }: ComparedWith): strin
 /** The same in two words, such as `vs trunk`. Nothing while no branch is known: `main` is never assumed. */
 export function versusWords({ choice, branch }: ComparedWith): string | undefined {
   return choice === "lastCommit" ? "vs last commit" : branch === undefined ? undefined : `vs ${branch}`;
+}
+
+/** What the picked branch has that this tab doesn't show: it shows this branch's changes, as a pull request does. To stand after the branch's name. */
+export function aheadWords({ branch, commitsAhead }: ComparedWith): string | undefined {
+  return branch === undefined || !commitsAhead ? undefined : `is ${commitsAhead === 1 ? "1 commit" : `${commitsAhead} commits`} ahead for this bundle.`;
 }
 
 /** Git has no record of the branch this one was made from, and there is no `main` or `master`: only the user can say. */

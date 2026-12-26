@@ -71,9 +71,9 @@ import {
   taskKinds,
   bundleResourceTypes,
 } from "./telemetry/events.js";
+import type { PickedBranch } from "./bundle/diff/gitVersions.js";
 import { BranchStarts } from "./extension/branchStarts.js";
 import { ChangesPanel } from "./extension/changesPanel.js";
-import type { PickedBranch } from "./extension/changesSession.js";
 import { openFileFromPanel } from "./extension/openFile.js";
 import { isBundlePath, isOpenFilePathAllowed } from "./extension/paths.js";
 import {
@@ -683,8 +683,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     pickedBranch: (bundleRoot) => pickedBranches()[bundleRoot],
     pickBranch: (bundleRoot, branch) => {
       const { [bundleRoot]: before, ...others } = pickedBranches();
-      if (before?.ref === branch?.ref) return;
-      void extensionContext.workspaceState.update(PICKED_BRANCHES_KEY, branch ? { ...others, [bundleRoot]: { name: branch.name, ref: branch.ref } } : others);
+      if (before?.ref === branch?.ref && before?.on === branch?.on) return;
+      void extensionContext.workspaceState.update(PICKED_BRANCHES_KEY, branch ? { ...others, [bundleRoot]: { name: branch.name, ref: branch.ref, ...(branch.on !== undefined ? { on: branch.on } : {}) } } : others);
       void branchStarts.look(bundleRoot);
     },
     onSelection: (text) => (contextMenuSelection = text),

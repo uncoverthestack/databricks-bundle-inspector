@@ -6,7 +6,7 @@ function route(raw: unknown): ChangesRequest[] {
   const got: ChangesRequest[] = [];
   const take = (request: ChangesRequest) => void got.push(request);
   const handlers: ChangesHandlers = {
-    webviewReady: take, selectTarget: take, compareWith: take, compareAgain: take, openFile: take, openLocation: take, openDiff: take, copyChanges: take, copyReport: take, contextMenuSelection: take,
+    webviewReady: take, selectTarget: take, compareWith: take, showAhead: take, switchBranch: take, compareAgain: take, openFile: take, openLocation: take, openDiff: take, copyChanges: take, copyReport: take, contextMenuSelection: take,
   };
   routeChangesRequest(raw, handlers);
   return got;
@@ -21,6 +21,9 @@ describe("a request from the Bundle Changes tab", () => {
     { type: "compareWith", choice: "lastCommit" },
     { type: "compareWith", choice: "branch" },
     { type: "compareWith", choice: "branch", branch: "develop" },
+    { type: "showAhead", ahead: true },
+    { type: "showAhead", ahead: false },
+    { type: "switchBranch" },
     { type: "compareAgain" },
     { type: "openFile", path: "/b/a.py", line: 3, column: undefined },
     { type: "openLocation", location },
@@ -33,12 +36,14 @@ describe("a request from the Bundle Changes tab", () => {
   });
 
   test("fields nobody asked for are left behind", () => {
+    // The branch is picked in VS Code's own list, never named by the tab.
+    expect(route({ type: "switchBranch", branch: "feature" })).toEqual([{ type: "switchBranch" }]);
     expect(route({ type: "openLocation", location: { ...location, commit: "x" }, more: 1 })).toEqual([{ type: "openLocation", location }]);
   });
 
   test.each([
     null, "compareAgain", {}, { type: "deleteFile" }, { type: "chooseProfile" }, { type: "telemetry", event: "x" },
-    { type: "selectTarget" }, { type: "compareWith", choice: "tag" }, { type: "openFile" }, { type: "openDiff", file: 3 }, { type: "copyChanges" }, { type: "contextMenuSelection" },
+    { type: "selectTarget" }, { type: "compareWith", choice: "tag" }, { type: "showAhead" }, { type: "showAhead", ahead: "feature" }, { type: "openFile" }, { type: "openDiff", file: 3 }, { type: "copyChanges" }, { type: "contextMenuSelection" },
     { type: "openLocation" }, { type: "openLocation", location: null }, { type: "openLocation", location: { ...location, version: "newest" } },
     { type: "openLocation", location: { ...location, line: 0 } }, { type: "openLocation", location: { ...location, column: 1.5 } },
   ])("%j does nothing", (raw) => {

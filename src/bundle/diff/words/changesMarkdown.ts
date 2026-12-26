@@ -8,7 +8,7 @@ import { escapeMarkdown, markdownCode, withoutAutolinks, withoutFormulas, withou
 import { withVisibleDirectionControls } from "../../visibleText.js";
 import { countEdits, foldAlike, isEdited, moreIn, onOneLine, placeChanges, scopeOf, type PlacedChange } from "./bundleChanges.js";
 import { placeSettings } from "./bundleSettings.js";
-import { checkLines, clean, cleanSentence, cut, cutToFit, foldLine, isWholeResource, lengthOf, linesOfResource, LONGEST_TEXT, noteLines, part, rows, settingLine, someOf, targetParts, wholeWords } from "./changeLines.js";
+import { beforeDeploy, checkLines, clean, cleanSentence, cut, cutToFit, foldLine, isWholeResource, lengthOf, linesOfResource, LONGEST_TEXT, noteLines, part, rows, settingLine, someOf, targetParts, wholeWords } from "./changeLines.js";
 import { jobGraph } from "./changesGraph.js";
 import { plural } from "./changeWords.js";
 import { noChangesWords, notComparedNotes } from "./compareWords.js";
@@ -25,6 +25,8 @@ export type BundleChanges = ReportedBundle &
         diff: ComparedDiff;
         /** Such as `main`. Not known when the start is a commit. */
         comparedWith?: string;
+        /** The branch the changes are on, when it isn't the one checked out. */
+        onBranch?: string;
         /** Both versions, without the value of any secret. */
         versions: { old: ParsedBundleConfig; now: ParsedBundleConfig };
         /** Said when a newer comparison failed, and this is the one before it. */
@@ -70,7 +72,8 @@ function countResources(config: ParsedBundleConfig): number {
 }
 
 function bundleText(bundle: Extract<BundleChanges, { diff: ComparedDiff }>, room: { boxes: number }): BundleText {
-  const { diff, versions, comparedWith, outdated } = bundle;
+  const { diff, versions, comparedWith, onBranch, outdated } = bundle;
+  const isAhead = onBranch !== undefined;
   const always = () => true;
   const allTargets = diff.targets.length;
   const telling = { allTargets, now: versions.now };
@@ -108,7 +111,7 @@ function bundleText(bundle: Extract<BundleChanges, { diff: ComparedDiff }>, room
   const touched = new Set(changes.map(({ owner }) => owner)).size;
   const gone = changes.filter((change) => isWholeResource(change) && change.change === "removed").length;
   const others = countResources(versions.now) - (touched - gone);
-  const start = `Compared with ${comparedWith !== undefined ? `${markdownCode(comparedWith, { tableCell: false })} (${diff.base.commit.slice(0, 7)})` : `commit ${diff.base.commit.slice(0, 7)}`}`;
+  const start = `${isAhead ? `Changes on ${markdownCode(onBranch, { tableCell: false })}, compared with` : "Compared with"} ${comparedWith !== undefined ? `${markdownCode(comparedWith, { tableCell: false })} (${diff.base.commit.slice(0, 7)})` : `commit ${diff.base.commit.slice(0, 7)}`}`;
   const said = changes.length + settings.length === 0 ? `${noChangesWords(diff.notAnalyzed, more.length > 0)}.` : `**${plural(countEdits(changes, settings) || changes.length, "change")}**${touched > 0 ? ` in ${plural(touched, "resource")}` : ""}.${others > 0 ? ` No changes found in ${touched > 0 ? plural(others, "other resource") : plural(others, "resource")}.` : ""}`;
   // A cell can't hold a line as it is in a list: a `|` in a file name would end it.
   const table = resources.map(({ list, first, lines }) => {
@@ -123,13 +126,13 @@ function bundleText(bundle: Extract<BundleChanges, { diff: ComparedDiff }>, room
       "",
       ...(outdated !== undefined ? [cleanSentence(outdated), ""] : []),
       `${start}: ${said}`,
-      ...part("Check before you deploy", checkLines(changes, telling), MOST_ROWS),
+      ...part(`Check ${beforeDeploy(isAhead)}`, checkLines(changes, telling), MOST_ROWS),
       ...part("Bundle settings", settings.map((setting) => settingLine(setting, allTargets)), MOST_ROWS),
       ...part("The same change in several resources", folds.map((fold) => foldLine(fold, allTargets)), MOST_ROWS),
       ...(table.length > 0 ? ["", "| Resource | Changes |", "| --- | --- |", ...table.slice(0, MOST_ROWS), ...(table.length > MOST_ROWS ? [`| and ${table.length - MOST_ROWS} more | |`] : [])] : []),
     ],
     details,
-    foot: [...targetParts(more, MOST_ROWS), ...part("Not compared", noteLines(notComparedNotes(diff.notAnalyzed), MOST_ROWS), MOST_ROWS)],
+    foot: [...targetParts(more, MOST_ROWS, isAhead), ...part("Not compared", noteLines(notComparedNotes(diff.notAnalyzed), MOST_ROWS), MOST_ROWS)],
   };
 }
 

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, jest, test } from "@jest/globals
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { branchStart, gitChangePlaces, oldFile, otherBranches, readOldFiles, startingPoint, writeOldFiles } from "../../../bundle/diff/gitVersions.js";
+import { aheadOn, branchStart, gitChangePlaces, oldFile, onPickedBranch, otherBranches, readOldFiles, startingPoint, writeOldFiles } from "../../../bundle/diff/gitVersions.js";
 import { GitRepository, useEmptyGitSettings } from "../../gitRepository.js";
 
 /** What the Bundle Changes tab asks Git, on real repositories. The comparison's own questions are in `compareWithGit.test.ts`. */
@@ -242,6 +242,128 @@ describe("the other branches", () => {
 
   test("none in a repository with one", async () => {
     expect(await otherBranches((await create()).root)).toEqual([]);
+  });
+});
+
+describe("a picked branch and the one checked out", () => {
+  const ref = (name: string) => ({ name, ref: `refs/heads/${name}` });
+  const copy = (name: string, on?: string) => ({ name, ref: `refs/remotes/${name}`, ...(on !== undefined ? { on } : {}) });
+
+  const commits = async (folder: string, pick: { name: string; ref: string }) => (await aheadOn(folder, pick))?.commits;
+  /** The branch it is compared with on the picked one, or that this isn't the picked one. */
+  const other = async (folder: string, pick: Parameters<typeof onPickedBranch>[1]) => {
+    const onPicked = await onPickedBranch(folder, pick);
+    return onPicked ? (onPicked.cameFrom?.ref ?? "none") : "not on it";
+  };
+
+  test("its own commits are counted, and only those to the bundle's folder", async () => {
+    const repository = await create({ "shop/a.yml": "a: 1\n", "other/a.yml": "a: 1\n" });
+    const shared = await repository.git("rev-parse", "HEAD");
+    await repository.git("checkout", "-qb", "work");
+    await repository.commit({ "shop/a.yml": "a: 2\n" });
+    await repository.commit({ "shop/a.yml": "a: 3\n" });
+    await repository.commit({ "other/b.yml": "b: 1\n" });
+    const work = await repository.git("rev-parse", "HEAD");
+    await repository.git("checkout", "-q", "main");
+    await repository.commit({ "shop/c.yml": "c: 1\n" });
+    const there = (folder: string) => aheadOn(path.join(repository.root, folder), ref("work"));
+    expect(await there("shop")).toEqual({ commits: 2, from: shared, to: work });
+    expect([await commits(path.join(repository.root, "other"), ref("work")), await commits(repository.root, ref("work"))]).toEqual([1, 3]);
+    // No branch checked out is no reason to say nothing.
+    await repository.git("checkout", "-q", "--detach");
+    expect([await there("shop"), await other(repository.root, ref("work"))]).toEqual([{ commits: 2, from: shared, to: work }, "not on it"]);
+    // Merged here, it has nothing of its own left.
+    await repository.git("checkout", "-q", "main");
+    await repository.git("merge", "-q", "--no-edit", "work");
+    expect(await there("shop")).toBeUndefined();
+    await repository.git("checkout", "-q", "work");
+    expect(await there("shop")).toBeUndefined();
+  });
+
+  test("one that is gone has none, and neither has one that shares no commit", async () => {
+    const repository = await create();
+    expect(await aheadOn(repository.root, ref("gone"))).toBeUndefined();
+    await repository.git("checkout", "-q", "--orphan", "pages");
+    await repository.commit({ "a.yml": "a: 2\n" });
+    await repository.git("checkout", "-q", "main");
+    expect(await aheadOn(repository.root, ref("pages"))).toBeUndefined();
+  });
+
+  test("on the picked branch, the one checked out before it takes its place, there and back", async () => {
+    const repository = await create();
+    for (const name of ["work", "third", "team/work"]) await repository.git("branch", name);
+    const on = (branch: string) => repository.git("checkout", "-q", branch);
+    expect(await other(repository.root, ref("work"))).toBe("not on it");
+    await on("work");
+    expect(await other(repository.root, ref("work"))).toBe("refs/heads/main");
+    // A name that ends like it is another branch.
+    expect(await other(repository.root, ref("team/work"))).toBe("not on it");
+    await on("third");
+    await on("work");
+    expect(await other(repository.root, ref("work"))).toBe("refs/heads/third");
+    // Deleted, moved past or never a branch: the one before that.
+    await repository.git("branch", "-D", "third");
+    expect(await other(repository.root, ref("work"))).toBe("refs/heads/main");
+    await repository.git("checkout", "-q", "--detach");
+    await on("work");
+    await on("work");
+    expect(await other(repository.root, ref("work"))).toBe("refs/heads/main");
+    await repository.git("branch", "-m", "main", "trunk");
+    expect(await other(repository.root, ref("work"))).toBe("none");
+  });
+
+  test("without a log of what was checked out, it is the branch the pick was made on, while that exists", async () => {
+    const repository = await create();
+    await repository.git("checkout", "-qb", "work");
+    await repository.git("reflog", "expire", "--expire=now", "--all");
+    expect(await other(repository.root, ref("work"))).toBe("none");
+    expect(await other(repository.root, { ...ref("work"), on: "main" })).toBe("refs/heads/main");
+    expect(await other(repository.root, { ...ref("work"), on: "gone" })).toBe("none");
+    expect(await other(repository.root, { ...ref("work"), on: "work" })).toBe("none");
+  });
+
+  test("each worktree has its own", async () => {
+    const repository = await create();
+    for (const name of ["work", "side"]) await repository.git("branch", name);
+    const tree = path.join(path.dirname(repository.root), `${path.basename(repository.root)}-side`);
+    await repository.git("worktree", "add", "-q", tree, "side");
+    await repository.git("checkout", "-q", "work");
+    expect(await other(repository.root, ref("work"))).toBe("refs/heads/main");
+    expect(await other(tree, ref("work"))).toBe("not on it");
+    expect(await other(tree, ref("side"))).toBe("none");
+  });
+
+  test("its copy on the server is the same branch after a switch, but not when it was picked on that branch", async () => {
+    const origin = await create({}, "origin");
+    await origin.git("branch", "team/work");
+    const clone = await origin.clone("me");
+    const picked = copy("origin/team/work", "main");
+    const isSame = async (pick = picked) => (await onPickedBranch(clone.root, pick)) !== undefined;
+    expect(await isSame()).toBe(false);
+    await clone.git("checkout", "-q", "team/work");
+    expect([await isSame(), await isSame(copy("origin/team/work"))]).toEqual([true, true]);
+    // Picked here, it shows what isn't pushed, and what a pull would bring.
+    await origin.git("checkout", "-q", "team/work");
+    await origin.commit({ "a.yml": "a: 2\n" });
+    await clone.git("fetch", "-q");
+    const pickedHere = copy("origin/team/work", "team/work");
+    expect([await isSame(pickedHere), await commits(clone.root, pickedHere)]).toEqual([false, 1]);
+    // Without a record of the branch it follows, the name says it.
+    await clone.git("branch", "--unset-upstream");
+    expect(await isSame()).toBe(true);
+  });
+
+  test("a branch that follows the one it was made from is not that one, and in a fork the other server's main is another branch", async () => {
+    const origin = await create({}, "origin");
+    await origin.git("branch", "develop");
+    const clone = await origin.clone("me");
+    await clone.git("checkout", "-qb", "mine", "--track", "origin/develop");
+    expect(await other(clone.root, copy("origin/develop", "main"))).toBe("not on it");
+    await clone.git("remote", "add", "upstream", origin.root);
+    await clone.git("fetch", "-q", "upstream");
+    await clone.git("checkout", "-q", "main");
+    expect(await other(clone.root, copy("upstream/main", "mine"))).toBe("not on it");
+    expect(await other(clone.root, copy("origin/main", "mine"))).toBe("refs/heads/mine");
   });
 });
 

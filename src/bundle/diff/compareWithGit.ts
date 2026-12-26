@@ -1,13 +1,13 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { isAtLeastVersion } from "../../databricksCli/parsing.js";
 import { resolveCurrentDatabricksCli, type VerifiedDatabricksCli } from "../../databricksCli/validateDatabricksCli.js";
 import { selectBundleRoots } from "../bundleDiscovery.js";
 import { parseBundleYaml } from "../bundleYaml.js";
-import { includeSelects } from "../goGlob.js";
-import { BUNDLE_FILE_NAMES } from "../includeFiles.js";
+import { hasGlobCharacters, includeSelects } from "../goGlob.js";
+import { BUNDLE_FILE_NAMES, includeEntriesOf } from "../includeFiles.js";
 import { cliNotFoundMessage } from "../validateBundle.js";
 import {
   BUNDLE_DIFF_SCHEMA_VERSION,
@@ -17,6 +17,7 @@ import {
   type DiffVersion,
   type FileReason,
 } from "./bundleDiff.js";
+import { copyCommit } from "./commitCopy.js";
 import { compareVersions } from "./compareVersions.js";
 import {
   bundleFilesOnDisk,
@@ -25,9 +26,11 @@ import {
   copyFilesOnDisk,
   folderInRepository,
   GitError,
+  ignoredByGit,
   lastCommit,
   lineCounts,
   linksOnDisk,
+  placeIn,
   readOldFiles,
   repositoryRoot,
   startingPoint,
@@ -53,6 +56,8 @@ export interface CompareOptions {
   branch?: string;
   /** Compare with this commit instead: `HEAD` for what isn't committed yet. */
   commit?: string;
+  /** Compare what this commit has instead of the files on disk, as if its branch were checked out. Needs `commit`. */
+  newCommit?: string;
   /** The `cliPath` setting. */
   cliPath?: string;
 }
@@ -65,6 +70,8 @@ export interface Compared {
   cliVersion?: string;
   /** The commit the old version is from, once it is found: also when the two couldn't be compared. */
   oldCommit?: string;
+  /** The commit the new version is from, when it isn't the files on disk. */
+  newCommit?: string;
 }
 
 /** Stops the comparison with the reason, from any depth. */
@@ -146,7 +153,7 @@ async function goneBundles(root: string, { files, offLimits, notRead, read }: Ol
   return gone.filter((file) => !others.has(file));
 }
 
-async function compare(options: CompareOptions, temp: string, onOldCommit: (commit: string) => void): Promise<Compared> {
+async function compare(options: CompareOptions, temp: string, onOldCommit: (commit: string) => void, notWritten: ReadonlyMap<string, FileReason> = new Map()): Promise<Compared> {
   const { bundleRoot } = options;
   // Before Git is asked: in a folder that is gone, starting any program fails as if it weren't installed.
   const rootFile = rootFileIn((name) => existsSync(path.join(bundleRoot, name)));
@@ -158,7 +165,7 @@ async function compare(options: CompareOptions, temp: string, onOldCommit: (comm
 
   const [oldFiles, tracked, onDisk] = await Promise.all([
     readOldFiles(root, base.commit, folder, temp),
-    trackedOffLimits(root),
+    trackedOffLimits(root).then((found) => new Map([...found].map(([file, reason]) => [file, notWritten.get(file) ?? reason] as const))),
     loadVersion("new", bundleRoot, cli, temp),
   ]);
   const usedNow = onDisk.ok ? onDisk.files.map((file) => fromTop(folder, file)) : [fromTop(folder, rootFile)];
@@ -190,7 +197,7 @@ async function compare(options: CompareOptions, temp: string, onOldCommit: (comm
   let used = new Set([...usedNow, ...old.files.map((file) => fromTop(folder, file))]);
   // The files on disk are read where they are, unless one is left out. A sparse checkout can also
   // fail there only because a file isn't on disk.
-  if ([...used].some((file) => offLimits.has(file)) || (!onDisk.ok && [...tracked.values()].includes("notOnDisk"))) {
+  if ([...used].some((file) => offLimits.has(file)) || (!onDisk.ok && (notWritten.size > 0 || [...tracked.values()].includes("notOnDisk")))) {
     const copy = await copyFolder(temp, "new");
     await copyFilesOnDisk(root, onDisk.ok ? usedNow : await bundleFilesOnDisk(root), offLimits.keys(), copy);
     now = await loadVersion("new", path.join(copy, folder), cli, temp);
@@ -243,6 +250,47 @@ export async function compareWithGit(options: CompareOptions): Promise<BundleDif
   return (await compareToDraw(options)).diff;
 }
 
+/** A folder of ours with what a commit has. The bundle in it can be missing: the commit then doesn't have it. */
+export async function commitFolder(bundleRoot: string, commit: string, temp: string, withCode = false): Promise<{ root: string; bundleRoot: string; folder: string; notWritten: Map<string, FileReason> }> {
+  // As Git and Node name it, so a path in it is always written the same way.
+  const root = await copyFolder(await realpath(temp), "commit");
+  const folder = await folderInRepository(bundleRoot);
+  const notWritten = await copyCommit(bundleRoot, commit, root, withCode ? { codeOf: folder } : {});
+  const copy = { root, bundleRoot: path.join(root, ...folder.split("/")), folder, notWritten };
+  await addIgnoredIncludes(bundleRoot, copy);
+  return copy;
+}
+
+/**
+ * A file that Git ignores stays where it is when another branch is checked out. When `include` names
+ * it, the bundle doesn't load without it. Its text is never compared, so an empty one will do.
+ */
+async function addIgnoredIncludes(bundleRoot: string, copy: { root: string; bundleRoot: string; folder: string }): Promise<void> {
+  const rootFile = rootFileIn((name) => existsSync(path.join(copy.bundleRoot, name)));
+  if (!rootFile) return;
+  const names = includeEntriesOf(await readFile(path.join(copy.bundleRoot, rootFile), "utf8")).filter(
+    (entry) => !hasGlobCharacters(entry) && !existsSync(path.join(copy.bundleRoot, entry)) && existsSync(path.join(bundleRoot, entry)),
+  );
+  const places = (await Promise.all(names.map((entry) => realPlaceIn(copy.root, fromTop(copy.folder, entry))))).flatMap((place) => place ?? []);
+  for (const name of await ignoredByGit(copy.root, places)) {
+    const file = placeIn(copy.root, name)!;
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "");
+  }
+}
+
+/** Where a file that isn't there yet would go, links followed. Nothing when that is outside the folder: a commit can hold a link to anywhere. */
+async function realPlaceIn(root: string, name: string): Promise<string | undefined> {
+  const file = placeIn(root, name);
+  if (file === undefined) return undefined;
+  let there = path.dirname(file);
+  while (there !== root && !(await lstat(there).catch(() => undefined))) there = path.dirname(there);
+  const real = await realpath(there).catch(() => undefined);
+  if (real === undefined) return undefined;
+  const place = path.relative(root, path.join(real, path.relative(there, file))).split(path.sep).join("/");
+  return placeIn(root, place) === undefined ? undefined : place;
+}
+
 /** The same, with the two versions a view needs to draw what changed (`versionToDraw`). They hold secrets: never send them on. */
 export async function compareToDraw(options: CompareOptions): Promise<Compared> {
   let oldCommit: string | undefined;
@@ -250,9 +298,16 @@ export async function compareToDraw(options: CompareOptions): Promise<Compared> 
     diff: { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "cannotCompare", reason },
     ...(oldCommit !== undefined ? { oldCommit } : {}),
   });
+  const { newCommit, ...asked } = options;
   const temp = await mkdtemp(path.join(os.tmpdir(), "databricks-bundle-inspector-diff-"));
   try {
-    return await compare(options, temp, (commit) => (oldCommit = commit));
+    if (newCommit === undefined) return await compare(options, temp, (commit) => (oldCommit = commit));
+    const { bundleRoot, folder, notWritten } = await commitFolder(options.bundleRoot, newCommit, temp);
+    for (const file of BUNDLE_FILE_NAMES.map((name) => fromTop(folder, name))) {
+      const reason = notWritten.get(file);
+      if (reason) throw new Stop({ code: "file", file, reason });
+    }
+    return { ...(await compare({ ...asked, bundleRoot }, temp, (commit) => (oldCommit = commit), notWritten)), newCommit };
   } catch (error) {
     if (error instanceof Stop) return cannotCompare(error.reason);
     if (error instanceof GitError) return cannotCompare({ code: "noGit", message: error.message });

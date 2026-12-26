@@ -32,7 +32,8 @@ export function isChangesMessage(data: unknown): data is ChangesMessage {
 /**
  * A save compares again, and can leave a bundle that doesn't load for a while. The last view then
  * stays, and says so. Another bundle, or something else to compare with, starts afresh: the old
- * view would answer a question nobody asked.
+ * view would answer a question nobody asked. The same for what is ahead on another branch. So does another branch once its comparison fails: until
+ * then the view only waits for the next one.
  */
 export function nextChanges(previous: ChangesInTab | undefined, message: ChangesMessage): ChangesInTab {
   if (message.state === "compared") return { latest: message, view: message };
@@ -42,13 +43,15 @@ export function nextChanges(previous: ChangesInTab | undefined, message: Changes
     return previous;
   }
   const view = previous?.view;
-  const { choice, branch } = message.comparedWith;
+  const { choice, branch, current, showsAhead } = message.comparedWith;
   const isSame =
     view !== undefined &&
     !isUnknown &&
     view.bundleRoot === message.bundleRoot &&
     view.comparedWith.choice === choice &&
-    (branch === undefined || view.comparedWith.branch === branch);
+    view.comparedWith.showsAhead === showsAhead &&
+    (branch === undefined || view.comparedWith.branch === branch) &&
+    (message.state === "comparing" || view.comparedWith.current === current);
   return { latest: message, ...(isSame ? { view } : {}) };
 }
 

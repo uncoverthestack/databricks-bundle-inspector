@@ -130,6 +130,12 @@ describe("BundlesTreeProvider", () => {
   test.each<[string, RowStart, string, boolean]>([
     ["vs trunk", { start: { branch: "trunk", ref: "refs/remotes/azure/trunk", leftIt: true, others: [] } }, "Compares this bundle with where your branch left trunk. Click to see what changed.", true],
     ["vs develop", { start: { branch: "main", leftIt: true, others: [] }, picked: develop }, "Compares this bundle with the last commit shared with develop. Click to see what changed.", true],
+    // On the picked branch itself it is the one the user came from, as in the tab, or where it started.
+    ["vs main", { start: { branch: "main", ref: "refs/heads/main", leftIt: true, others: [] }, picked: develop, onPicked: {} }, "Compares this bundle with where your branch left main. Click to see what changed.", true],
+    ["vs feat", { start: { branch: "main", ref: "refs/heads/main", leftIt: true, others: [] }, picked: develop, onPicked: { cameFrom: { name: "feat", ref: "refs/heads/feat", isOnServer: false } } }, "Compares this bundle with the last commit shared with feat. Click to see what changed.", true],
+    ["vs main", { start: { branch: "main", ref: "refs/remotes/origin/main", leftIt: true, others: [] }, picked: develop, onPicked: { cameFrom: { name: "main", ref: "refs/heads/main", isOnServer: false } } }, "Compares this bundle with where your branch left main. Click to see what changed.", true],
+    ["vs develop", { start: { branch: "develop", ref: "refs/heads/develop", leftIt: true, others: [] }, picked: develop }, "Compares this bundle with where your branch left develop. Click to see what changed.", true],
+    ["vs last commit", { start: { leftIt: false, others: [] }, picked: develop, onPicked: {} }, "Compares this bundle with your last commit. Click to see what changed.", true],
     ["vs last commit", { start: { leftIt: false, isLastCommit: true, others: [] } }, "Compares this bundle with your last commit. Click to see what changed.", false],
     ["pick a branch", { start: { leftIt: false, others: [develop] } }, "This repository has no main or master branch. Click to pick the branch to compare this bundle with.", true],
     // Git hasn't answered yet, or can't.

@@ -32,7 +32,7 @@ export default function CompareMessage({ message, asRow = false, onCompareWith, 
   if (!words) {
     return asRow ? null : (
       <div role="status" data-compare-state={message.state} className="flex flex-1 items-center justify-center p-6 text-sm text-fg-soft">
-        {versusWords(message.comparedWith) ? `Comparing with ${oldVersionWords(message.comparedWith)}…` : "Comparing…"}
+        {message.comparedWith.showsAhead ? `Reading what's ahead on ${message.comparedWith.branch}…` : versusWords(message.comparedWith) ? `Comparing with ${oldVersionWords(message.comparedWith)}…` : "Comparing…"}
       </div>
     );
   }

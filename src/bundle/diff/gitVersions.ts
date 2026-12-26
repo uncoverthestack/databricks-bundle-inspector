@@ -9,7 +9,7 @@ import { OldTree, type TreeEntry } from "./oldTree.js";
 
 /** The kinds of file a bundle's configuration can be written in. */
 const BUNDLE_YAML = ["*.yml", "*.yaml", "*.json"];
-function isBundleYaml(file: string): boolean {
+export function isBundleYaml(file: string): boolean {
   return /\.(?:ya?ml|json)$/i.test(file);
 }
 
@@ -26,7 +26,7 @@ interface GitResult {
 
 /**
  * Git reads only: no command here writes to the repository, its settings or its index (`filteredIn`
- * has one of its own, in our folder). Nothing is
+ * has one of its own, in our folder, and `copyCommit` a whole repository there). Nothing is
  * downloaded either, so a partial clone reports a missing file instead of fetching it, and no
  * program the repository's settings name is started.
  */
@@ -45,7 +45,7 @@ function gitEnv(): NodeJS.ProcessEnv {
   };
 }
 
-function runGit(cwd: string, args: readonly string[], input?: string, more?: NodeJS.ProcessEnv): Promise<GitResult> {
+export function runGit(cwd: string, args: readonly string[], input?: string | Buffer, more?: NodeJS.ProcessEnv): Promise<GitResult> {
   return new Promise((resolve, reject) => {
     const child = spawn("git", ["-c", "core.fsmonitor=false", ...args], { cwd, env: { ...gitEnv(), ...more }, timeout: GIT_TIMEOUT_MS, windowsHide: true });
     const out: Buffer[] = [];
@@ -80,13 +80,13 @@ async function ask(cwd: string, ...args: string[]): Promise<string | undefined> 
   return code === 0 && text !== "" ? text : undefined;
 }
 
-async function must(cwd: string, args: readonly string[], input?: string, more?: NodeJS.ProcessEnv): Promise<Buffer> {
+export async function must(cwd: string, args: readonly string[], input?: string | Buffer, more?: NodeJS.ProcessEnv): Promise<Buffer> {
   const { code, stdout, stderr } = await runGit(cwd, args, input, more);
   if (code !== 0) throw new GitError(stderr || `git ${args[0]} failed`);
   return stdout;
 }
 
-const list = (output: Buffer) => output.toString("utf8").split("\0").filter((entry) => entry !== "");
+export const list = (output: Buffer) => output.toString("utf8").split("\0").filter((entry) => entry !== "");
 
 /** The top folder of the repository a folder is in, as Git writes it. */
 export async function repositoryRoot(folder: string): Promise<string> {
@@ -141,6 +141,12 @@ export interface Branch {
 }
 
 const branchOf = (ref: string): Branch => ({ name: ref.replace(/^refs\/(?:heads|remotes)\//, ""), ref, isOnServer: ref.startsWith("refs/remotes/") });
+
+/** As people say it: `trunk` for `origin/trunk`. */
+function shortName({ name, isOnServer }: Branch, servers: readonly string[]): string {
+  const server = isOnServer ? servers.find((candidate) => name.startsWith(`${candidate}/`)) : undefined;
+  return server === undefined ? name : name.slice(server.length + 1);
+}
 
 /**
  * The branch the current one was made from: VS Code's record in the Git settings, then Git's own log
@@ -286,10 +292,7 @@ export async function branchStart(folder: string): Promise<BranchStart> {
   const [head, current, servers] = await Promise.all([lastCommit(folder), checkedOutBranch(folder), serverNames(folder)]);
   if (head === undefined) return { leftIt: false, others: [] };
   const [base, branches, defaults] = await Promise.all([defaultBase(folder, current, servers), otherBranches(folder), serverDefaults(folder, servers)]);
-  const short = ({ name, isOnServer }: Branch) => {
-    const server = isOnServer ? servers.find((candidate) => name.startsWith(`${candidate}/`)) : undefined;
-    return server === undefined ? name : name.slice(server.length + 1);
-  };
+  const short = (branch: Branch) => shortName(branch, servers);
   const baseName = base === undefined || base === "lastCommit" ? undefined : short(base);
   // One entry for a branch and its copy on the server, which is where a pull request goes.
   const byName = new Map<string, Branch>();
@@ -306,6 +309,61 @@ export async function branchStart(folder: string): Promise<BranchStart> {
     ...(base === "lastCommit" ? { isLastCommit: true as const } : base ? { branch: baseName === current ? base.name : baseName!, ref: base.ref } : {}),
     others: [...byName.values()].slice(0, BRANCHES_TO_OFFER),
   };
+}
+
+/** A branch someone picked to compare with. `on` is the branch that was checked out then. */
+export type PickedBranch = Pick<Branch, "name" | "ref"> & { on?: string };
+
+/**
+ * The branch checked out, or its copy on the server. In a fork, `upstream/main` is no copy of a
+ * `main` that follows `origin/main`.
+ */
+async function isCurrentBranch(folder: string, ref: string, current: string | undefined): Promise<boolean> {
+  if (current === undefined) return false;
+  if (ref === `refs/heads/${current}`) return true;
+  const copies = (await serverNames(folder)).map((server) => `refs/remotes/${server}/${current}`);
+  if (!copies.includes(ref)) return false;
+  const followed = await ask(folder, "rev-parse", "--symbolic-full-name", "@{upstream}");
+  return followed === undefined || !copies.includes(followed) || followed === ref;
+}
+
+/** The picked branch is the one checked out. */
+export interface OnPicked {
+  /** The branch checked out before it, while that one still exists. */
+  cameFrom?: Branch;
+}
+
+/**
+ * The pick stays when another branch is checked out, which can be the picked one: then the two trade
+ * places, and it is compared with the branch the user came from. Nothing on any other branch. The
+ * server's copy is meant when it was picked on that very branch, to see what isn't pushed.
+ */
+export async function onPickedBranch(folder: string, { ref, on }: PickedBranch): Promise<OnPicked | undefined> {
+  const current = await checkedOutBranch(folder);
+  if (current === undefined || (ref !== `refs/heads/${current}` && on === current) || !(await isCurrentBranch(folder, ref, current))) return undefined;
+  const [switches, found] = await Promise.all([gitLog(folder, "HEAD", "checkout: moving from .*"), ask(folder, "for-each-ref", "--format=%(refname)", "refs/heads")]);
+  const branches = new Set(found?.split("\n"));
+  // A repository can keep no log. Then it is the branch the pick was made on.
+  const before = [...switches.map(({ what }) => /moving from (\S+) to /.exec(what)?.[1]), on];
+  const name = before.find((candidate) => candidate !== undefined && candidate !== current && branches.has(`refs/heads/${candidate}`));
+  return name === undefined ? {} : { cameFrom: branchOf(`refs/heads/${name}`) };
+}
+
+/** What the picked branch has for the bundle and the one checked out doesn't, as a pull request from it would show. */
+export interface Ahead {
+  /** Commits to the bundle's folder. */
+  commits: number;
+  /** The last commit both have, and the picked branch's own last one. */
+  from: string;
+  to: string;
+}
+
+/** Nothing when it has none, when it is gone, or when the two share no commit. */
+export async function aheadOn(folder: string, { ref }: PickedBranch): Promise<Ahead | undefined> {
+  const to = await commitOf(folder, ref);
+  if (to === undefined) return undefined;
+  const [commits, from] = await Promise.all([ask(folder, "rev-list", "--count", to, "^HEAD", "--", "."), sharedCommit(folder, to)]);
+  return Number(commits ?? 0) > 0 && from !== undefined ? { commits: Number(commits), from, to } : undefined;
 }
 
 /** Every branch but the one checked out, the last one worked on first. */
@@ -326,6 +384,15 @@ export async function otherBranches(folder: string): Promise<Branch[]> {
 export async function gitChangePlaces(folder: string): Promise<{ own: string; shared: string } | undefined> {
   const [own, shared] = await Promise.all([ask(folder, "rev-parse", "--git-dir"), ask(folder, "rev-parse", "--git-common-dir")]);
   return own === undefined || shared === undefined ? undefined : { own: path.resolve(folder, own), shared: path.resolve(folder, shared) };
+}
+
+/** Of some files, the ones Git ignores. One it already has is never among them, whatever `.gitignore` says. */
+export async function ignoredByGit(root: string, files: readonly string[]): Promise<string[]> {
+  if (files.length === 0) return [];
+  // Exits with 1 when none is ignored.
+  const { code, stdout, stderr } = await runGit(root, ["check-ignore", "-z", "--stdin"], files.join("\0"));
+  if (code > 1) throw new GitError(stderr || "git check-ignore failed");
+  return list(stdout);
 }
 
 /** Whether Git knows any of these files or would add it: not when it ignores them all, as build output. */
@@ -380,9 +447,9 @@ async function filteredIn(root: string, commit: string, files: readonly string[]
 }
 
 /** Far larger than a bundle file. Data kept as JSON in the same repository is not read. */
-const MAX_FILE_BYTES = 16 * 1024 * 1024;
+export const MAX_FILE_BYTES = 16 * 1024 * 1024;
 /** Up to this size a file is read whether the bundle includes it or not. */
-const SMALL_FILE_BYTES = 1024 * 1024;
+export const SMALL_FILE_BYTES = 1024 * 1024;
 /** How much is asked from Git at once. */
 const BATCH_BYTES = 64 * 1024 * 1024;
 /** No path is longer, so a link with more text leads nowhere. */
@@ -402,7 +469,7 @@ async function readBlobs(root: string, ids: readonly string[]): Promise<Buffer[]
 }
 
 /** The size of each file, without the ones that aren't in this clone. */
-async function sizesOf(root: string, ids: readonly string[]): Promise<Map<string, number>> {
+export async function sizesOf(root: string, ids: readonly string[]): Promise<Map<string, number>> {
   if (ids.length === 0) return new Map();
   const lines = (await must(root, ["cat-file", "--batch-check"], `${ids.join("\n")}\n`)).toString("utf8").split("\n");
   return new Map(ids.flatMap((id, index) => {
@@ -472,7 +539,7 @@ export async function readOldFiles(root: string, commit: string, folder: string,
 }
 
 /** Where a file goes in a copy, or nothing when its name leads out of it: Git's own commands never store such a name, but a repository can. */
-function placeIn(folder: string, name: string): string | undefined {
+export function placeIn(folder: string, name: string): string | undefined {
   const file = path.resolve(folder, ...name.split("/"));
   return file.startsWith(path.resolve(folder) + path.sep) ? file : undefined;
 }
@@ -556,11 +623,7 @@ export async function untrackedOffLimits(root: string, files: readonly string[],
     else if (places.some((place) => tracked.has(place))) found.set(file, tracked.get(places.find((place) => tracked.has(place))!)!);
     else for (const place of places) asked.set(place, [...(asked.get(place) ?? []), file]);
   }
-  if (asked.size === 0) return found;
-  // Exits with 1 when none is ignored. A tracked file is never reported, whatever .gitignore says.
-  const { code, stdout, stderr } = await runGit(root, ["check-ignore", "-z", "--stdin"], [...asked.keys()].join("\0"));
-  if (code > 1) throw new GitError(stderr || "git check-ignore failed");
-  for (const place of list(stdout)) for (const file of asked.get(place) ?? []) found.set(file, "ignoredByGit");
+  for (const place of await ignoredByGit(root, [...asked.keys()])) for (const file of asked.get(place) ?? []) found.set(file, "ignoredByGit");
   return found;
 }
 
@@ -599,7 +662,7 @@ async function sameAsIn(folder: string, commit: string, names: readonly string[]
 }
 
 /** Options that keep Git from starting the programs the settings name for files stored through a filter. */
-async function noFilters(root: string): Promise<string[]> {
+export async function noFilters(root: string): Promise<string[]> {
   const names = (await ask(root, "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|smudge|process|required)$"))?.split("\n") ?? [];
   return names.flatMap((name) => ["-c", `${name}=${name.endsWith(".required") ? "false" : ""}`]);
 }
@@ -671,10 +734,12 @@ export async function lineCounts(root: string, commit: string, files: readonly C
   // A name with a line break can't be asked for by name.
   const asked = files.filter(({ file }) => !throughFilter.has(file) && !file.includes("\n")).slice(0, MAX_COUNTED_FILES);
   const oldSizes = await sizesOf(root, asked.map(({ file }) => `${commit}:${file}`));
+  // A file that a sparse checkout leaves out is counted from what Git has for it.
+  const inIndex = await sizesOf(root, asked.map(({ file }) => `:0:${file}`));
   const wanted = new Map<string, ChangedFile["change"]>();
   for (const { file, change } of asked) {
     const onDisk = await lstat(path.join(root, ...file.split("/"))).catch(() => undefined);
-    if (Math.max(onDisk?.size ?? 0, oldSizes.get(`${commit}:${file}`) ?? 0) <= MAX_COUNTED_BYTES) wanted.set(file, change);
+    if (Math.max(onDisk?.size ?? inIndex.get(`:0:${file}`) ?? 0, oldSizes.get(`${commit}:${file}`) ?? 0) <= MAX_COUNTED_BYTES) wanted.set(file, change);
   }
   const batches: string[][] = [];
   let length = Infinity;

@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, jest, test } from "@jest/globals";
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { BundleDiffSchema, type BundleDiff, type NotAnalyzed } from "../../bundle/diff/bundleDiff.js";
-import { compareWithGit, type CompareOptions } from "../../bundle/diff/compareWithGit.js";
+import { compareToDraw, type Compared, type CompareOptions } from "../../bundle/diff/compareWithGit.js";
+import { drawChanges, type DrawnChanges } from "../../bundle/diff/drawChanges.js";
 import { GitRepository, useEmptyGitSettings, type Files } from "../gitRepository.js";
 import { BundleSchema, databricksCli, inParallel } from "./bundleSchemaSettings.js";
 import { CliPlanner } from "./cliFacts.js";
@@ -36,13 +37,47 @@ afterAll(async () => {
 
 type Compare = Omit<CompareOptions, "bundleRoot"> & { in?: string };
 class Repository extends GitRepository {
-  compare(options: Compare = {}): Promise<BundleDiff> {
+  /** What each answer is about, to ask for it again from another branch. */
+  private static readonly asked = new WeakMap<BundleDiff, { repository: Repository; subfolder: string; oldCommit: string | undefined }>();
+
+  async compare(options: Compare = {}): Promise<BundleDiff> {
     const { in: subfolder = "", ...rest } = options;
-    return compareWithGit({ bundleRoot: path.join(this.root, subfolder), ...(databricksCli === "databricks" ? {} : { cliPath: databricksCli }), ...rest });
+    const { diff, oldCommit } = await this.compared(subfolder, rest);
+    Repository.asked.set(diff, { repository: this, subfolder, oldCommit });
+    return diff;
+  }
+  private compared(subfolder: string, options: Compare): Promise<Compared> {
+    return compareToDraw({ bundleRoot: path.join(this.root, subfolder), ...(databricksCli === "databricks" ? {} : { cliPath: databricksCli }), ...options });
+  }
+
+  /**
+   * The work behind an answer, committed: as it is compared and drawn on its own branch, and as it is
+   * from the commit where that started, with none of its files on disk.
+   */
+  static async fromBothSides(diff: BundleDiff): Promise<[there: Seen, ahead: Seen] | undefined> {
+    const { repository, subfolder, oldCommit } = Repository.asked.get(diff)!;
+    if (oldCommit === undefined) return undefined;
+    const bundleRoot = path.join(repository.root, subfolder);
+    const seen = async (newCommit?: string): Promise<Seen> => {
+      const compared = await repository.compared(subfolder, { commit: oldCommit, ...(newCommit !== undefined ? { newCommit } : {}) });
+      const { versions } = compared;
+      return { diff: compared.diff, ...(versions ? { drawn: await drawChanges({ ...compared, versions }, bundleRoot, undefined) } : {}) };
+    };
+    await repository.commit({}, "all of it");
+    const there = await seen();
+    const work = await repository.git("rev-parse", "HEAD");
+    await repository.git("checkout", "-qf", "--detach", oldCommit);
+    await mkdir(bundleRoot, { recursive: true });
+    return [there, await seen(work)];
   }
   override async clone(name: string, ...options: string[]): Promise<Repository> {
     return new Repository((await super.clone(name, ...options)).root);
   }
+}
+
+interface Seen {
+  diff: BundleDiff;
+  drawn?: DrawnChanges;
 }
 
 /** The shared repository with these files on `main`. */
@@ -604,6 +639,51 @@ const cannotCompare: Case[] = [
     });
   }, 300_000);
 
+  // What a branch has is the same whether it is checked out or looked at from another one (#1269).
+  test("each of them is the same from another branch", async () => {
+    // Files that are only on this computer, or that Git gets from a server when they are checked out.
+    const onlyHere = [
+      "a file git ignores that was there all along",
+      "a file git ignores, picked up by include",
+      "databricks.yml that git ignores",
+      "a file in a submodule",
+      "a sparse checkout without a shared folder",
+      "a clone that leaves old files on the server",
+    ];
+    const all = Object.values(groups).flat();
+    expect(onlyHere.filter((title) => !all.some((each) => each[0] === title))).toEqual([]);
+    const different: Record<string, unknown> = {};
+    await inParallel(all.filter(([title]) => !onlyHere.includes(title)), async ([title, , run]) => {
+      const sides = await Repository.fromBothSides(await run()).catch((failed: unknown) => failed);
+      if (sides === undefined) return;
+      if (!Array.isArray(sides)) return void (different[title] = String(sides));
+      const [there, ahead] = sides as [Seen, Seen];
+      // The two drawings without code are made in an empty folder of ours, with another name each time.
+      const text = (seen: Seen) => JSON.stringify(seen, null, 1).replaceAll(/databricks-bundle-inspector-draw-\w+/g, "empty");
+      try {
+        expect(text(ahead)).toBe(text(there));
+        expect(JSON.stringify([ahead.diff, ahead.drawn?.now])).not.toContain("databricks-bundle-inspector-");
+      } catch (error) {
+        different[title] = (error as Error).message;
+      }
+    });
+    expect(different).toEqual({});
+  }, 300_000);
+
+  // Checked out, Git would get the missing file from the server. To look at a branch, nothing is downloaded.
+  test("from another branch, a file that isn't in this clone is named, and so is one the bundle can't do without", async () => {
+    const { origin } = await branch();
+    await origin.git("checkout", "-qb", "work");
+    await origin.commit({ "databricks.yml": bundle(MINE, { include: ["new.yml"] }), "new.yml": jobs({ c: "three" }) });
+    await origin.git("checkout", "-q", "main");
+    await origin.git("config", "uploadpack.allowFilter", "true");
+    const me = await origin.clone("partial", "--filter=blob:none");
+    const [commit, newCommit] = [await me.git("rev-parse", "origin/main"), await me.git("rev-parse", "origin/work")];
+    expect(shown(await me.compare({ commit, newCommit }))).toEqual({ cannotCompare: "file databricks.yml: notDownloaded" });
+    await me.git("cat-file", "-p", "origin/work:databricks.yml");
+    expect(shown(await me.compare({ commit, newCommit }))).toEqual({ ...RENAMED, notLookedAt: ["new.yml: notDownloaded"] });
+  });
+
   for (const [group, cases] of Object.entries(groups)) {
     describe(group, () => {
       test.each(cases.map((each) => [each[0], each] as const))("%s", (_, each) => expect(answers.get(each)).toEqual(each[1]));
@@ -665,6 +745,30 @@ const cannotCompare: Case[] = [
     const before = await state();
     await me.compare();
     expect(await state()).toEqual(before);
+  });
+
+  test("nor does it to look at what another branch has, or to draw that", async () => {
+    const { me } = await branch(SPLIT);
+    await me.commit(SPLIT_MINE);
+    await me.git("checkout", "-q", "main");
+    await me.write({ "resources/a.yml": jobs({ a: "not committed" }), "resources/c.yml": jobs({ c: "three" }) });
+    const state = async () => [await me.git("status", "--porcelain", "--ignored"), await me.git("for-each-ref"), await me.git("config", "--list", "--local"), await me.git("reflog"), await me.git("count-objects", "-v"), await me.git("ls-files", "-v", "-s")];
+    const [commit, newCommit] = [await me.git("rev-parse", "main"), await me.git("rev-parse", "feat")];
+    const temp = path.join(folder, "temp-only-here");
+    await mkdir(temp);
+    const names = ["TMPDIR", "TEMP", "TMP"].filter((name) => process.env[name] !== undefined || name === "TMPDIR");
+    const old = names.map((name) => process.env[name]);
+    for (const name of names) process.env[name] = temp;
+    try {
+      const before = await state();
+      const compared = await compareToDraw({ bundleRoot: me.root, commit, newCommit, ...(databricksCli === "databricks" ? {} : { cliPath: databricksCli }) });
+      const { config } = (await drawChanges({ ...compared, versions: compared.versions! }, me.root, "dev")).now;
+      expect([shown(compared.diff), config.resources?.jobs?.a]).toMatchObject([RENAMED, { name: "mine" }]);
+      expect(await state()).toEqual(before);
+      expect(await readdir(temp)).toEqual([]);
+    } finally {
+      names.forEach((name, index) => (old[index] === undefined ? delete process.env[name] : (process.env[name] = old[index])));
+    }
   });
 });
 

@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { ComparedWith } from "../../../shared/changesMessages.js";
 import { changedBundle } from "../../changedBundle.js";
 
 /** The tab as it opens: a bundle with more boxes than fit opens on **Changed**, a small one on **All**. */
@@ -15,9 +16,9 @@ const ChangesApp = (() => {
   return mod.exports.default;
 })();
 
-async function opened(old: Parameters<typeof changedBundle>[0], now: Parameters<typeof changedBundle>[1], options: Parameters<typeof changedBundle>[2] = {}) {
+async function opened(old: Parameters<typeof changedBundle>[0], now: Parameters<typeof changedBundle>[1], options: Parameters<typeof changedBundle>[2] = {}, comparedWith: ComparedWith = { choice: "branch", branch: "main" }) {
   const { diff, drawn } = await changedBundle(old, now, options);
-  const view = { state: "compared", bundleName: "shop", comparedWith: { choice: "branch", branch: "main" }, target: null, diff, drawn };
+  const view = { state: "compared", bundleName: "shop", comparedWith, target: null, diff, drawn };
   const html = renderToStaticMarkup(React.createElement(ChangesApp, { latest: view, view, post: () => {} }));
   return {
     html,
@@ -89,7 +90,7 @@ ${many(7, (index) => `  t${index}: { resources: { jobs: { own_${index}: { name: 
   test("shows a changed file on what uses it, once in the list of files, and the rest apart", async () => {
     const { words, html, boxes } = await opened(bundle(), bundle(), { changedFiles: [{ file: "a.py", change: "changed", lines: { added: 12, removed: 3 } }, { file: "lib/x.py", change: "added", lines: { added: 5, removed: 0 } }] });
     expect(boxes).toContain("jobs.job_40");
-    expect(words).toContain("1 change. Compared with");
+    expect(words).toContain("Compared with main 1 change.");
     expect(words).toContain("Changed files a.py +12 −3 Open diff");
     expect(words).toContain("40 jobs, same change a.py changed +12 −3 job_1 job_2 job_3 and 37 more");
     expect(words).toContain("Not compared 1 code file changed that no resource names. Code that runs may still use it: lib/x.py + new +5");
@@ -100,7 +101,7 @@ ${many(7, (index) => `  t${index}: { resources: { jobs: { own_${index}: { name: 
   test("lists a file that went with its task among the changed files, and counts it as no change of its own", async () => {
     const text = (...tasks: string[]) => `resources: { jobs: { a: { tasks: [${tasks.map((key) => `{ task_key: ${key}, notebook_task: { notebook_path: ${key}.py } }`).join(", ")}] } } }\ntargets: { dev: {} }\n`;
     const { words } = await opened(text("load", "export"), text("load"), { changedFiles: [{ file: "export.py", change: "removed", lines: { added: 0, removed: 4 } }] });
-    expect(words).toContain("1 change. Compared with");
+    expect(words).toContain("Compared with main 1 change.");
     expect(words).toContain("Changed files databricks.yml 1 change Open diff export.py Removed −4 Open diff");
     expect(words).not.toContain("Not compared");
   });
@@ -109,7 +110,7 @@ ${many(7, (index) => `  t${index}: { resources: { jobs: { own_${index}: { name: 
     const text = (folder: string) => `workspace: { root_path: /Shared/${folder} }\n${bundle()}`;
     const { boxes, words, html } = await opened(text("a"), text("b"));
     expect(boxes).toEqual(expect.arrayContaining(["schemas.raw", "jobs.job_1", "jobs.job_40"]));
-    expect(words).toContain("1 change. Compared with");
+    expect(words).toContain("Compared with main 1 change.");
     expect(words).toContain("All changes Bundle settings workspace.root_path changed /Shared/a → /Shared/b A deploy may create a second copy. databricks.yml:1");
     expect(words).toContain("Only the bundle&#x27;s own settings changed.");
     expect(html).not.toContain("data-check-before-deploy");
@@ -144,5 +145,55 @@ ${many(7, (index) => `  t${index}: { resources: { jobs: { own_${index}: { name: 
     const { boxes, words } = await opened(bundle(), bundle({ retries: 2 }));
     expect(boxes).not.toContain("jobs.job_2");
     expect(words).toMatch(/\d+ resources with no changes Show all/);
+  });
+});
+
+describe("which branch the changes are on, and which one they are compared with", () => {
+  const text = (name: string) => `resources: { schemas: { raw: { name: ${name}, catalog_name: shop } } }\ntargets: { dev: {} }\n`;
+  const picked: ComparedWith = { choice: "branch", branch: "example/work", current: "main", leftIt: false, commitsAhead: 5 };
+  /** The names in sentences, drawn as branches, in order. */
+  const branches = (html: string) => [...html.matchAll(/<span title="([^"]+)" data-branch-name/g)].map(([, name]) => name);
+  /** The names that open a list, with what a screen reader says of them. */
+  const buttons = (html: string) => [...html.matchAll(/<button[^>]*aria-label="([^"]*: (?:switch|compare)[^"]*)"/g)].map(([, label]) => label);
+
+  test("both open a list, and pointed at, the second says from which commit", async () => {
+    const { html, words } = await opened(text("raw"), text("raw_v2"), {}, picked);
+    expect(words).toContain("You are on main Compared with example/work 1 change.");
+    expect(buttons(html)).toEqual(["main: switch to another branch", "example/work: compare with another branch"]);
+    expect(html).toContain('title="Compared with the last commit shared with example/work. Click to pick another branch."');
+  });
+
+  test("what the other branch has is one line and a way to see it, with changes here or without", async () => {
+    const none = await opened(text("raw"), text("raw"), {}, picked);
+    expect(none.words).toContain("No settings changed on main . example/work is 5 commits ahead for this bundle. Show what&#x27;s ahead ›");
+    expect(branches(none.html)).toEqual(["main", "example/work"]);
+    expect((await opened(text("raw"), text("raw_v2"), {}, picked)).words).toContain("1 change. example/work is 5 commits ahead for this bundle. Show what&#x27;s ahead ›");
+    const { commitsAhead: _, ...level } = picked;
+    const plain = await opened(text("raw"), text("raw"), {}, level);
+    expect([plain.words.includes("No settings changed."), plain.html.includes("data-is-ahead")]).toEqual([true, false]);
+  });
+
+  test("shown, a strip says whose changes they are, and nothing calls them yours to deploy", async () => {
+    const { commitsAhead: _, ...rest } = picked;
+    // Another catalog: the schema may be recreated.
+    const { html, words } = await opened(text("raw"), text("raw").replace("catalog_name: shop", "catalog_name: store"), {}, { ...rest, showsAhead: true });
+    expect(words).toContain("Ahead on example/work , not on main yet ‹ Back to your changes");
+    expect(words).toContain("Ahead in shop");
+    expect(words).toContain("You are on main Looking at example/work 1 change ahead.");
+    expect(words).toContain("Check before this is deployed");
+    expect(words).not.toContain("before you deploy");
+    expect(html).toContain('title="Compared with the last commit shared with main. Click to pick another branch."');
+    expect(html).not.toContain("data-is-ahead");
+    expect((await opened(text("raw"), text("raw"), {}, { ...rest, showsAhead: true })).words).toContain("No settings changed on example/work .");
+    // No branch checked out: there is none to name.
+    const { current: __, ...detached } = rest;
+    expect((await opened(text("raw"), text("raw_v2"), {}, { ...detached, showsAhead: true })).words).toContain("Ahead on example/work ‹ Back to your changes");
+  });
+
+  test("the last commit is no branch, and with none checked out nothing is made up", async () => {
+    const last = await opened(text("raw"), text("raw_v2"), {}, { choice: "lastCommit", current: "main" });
+    expect([last.words.includes("You are on main Compared with your last commit 1 change."), buttons(last.html)]).toEqual([true, ["main: switch to another branch", "your last commit: compare with another branch"]]);
+    const detached = await opened(text("raw"), text("raw_v2"), {}, { choice: "start", branch: "main" });
+    expect(detached.words).not.toContain("You are on");
   });
 });
