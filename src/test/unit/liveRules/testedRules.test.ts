@@ -13,6 +13,11 @@ describe("docs/tested-rules.md", () => {
     expect(read("docs/tested-rules.md")).toBe(testedRulesPage(probes, read(".github/databricks-cli-version").trim()));
   });
 
+  test.each(["README.md", "cli/README.md"])("%s has the same two numbers", (file) => {
+    const past = probes.filter((probe) => stageOf(probe) !== "validate").length;
+    expect(read(file)).toContain(`We made ${probes.length} mistakes on purpose and tested them on a real Databricks workspace: ${past} got past \`validate\``);
+  });
+
   test("every probe says what the mistake is and what happens, in one table cell", () => {
     const unusable = (text: unknown) => typeof text !== "string" || text.trim() === "" || /[|\n]/.test(text);
     expect(probes.filter((probe) => unusable(probe.mistake) || unusable(probe.happens)).map((probe) => probe.id)).toEqual([]);

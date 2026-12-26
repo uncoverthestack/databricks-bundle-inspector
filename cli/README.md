@@ -6,6 +6,8 @@
 
 Find Databricks bundle problems before you deploy, including ones `databricks bundle validate` misses, from a terminal or a CI pipeline.
 
+Databricks Bundle Inspector is an independent open source project, not made by Databricks.
+
 It runs the same checks as the [Databricks Bundle Inspector extension](https://marketplace.visualstudio.com/items?itemName=UncoverTheStack.databricks-bundle-inspector) for VS Code, on every Declarative Automation Bundle (formerly Databricks Asset Bundle) under a folder, and exits with `1` when it finds errors, so a pull request can fail before anything is deployed. It can also [report what a pull request changes](#what-a-pull-request-changes) in each bundle.
 
 ## Requirements
@@ -129,16 +131,22 @@ The job needs no secret, no sign-in and no permission to write. Use the `pull_re
 
 ## What it catches
 
-Problems that pass `databricks bundle validate` and only fail when you deploy or run the job:
+Problems that get past `databricks bundle validate`. Most fail when you deploy or run the job. Some fail nothing: a job is left out, or runs with the wrong value.
 
-- **Missing files and libraries** that tasks and pipelines point at.
 - **Files that won't be deployed**, because `.gitignore`, your global git ignore file or `sync.exclude` skips them.
 - **`include` mistakes**: a pattern with a typo, or a resource file no pattern covers.
-- **Notebook and file mix-ups**: a path without its extension, or a notebook where a file is expected.
+- **Missing libraries**: a local wheel or JAR that isn't there.
 - **Widgets** a notebook reads that the task doesn't pass.
 - **Task values** read from a task that isn't upstream, or that never sets them.
 - **Secret scopes** named by their resource key instead of their name.
-- **Unresolved variables**.
+
+We made 143 mistakes on purpose and tested them on a real Databricks workspace: 123 got past `validate` without an error. [What each one does](https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/docs/tested-rules.md)
+
+Problems `validate` stops too, once it checks a target. The inspector shows them before that, with no sign-in:
+
+- **Missing notebooks and files** that tasks and pipelines point at.
+- **Notebook and file mix-ups**: a path without its extension, or a notebook where a file is expected.
+- **Unresolved variables**: a name the bundle doesn't declare.
 
 Each finding names its check, such as `[missing_file]`. [Every check, and what code is read](https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/docs/checks.md). Checks on code read Python and SQL. Scala and R files are read for `dbutils` calls only. Under each bundle, `not checked` lines say what the checks couldn't look at, such as a notebook in the workspace or jobs defined in Python. A job written only under a target gets a note: check it with `--target`.
 
