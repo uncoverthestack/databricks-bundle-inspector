@@ -5,6 +5,7 @@
  */
 import { fileStatusKey, type FileStatusKey } from "../../bundle/fileStatus.js";
 import { issueKindLabel } from "../../bundle/issueLabels.js";
+import { issueLines } from "../../bundle/issueMessage.js";
 import { getCurrentJobTaskNodes as jobTaskNodes } from "../../bundle/jobTasks.js";
 import type { ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
 import { countsFor, problemTone, type TaskProblemCounts } from "./taskProblems.js";
@@ -181,10 +182,11 @@ export function summarizeTaskIssues(
   // The inspector's list only: an empty one means the task is clean, never a recount (#1066).
   return inspectorIssues
     .filter((issue) => issue.taskId === taskNode.id)
-    .map((issue) => ({
+    .map((issue) => ({ issue, lines: issueLines(issue) }))
+    .map(({ issue, lines }) => ({
       id: issue.id,
-      title: issue.detail ?? issue.title ?? issueKindLabel(issue.kind),
-      detail: issue.detail && issue.title && issue.detail !== issue.title ? issue.title : undefined,
+      title: lines.main ?? issueKindLabel(issue.kind),
+      detail: lines.other,
       fixHint: issue.fixHint,
       file: issue.file,
       line: issue.line,

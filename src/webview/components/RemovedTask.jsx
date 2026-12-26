@@ -1,6 +1,6 @@
 // @ts-check
 import { Before } from "./ChangeBits";
-import { UI_COLOR } from "../lib/vscodeTheme";
+import SidePanel from "./SidePanel";
 
 /**
  * A task only the old version has, in the frame of the task details (issue 1145). Its files and
@@ -9,11 +9,11 @@ import { UI_COLOR } from "../lib/vscodeTheme";
  */
 export default function RemovedTask({ name, type, onClose, children }) {
   return (
-    <aside
+    <SidePanel
       aria-label={`Removed task ${name}`}
       data-removed-task={name}
-      className="flex w-[400px] shrink-0 flex-col overflow-hidden border-l border-line"
-      style={{ backgroundColor: UI_COLOR.panel }}
+      beside="always"
+      className="overflow-hidden [--drawing-keeps:480px] [--panel-normal:400px]"
     >
       <div className="flex items-start justify-between border-b border-line px-5 pb-4 pt-5">
         <div className="min-w-0">
@@ -40,6 +40,6 @@ export default function RemovedTask({ name, type, onClose, children }) {
         <div className="text-xs text-fg-soft">Only in the old version.</div>
         {children}
       </div>
-    </aside>
+    </SidePanel>
   );
 }

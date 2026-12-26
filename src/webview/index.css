@@ -105,8 +105,28 @@ body[data-vscode-theme-kind^="vscode-high-contrast"] {
   --color-warning: var(--ui-warning);
   --color-info: var(--ui-info);
   --color-ok: var(--ui-ok);
+  /* The side panel's edge under the pointer, in the colour of VS Code's own edges. */
+  --color-sash: var(--vscode-sash-hoverBorder, var(--ui-accent));
   --color-added: var(--ui-added);
   --color-gone: var(--ui-gone);
+}
+
+/*
+ * The side panel's size (issue 1271): its normal one, or the one the user dragged it to, which
+ * lib/panelSize.ts sets. A size picked in a wide window gives way in a narrow one. The drawing
+ * keeps what it has beside a panel of the normal width in the narrowest tab that puts it there
+ * (1024 - 320): with less, the names in its boxes are cut. Percentages are of the drawing and the
+ * panel together.
+ */
+@utility panel-beside {
+  width: clamp(280px, var(--side-panel-width, var(--panel-normal, 320px)), max(var(--panel-normal, 320px), 100% - var(--drawing-keeps, 704px)));
+  height: auto;
+  max-height: none;
+}
+@utility panel-under {
+  /* As high as what is in it until a height is picked: without the variable this line doesn't count. */
+  height: max(120px, var(--side-panel-height));
+  max-height: max(45%, min(var(--side-panel-height, 0px), 100% - 160px));
 }
 
 html,

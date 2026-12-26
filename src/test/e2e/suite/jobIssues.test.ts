@@ -190,6 +190,55 @@ export function jobIssuesSuite() {
       assert.equal(await evaluate(`document.querySelector('[data-graph-mode="issues"] [data-issue-count]') === null`), true, "no issue count in the header");
       assert.equal(await evaluate(`document.querySelector('[data-graph-mode="issues"]')?.getAttribute("aria-disabled")`), null, "Issues still finds the note");
       await screenshot("only-notes-header");
+
+      // Names of 100 letters, the longest Databricks takes: the fix wraps as its message does, also
+      // with the panel at its narrowest (#1271). Its frame hides what sticks out, so nothing scrolls.
+      const longName = (start: string) => `${start}_`.padEnd(100, "customer_transactions_");
+      writeFileSync(path.join(root, "resources", "job.yml"), [
+        "resources:",
+        "  jobs:",
+        "    nightly:",
+        "      name: nightly",
+        "      environments:",
+        ...["first", "second"].flatMap((start) => [`        - environment_key: ${longName(start)}`, "          spec:", '            environment_version: "4"']),
+        "      tasks:",
+        "        - task_key: long_names",
+        `          environment_key: ${longName("unknown")}`,
+        "          spark_python_task:",
+        "            python_file: ../src/reads_nothing.py",
+        "",
+      ].join("\n"));
+      await vscode.commands.executeCommand("databricksBundleInspector.inspectBundle");
+      const longBox = `document.querySelector('.react-flow__node[data-id$=".tasks.long_names"]')`;
+      // The check opens the overview: its job is the way back to the tasks.
+      await waitFor(async () => Boolean(await evaluate(`(() => {
+        if (${longBox}) return true;
+        const s = ${select};
+        if (s.value !== "jobs:nightly") { s.value = "jobs:nightly"; s.dispatchEvent(new Event("change", { bubbles: true })); }
+        return false;
+      })()`)), "the task with long names");
+      await evaluate(`${longBox}.click()`);
+      await waitFor(async () => Boolean(await evaluate(`document.querySelector("aside")?.textContent.includes(${JSON.stringify(longName("second"))})`)), "the fix that names the environments");
+      await evaluate(`document.documentElement.style.setProperty("--side-panel-width", "280px")`);
+      const narrow = await evaluate(`(() => {
+        const aside = document.querySelector("aside");
+        const cut = [...aside.querySelectorAll("section *")].filter((el) => el.textContent.includes("customer_transactions_") && el.scrollWidth > el.clientWidth && getComputedStyle(el).display !== "inline" && getComputedStyle(el).textOverflow !== "ellipsis");
+        return { width: Math.round(aside.getBoundingClientRect().width), cut: cut.map((el) => el.className + ": " + (el.scrollWidth - el.clientWidth) + " px") };
+      })()`);
+      await screenshot("long-names-narrow");
+      assert.deepEqual(narrow, { width: 280, cut: [] }, "no name is cut off in the narrowest panel");
+
+      // The Issues list too: its rows wrap, so it never scrolls sideways and no title is cut off.
+      const issuesList = `document.querySelector('[aria-label^="Close Issues"]')?.closest("div.absolute")`;
+      await evaluate(`document.querySelector('[data-graph-mode="issues"]').click()`);
+      await waitFor(async () => Boolean(await evaluate(`${issuesList}?.textContent.includes(${JSON.stringify(longName("second"))})`)), "the Issues list with the long names");
+      await screenshot("long-names-issues-list");
+      const over = await evaluate(`(() => {
+        const list = ${issuesList}.querySelector(".overflow-auto");
+        const past = (el) => el.scrollWidth - el.clientWidth;
+        return { sideways: past(list), titles: [...list.querySelectorAll("span[title]")].filter((el) => past(el) > 0).map((el) => el.title) };
+      })()`);
+      assert.deepEqual(over, { sideways: 0, titles: [] }, "no name is cut off in the Issues list");
     });
   });
 }

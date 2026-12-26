@@ -94,7 +94,7 @@ export default function HeaderChipPanel({ title, items, onClose, onSelectItem, i
           />
         )}
         <span className="min-w-0">
-          <span title={item.title} className={`block line-clamp-2 text-xs ${ignored ? "text-muted" : "text-fg"}`}>
+          <span title={item.title} className={`block line-clamp-2 break-words text-xs ${ignored ? "text-muted" : "text-fg"}`}>
             {item.title}
           </span>
           {item.subtitle && (
@@ -103,7 +103,7 @@ export default function HeaderChipPanel({ title, items, onClose, onSelectItem, i
             </span>
           )}
           {item.fixHint && !ignored && (
-            <span className="mt-1 block whitespace-pre-line text-[11px] leading-snug text-fg-soft">
+            <span className="mt-1 block whitespace-pre-line break-words text-[11px] leading-snug text-fg-soft">
               {item.fixHint}
             </span>
           )}

@@ -113,6 +113,10 @@ export function bundleChangesSuite() {
         for (const type of ["keyDown", "keyUp"]) await browser.call("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, sessionId);
         return listed;
       });
+    /** The names of the usage events so far. */
+    const telemetryEvents = async () => (await vscode.commands.executeCommand<{ event: string }[]>("databricksBundleInspector.test.telemetryEvents"))!.map(({ event }) => event);
+    /** Those sent while Open Graph was on screen in one of the cases. */
+    let graphEvents = { from: 0, count: 0 };
     const activeTab = () => vscode.window.tabGroups.activeTabGroup.activeTab;
     /** Waits for the cursor's line: a file can be the active editor before the cursor is on its line (#1197). */
     const cursorOn = (line: RegExp, what: string) =>
@@ -310,6 +314,145 @@ export function bundleChangesSuite() {
       const cut = await evaluate(`[document.documentElement, document.querySelector("[data-changes-panel]")].map((part) => part.scrollWidth - part.clientWidth)`);
       assert.deepEqual(cut, [0, 0]);
       await sizer.set({ width: 1280, height: STANDARD_PANEL.height });
+    });
+
+    it("the side panel's edge can be dragged, and both tabs keep the size (#1271)", async () => {
+      const mouse = (type: string, x: number, y: number, clickCount = 0) =>
+        browser.call("Input.dispatchMouseEvent", { type, x, y, clickCount, button: type === "mouseMoved" && clickCount === 0 ? "none" : "left", buttons: type === "mouseReleased" || clickCount === 0 ? 0 : 1 }, frame.sessionId);
+      const edgeAt = async (side: "width" | "height") => {
+        const at = (await evaluate(`(() => {
+          const { left, top, width, height } = document.querySelector('[data-panel-edge="${side}"]').getBoundingClientRect();
+          // Off the middle: where two edges of the tab meet, either would do.
+          const [x, y] = [left + width / 3, top + height / 3];
+          return { x, y, isOnTop: document.elementFromPoint(x, y)?.closest("[data-panel-edge]")?.dataset.panelEdge === "${side}" };
+        })()`)) as { x: number; y: number; isOnTop: boolean };
+        assert.ok(at.isOnTop, `nothing covers the edge: ${JSON.stringify(at)}`);
+        return at;
+      };
+      const drag = async (side: "width" | "height", by: number) => {
+        const { x, y } = await edgeAt(side);
+        await mouse("mouseMoved", x, y);
+        await mouse("mousePressed", x, y, 1);
+        for (const part of [0.3, 0.7, 1]) await mouse("mouseMoved", x + (side === "width" ? by * part : 0), y + (side === "height" ? by * part : 0), 1);
+        await mouse("mouseReleased", x + (side === "width" ? by : 0), y + (side === "height" ? by : 0), 1);
+      };
+      const panel = () =>
+        evaluate(`(() => {
+          const aside = document.querySelector("aside");
+          const { width, height } = aside.getBoundingClientRect();
+          const lines = [...document.querySelectorAll("[data-overview-link]")];
+          const boxes = [...document.querySelectorAll("[data-overview-item]")].map((box) => box.getBoundingClientRect());
+          const joins = ({ x }) => boxes.some(({ left, right }) => Math.abs(left - x) < 2 || Math.abs(right - x) < 2);
+          return {
+            width: Math.round(width),
+            height: Math.round(height),
+            sideways: Math.max(document.scrollingElement.scrollWidth - innerWidth, aside.scrollWidth - aside.clientWidth),
+            narrowestBox: Math.round(Math.min(...boxes.map((box) => box.width))),
+            loose: lines.filter((line) => !joins(line.getPointAtLength(0).matrixTransform(line.getScreenCTM()))).length,
+          };
+        })()`) as Promise<{ width: number; height: number; sideways: number; narrowestBox: number; loose: number }>;
+      const has = async (side: "width" | "height", size: number, when: string) => {
+        // The lines are drawn again a moment after the boxes moved.
+        let now = await panel();
+        for (const end = Date.now() + 5_000; (now[side] !== size || now.loose > 0) && Date.now() < end; await sleep(50)) now = await panel();
+        assert.deepEqual({ [side]: now[side], loose: now.loose, sideways: now.sideways }, { [side]: size, loose: 0, sideways: 0 }, `the panel ${when}, with every line at its box`);
+      };
+
+      await has("width", 320, "at first");
+      await drag("width", -160);
+      await has("width", 480, "once dragged");
+      await screenshot("panel-dragged");
+      await drag("width", -900);
+      await has("width", 576, "at its widest");
+      assert.ok((await panel()).narrowestBox >= 256, `the boxes keep their room: ${JSON.stringify(await panel())}`);
+      await screenshot("panel-widest");
+      // In a smaller tab it gives way, a click on its edge changes nothing, and in the wide one it is back.
+      await sizer.set({ width: 1040, height: STANDARD_PANEL.height });
+      await has("width", 336, "in a smaller tab");
+      await drag("width", 0);
+      await drag("width", -50);
+      await sizer.set({ width: 1280, height: STANDARD_PANEL.height });
+      await has("width", 576, "in the wide tab again");
+      await drag("width", 900);
+      await has("width", 280, "at its narrowest");
+      const { x, y } = await edgeAt("width");
+      for (const count of [1, 2]) for (const type of ["mousePressed", "mouseReleased"]) await mouse(type, x, y, count);
+      await has("width", 320, "after a double-click");
+      assert.equal(await evaluate("getSelection().toString()"), "", "none of it selects text");
+      await evaluate(`document.querySelector('[data-panel-edge="width"]').focus()`);
+      for (const key of ["ArrowLeft", "ArrowLeft", "ArrowRight"]) for (const type of ["rawKeyDown", "keyUp"]) await browser.call("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: key === "ArrowLeft" ? 37 : 39 }, frame.sessionId);
+      await has("width", 340, "after the arrow keys");
+
+      // Under the boxes it has a height of its own, and all of the width.
+      await sizer.set({ width: 700, height: STANDARD_PANEL.height });
+      await until(async () => (await panel()).width === 700, "the panel below the boxes");
+      const { height } = await panel();
+      await drag("height", -100);
+      await has("height", height + 100, "once dragged up");
+      await screenshot("panel-higher");
+      await drag("height", 600);
+      await has("height", 120, "at its lowest");
+      await sizer.set({ width: 1280, height: STANDARD_PANEL.height });
+      await has("width", 340, "beside the boxes again");
+
+      // The details of a task: another panel, the same width, and the graph follows it.
+      await click('[data-overview-open="resources.jobs.nightly"]');
+      const load = '.react-flow__node[data-id="resources.jobs.nightly.tasks.load"]';
+      await click(load);
+      await has("width", 340, "for a task");
+      const offMiddle = async () =>
+        Number(await evaluate(`(() => { const [task, graph] = ['${load}', ".react-flow"].map((part) => document.querySelector(part).getBoundingClientRect()); return Math.round(Math.abs(task.left + task.width / 2 - graph.left - graph.width / 2)); })()`));
+      await until(async () => (await offMiddle()) <= 2, "the task in the middle");
+      await drag("width", -200);
+      await has("width", 540, "for a task once dragged");
+      await until(async () => (await offMiddle()) <= 2, "the task in the middle of what is left");
+      await screenshot("panel-task");
+      // The user moves the graph: from then on it stays where it was put.
+      const pane = (await evaluate(`(() => { const { left, top } = document.querySelector(".react-flow__pane").getBoundingClientRect(); return { x: left + 30, y: top + 60 }; })()`)) as { x: number; y: number };
+      await mouse("mouseMoved", pane.x, pane.y);
+      await mouse("mousePressed", pane.x, pane.y, 1);
+      for (const part of [40, 90, 130]) await mouse("mouseMoved", pane.x + part, pane.y, 1);
+      await mouse("mouseReleased", pane.x + 130, pane.y, 1);
+      const taskAt = () => evaluate(`Math.round(document.querySelector('${load}').getBoundingClientRect().left)`);
+      await sleep(500);
+      const moved = await taskAt();
+      assert.ok((await offMiddle()) > 60, "the graph was moved");
+      assert.equal(await evaluate(`document.querySelector("aside") !== null`), true, "the task is still selected");
+      await drag("width", 100);
+      await has("width", 440, "for a task dragged back");
+      await sleep(600);
+      assert.equal(await taskAt(), moved, "the graph stays where the user moved it");
+      await click('header button[aria-label="Back to bundle overview"]');
+
+      // The other tab has it too, both ways, and so does a tab that is opened later.
+      const inTab = async (command: string, isTab: string, ...args: unknown[]) => {
+        await vscode.commands.executeCommand(command, ...args);
+        let found: Frame | undefined;
+        for (const end = Date.now() + 30_000; !found && Date.now() < end; await sleep(200)) found = await findFrame(browser, isTab);
+        assert.ok(found, `${command} is on screen`);
+        frame = found;
+      };
+      const graph = () => inTab("databricksBundleInspector.inspectBundle", "document.querySelector('[data-bundle-settings-panel]') !== null", vscode.Uri.file(file("databricks.yml")));
+      // A tab just opened says that it compares, and has no panel until it has.
+      const changes = () => inTab("databricksBundleInspector.sidebar.openChanges", `${TAB} && document.querySelector("aside") !== null`, { kind: "changes", root });
+      const before = (await telemetryEvents()).length;
+      await graph();
+      await has("width", 440, "in Open Graph");
+      await screenshot("panel-graph");
+      await drag("width", 40);
+      await has("width", 400, "dragged in Open Graph");
+      await changes();
+      await has("width", 400, "in Bundle Changes");
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      await changes();
+      await has("width", 400, "in a new tab");
+      const again = await edgeAt("width");
+      for (const count of [1, 2]) for (const type of ["mousePressed", "mouseReleased"]) await mouse(type, again.x, again.y, count);
+      await has("width", 320, "after a double-click in the new tab");
+      // Open Graph reports its check, as always. A drag reports nothing.
+      const sent = (await telemetryEvents()).slice(before);
+      graphEvents = { from: before, count: sent.length };
+      assert.deepEqual(sent.filter((event) => !["inspect_bundle", "resource_in_bundle", "bundle_progress"].includes(event)), []);
     });
 
     it("a changed line opens where it is set now, and a removed one in the old version, read-only", async () => {
@@ -554,12 +697,20 @@ export function bundleChangesSuite() {
     });
 
     it("the branch you are on opens VS Code's own list, and after a switch to the picked branch the two trade places", async () => {
-      await click("[data-you-are-on]");
       await inWindow(async (sessionId) => {
         const inPage = async (expression: string) => (await browser.call("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result.value;
         const list = `[...document.querySelectorAll(".quick-input-widget")].find((item) => item.checkVisibility())`;
         const listed = `[...(${list}?.querySelectorAll(".monaco-list-row .label-name") ?? [])].map((item) => item.textContent.trim())`;
-        await until(async () => ((await inPage(listed)) as string[]).some((name) => name.endsWith("feature")), "VS Code's list of branches");
+        // VS Code closes its list when the tab takes the focus, which the row in the sidebar gave it a
+        // moment ago: a slow machine does so after the list opened. Then it is clicked again.
+        const hasFeature = async () => ((await inPage(listed)) as string[]).some((name) => name.endsWith("feature"));
+        let isListed = false;
+        for (let clicks = 0; !isListed && clicks < 4; clicks += 1) {
+          await click("[data-you-are-on]");
+          for (const end = Date.now() + 5_000; !isListed && Date.now() < end; await sleep(100)) isListed = (await hasFeature()) && (await sleep(500), await hasFeature());
+        }
+        const said = `[...document.querySelectorAll(".notification-list-item-message")].map((item) => item.textContent)`;
+        assert.ok(isListed, `VS Code's list of branches has feature: ${JSON.stringify({ listed: await inPage(listed), isOpen: await inPage(`${list} !== undefined`), said: await inPage(said) })}`);
         const { data } = await browser.call("Page.captureScreenshot", { format: "png" }, sessionId);
         writeFileSync(path.join(shots, "switch-list.png"), Buffer.from(data, "base64"));
         await browser.call("Input.insertText", { text: "feature" }, sessionId);
@@ -683,7 +834,9 @@ export function bundleChangesSuite() {
     });
 
     it("writes nothing in the repository, and reports nothing", async () => {
-      const events = (await vscode.commands.executeCommand<{ event: string }[]>("databricksBundleInspector.test.telemetryEvents"))!.map(({ event }) => event);
+      const events = await telemetryEvents();
+      // Without the case that had Open Graph on screen.
+      events.splice(graphEvents.from, graphEvents.count);
       assert.deepEqual(events.filter((event) => !["extension_activated", "bundle_progress", "sidebar_opened"].includes(event)), []);
       assert.equal(git("status", "--porcelain"), "");
       assert.match(readFileSync(file("resources/data.yml"), "utf8"), /sales_v3/);

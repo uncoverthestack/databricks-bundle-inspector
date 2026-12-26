@@ -4,6 +4,7 @@
  */
 import type { BundleDiff, CannotCompare, DiffLocation } from "../bundle/diff/bundleDiff.js";
 import type { DrawnChanges } from "../bundle/diff/drawChanges.js";
+import type { PanelSizeMessage } from "./panelSize.js";
 
 export type ComparedDiff = Extract<BundleDiff, { status: "compared" }>;
 
@@ -59,4 +60,5 @@ export type ChangesRequest =
   | { type: "copyChanges"; markdown: string }
   /** The report on the whole bundle, which the extension writes. */
   | { type: "copyReport" }
-  | { type: "contextMenuSelection"; text: string };
+  | { type: "contextMenuSelection"; text: string }
+  | PanelSizeMessage;
