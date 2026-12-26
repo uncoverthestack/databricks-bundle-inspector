@@ -101,7 +101,7 @@ ${TARGETS}`;
   test("a resource that is gone has no line to write, and says who still names it", async () => {
     const bundle = (schema: string) => `resources: { schemas: { ${schema} }, pipelines: { clean: { catalog: main, schema: raw } } }\n${TARGETS}`;
     const [, removed] = copiedLines(await changedBundle(bundle("raw: { name: raw, catalog_name: main }"), bundle("other: { name: o, catalog_name: main }")));
-    expect(removed).toBe("- schema ~~raw~~ removed (was at `databricks.yml:1`). The next deploy may delete this schema. pipeline clean (`databricks.yml:1`) still uses the old name.");
+    expect(removed).toBe("- schema ~~raw~~ removed (was at `databricks.yml:1`). The next deploy may delete this schema and everything in it. pipeline clean (`databricks.yml:1`) still uses the old name.");
   });
 });
 

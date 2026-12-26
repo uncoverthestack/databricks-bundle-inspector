@@ -153,6 +153,9 @@ const DEPLOY_DOES = {
 } as const;
 type DeployDoes = keyof typeof DEPLOY_DOES;
 
+/** Deleted by hand, these must be empty first. A deploy deletes them with the tables in them (CLI v1.33.0, #1275). */
+const DELETED_WITH_CONTENTS: ReadonlySet<string> = new Set(["schemas", "catalogs"]);
+
 /** Something to look at before the next deploy: what may be deleted, what may stop it, or what still has an old name. */
 export interface DeployCheck {
   /** The words on the box, when a deploy may delete something, or stop. */
@@ -224,7 +227,8 @@ function valueAt(config: ParsedBundleConfig, { type, key }: DiffResource, path: 
 function checkOf(change: BundleChange, kind: string, now: ParsedBundleConfig): DeployCheck | undefined {
   const { resource, warning, sameSettingsAs, oldNameIn = [], path, before } = change;
   const sentences: string[] = [];
-  if (warning) sentences.push(DEPLOY_DOES[warning].says(`this ${kind}`));
+  const contents = warning === "mayBeDeleted" && DELETED_WITH_CONTENTS.has(resource.type) ? " and everything in it" : "";
+  if (warning) sentences.push(DEPLOY_DOES[warning].says(`this ${kind}${contents}`));
   if (warning && sameSettingsAs !== undefined) {
     sentences.push(`${sameSettingsAs} has the same settings, so this may be a rename. To keep the same ${kind}, keep the key ${resource.key}.`);
   }

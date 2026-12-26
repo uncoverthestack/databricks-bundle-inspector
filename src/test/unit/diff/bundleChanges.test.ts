@@ -164,11 +164,26 @@ describe("what to check before a deploy", () => {
     const [removed, added] = [changes.find(({ change }) => change === "removed"), changes.find(({ change }) => change === "added")];
     expect(removed?.check).toEqual({
       tag: "may be deleted",
-      text: "The next deploy may delete this schema. landing has the same settings, so this may be a rename. To keep the same schema, keep the key raw.",
-      warns: "The next deploy may delete this schema. landing has the same settings, so this may be a rename. To keep the same schema, keep the key raw.",
+      text: "The next deploy may delete this schema and everything in it. landing has the same settings, so this may be a rename. To keep the same schema, keep the key raw.",
+      warns: "The next deploy may delete this schema and everything in it. landing has the same settings, so this may be a rename. To keep the same schema, keep the key raw.",
       places: [],
     });
     expect(added?.note).toBe("Same settings as raw.");
+  });
+
+  test("a removed schema or catalog says that what is in it goes too, and a volume or a recreated schema doesn't", async () => {
+    const both = `resources:
+  catalogs: { sales: { name: sales } }
+  schemas: { raw: { name: raw, catalog_name: main }, moved: { name: moved, catalog_name: one } }
+  volumes: { files: { name: files, catalog_name: main, schema_name: other } }
+${TARGETS}`;
+    const { changes } = await changedBundle(both, `resources: { schemas: { moved: { name: moved, catalog_name: two } } }\n${TARGETS}`);
+    expect(Object.fromEntries(changes.map(({ ownerKey, check }) => [ownerKey, check?.text]))).toEqual({
+      sales: "The next deploy may delete this catalog and everything in it.",
+      raw: "The next deploy may delete this schema and everything in it.",
+      files: "The next deploy may delete this volume.",
+      moved: "The next deploy may delete and recreate this schema.",
+    });
   });
 
   test("a setting that is the old name alone gets the line to write there", async () => {
