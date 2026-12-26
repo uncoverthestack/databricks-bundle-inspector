@@ -511,9 +511,9 @@ export function bundleChangesSuite() {
       await comparedWith("your last commit");
       await pick("Compare with", "offered:feature");
       await comparedWith("the last commit shared with feature");
-      await says("No settings changed", "[data-changes-panel]");
+      await says("No settings changed on trunk.", "[data-changes-panel]");
       assert.match(await text("[data-you-are-on]"), /^trunk$/);
-      assert.match(await text("[data-only-there]"), /^Switch to feature to see its \d+ commits\.$/);
+      assert.match(await text("[data-only-there]"), /^feature is \d+ commits ahead for this bundle\. Switch to it to see them\.$/);
       await sidebarRow("vs feature");
       await screenshot("changes-on-the-other-branch");
       git("checkout", "-q", "feature");

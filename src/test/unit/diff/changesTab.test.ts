@@ -165,9 +165,9 @@ describe("which branch the changes are on, and which one they are compared with"
 
   test("with nothing changed here, one line says where the work is", async () => {
     const { html, words } = await opened(text("raw"), text("raw"), {}, picked);
-    expect(words).toContain("No settings changed. Switch to example/work to see its 5 commits.");
-    expect(branches(html)).toEqual(["main", "example/work", "example/work"]);
-    expect((await opened(text("raw"), text("raw"), {}, { ...picked, onlyThere: { commits: 5, showsThere: false } })).words).toContain("Switch to example/work and compare it with main to see its 5 commits.");
+    expect(words).toContain("No settings changed on main . example/work is 5 commits ahead for this bundle. Switch to it to see them.");
+    expect(branches(html)).toEqual(["main", "example/work", "main", "example/work"]);
+    expect((await opened(text("raw"), text("raw"), {}, { ...picked, onlyThere: { commits: 5, showsThere: false } })).words).toContain("Switch to it and compare it with main to see them.");
   });
 
   test("the last commit is no branch, and with none checked out nothing is made up", async () => {

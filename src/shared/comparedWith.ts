@@ -22,9 +22,9 @@ export function versusWords({ choice, branch }: ComparedWith): string | undefine
 export function onlyThereWords({ branch, current, onlyThere }: ComparedWith): (string | { branch: string })[] | undefined {
   if (branch === undefined || !onlyThere || (!onlyThere.showsThere && current === undefined)) return undefined;
   const { commits, showsThere } = onlyThere;
-  const toSee = ` to see its ${commits === 1 ? "commit" : `${commits} commits`}.`;
-  // No comma after a name: a long one fills its line, and the comma would start the next.
-  return showsThere || current === undefined ? ["Switch to ", { branch }, toSee] : ["Switch to ", { branch }, " and compare it with ", { branch: current }, toSee];
+  const ahead = ` is ${commits === 1 ? "1 commit" : `${commits} commits`} ahead for this bundle. Switch to it`;
+  const toSee = ` to see ${commits === 1 ? "what changed" : "them"}.`;
+  return showsThere || current === undefined ? [{ branch }, ahead + toSee] : [{ branch }, `${ahead} and compare it with `, { branch: current }, toSee];
 }
 
 /** Git has no record of the branch this one was made from, and there is no `main` or `master`: only the user can say. */

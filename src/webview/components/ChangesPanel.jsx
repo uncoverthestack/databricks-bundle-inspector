@@ -510,6 +510,13 @@ function BranchName({ name }) {
   );
 }
 
+/** At the end of a sentence: a name that fills its line keeps the full stop beside it. @param {{ name: string }} props */
+const LastBranchName = ({ name }) => (
+  <span className="inline-block max-w-full whitespace-nowrap pr-1">
+    <BranchName name={name} />.
+  </span>
+);
+
 /** Which branch the changes are on, and which one they are compared with. Pointed at, it says from which commit. @param {import("../../shared/changesMessages").ComparedWith} comparedWith */
 function Branches(comparedWith) {
   const { choice, branch, current } = comparedWith;
@@ -581,11 +588,13 @@ export function ChangesPanel({ bundle, comparedWith, comparing, changes, setting
         </div>
         <Branches {...comparedWith} />
         <div role="status">
-          <span data-change-total={total} className="font-semibold text-fg">{total === 0 ? noChanges : count === total ? plural(total, "change") : `${count} of ${plural(total, "change")}`}.</span>
+          <span data-change-total={total} className="font-semibold text-fg">
+            {total > 0 ? `${count === total ? plural(total, "change") : `${count} of ${plural(total, "change")}`}.` : onlyThere && comparedWith.current !== undefined ? <>{noChanges} on <LastBranchName name={comparedWith.current} /></> : `${noChanges}.`}
+          </span>
           {comparing && <span className="text-[11px] text-muted"> Comparing again…</span>}
         </div>
         {onlyThere && (
-          <div data-only-there className="wrap-anywhere">
+          <div data-only-there className="mt-1 wrap-anywhere">
             {onlyThere.map((part) => (typeof part === "string" ? part : <BranchName key={part.branch} name={part.branch} />))}
           </div>
         )}

@@ -22,11 +22,11 @@ describe("what the bundle is compared with", () => {
 test("work only the picked branch has is counted, with the branch to switch to and, when that alone wouldn't show it, what to compare with", () => {
   const picked = { choice: "branch", branch: "example/work", current: "main" } as const;
   const said = (comparedWith: ComparedWith) => onlyThereWords(comparedWith)?.map((part) => (typeof part === "string" ? part : `<${part.branch}>`)).join("");
-  expect(said({ ...picked, onlyThere: { commits: 5, showsThere: true } })).toBe("Switch to <example/work> to see its 5 commits.");
-  expect(said({ ...picked, onlyThere: { commits: 1, showsThere: true } })).toBe("Switch to <example/work> to see its commit.");
-  expect(said({ choice: "branch", branch: "main", current: "work", onlyThere: { commits: 2, showsThere: false } })).toBe("Switch to <main> and compare it with <work> to see its 2 commits.");
+  expect(said({ ...picked, onlyThere: { commits: 5, showsThere: true } })).toBe("<example/work> is 5 commits ahead for this bundle. Switch to it to see them.");
+  expect(said({ ...picked, onlyThere: { commits: 1, showsThere: true } })).toBe("<example/work> is 1 commit ahead for this bundle. Switch to it to see what changed.");
+  expect(said({ choice: "branch", branch: "main", current: "work", onlyThere: { commits: 2, showsThere: false } })).toBe("<main> is 2 commits ahead for this bundle. Switch to it and compare it with <work> to see them.");
   // No branch checked out: there is one to switch to, and none to compare with.
-  expect(said({ choice: "branch", branch: "dev", onlyThere: { commits: 2, showsThere: true } })).toBe("Switch to <dev> to see its 2 commits.");
+  expect(said({ choice: "branch", branch: "dev", onlyThere: { commits: 2, showsThere: true } })).toBe("<dev> is 2 commits ahead for this bundle. Switch to it to see them.");
   expect([said({ choice: "branch", branch: "main", onlyThere: { commits: 2, showsThere: false } }), said(picked), said({ choice: "start" })]).toEqual([undefined, undefined, undefined]);
 });
 
