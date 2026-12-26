@@ -227,6 +227,18 @@ export function jobIssuesSuite() {
       })()`);
       await screenshot("long-names-narrow");
       assert.deepEqual(narrow, { width: 280, cut: [] }, "no name is cut off in the narrowest panel");
+
+      // The Issues list too: its rows wrap, so it never scrolls sideways and no title is cut off.
+      const issuesList = `document.querySelector('[aria-label^="Close Issues"]')?.closest("div.absolute")`;
+      await evaluate(`document.querySelector('[data-graph-mode="issues"]').click()`);
+      await waitFor(async () => Boolean(await evaluate(`${issuesList}?.textContent.includes(${JSON.stringify(longName("second"))})`)), "the Issues list with the long names");
+      await screenshot("long-names-issues-list");
+      const over = await evaluate(`(() => {
+        const list = ${issuesList}.querySelector(".overflow-auto");
+        const past = (el) => el.scrollWidth - el.clientWidth;
+        return { sideways: past(list), titles: [...list.querySelectorAll("span[title]")].filter((el) => past(el) > 0).map((el) => el.title) };
+      })()`);
+      assert.deepEqual(over, { sideways: 0, titles: [] }, "no name is cut off in the Issues list");
     });
   });
 }
