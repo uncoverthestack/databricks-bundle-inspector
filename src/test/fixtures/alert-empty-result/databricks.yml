@@ -1,0 +1,338 @@
+bundle:
+  name: alert-empty-result
+variables:
+  when_empty:
+    default: UNKNOWN
+  by_target:
+    default: OK
+  not_known:
+    description: No default, so its value isn't known without a target.
+targets:
+  dev:
+    default: true
+    resources:
+      alerts:
+        ok_fixed_in_each:
+          evaluation:
+            empty_result_state: OK
+        wrong_in_each:
+          evaluation:
+            empty_result_state: UNKNOWN
+  prod:
+    variables:
+      by_target: UNKNOWN
+    resources:
+      alerts:
+        ok_fixed_in_each:
+          evaluation:
+            empty_result_state: ERROR
+        fixed_in_prod:
+          evaluation:
+            empty_result_state: TRIGGERED
+        wrong_in_prod:
+          evaluation:
+            empty_result_state: UNKNOWN
+        null_in_prod:
+          evaluation:
+            empty_result_state: null
+        file_changed_in_prod:
+          file_path: ./src/fine.dbalert.json
+        ok_file_wrong_in_prod:
+          file_path: ./src/unknown.dbalert.json
+        only_in_prod:
+          display_name: only_in_prod
+          query_text: select 2 as total
+          warehouse_id: 0123456789abcdef
+          evaluation:
+            comparison_operator: GREATER_THAN
+            empty_result_state: UNKNOWN
+            source:
+              name: total
+            threshold:
+              value:
+                double_value: 1
+          schedule:
+            quartz_cron_schedule: "0 0 8 * * ?"
+            timezone_id: UTC
+            pause_status: PAUSED
+resources:
+  alerts:
+    written:
+      display_name: written
+      query_text: select 2 as total
+      warehouse_id: 0123456789abcdef
+      evaluation:
+        comparison_operator: GREATER_THAN
+        empty_result_state: UNKNOWN
+        source:
+          name: total
+        threshold:
+          value:
+            double_value: 1
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+    quoted:
+      display_name: quoted
+      query_text: select 2 as total
+      warehouse_id: 0123456789abcdef
+      evaluation:
+        comparison_operator: GREATER_THAN
+        empty_result_state: "UNKNOWN"
+        source:
+          name: total
+        threshold:
+          value:
+            double_value: 1
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+    from_variable:
+      display_name: from_variable
+      query_text: select 2 as total
+      warehouse_id: 0123456789abcdef
+      evaluation:
+        comparison_operator: GREATER_THAN
+        empty_result_state: ${var.when_empty}
+        source:
+          name: total
+        threshold:
+          value:
+            double_value: 1
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+    variable_in_prod:
+      display_name: variable_in_prod
+      query_text: select 2 as total
+      warehouse_id: 0123456789abcdef
+      evaluation:
+        comparison_operator: GREATER_THAN
+        empty_result_state: ${var.by_target}
+        source:
+          name: total
+        threshold:
+          value:
+            double_value: 1
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+    fixed_in_prod:
+      display_name: fixed_in_prod
+      query_text: select 2 as total
+      warehouse_id: 0123456789abcdef
+      evaluation:
+        comparison_operator: GREATER_THAN
+        empty_result_state: UNKNOWN
+        source:
+          name: total
+        threshold:
+          value:
+            double_value: 1
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+    wrong_in_prod:
+      display_name: wrong_in_prod
+      query_text: select 2 as total
+      warehouse_id: 0123456789abcdef
+      evaluation:
+        comparison_operator: GREATER_THAN
+        empty_result_state: OK
+        source:
+          name: total
+        threshold:
+          value:
+            double_value: 1
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+    wrong_in_each:
+      display_name: wrong_in_each
+      query_text: select 2 as total
+      warehouse_id: 0123456789abcdef
+      evaluation:
+        comparison_operator: GREATER_THAN
+        empty_result_state: UNKNOWN
+        source:
+          name: total
+        threshold:
+          value:
+            double_value: 1
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+    null_in_prod:
+      display_name: null_in_prod
+      query_text: select 2 as total
+      warehouse_id: 0123456789abcdef
+      evaluation:
+        comparison_operator: GREATER_THAN
+        empty_result_state: UNKNOWN
+        source:
+          name: total
+        threshold:
+          value:
+            double_value: 1
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+    from_file:
+      display_name: from_file
+      warehouse_id: 0123456789abcdef
+      file_path: ./src/unknown.dbalert.json
+    file_changed_in_prod:
+      display_name: file_changed_in_prod
+      warehouse_id: 0123456789abcdef
+      file_path: ./src/unknown.dbalert.json
+    ok_ok:
+      display_name: ok_ok
+      query_text: select 2 as total
+      warehouse_id: 0123456789abcdef
+      evaluation:
+        comparison_operator: GREATER_THAN
+        empty_result_state: OK
+        source:
+          name: total
+        threshold:
+          value:
+            double_value: 1
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+    ok_triggered:
+      display_name: ok_triggered
+      query_text: select 2 as total
+      warehouse_id: 0123456789abcdef
+      evaluation:
+        comparison_operator: GREATER_THAN
+        empty_result_state: TRIGGERED
+        source:
+          name: total
+        threshold:
+          value:
+            double_value: 1
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+    ok_error:
+      display_name: ok_error
+      query_text: select 2 as total
+      warehouse_id: 0123456789abcdef
+      evaluation:
+        comparison_operator: GREATER_THAN
+        empty_result_state: ERROR
+        source:
+          name: total
+        threshold:
+          value:
+            double_value: 1
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+    ok_not_set:
+      display_name: ok_not_set
+      query_text: select 2 as total
+      warehouse_id: 0123456789abcdef
+      evaluation:
+        comparison_operator: GREATER_THAN
+        source:
+          name: total
+        threshold:
+          value:
+            double_value: 1
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+    ok_empty:
+      display_name: ok_empty
+      query_text: select 2 as total
+      warehouse_id: 0123456789abcdef
+      evaluation:
+        comparison_operator: GREATER_THAN
+        empty_result_state: ""
+        source:
+          name: total
+        threshold:
+          value:
+            double_value: 1
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+    ok_lowercase:
+      display_name: ok_lowercase
+      query_text: select 2 as total
+      warehouse_id: 0123456789abcdef
+      evaluation:
+        comparison_operator: GREATER_THAN
+        empty_result_state: unknown
+        source:
+          name: total
+        threshold:
+          value:
+            double_value: 1
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+    ok_not_known:
+      display_name: ok_not_known
+      query_text: select 2 as total
+      warehouse_id: 0123456789abcdef
+      evaluation:
+        comparison_operator: GREATER_THAN
+        empty_result_state: ${var.not_known}
+        source:
+          name: total
+        threshold:
+          value:
+            double_value: 1
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+    ok_fixed_in_each:
+      display_name: ok_fixed_in_each
+      query_text: select 2 as total
+      warehouse_id: 0123456789abcdef
+      evaluation:
+        comparison_operator: GREATER_THAN
+        empty_result_state: UNKNOWN
+        source:
+          name: total
+        threshold:
+          value:
+            double_value: 1
+      schedule:
+        quartz_cron_schedule: "0 0 8 * * ?"
+        timezone_id: UTC
+        pause_status: PAUSED
+    ok_file:
+      display_name: ok_file
+      warehouse_id: 0123456789abcdef
+      file_path: ./src/fine.dbalert.json
+    ok_file_not_json:
+      display_name: ok_file_not_json
+      warehouse_id: 0123456789abcdef
+      file_path: ./src/not_json.dbalert.json
+    ok_file_missing:
+      display_name: ok_file_missing
+      warehouse_id: 0123456789abcdef
+      file_path: ./src/missing.dbalert.json
+    ok_file_wrong_in_prod:
+      display_name: ok_file_wrong_in_prod
+      warehouse_id: 0123456789abcdef
+      file_path: ./src/fine.dbalert.json

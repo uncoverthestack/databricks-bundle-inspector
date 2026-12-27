@@ -2,6 +2,7 @@ import { describe, expect, test } from "@jest/globals";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { buildBundleOverview, OVERVIEW_GROUPS, PARTLY_CHECKED_GROUPS, type OverviewItem } from "../../../bundle/bundleOverview.js";
+import { checkAlertEmptyResults } from "../../../bundle/alertEmptyResultChecks.js";
 import { checkedParts } from "../../../bundle/checkedParts.js";
 import { extractBundleGraph, type BundleGraphNode, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { buildInspectorIssues } from "../../../bundle/issues.js";
@@ -81,7 +82,7 @@ describe("what the details say was checked", () => {
 
 describe("the partly checked types stay the same as the checks", () => {
   test("no resource in any recorded bundle has a finding of its own check and says it isn't checked", async () => {
-    const OWN = new Set(["missing_file", "alert_column_not_found", "invalid_app_name", "invalid_schema_name", "invalid_volume_name", "secret_value_not_variable", "secret_variable_has_default"]);
+    const OWN = new Set(["missing_file", "alert_column_not_found", "alert_empty_result_unknown", "invalid_app_name", "invalid_schema_name", "invalid_volume_name", "secret_value_not_variable", "secret_variable_has_default"]);
     const seen = new Set<string>();
     for (const fixture of readdirSync(FIXTURES)) {
       if (!existsSync(path.join(FIXTURES, fixture, "validated-bundle.json"))) continue;
@@ -99,12 +100,14 @@ describe("the partly checked types stay the same as the checks", () => {
   test("the list names exactly what the checks can judge, for every resource type", () => {
     const settings = {
       name: "x", file_path: "./x.json", source_code_path: "./x",
-      query_text: "select 1 as total", evaluation: { source: { name: "total" } },
+      query_text: "select 1 as total", evaluation: { source: { name: "total" }, empty_result_state: "OK" },
     };
     const partly = Object.fromEntries(
       OVERVIEW_GROUPS.flatMap((group) => group.resourceGroups).flatMap((group) => {
         const node = { id: `resources.${group}.x`, resourceGroup: group, resourceKey: "x", sourceFile: "/b/databricks.yml", data: settings } as unknown as BundleGraphNode;
-        const parts = checkedParts(node, resourcesWithJudgedName({ resources: { [group]: { x: settings } } }));
+        const output = { resources: { [group]: { x: settings } } };
+        const { judged } = checkAlertEmptyResults(output, [], undefined, () => undefined);
+        const parts = checkedParts(node, resourcesWithJudgedName(output), judged);
         return parts.length > 0 ? [[group, parts]] : [];
       }),
     );

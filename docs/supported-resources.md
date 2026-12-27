@@ -11,7 +11,7 @@ For bundle syntax and configuration examples, see the official [Databricks bundl
 | [`secret_scopes`](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#secret_scopes) | Some checks | Matches secret references against bundle scope names and reports code that uses a resource key instead of its scope name. No view of its own. |
 | [`clusters`](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#clusters) | Some checks | Links secret references in a cluster's settings to the tasks that use that cluster. No view of its own. |
 | [`dashboards`](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#dashboards) | Some checks | Checks that the file in `file_path` exists. |
-| [`alerts`](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#alerts) | Some checks | Checks that the file in `file_path` exists, and that the condition names columns the query returns. |
+| [`alerts`](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#alerts) | Some checks | Checks that the file in `file_path` exists, that the condition names columns the query returns, and that `empty_result_state` isn't `UNKNOWN`, which deploy refuses. |
 | [`apps`](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#apps) | Some checks | Checks that the folder in `source_code_path` exists, and that Databricks accepts the name. |
 | [`schemas`](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#schemas) | Some checks | Checks that Databricks accepts the name. |
 | [`volumes`](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#volumes) | Some checks | Checks that Databricks accepts the name. |

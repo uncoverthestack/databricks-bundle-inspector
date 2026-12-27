@@ -5,6 +5,7 @@ import { outsideReportVariables, type OutsideReportVariable } from "./reportVari
 import { reportLocation } from "./reportLocation.js";
 import { ignoredText, plural, REVIEW_REPORT_MAX_CHARACTERS, REVIEW_REPORT_TASK_LIMIT, startsText, type ReviewReportContext } from "./reviewReport.js";
 import { buildBundleOverview, CHECKED_RESOURCE_GROUPS, hasChecks, PARTLY_CHECKED_GROUPS } from "./bundleOverview.js";
+import { listed } from "./diff/words/changeWords.js";
 import { own } from "./ownKeys.js";
 import { escapeMarkdown, withoutDevUser } from "./markdownText.js";
 
@@ -190,7 +191,7 @@ export function bundleReviewReport(
   }
   if (fileProblems.size) tables.push({ heading: "Files with problems", columns: ["File", "Problems"], rows: [...fileProblems].map(([file, own]) => ({ cells: [where(file), summary(own, true)], problems: true })) });
   const unchecked = [...groups.keys()].filter(group => !CHECKED_RESOURCE_GROUPS.includes(group));
-  const partly = [...groups.keys()].flatMap(group => PARTLY_CHECKED_GROUPS[group] ? [`${inline(group)} (${PARTLY_CHECKED_GROUPS[group].join(" and ")})`] : []);
+  const partly = [...groups.keys()].flatMap(group => PARTLY_CHECKED_GROUPS[group] ? [`${inline(group)} (${listed(PARTLY_CHECKED_GROUPS[group])})`] : []);
   const header = [
     `## Databricks Bundle Review: ${inline(parsed.bundle.name ?? "Unknown bundle")}`, "",
     "| | |", "|---|---|",

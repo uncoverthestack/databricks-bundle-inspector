@@ -45,6 +45,7 @@ import { pipelineGlobIssue, pipelineUploadCheck, syncExclusionIssue, taskUploadI
 import { taskValueIssues } from "./taskValueChecks.js";
 import { alertColumnIssues, continuousPipelineTaskIssues, pipelineSelectionIssues } from "./pipelineAndAlertChecks.js";
 import { passedParameterIssues } from "./passedParameterChecks.js";
+import { alertEmptyResultIssues } from "./alertEmptyResultChecks.js";
 import { alertFileNote } from "./alertFileNote.js";
 import { resourcePathIssues } from "./resourcePathChecks.js";
 import { rejectedResourceKey } from "./resourceKeys.js";
@@ -1334,6 +1335,7 @@ function buildInspectorIssuesIndexed(
     issues.push(...found.filter((issue, index) => found.findIndex((other) => other.id === issue.id) === index));
   }
   issues.push(...alertColumnIssues(graph));
+  issues.push(...alertEmptyResultIssues(graph.alertEmptyResultFindings ?? []));
   issues.push(...lakebaseEndpointIssues(graph.lakebaseEndpointFindings ?? []));
   issues.push(...resourcePathIssues(graph));
   issues.push(...passedParameterIssues(graph, parsedBundle));

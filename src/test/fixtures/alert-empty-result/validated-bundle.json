@@ -1,0 +1,477 @@
+{
+  "bundle": {
+    "name": "alert-empty-result"
+  },
+  "resources": {
+    "alerts": {
+      "file_changed_in_prod": {
+        "display_name": "file_changed_in_prod",
+        "file_path": "./src/unknown.dbalert.json",
+        "warehouse_id": "0123456789abcdef"
+      },
+      "fixed_in_prod": {
+        "display_name": "fixed_in_prod",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "empty_result_state": "UNKNOWN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "from_file": {
+        "display_name": "from_file",
+        "file_path": "./src/unknown.dbalert.json",
+        "warehouse_id": "0123456789abcdef"
+      },
+      "from_variable": {
+        "display_name": "from_variable",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "empty_result_state": "${var.when_empty}",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "null_in_prod": {
+        "display_name": "null_in_prod",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "empty_result_state": "UNKNOWN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "ok_empty": {
+        "display_name": "ok_empty",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "empty_result_state": "",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "ok_error": {
+        "display_name": "ok_error",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "empty_result_state": "ERROR",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "ok_file": {
+        "display_name": "ok_file",
+        "file_path": "./src/fine.dbalert.json",
+        "warehouse_id": "0123456789abcdef"
+      },
+      "ok_file_missing": {
+        "display_name": "ok_file_missing",
+        "file_path": "./src/missing.dbalert.json",
+        "warehouse_id": "0123456789abcdef"
+      },
+      "ok_file_not_json": {
+        "display_name": "ok_file_not_json",
+        "file_path": "./src/not_json.dbalert.json",
+        "warehouse_id": "0123456789abcdef"
+      },
+      "ok_file_wrong_in_prod": {
+        "display_name": "ok_file_wrong_in_prod",
+        "file_path": "./src/fine.dbalert.json",
+        "warehouse_id": "0123456789abcdef"
+      },
+      "ok_fixed_in_each": {
+        "display_name": "ok_fixed_in_each",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "empty_result_state": "UNKNOWN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "ok_lowercase": {
+        "display_name": "ok_lowercase",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "empty_result_state": "unknown",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "ok_not_known": {
+        "display_name": "ok_not_known",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "empty_result_state": "${var.not_known}",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "ok_not_set": {
+        "display_name": "ok_not_set",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "ok_ok": {
+        "display_name": "ok_ok",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "empty_result_state": "OK",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "ok_triggered": {
+        "display_name": "ok_triggered",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "empty_result_state": "TRIGGERED",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "quoted": {
+        "display_name": "quoted",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "empty_result_state": "UNKNOWN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "variable_in_prod": {
+        "display_name": "variable_in_prod",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "empty_result_state": "${var.by_target}",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "written": {
+        "display_name": "written",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "empty_result_state": "UNKNOWN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "wrong_in_each": {
+        "display_name": "wrong_in_each",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "empty_result_state": "UNKNOWN",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      },
+      "wrong_in_prod": {
+        "display_name": "wrong_in_prod",
+        "evaluation": {
+          "comparison_operator": "GREATER_THAN",
+          "empty_result_state": "OK",
+          "source": {
+            "name": "total"
+          },
+          "threshold": {
+            "value": {
+              "double_value": 1
+            }
+          }
+        },
+        "query_text": "select 2 as total",
+        "schedule": {
+          "pause_status": "PAUSED",
+          "quartz_cron_schedule": "0 0 8 * * ?",
+          "timezone_id": "UTC"
+        },
+        "warehouse_id": "0123456789abcdef"
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "resources": {
+        "alerts": {
+          "ok_fixed_in_each": {
+            "evaluation": {
+              "empty_result_state": "OK"
+            }
+          },
+          "wrong_in_each": {
+            "evaluation": {
+              "empty_result_state": "UNKNOWN"
+            }
+          }
+        }
+      }
+    },
+    "prod": {
+      "resources": {
+        "alerts": {
+          "file_changed_in_prod": {
+            "file_path": "./src/fine.dbalert.json"
+          },
+          "fixed_in_prod": {
+            "evaluation": {
+              "empty_result_state": "TRIGGERED"
+            }
+          },
+          "null_in_prod": {
+            "evaluation": {}
+          },
+          "ok_file_wrong_in_prod": {
+            "file_path": "./src/unknown.dbalert.json"
+          },
+          "ok_fixed_in_each": {
+            "evaluation": {
+              "empty_result_state": "ERROR"
+            }
+          },
+          "only_in_prod": {
+            "display_name": "only_in_prod",
+            "evaluation": {
+              "comparison_operator": "GREATER_THAN",
+              "empty_result_state": "UNKNOWN",
+              "source": {
+                "name": "total"
+              },
+              "threshold": {
+                "value": {
+                  "double_value": 1
+                }
+              }
+            },
+            "query_text": "select 2 as total",
+            "schedule": {
+              "pause_status": "PAUSED",
+              "quartz_cron_schedule": "0 0 8 * * ?",
+              "timezone_id": "UTC"
+            },
+            "warehouse_id": "0123456789abcdef"
+          },
+          "wrong_in_prod": {
+            "evaluation": {
+              "empty_result_state": "UNKNOWN"
+            }
+          }
+        }
+      },
+      "variables": {
+        "by_target": {
+          "default": "UNKNOWN"
+        }
+      }
+    }
+  },
+  "variables": {
+    "by_target": {
+      "default": "OK"
+    },
+    "not_known": {
+      "description": "No default, so its value isn't known without a target."
+    },
+    "when_empty": {
+      "default": "UNKNOWN"
+    }
+  }
+}
