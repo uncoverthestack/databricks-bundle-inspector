@@ -7,7 +7,7 @@
 import { appendFile, copyFile, lstat, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FileReason } from "./bundleDiff.js";
-import { GitError, isBundleYaml, list, MAX_FILE_BYTES, must, noFilters, placeIn, runGit, sizesOf, SMALL_FILE_BYTES } from "./gitVersions.js";
+import { GitError, isBundleYaml, list, MAX_FILE_BYTES, must, noPrograms, placeIn, runGit, sizesOf, SMALL_FILE_BYTES } from "./gitVersions.js";
 
 /** Needed whatever is read: how Git stores a file, and which files a deploy leaves out. */
 const RULE_FILES = [".gitignore", ".gitattributes"];
@@ -46,7 +46,7 @@ export async function copyCommit(repository: string, commit: string, into: strin
   const gitPath = async (name: string) => path.resolve(repository, (await must(repository, ["rev-parse", "--git-path", name])).toString("utf8").replace(/\r?\n$/, ""));
   const [objects, exclude, shallow] = await Promise.all([gitPath("objects"), gitPath("info/exclude"), gitPath("shallow")]);
   // Making the repository can already start a hook, before its own settings are there.
-  await must(into, ["-c", `core.hooksPath=${path.join(into, ".git", "no-hooks")}`, "init", "-q", "--template="], undefined, { GIT_DEFAULT_HASH: commit.length === 64 ? "sha256" : "sha1" });
+  await must(into, [...(await noPrograms(into)), "init", "-q", "--template="], undefined, { GIT_DEFAULT_HASH: commit.length === 64 ? "sha256" : "sha1" });
   await appendFile(path.join(into, ".git", "config"), SETTINGS);
   await mkdir(path.join(into, ".git", "objects", "info"), { recursive: true });
   await writeFile(path.join(into, ".git", "objects", "info", "alternates"), `${objects.split(path.sep).join("/")}\n`);
@@ -54,8 +54,10 @@ export async function copyCommit(repository: string, commit: string, into: strin
   // A repository can have neither. The second says where the history ends in a clone without all of it.
   await copyFile(exclude, path.join(into, ".git", "info", "exclude")).catch(() => undefined);
   await copyFile(shallow, path.join(into, ".git", "shallow")).catch(() => undefined);
-  await must(into, ["update-ref", "--no-deref", "HEAD", commit]);
-  await must(into, ["read-tree", commit]);
+  // Its own settings can bring in more of the user's: some are only for certain folders.
+  const withoutPrograms = await noPrograms(into);
+  await must(into, [...withoutPrograms, "update-ref", "--no-deref", "HEAD", commit]);
+  await must(into, [...withoutPrograms, "read-tree", commit]);
 
   const names = await must(into, ["ls-files", "-z"]);
   const entries = list(await must(into, ["ls-files", "-z", "-s"])).map((entry) => {
@@ -89,14 +91,13 @@ export async function copyCommit(repository: string, commit: string, into: strin
   }
 
   // Git goes on after a file it can't write, such as one with a name Windows doesn't allow.
-  const withoutFilters = await noFilters(into);
-  const { stderr } = await runGit(into, [...withoutFilters, "checkout-index", "-z", "--stdin", "-u", "-f"], [...written].join("\0"));
+  const { stderr } = await runGit(into, [...withoutPrograms, "checkout-index", "-z", "--stdin", "-u", "-f"], [...written].join("\0"));
   const isThere = await areThere(into, [...written]);
   if (written.size > 0 && isThere.length === 0) throw new GitError(stderr || "git checkout-index failed");
   // All of them first, in Git's own bytes: a name that isn't UTF-8 can't be asked for from here.
   // Git reads the files it has just written once more here, which would start a filter's program too.
-  await must(into, [...withoutFilters, "update-index", "--skip-worktree", "-z", "--stdin"], names);
-  await must(into, [...withoutFilters, "update-index", "--no-skip-worktree", "-z", "--stdin"], isThere.join("\0"));
+  await must(into, [...withoutPrograms, "update-index", "--skip-worktree", "-z", "--stdin"], names);
+  await must(into, [...withoutPrograms, "update-index", "--no-skip-worktree", "-z", "--stdin"], isThere.join("\0"));
   return leftOut;
 }
 
