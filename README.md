@@ -4,66 +4,83 @@
 [![Open VSX](https://img.shields.io/open-vsx/v/UncoverTheStack/databricks-bundle-inspector?label=Open%20VSX)](https://open-vsx.org/extension/UncoverTheStack/databricks-bundle-inspector)
 [![npm](https://img.shields.io/npm/v/@uncoverthestack/databricks-bundle-inspector?label=npm)](https://www.npmjs.com/package/@uncoverthestack/databricks-bundle-inspector)
 
-Find Databricks bundle problems before you deploy, including ones `databricks bundle validate` misses. See them in your code, at the exact line, and explore how your jobs and tasks connect.
+Find Databricks bundle problems before you deploy, including ones `databricks bundle validate` misses.
 
-Databricks Bundle Inspector is an independent open source project, not made by Databricks.
+![A job file in VS Code. The parameter "rundate" is underlined in red, and a note says: may not exist, did you mean "run_date"? The fix is on the next line](docs/media/problem-with-fix.png)
 
-It checks your Declarative Automation Bundle (formerly Databricks Asset Bundle) for missing files, broken task dependencies, notebook parameters a task doesn't pass, and more. Findings go to the Problems panel. The graph shows each job's tasks and how they depend on each other. Select a pipeline on the bundle overview to see what runs it and its sources; one with SQL sources also has a data flow of its tables.
+*`validate` passes this file. The deploy then fails.*
 
-Available on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=UncoverTheStack.databricks-bundle-inspector) and on [Open VSX](https://open-vsx.org/extension/UncoverTheStack/databricks-bundle-inspector) for Cursor and Windsurf.
+A free extension for VS Code, Cursor and Windsurf, and a [command for CI](#in-a-terminal-or-ci). It checks your Declarative Automation Bundle (formerly Databricks Asset Bundle) when you open it, and again each time you save. These checks need no login.
 
-[![It passed validate. Then it failed. Watch the 1-minute video](docs/media/intro.png)](https://github.com/user-attachments/assets/1b79c3ab-05d5-419d-b700-f2c7c73320ae)
+**Install:** [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=UncoverTheStack.databricks-bundle-inspector) · [Open VSX](https://open-vsx.org/extension/UncoverTheStack/databricks-bundle-inspector) for Cursor and Windsurf
 
-[Watch the 1-minute video](https://github.com/user-attachments/assets/1b79c3ab-05d5-419d-b700-f2c7c73320ae): problems that pass `validate`, how to fix them, and what your branch changes.
+**See it first:** [1-minute video](https://github.com/user-attachments/assets/1b79c3ab-05d5-419d-b700-f2c7c73320ae) · [example bundles to try it on](https://github.com/uncoverthestack/bundle-inspector-playground), also in your browser
 
-## What it catches
+An independent open source project, not made by Databricks.
 
-Problems that get past `databricks bundle validate`. Most fail when you deploy or run the job. Some fail nothing: a job is left out, or runs with the wrong value.
+## What you can do with it
 
-- **Files that won't be deployed**, because `.gitignore`, your global git ignore file or `sync.exclude` skips them.
-- **`include` mistakes**: a pattern with a typo, or a resource file no pattern covers.
-- **Missing libraries**: a local wheel or JAR that isn't there.
-- **Widgets** a notebook reads that the task doesn't pass.
-- **Task values** read from a task that isn't upstream, or that never sets them.
-- **Secret scopes** named by their resource key instead of their name.
+### Fix a mistake everywhere it appears
 
-We made 144 mistakes on purpose and tested them on a real Databricks workspace: 124 got past `validate` without an error. [What each one does](docs/tested-rules.md)
+![Three schema names are underlined in red. Choosing "Fix all 3 in this bundle" from the light bulb corrects them](docs/media/fix-all.gif)
 
-Problems `validate` stops too, once it checks a target. The inspector shows them before that, with no sign-in:
+Problems are listed in the Problems panel, and those with a known fix say it on the next line. Some, like this one, have a **Quick Fix** in the light bulb.
 
-- **Missing notebooks and files** that tasks and pipelines point at.
-- **Notebook and file mix-ups**: a path without its extension, or a notebook where a file is expected.
-- **Unresolved variables**: a name the bundle doesn't declare.
+### See your whole bundle in one picture
 
-Where it can, it suggests the fix: "Did you mean `resources/*.yml`?" For a notebook path missing its extension or a mistyped include pattern, use the light bulb to apply a suggested **Quick Fix**. Every problem with a known fix says it on the line below, both when you point at the underlined text and in the Problems panel. Click a finding's code there to read more about it. For a warning you have checked and accept, put [`# dabi-ignore`](docs/usage.md#ignoring-a-warning) on its line.
+![The bundle overview: a job, a pipeline and a dashboard on the left, linked to the warehouse, compute and schemas they use on the right](docs/media/bundle-overview.png)
 
-The inspector also reports **Not checked** when a variable prevents it from checking a local file, and copied reviews list the code it couldn't read, such as notebooks in the workspace. Checks on code read Python and SQL. Scala and R files are read for `dbutils` calls only.
+Jobs, pipelines and dashboards on the left, and what they use on the right. Select one to see its settings and problems.
 
-[Every check, and what code is read](docs/checks.md)
+### Open a job to see its tasks and their problems
 
-## What it shows
+![The job graph of orders_daily: four tasks joined by arrows. One has a red border for an error, another a yellow border for a warning](docs/media/job-graph.png)
 
-- **Job graph**: tasks and what they depend on, with pan, zoom and search.
-- **Task details**: type, source file, parameters, compute, linked pipelines and problems labelled **Error**, **Warning** or **Note**.
-- **Pipelines**: select a pipeline on the bundle overview to see the jobs in the bundle that run it, its default catalog and schema, its settings, and each source in `libraries` with its problems, all from the YAML. A pipeline with SQL or Python sources has a **Data flow** page of the tables and views they create.
-- **Secrets and widgets** found in each task's code.
-- **Targets**: pick a target in the graph to see its variables and issues resolved for it. The Problems panel keeps showing the structural preview, which needs no login.
-- **Review report**: copy a short summary for chat, or a full report for a pull request with a picture of the job's tasks, its errors and warnings, and tables of tasks, parameters and files.
-- **Sidebar**: the Databricks Bundle Inspector icon in the Activity Bar lists every bundle in the folder with its result, the targets each can be checked against, and the Databricks CLI and sign-in profile the checks use.
+Red is an error, yellow a warning. Select a task for its problems, source file, parameters, compute, and the secrets and widgets its code uses.
 
-## Supported resources
+### See what your branch changes before you deploy it
 
-[Jobs](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#jobs) and [pipelines](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#pipelines) have dedicated views and checks. [Secret scopes](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#secret_scopes) and [clusters](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#clusters) are used by some checks. Dashboards, alerts, apps, schemas, volumes and secrets have a setting or two checked, and other resource groups have no checks yet. See [Supported resources](docs/supported-resources.md) for the full list and limits.
+![Bundle Changes: a new alert in green, a removed alert in red marked "may be deleted", and a list of the changed files](docs/media/bundle-changes.png)
+
+**Bundle Changes** compares your files with the branch you started from. It puts what the next deploy may delete or recreate in one list, to check first. [More about Bundle Changes](docs/usage.md#bundle-changes)
+
+### Follow a pipeline's tables
+
+![The data flow of a pipeline: files lead to raw tables, then clean tables, then views, each with a link to its line of code](docs/media/data-flow.png)
+
+The **Data flow** page shows the tables and views a pipeline's SQL and Python create, and what each one reads.
+
+It can also check the bundle for a real target, copy a review of a job for a pull request, and list every bundle in the folder in its own sidebar. [Everything it can do](docs/usage.md)
 
 ## Getting started
 
 1. Install the [Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install), `v0.299.0` or newer.
-2. Open a folder that contains a `databricks.yml` or `databricks.yaml`. The extension checks the bundle by itself, lists what it finds in the **Problems** panel, shows the count in the status bar, and checks again every time you save.
-3. For the graph, open the bundle file or a resource file it loads through `include`, then click **Open Graph** (the cube and magnifier button) in the editor title bar. From a resource file, the graph opens on the job under your cursor, or the file's first job.
+2. Install the extension from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=UncoverTheStack.databricks-bundle-inspector) or [Open VSX](https://open-vsx.org/extension/UncoverTheStack/databricks-bundle-inspector).
+3. Open a folder that contains a `databricks.yml` or `databricks.yaml`. What it finds is in the **Problems** panel, with the count in the status bar.
+4. For the pictures above, open the bundle file and click **Open Graph** (the cube and magnifier button) at the top right of the editor.
 
-If the CLI can't be found, Open Graph says why and links to the install steps for your OS. Besides your `PATH`, the inspector looks for the CLI the Databricks extension ships and, on Windows, in the `Path` Windows has stored, so a WinGet install works without a restart. Otherwise restart VS Code so it sees the new `PATH`, or click **Locate CLI…** and pick the CLI file.
+No bundle at hand? [Open the example bundles](https://github.com/uncoverthestack/bundle-inspector-playground).
 
-[Setup and usage in detail](docs/usage.md)
+[If the CLI can't be found, and setup in detail](docs/usage.md)
+
+## What it catches
+
+| The mistake | What happens |
+|---|---|
+| An `include` pattern has a typo in its folder | The deploy passes without the job |
+| Two tasks have the same `task_key` | Only one task is deployed |
+| `.gitignore` or `sync.exclude` skips a file a task needs | The run can't find the file |
+| A notebook reads a widget the task doesn't pass | The run fails |
+| A task reads a value from a task it doesn't wait for | The run may fail |
+| Code names a secret scope by its key in the bundle | The run fails: the scope doesn't exist |
+
+All of these pass `databricks bundle validate`. We made 144 mistakes on purpose and tested them on a real Databricks workspace: 124 got past `validate` without an error. [What each one does](docs/tested-rules.md)
+
+It also finds mistakes `validate` stops, such as missing notebooks and undeclared variables, before you pick a target or sign in.
+
+Checks on code read Python and SQL. When something can't be checked, it says **Not checked** and why. For a warning you accept, put [`# dabi-ignore`](docs/usage.md#ignoring-a-warning) on its line.
+
+[Every check, and what code is read](docs/checks.md)
 
 ## In a terminal or CI
 
@@ -74,6 +91,10 @@ npx @uncoverthestack/databricks-bundle-inspector check
 ```
 
 It checks every bundle under the folder and exits with `1` when it finds errors. `--format github` shows the findings as annotations in a pull request, and `--target` checks a real target. `changes` in place of `check` reports what a pull request changes in each bundle, for its reviewers. [Command-line tool](https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/cli/README.md)
+
+## Supported resources
+
+[Jobs](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#jobs) and [pipelines](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#pipelines) have dedicated views and checks. [Secret scopes](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#secret_scopes) and [clusters](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#clusters) are used by some checks. Dashboards, alerts, apps, schemas, volumes and secrets have a setting or two checked, and other resource groups have no checks yet. See [Supported resources](docs/supported-resources.md) for the full list and limits.
 
 ## Safety
 
