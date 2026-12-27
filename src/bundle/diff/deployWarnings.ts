@@ -73,6 +73,11 @@ export function mayBeDeleted(type: string): boolean {
 const HOLDS_DATA: ReadonlySet<string> = new Set(["catalogs", "schemas", "volumes"]);
 /** Emptied when a deploy deletes them. Recreating them wasn't tested. */
 const LAKEBASE_WITH_DATA: ReadonlySet<string> = new Set(["postgres_projects", "postgres_branches", "postgres_databases"]);
+/**
+ * A catalog with one of these shows data kept somewhere else. With `connection_name`, the outside
+ * database keeps its rows (live, two runs, CLI v1.33.0, 2026-12-27). A share wasn't tested.
+ */
+const DATA_ELSEWHERE = ["connection_name", "provider_name", "share_name"];
 
 /**
  * What happens to what is in a resource, by its settings in the old version, when the next deploy
@@ -86,7 +91,10 @@ const LAKEBASE_WITH_DATA: ReadonlySet<string> = new Set(["postgres_projects", "p
 export function contentsAfter(warning: "mayBeDeleted" | "mayBeRecreated" | "mayStopDeploy" | undefined, type: string, body: Body): "lost" | "restorable" | undefined {
   if (warning !== "mayBeDeleted" && warning !== "mayBeRecreated") return undefined;
   if (type === "volumes" && (body.volume_type ?? "MANAGED") !== "MANAGED") return undefined;
+  if (type === "catalogs" && DATA_ELSEWHERE.some((setting) => (body[setting] ?? "") !== "")) return undefined;
   if (HOLDS_DATA.has(type)) return "lost";
+  // Its tables stay without the setting, though the CLI says they go too (live, two runs, 30 minutes, CLI v1.33.0, 2026-12-27).
+  if (type === "pipelines") return warning === "mayBeDeleted" && String(body.cascade_on_destroy) === "true" ? "lost" : undefined;
   if (warning !== "mayBeDeleted" || !LAKEBASE_WITH_DATA.has(type)) return undefined;
   return type === "postgres_projects" && String(body.purge_on_delete ?? false) === "false" ? "restorable" : "lost";
 }
