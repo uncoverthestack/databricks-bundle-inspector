@@ -17,6 +17,12 @@ function asTheCliPrints(value: unknown, setting = ""): unknown {
   return isRecord(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, asTheCliPrints(item, key)])) : value;
 }
 
+/** The resources as one target deploys them, the way the CLI prints them: its overrides and variables filled in without signing in. */
+export function resourcesOnTarget(version: BundleVersion, target: string): Record<string, Record<string, unknown>> {
+  const { resources } = resolveResources(version, target, "file");
+  return Object.fromEntries([...resources].map(([type, group]) => [type, Object.fromEntries([...group].map(([key, body]) => [key, asTheCliPrints(body)]))]));
+}
+
 /**
  * One version of the bundle as the graph reads it, so a view can draw what the comparison compared.
  * Without a target it is the inspector's own structural preview. With one, that target's overrides
@@ -25,7 +31,5 @@ function asTheCliPrints(value: unknown, setting = ""): unknown {
  */
 export function versionToDraw(version: BundleVersion, target: string | undefined, secrets: SecretNames): ParsedBundleConfig {
   if (target === undefined) return secrets.hideInConfig(version.config);
-  const { resources } = resolveResources(version, target, "file");
-  const drawn = [...resources].map(([type, group]) => [type, Object.fromEntries([...group].map(([key, body]) => [key, asTheCliPrints(body)]))]);
-  return secrets.hideInConfig({ ...version.config, resources: Object.fromEntries(drawn) } as ParsedBundleConfig);
+  return secrets.hideInConfig({ ...version.config, resources: resourcesOnTarget(version, target) } as ParsedBundleConfig);
 }

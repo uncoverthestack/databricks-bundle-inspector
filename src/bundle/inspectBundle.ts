@@ -13,6 +13,7 @@ import { buildInspectorIssues, type InspectorIssue } from "./issues.js";
 import { notebookHeaderRuleFor } from "./notebookFiles.js";
 import type { BundleDiagnostic } from "./parseBundleDiagnostics.js";
 import { isAuthDiagnostic } from "./authDiagnostics.js";
+import { withoutTargetSupplied } from "./targetSupplied.js";
 import { extractBundleGraph, type BundleResult } from "./validateBundle.js";
 
 export type ValidatedBundle = Extract<BundleResult, { ok: true }>;
@@ -129,6 +130,20 @@ export async function inspectBundleAnalysis(
   bundleRoot: string,
   options: { resolutionBundle?: ParsedBundleConfig; target?: string; preview?: ParsedBundleConfig } = {},
 ): Promise<InspectedBundle & { analysis: AnalysisSnapshot }> {
+  const { graph, analysis, found } = await checkedBundle(result, bundleRoot, options);
+  const kept = options.target !== undefined
+    ? found
+    : await withoutTargetSupplied(found, result.data, bundleRoot, async (data) => (await checkedBundle({ ...result, data, issues: [] }, bundleRoot)).found);
+  const { issues, ignored } = await applyIgnoreComments(kept, { bundleRoot, graph, bundle: result.data, target: options.target });
+  return { analysis: { ...analysis, findings: issues }, graph, issues, ignored };
+}
+
+/** The graph and every finding, before `# dabi-ignore` comments and what targets supply are taken into account. */
+async function checkedBundle(
+  result: ValidatedBundle,
+  bundleRoot: string,
+  options: { resolutionBundle?: ParsedBundleConfig; target?: string; preview?: ParsedBundleConfig } = {},
+) {
   const graph = await checkedGraphOf(result, bundleRoot, options.target);
   const analysis = prepareAnalysis(analysisFactsFromGraph(graph, { bundleRoot, ...(options.target !== undefined ? { target: options.target } : {}), ...(result.cliVersion ? { cliVersion: result.cliVersion } : {}) }));
   const found = buildInspectorIssues(
@@ -141,6 +156,5 @@ export async function inspectBundleAnalysis(
     options.preview,
     analysis,
   );
-  const { issues, ignored } = await applyIgnoreComments(found, { bundleRoot, graph, bundle: result.data, target: options.target });
-  return { analysis: { ...analysis, findings: issues }, graph, issues, ignored };
+  return { graph, analysis, found };
 }

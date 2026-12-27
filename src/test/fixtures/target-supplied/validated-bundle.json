@@ -1,0 +1,324 @@
+{
+  "bundle": {
+    "name": "target-supplied"
+  },
+  "resources": {
+    "jobs": {
+      "half_supplied": {
+        "name": "half_supplied",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "region": "eu"
+              },
+              "notebook_path": "./src/load.py"
+            },
+            "task_key": "load"
+          }
+        ]
+      },
+      "not_in_dev": {
+        "name": "not_in_dev",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "region": "{{job.parameters.region}}"
+              },
+              "notebook_path": "./src/prepare.py"
+            },
+            "task_key": "load"
+          }
+        ]
+      },
+      "ok_order_supplied": {
+        "name": "ok_order_supplied",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/prepare.py"
+            },
+            "task_key": "prepare"
+          },
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "day": "today",
+                "region": "eu",
+                "rows": "{{tasks.prepare.values.rows}}"
+              },
+              "notebook_path": "./src/load.py"
+            },
+            "task_key": "load"
+          }
+        ]
+      },
+      "ok_supplied": {
+        "name": "ok_supplied",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "region": "{{job.parameters.region}}",
+                "rows": "{{tasks.prepare.values.rows}}"
+              },
+              "notebook_path": "./src/load.py"
+            },
+            "task_key": "load"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "prepare"
+              }
+            ],
+            "sql_task": {
+              "file": {
+                "path": "./src/query.sql"
+              },
+              "warehouse_id": "abc123"
+            },
+            "task_key": "query"
+          },
+          {
+            "environment_key": "packages",
+            "spark_python_task": {
+              "python_file": "./src/script.py"
+            },
+            "task_key": "script"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./src/gone.py"
+            },
+            "task_key": "moved"
+          }
+        ]
+      },
+      "only_in_prod": {
+        "name": "only_in_prod",
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "region": "{{job.parameters.region}}"
+              },
+              "notebook_path": "./src/prepare.py"
+            },
+            "task_key": "load"
+          }
+        ]
+      },
+      "unrelated": {
+        "name": "unrelated",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/gone.py"
+            },
+            "task_key": "moved"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "resources": {
+        "jobs": {
+          "half_supplied": {
+            "tasks": [
+              {
+                "notebook_task": {
+                  "base_parameters": {
+                    "day": "today"
+                  }
+                },
+                "task_key": "load"
+              }
+            ]
+          },
+          "ok_order_supplied": {
+            "tasks": [
+              {
+                "depends_on": [
+                  {
+                    "task_key": "prepare"
+                  }
+                ],
+                "task_key": "load"
+              }
+            ]
+          },
+          "ok_supplied": {
+            "environments": [
+              {
+                "environment_key": "packages",
+                "spec": {
+                  "environment_version": "4"
+                }
+              }
+            ],
+            "parameters": [
+              {
+                "default": "eu",
+                "name": "region"
+              }
+            ],
+            "tasks": [
+              {
+                "notebook_task": {
+                  "notebook_path": "./src/prepare.py"
+                },
+                "task_key": "prepare"
+              },
+              {
+                "depends_on": [
+                  {
+                    "task_key": "prepare"
+                  }
+                ],
+                "notebook_task": {
+                  "base_parameters": {
+                    "day": "today"
+                  },
+                  "notebook_path": "./src/load.py"
+                },
+                "task_key": "load"
+              },
+              {
+                "sql_task": {
+                  "parameters": {
+                    "day": "today"
+                  }
+                },
+                "task_key": "query"
+              },
+              {
+                "notebook_task": {
+                  "notebook_path": "./src/prepare.py"
+                },
+                "task_key": "moved"
+              }
+            ]
+          },
+          "only_in_prod": {
+            "tags": {
+              "team": "sales"
+            }
+          },
+          "unrelated": {
+            "tags": {
+              "team": "sales"
+            }
+          }
+        }
+      }
+    },
+    "prod": {
+      "resources": {
+        "jobs": {
+          "half_supplied": {
+            "tasks": [
+              {
+                "notebook_task": {
+                  "base_parameters": {
+                    "day": "today"
+                  }
+                },
+                "task_key": "load"
+              }
+            ]
+          },
+          "not_in_dev": {
+            "parameters": [
+              {
+                "default": "us",
+                "name": "region"
+              }
+            ]
+          },
+          "ok_order_supplied": {
+            "tasks": [
+              {
+                "depends_on": [
+                  {
+                    "task_key": "prepare"
+                  }
+                ],
+                "task_key": "load"
+              }
+            ]
+          },
+          "ok_supplied": {
+            "environments": [
+              {
+                "environment_key": "packages",
+                "spec": {
+                  "environment_version": "4"
+                }
+              }
+            ],
+            "parameters": [
+              {
+                "default": "eu",
+                "name": "region"
+              }
+            ],
+            "tasks": [
+              {
+                "notebook_task": {
+                  "notebook_path": "./src/prepare.py"
+                },
+                "task_key": "prepare"
+              },
+              {
+                "depends_on": [
+                  {
+                    "task_key": "prepare"
+                  }
+                ],
+                "notebook_task": {
+                  "base_parameters": {
+                    "day": "today"
+                  },
+                  "notebook_path": "./src/load.py"
+                },
+                "task_key": "load"
+              },
+              {
+                "sql_task": {
+                  "parameters": {
+                    "day": "today"
+                  }
+                },
+                "task_key": "query"
+              },
+              {
+                "notebook_task": {
+                  "notebook_path": "./src/prepare.py"
+                },
+                "task_key": "moved"
+              }
+            ]
+          },
+          "only_in_prod": {
+            "parameters": [
+              {
+                "default": "us",
+                "name": "region"
+              }
+            ]
+          },
+          "unrelated": {
+            "tags": {
+              "team": "sales"
+            }
+          }
+        }
+      }
+    }
+  }
+}
