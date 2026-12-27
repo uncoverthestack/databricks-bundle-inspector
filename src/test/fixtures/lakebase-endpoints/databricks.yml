@@ -1,0 +1,93 @@
+bundle:
+  name: lakebase-endpoints
+variables:
+  endpoint:
+    default: main-rw
+  unknown:
+    description: No default, so its value isn't known without a target.
+targets:
+  dev:
+    default: true
+resources:
+  postgres_projects:
+    shop:
+      project_id: shop
+  postgres_branches:
+    staging:
+      parent: ${resources.postgres_projects.shop.id}
+      branch_id: staging
+      no_expiry: true
+    prod:
+      parent: ${resources.postgres_projects.shop.id}
+      branch_id: production
+      replace_existing: true
+    old:
+      parent: projects/other
+      branch_id: old
+      replace_existing: true
+    restored:
+      parent: ${resources.postgres_projects.shop.id}
+      branch_id: restored
+      no_expiry: true
+      source_snapshot: projects/shop/snapshots/nightly
+  postgres_endpoints:
+    other_id:
+      parent: ${resources.postgres_branches.staging.id}
+      endpoint_id: main-rw
+      endpoint_type: ENDPOINT_TYPE_READ_WRITE
+    id_only:
+      parent: ${resources.postgres_branches.staging.id}
+      endpoint_id: primary
+      endpoint_type: ENDPOINT_TYPE_READ_WRITE
+    replace_only:
+      parent: ${resources.postgres_branches.staging.id}
+      endpoint_id: main-rw
+      endpoint_type: ENDPOINT_TYPE_READ_WRITE
+      replace_existing: true
+    replace_false:
+      parent: ${resources.postgres_branches.staging.id}
+      endpoint_id: primary
+      endpoint_type: ENDPOINT_TYPE_READ_WRITE
+      replace_existing: false
+    on_production:
+      parent: ${resources.postgres_projects.shop.id}/branches/production
+      endpoint_id: main-rw
+      endpoint_type: ENDPOINT_TYPE_READ_WRITE
+    on_taken_over:
+      parent: ${resources.postgres_branches.prod.id}
+      endpoint_id: main-rw
+      endpoint_type: ENDPOINT_TYPE_READ_WRITE
+    from_variable:
+      parent: ${resources.postgres_branches.staging.id}
+      endpoint_id: ${var.endpoint}
+      endpoint_type: ENDPOINT_TYPE_READ_WRITE
+    ok_both:
+      parent: ${resources.postgres_branches.staging.id}
+      endpoint_id: primary
+      endpoint_type: ENDPOINT_TYPE_READ_WRITE
+      replace_existing: true
+    ok_unknown:
+      parent: ${resources.postgres_branches.staging.id}
+      endpoint_id: ${var.unknown}
+      endpoint_type: ENDPOINT_TYPE_READ_WRITE
+      replace_existing: true
+    ok_outside:
+      parent: projects/other/branches/dev
+      endpoint_id: main-rw
+      endpoint_type: ENDPOINT_TYPE_READ_WRITE
+    ok_outside_taken:
+      parent: ${resources.postgres_branches.old.id}
+      endpoint_id: main-rw
+      endpoint_type: ENDPOINT_TYPE_READ_WRITE
+    ok_snapshot:
+      parent: ${resources.postgres_branches.restored.id}
+      endpoint_id: main-rw
+      endpoint_type: ENDPOINT_TYPE_READ_WRITE
+    ok_not_production:
+      parent: ${resources.postgres_projects.shop.id}/branches/dev
+      endpoint_id: main-rw
+      endpoint_type: ENDPOINT_TYPE_READ_WRITE
+    ok_read_only:
+      parent: ${resources.postgres_branches.staging.id}
+      endpoint_id: reader
+      endpoint_type: ENDPOINT_TYPE_READ_ONLY

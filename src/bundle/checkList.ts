@@ -161,6 +161,7 @@ export const CHECKS = {
   invalid_volume_name: { family: "configuration", stops: "deploy" },
   pipeline_schema_and_target: { family: "configuration", stops: "deploy" },
   serverless_pipeline_clusters: { family: "configuration", stops: "deploy" },
+  read_write_endpoint_exists: { family: "configuration", stops: "deploy" },
   secret_value_not_variable: { family: "configuration", stops: "validate" },
   secret_variable_has_default: { family: "configuration", stops: "validate" },
   cli_diagnostic: { family: "configuration", stops: "cli" },

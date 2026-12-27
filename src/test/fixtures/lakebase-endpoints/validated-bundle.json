@@ -1,0 +1,124 @@
+{
+  "bundle": {
+    "name": "lakebase-endpoints"
+  },
+  "resources": {
+    "postgres_branches": {
+      "old": {
+        "branch_id": "old",
+        "parent": "projects/other",
+        "replace_existing": true
+      },
+      "prod": {
+        "branch_id": "production",
+        "parent": "${resources.postgres_projects.shop.id}",
+        "replace_existing": true
+      },
+      "restored": {
+        "branch_id": "restored",
+        "no_expiry": true,
+        "parent": "${resources.postgres_projects.shop.id}",
+        "source_snapshot": "projects/shop/snapshots/nightly"
+      },
+      "staging": {
+        "branch_id": "staging",
+        "no_expiry": true,
+        "parent": "${resources.postgres_projects.shop.id}"
+      }
+    },
+    "postgres_endpoints": {
+      "from_variable": {
+        "endpoint_id": "${var.endpoint}",
+        "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
+        "parent": "${resources.postgres_branches.staging.id}"
+      },
+      "id_only": {
+        "endpoint_id": "primary",
+        "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
+        "parent": "${resources.postgres_branches.staging.id}"
+      },
+      "ok_both": {
+        "endpoint_id": "primary",
+        "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
+        "parent": "${resources.postgres_branches.staging.id}",
+        "replace_existing": true
+      },
+      "ok_not_production": {
+        "endpoint_id": "main-rw",
+        "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
+        "parent": "${resources.postgres_projects.shop.id}/branches/dev"
+      },
+      "ok_outside": {
+        "endpoint_id": "main-rw",
+        "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
+        "parent": "projects/other/branches/dev"
+      },
+      "ok_outside_taken": {
+        "endpoint_id": "main-rw",
+        "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
+        "parent": "${resources.postgres_branches.old.id}"
+      },
+      "ok_read_only": {
+        "endpoint_id": "reader",
+        "endpoint_type": "ENDPOINT_TYPE_READ_ONLY",
+        "parent": "${resources.postgres_branches.staging.id}"
+      },
+      "ok_snapshot": {
+        "endpoint_id": "main-rw",
+        "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
+        "parent": "${resources.postgres_branches.restored.id}"
+      },
+      "ok_unknown": {
+        "endpoint_id": "${var.unknown}",
+        "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
+        "parent": "${resources.postgres_branches.staging.id}",
+        "replace_existing": true
+      },
+      "on_production": {
+        "endpoint_id": "main-rw",
+        "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
+        "parent": "${resources.postgres_projects.shop.id}/branches/production"
+      },
+      "on_taken_over": {
+        "endpoint_id": "main-rw",
+        "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
+        "parent": "${resources.postgres_branches.prod.id}"
+      },
+      "other_id": {
+        "endpoint_id": "main-rw",
+        "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
+        "parent": "${resources.postgres_branches.staging.id}"
+      },
+      "replace_false": {
+        "endpoint_id": "primary",
+        "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
+        "parent": "${resources.postgres_branches.staging.id}",
+        "replace_existing": false
+      },
+      "replace_only": {
+        "endpoint_id": "main-rw",
+        "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
+        "parent": "${resources.postgres_branches.staging.id}",
+        "replace_existing": true
+      }
+    },
+    "postgres_projects": {
+      "shop": {
+        "project_id": "shop"
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true
+    }
+  },
+  "variables": {
+    "endpoint": {
+      "default": "main-rw"
+    },
+    "unknown": {
+      "description": "No default, so its value isn't known without a target."
+    }
+  }
+}

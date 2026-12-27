@@ -4,13 +4,13 @@
 
 [Back to the README](../README.md)
 
-`databricks bundle validate` can pass a bundle that then fails, or quietly does something else. This page lists **143 mistakes we made on purpose**, then deployed or ran on a real Databricks workspace to see what happens. **123 of them get past `validate`.**
+`databricks bundle validate` can pass a bundle that then fails, or quietly does something else. This page lists **144 mistakes we made on purpose**, then deployed or ran on a real Databricks workspace to see what happens. **124 of them get past `validate`.**
 
 | What happens | Mistakes |
 | --- | --- |
 | [Nothing fails, but it does something else](#nothing-fails-but-it-does-something-else-18) | 18 |
 | [The deploy works, then the run fails](#the-run-fails-53) | 53 |
-| [The deploy fails](#the-deploy-fails-52) | 52 |
+| [The deploy fails](#the-deploy-fails-53) | 53 |
 | [`validate` stops it](#validate-stops-it-20) | 20 |
 
 UncoverTheStack ran these tests for [Databricks Bundle Inspector](../README.md), which warns about nearly all of them before you deploy ([the exceptions](#what-this-doesnt-show)). It is an independent project, not made by Databricks.
@@ -23,7 +23,7 @@ UncoverTheStack ran these tests for [Databricks Bundle Inspector](../README.md),
 4. **The error has to be the expected one**, so a failure for another reason doesn't count.
 5. **Each bundle runs at least twice**, under a new name each time. A run that got no compute doesn't count, for or against.
 
-Some mistakes have more than one form, so there are 264 bundles with a mistake and 195 without. All of them are in this repository: the last column links to a pair.
+Some mistakes have more than one form, so there are 268 bundles with a mistake and 196 without. All of them are in this repository: the last column links to a pair.
 
 To run one on a test workspace of your own, which deploys it, runs it and removes it again:
 
@@ -36,7 +36,7 @@ npm run live-rules -- --profile <profile> --probe duplicate_task_key
 - **Your bundle.** These are small bundles with one mistake each, not large projects.
 - **Every kind of compute.** Most ran on serverless compute, few on classic. The records don't compare clouds or regions.
 - **Today's behaviour.** Databricks changes. All rows were tested on Databricks CLI v1.33.0, on the dates shown. Each week `validate` is repeated for all of them with the newest version, but not the deploy or the run.
-- **That the inspector finds them all.** It says it can't check 2 of them: [A `%run` path leaves the bundle's folder, to a notebook the bundle doesn't deploy](checks.md#run_target_not_found); [A helper creates a notebook's widgets, and the notebook reads one the helper never creates](checks.md#widget_not_set). It misses 1 more of the 264 bundles, another form of a mistake it does find. It finds 3 only once you pick a target: [A task's `environment_key` is misspelled, and the job's environments come from a variable](checks.md#unknown_environment_key); [A target gives a task a `notebook_task` when it already has a `spark_python_task`](checks.md#multiple_task_types); [A variable has no default and no value](checks.md#unresolved_variable).
+- **That the inspector finds them all.** It says it can't check 2 of them: [A `%run` path leaves the bundle's folder, to a notebook the bundle doesn't deploy](checks.md#run_target_not_found); [A helper creates a notebook's widgets, and the notebook reads one the helper never creates](checks.md#widget_not_set). It misses 1 more of the 268 bundles, another form of a mistake it does find. It finds 3 only once you pick a target: [A task's `environment_key` is misspelled, and the job's environments come from a variable](checks.md#unknown_environment_key); [A target gives a task a `notebook_task` when it already has a `spark_python_task`](checks.md#multiple_task_types); [A variable has no default and no value](checks.md#unresolved_variable).
 - **That `validate` was silent.** Getting past it means it reported no error. It prints a warning for a few of these.
 
 **Is a row wrong, or does your workspace do something else?** [Open an issue](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/new) with your Databricks CLI version. We will test it again and correct the row.
@@ -126,7 +126,7 @@ The bundle deploys. The job, pipeline or script fails once it runs.
 | [A notebook that runs on a SQL warehouse has a Python cell](checks.md#warehouse_notebook_not_sql) | SQL warehouses "only support executing SQL cells" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/warehouse_notebook_not_sql/broken), [working](../src/test/liveRules/probes/warehouse_notebook_not_sql/working) |
 | [A pipeline's Python code reads a setting its `configuration` doesn't have](checks.md#pipeline_setting_not_set) | The update fails. In SQL the setting becomes empty text instead | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/pipeline_setting_not_set/broken), [working](../src/test/liveRules/probes/pipeline_setting_not_set/working) |
 
-## The deploy fails (52)
+## The deploy fails (53)
 
 `validate` passes, then Databricks or the Databricks CLI refuses the bundle.
 
@@ -183,6 +183,7 @@ The bundle deploys. The job, pipeline or script fails once it runs.
 | [A volume's name has a character Databricks doesn't allow](checks.md#invalid_volume_name) | "Valid names cannot contain spaces, periods, forward slashes, or control characters." | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/invalid_volume_name/broken), [working](../src/test/liveRules/probes/invalid_volume_name/working) |
 | [A pipeline has both `schema` and `target`](checks.md#pipeline_schema_and_target) | "only one of target or schema can be specified" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/pipeline_schema_and_target/broken), [working](../src/test/liveRules/probes/pipeline_schema_and_target/working) |
 | [A serverless pipeline also sets `clusters`](checks.md#serverless_pipeline_clusters) | "You cannot provide cluster settings when using serverless compute." | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/serverless_pipeline_clusters/broken), [working](../src/test/liveRules/probes/serverless_pipeline_clusters/working) |
+| [A bundle adds a read-write endpoint to a new Lakebase branch, which already comes with one](checks.md#read_write_endpoint_exists) | Refused: "read_write endpoint already exists" | v1.33.0<br>2026-12-27 | [broken](../src/test/liveRules/probes/read_write_endpoint_exists/broken), [working](../src/test/liveRules/probes/read_write_endpoint_exists/working) |
 | [A task has `source: GIT` and its job has no `git_source`](checks.md#git_source_not_recommended) | "source is set to GIT but no git_source settings are provided" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/git_source_not_recommended/broken), [working](../src/test/liveRules/probes/git_source_not_recommended/working) |
 
 ## `validate` stops it (20)

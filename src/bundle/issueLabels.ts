@@ -84,6 +84,7 @@ const KIND_LABELS: Record<string, string> = {
   invalid_schema_name: "Schema name",
   invalid_volume_name: "Volume name",
   pipeline_schema_and_target: "Pipeline schema",
+  read_write_endpoint_exists: "Lakebase endpoint",
   serverless_pipeline_clusters: "Serverless pipeline",
   wheel_artifact_without_build: "Wheel artifact build",
 };
@@ -93,6 +94,7 @@ const GROUP_NAMES: Record<string, string> = {
   invalid_schema_name: "Schema Names",
   invalid_volume_name: "Volume Names",
   pipeline_schema_and_target: "Pipelines With Schema and Target",
+  read_write_endpoint_exists: "Read-Write Endpoints Already There",
   serverless_pipeline_clusters: "Serverless Pipelines With Clusters",
   wheel_artifact_without_build: "Wheel Artifacts Missing a Build Command",
   file_scan_failed: "Source Checks That Failed",

@@ -52,7 +52,7 @@ describe("Lakebase branches (issue 543)", () => {
     expect(treeLines(project!)).toEqual([
       "production <default> | Made with the project | app_db · orders · used by orders_app",
       "  dev | From production |  | Expires 7 days after it's created",
-      "    feature_x | From dev at LSN 0/1A2B3C |  | No read-write endpoint in this bundle",
+      "    feature_x | From dev at LSN 0/1A2B3C |  | Default read-write endpoint",
     ]);
     expect(project!.fromSnapshot.map((id) => branchById(project!, id)!.label)).toEqual(["restore"]);
     expect(sourceWords(branchById(project!, "resources.postgres_branches.restore")!)).toBe("From snapshot daily-20261123");
@@ -148,7 +148,7 @@ describe("Lakebase branches (issue 543)", () => {
       "main <default, protected> | The project's default branch | ",
       "  dev | From main |  | Expires 2026-12-31T00:00:00Z",
       "staging | Not in this bundle | ",
-      "  hotfix | From staging at 2026-11-20T08:00:00Z |  | No read-write endpoint in this bundle",
+      "  hotfix | From staging at 2026-11-20T08:00:00Z |  | Default read-write endpoint",
     ]);
     const dev = branchById(project!, "resources.postgres_branches.dev")!;
     expect(dev.endpoints).toEqual([expect.objectContaining({ label: "rw", suspend: "never suspends" })]);

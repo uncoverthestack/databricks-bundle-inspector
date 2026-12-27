@@ -1,0 +1,35 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  postgres_projects:
+    shop:
+      project_id: dbi-__ID__
+      display_name: __NAME__
+      purge_on_delete: true
+      default_endpoint_settings:
+        autoscaling_limit_min_cu: 0.5
+        autoscaling_limit_max_cu: 0.5
+        suspend_timeout_duration: 60s
+  postgres_branches:
+    staging:
+      parent: ${resources.postgres_projects.shop.id}
+      branch_id: staging
+      no_expiry: true
+  postgres_endpoints:
+    staging_rw:
+      parent: ${resources.postgres_branches.staging.id}
+      endpoint_id: main-rw
+      endpoint_type: ENDPOINT_TYPE_READ_WRITE
+      autoscaling_limit_min_cu: 0.5
+      autoscaling_limit_max_cu: 0.5
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ./nb.py
