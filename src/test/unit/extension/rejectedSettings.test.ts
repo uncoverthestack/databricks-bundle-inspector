@@ -122,6 +122,25 @@ describe("settings deploy rejects though validate passes", () => {
     expect(issue?.fix?.newText).toBe(suggestion);
   });
 
+  // The CLI fills in only `${...}` here: cleaned up, `{{var.volume}}` became the name `volume}}` (#1284).
+  test.each([
+    ["schemas", "{{var.volume}}", "${var.volume}", "Write ${var.volume} instead of {{var.volume}}, which isn't filled in here."],
+    ["schemas", "raw_{{ var.volume }}", "raw_${var.volume}", "Write ${var.volume} instead of {{ var.volume }}, which isn't filled in here."],
+    ["volumes", "{{var.volume}}_${var.volume}", "${var.volume}_${var.volume}", "Write ${var.volume} instead of {{var.volume}}, which isn't filled in here."],
+    ["apps", "shop-{{bundle.target}}", "shop-${bundle.target}", "Write ${bundle.target} instead of {{bundle.target}}, which isn't filled in here."],
+    ["apps", "${{ var.volume }}", "${var.volume}", "Write ${var.volume} instead of ${{ var.volume }}, which isn't filled in here."],
+    ["schemas", "{{var.not_declared}}", undefined, "Use the name itself, or a bundle variable written ${var.<name>}: {{var.not_declared}} isn't filled in here."],
+    ["schemas", "{{job.parameters.name}}", undefined, "Use the name itself, or a bundle variable written ${var.<name>}: {{job.parameters.name}} isn't filled in here."],
+    // Correcting one of the two would leave a name that is still refused.
+    ["schemas", "{{var.volume}}_{{job.id}}", undefined, "Write ${var.volume} instead of {{var.volume}}, which isn't filled in here."],
+    ["schemas", "{var.volume}", undefined, "Write only the schema's own name here, and the catalog in catalog_name."],
+    ["apps", "$(var.volume)", undefined, "Use only lowercase letters, numbers and dashes."],
+  ] as const)("in %s, the reference %j is never cleaned up into a name", async (group, name, corrected, fixHint) => {
+    const issue = await named(group, name);
+    expect(issue?.fixHint).toBe(fixHint);
+    expect(issue?.fix).toEqual(corrected && { oldText: name, newText: corrected, title: `Change to "${corrected}"` });
+  });
+
   test("a name that isn't text is left to the CLI", async () => {
     for (const name of [undefined, null, "", 12]) expect(await named("apps", name)).toBeUndefined();
   });
