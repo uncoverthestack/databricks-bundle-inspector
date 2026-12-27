@@ -1,0 +1,121 @@
+{
+  "bundle": {
+    "name": "reference-brackets"
+  },
+  "resources": {
+    "dashboards": {
+      "sales": {
+        "display_name": "sales",
+        "file_path": "./{{var.folder}}/gone.lvdash.json",
+        "warehouse_id": "abc123"
+      }
+    },
+    "jobs": {
+      "replaced": {
+        "name": "replaced",
+        "tags": {
+          "region": "{{var.region}}",
+          "team": "{{ var.region }}"
+        }
+      },
+      "right": {
+        "description": "{{var.regoin}} {{var.region | upper}} {{{var.region}}} $${ var.region } $${{var.region}} {var.region} {{bundle.git.branch}}",
+        "name": "right ${bundle.target} ${var.region}",
+        "parameters": [
+          {
+            "default": "${var.region}",
+            "name": "region"
+          }
+        ],
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "region": "{{job.parameters.region}}",
+                "run": "{{ job.run_id }}"
+              },
+              "notebook_path": "./src/load.py"
+            },
+            "task_key": "load"
+          }
+        ]
+      },
+      "wrong": {
+        "description": "${ var.region }",
+        "name": "wrong {{ bundle.target }} ${{ bundle.name }}",
+        "tags": {
+          "again": "{{var.region}}",
+          "node": "{{var.cluster.node_type_id}}",
+          "several": "${var.region} {{var.region}} ${var.region }",
+          "shared": "{{var.region}}"
+        },
+        "tasks": [
+          {
+            "notebook_task": {
+              "base_parameters": {
+                "area": "${var.region }",
+                "region": "${{var.region}}"
+              },
+              "notebook_path": "${ var.folder }/load.py"
+            },
+            "task_key": "load"
+          }
+        ]
+      }
+    },
+    "schemas": {
+      "raw": {
+        "catalog_name": "main",
+        "name": "raw_{{var.region}}"
+      }
+    }
+  },
+  "scripts": {
+    "hello": {
+      "content": "echo ${ var.region }"
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true,
+      "resources": {
+        "jobs": {
+          "replaced": {
+            "tags": {
+              "region": "dev"
+            }
+          }
+        }
+      }
+    },
+    "prod": {
+      "resources": {
+        "jobs": {
+          "replaced": {
+            "tags": {
+              "only": "{{var.region}}",
+              "region": "prod"
+            }
+          }
+        }
+      }
+    }
+  },
+  "variables": {
+    "cluster": {
+      "default": {
+        "node_type_id": "m5d.large"
+      }
+    },
+    "derived": {
+      "default": "{{var.region}}-1"
+    },
+    "folder": {
+      "default": "./src",
+      "description": "Where the notebooks are, as in {{var.folder}}/load.py"
+    },
+    "region": {
+      "default": "eu"
+    }
+  }
+}

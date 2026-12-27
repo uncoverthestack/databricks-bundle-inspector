@@ -1,0 +1,71 @@
+bundle:
+  name: reference-brackets
+variables:
+  region:
+    default: eu
+  folder:
+    description: Where the notebooks are, as in {{var.folder}}/load.py
+    default: ./src
+  cluster:
+    default: { node_type_id: m5d.large }
+  derived:
+    default: "{{var.region}}-1"
+scripts:
+  hello:
+    content: echo ${ var.region }
+resources:
+  schemas:
+    raw:
+      name: "raw_{{var.region}}"
+      catalog_name: main
+  dashboards:
+    sales:
+      display_name: sales
+      warehouse_id: abc123
+      file_path: "./{{var.folder}}/gone.lvdash.json"
+  jobs:
+    wrong:
+      name: "wrong {{ bundle.target }} ${{ bundle.name }}"
+      description: "${ var.region }"
+      tags:
+        node: "{{var.cluster.node_type_id}}"
+        several: "${var.region} {{var.region}} ${var.region }"
+        shared: &shared "{{var.region}}"
+        again: *shared
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ${ var.folder }/load.py
+            base_parameters:
+              region: "${{var.region}}"
+              area: "${var.region }"
+    # Every target replaces the first tag, and none the second.
+    replaced:
+      name: replaced
+      tags:
+        region: "{{var.region}}"
+        team: "{{ var.region }}"
+    right:
+      name: "right ${bundle.target} ${var.region}"
+      description: "{{var.regoin}} {{var.region | upper}} {{{var.region}}} $${ var.region } $${{var.region}} {var.region} {{bundle.git.branch}}"
+      parameters:
+        - name: region
+          default: ${var.region}
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ./src/load.py
+            base_parameters:
+              region: "{{job.parameters.region}}"
+              run: "{{ job.run_id }}"
+targets:
+  dev:
+    default: true
+    resources: { jobs: { replaced: { tags: { region: dev } } } }
+  prod:
+    resources:
+      jobs:
+        replaced:
+          tags:
+            region: prod
+            only: "{{var.region}}"

@@ -150,6 +150,7 @@ export const CHECKS = {
   resource_not_defined: { family: "configuration", stops: "validate" },
   variable_in_auth_field: { family: "configuration", stops: "validate" },
   variable_in_bundle_name: { family: "configuration", stops: "silent" },
+  bundle_reference_not_filled_in: { family: "configuration", stops: "silent" },
   invalid_engine: { family: "configuration", stops: "validate" },
   terraform_engine_removed: { family: "configuration", stops: "validate" },
   terraform_setting_has_no_effect: { family: "configuration", stops: "advice" },

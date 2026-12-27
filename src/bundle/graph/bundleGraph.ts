@@ -47,6 +47,7 @@ import { BUNDLE_PROBE_TARGET } from "../validateBundle.js";
 import type { NotebookHeaderRule } from "../notebookFiles.js";
 import { findTargetCheckProblems, type TargetCheckFinding } from "../targetChecks.js";
 import { findUnresolvedSettingVariables, type UnresolvedSettingVariable } from "../settingVariables.js";
+import { findUnfilledReferences, type UnfilledReference } from "../referenceBrackets.js";
 import { findRejectedSettings, resourcesWithJudgedName, type RejectedSetting } from "../rejectedSettings.js";
 import { checkedParts } from "../checkedParts.js";
 import { findResourceKeyProblems, type ResourceKeyFinding } from "../resourceKeys.js";
@@ -460,6 +461,8 @@ export interface BundleGraph {
   rejectedSettings?: RejectedSetting[];
   /** Variable references outside tasks that name no declared variable (#229), for the issue list. */
   unresolvedSettingVariables?: UnresolvedSettingVariable[];
+  /** Bundle values in brackets the CLI doesn't fill in, such as `{{var.region}}` (see referenceBrackets.ts). */
+  unfilledReferences?: UnfilledReference[];
   /** Jobs only a target writes, which the structural preview doesn't check: a note in the panel's Issues list only. */
   targetOnlyJobs?: TargetOnlyJob[];
   /** How many resources of any type only targets write, for the status bar's count (#1192). */
@@ -1940,6 +1943,7 @@ async function buildBundleGraph(
     resourceKeyFindings: findResourceKeyProblems(cliOutput, sourceFiles, options.cliVersion),
     rejectedSettings: findRejectedSettings(cliOutput, sourceFiles, activeTarget),
     unresolvedSettingVariables: findUnresolvedSettingVariables(cliOutput, sourceFiles, activeTarget, options.cliVersion),
+    unfilledReferences: findUnfilledReferences(cliOutput, sourceFiles, activeTarget),
     targetOnlyJobs: findTargetOnlyJobs(cliOutput, sourceIndex.keyLocationMaps),
     ...(targetOnlyResources ? { targetOnlyResources } : {}),
   };

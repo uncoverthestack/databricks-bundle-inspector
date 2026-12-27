@@ -106,6 +106,11 @@ export const PAIRS: Partial<Record<InspectorIssueKind, Pair>> = {
     mistake: only(`bundle: { name: "\${var.name}" }\nvariables: { name: { default: near_miss } }\n${DEV}`),
     nearMiss: only(`${NAME}variables: { name: { default: near_miss } }\n${DEV}resources: { jobs: { nightly: { name: "\${bundle.name} \${var.name}" } } }\n`),
   },
+  bundle_reference_not_filled_in: {
+    mistake: job("tags: { region: '{{var.region}}' }", { more: "variables: { region: { default: eu } }\n" }),
+    // A template of someone's own, with a name the bundle doesn't have.
+    nearMiss: job("tags: { region: '{{var.area}}', team: '${var.region}' }", { more: "variables: { region: { default: eu } }\n" }),
+  },
   invalid_engine: {
     mistake: only(`bundle: { name: near_miss, engine: drect }\n${DEV}`),
     nearMiss: only(`bundle: { name: near_miss, engine: direct }\n${DEV}`),
