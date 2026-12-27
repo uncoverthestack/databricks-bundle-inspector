@@ -198,7 +198,7 @@ Put `# dabi-ignore` (`-- dabi-ignore` in SQL) on the line of a finding you accep
 | --- | --- |
 | `0` | `check`: nothing at or above `--fail-on`. `changes`: the report is written |
 | `1` | `check`: findings at or above `--fail-on`, including errors the Databricks CLI reports. `changes`: a bundle doesn't load, so its changes aren't known |
-| `2` | Wrong usage, no bundle found, or a `--target` the bundle doesn't have |
+| `2` | Wrong usage, no bundle found, an `--output` in a folder that doesn't exist, or a `--target` the bundle doesn't have |
 | `3` | Setup problem: no Databricks CLI, one older than `v0.299.0` (`v1.26.0` for `changes`), no working sign-in for `--target`, or no commit to compare with |
 | `4` | The inspector itself failed |
 

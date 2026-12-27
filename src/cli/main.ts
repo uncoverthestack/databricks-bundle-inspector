@@ -1,6 +1,6 @@
 /** The command-line tool's entry point (#348): arguments in, a report and an exit code out. */
 
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { HELP, parseCliArgs, type ChangesOptions, type CheckOptions } from "./args.js";
 import { changesIn, summaryFile } from "./changes.js";
@@ -31,6 +31,21 @@ function silenceCoreLogs(): () => void {
   const saved = { log: console.log, info: console.info, debug: console.debug, warn: console.warn };
   console.log = console.info = console.debug = console.warn = () => {};
   return () => Object.assign(console, saved);
+}
+
+/** Why the report can't go where `--output` says, told before the check starts rather than after it. */
+function outputProblem(output: string, cwd: string): string | undefined {
+  const isFolder = (at: string): boolean => {
+    try {
+      return statSync(at).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  const file = path.resolve(cwd, output);
+  if (isFolder(file)) return `--output ${output} is a folder. Add a file name to it.`;
+  if (!isFolder(path.dirname(file))) return `Can't write the report to ${output}: there is no folder ${path.dirname(output)}. Create it first.`;
+  return undefined;
 }
 
 async function check(options: CheckOptions, io: CliIo): Promise<number> {
@@ -106,6 +121,11 @@ export async function runCli(argv: readonly string[], cliIo: CliIo): Promise<num
       return EXIT.usage;
     case "check":
     case "changes": {
+      const problem = args.output === undefined ? undefined : outputProblem(args.output, io.cwd);
+      if (problem !== undefined) {
+        io.stderr(`${problem}\n`);
+        return EXIT.usage;
+      }
       const restore = silenceCoreLogs();
       try {
         return await (args.command === "check" ? check(args, io) : changes(args, io));
