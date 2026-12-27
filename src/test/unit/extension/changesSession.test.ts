@@ -176,6 +176,23 @@ describe("the report on the bundle", () => {
     expect(await session.report("1.2.3")).toMatch(/^## Bundle changes: `shop`\n\nCompared with commit 0123456: /);
   });
 
+  test.each([
+    ["a tag by its name", { name: "v1.0.2", isTag: true as const }, "`v1.0.2` (0123456)"],
+    ["a commit by its number, once", { name: "9930bb3" }, "commit 0123456"],
+  ])("of what is ahead of no branch, it names %s", async (_, detached, words) => {
+    const { current: __, ...none } = MAIN;
+    const { session, comparisons, drawings } = start({ start: { ...none, detached }, picked: { "/w/shop": DEV }, ahead: { commits: 1, from: "a", to: "b" } }, drawn("shop"));
+    void session.open("/w/shop");
+    await settle();
+    await comparisons[0]!.answer(works("one"));
+    await drawings[0]!.answer();
+    void session.showAhead();
+    await settle();
+    await comparisons[1]!.answer({ ...works("0123456789"), newCommit: "b" });
+    await drawings[1]!.answer();
+    expect(await session.report("1.2.3")).toContain(`Changes on \`dev\`, compared with ${words}`);
+  });
+
   test("after a save that doesn't load it is the one the tab still shows, and says so", async () => {
     const { session, comparisons, drawings } = start({ start: MAIN }, drawn("shop"));
     void session.open("/w/shop");
@@ -458,6 +475,31 @@ describe("something else to compare with", () => {
     expect(sent.at(-1)?.comparedWith).not.toHaveProperty("commitsAhead");
   });
 
+  test("with no branch checked out it says which tag is, and says so at once when another one is", async () => {
+    const { current: _, ...none } = MAIN;
+    const git = { start: { ...none, leftIt: false, detached: { name: "v1", isTag: true } } as BranchStart, picked: { "/w/shop": DEV } };
+    const { session, comparisons, drawings, sent, said } = start(git);
+    void session.open("/w/shop");
+    await settle();
+    await comparisons[0]!.answer(works("one"));
+    await drawings[0]!.answer();
+    expect(sent.at(-1)?.comparedWith).toMatchObject({ branch: "dev", detached: { name: "v1", isTag: true } });
+    expect(sent.at(-1)?.comparedWith).not.toHaveProperty("current");
+    said();
+    git.start = { ...git.start, detached: { name: "9930bb3" } };
+    void session.compareAgain();
+    await settle();
+    expect(sent.at(-1)).toMatchObject({ state: "comparing", comparedWith: { detached: { name: "9930bb3" } } });
+    // Back on a branch, no tag is left over.
+    git.start = MAIN;
+    await comparisons[1]!.answer(works("two"));
+    await drawings[1]!.answer();
+    void session.compareAgain();
+    await settle();
+    expect(sent.at(-1)?.comparedWith).toMatchObject({ current: "feat" });
+    expect(sent.at(-1)?.comparedWith).not.toHaveProperty("detached");
+  });
+
   test("on the picked branch the two trade places, and back again, whatever the pick was named", async () => {
     const TRUNK = { name: "trunk", ref: "refs/heads/trunk", isOnServer: false };
     const git = { start: { current: "trunk", leftIt: false, isLastCommit: true, others: [DEV] } as BranchStart, picked: { "/w/shop": DEV as PickedBranch }, onPicked: undefined as OnPicked | undefined };
@@ -677,6 +719,28 @@ describe("what is ahead on the picked branch", () => {
       expect(parts.session.showsAhead).toBe(false);
       expect(parts.comparisons[2]!.options).not.toHaveProperty("newCommit");
     }
+  });
+
+  test("from a tag it ends when another tag is checked out, not on a save", async () => {
+    const parts = await onMain();
+    const { current: _, ...none } = MAIN;
+    parts.git.start = { ...none, detached: { name: "v1", isTag: true } };
+    void parts.session.compareAgain();
+    await settle();
+    await parts.comparisons[1]!.answer(works("tag"));
+    await parts.drawings[1]!.answer();
+    void parts.session.showAhead();
+    await settle();
+    await parts.comparisons[2]!.answer(ahead("ahead"));
+    await parts.drawings[2]!.answer();
+    await parts.session.compareAgain();
+    expect(parts.session.showsAhead).toBe(true);
+    // Both can share the same last commit with the branch: the name in view would be the old one.
+    parts.git.start = { ...none, detached: { name: "v2", isTag: true } };
+    void parts.session.compareAgain();
+    await settle();
+    expect(parts.session.showsAhead).toBe(false);
+    expect(parts.tab()?.latest.comparedWith.detached?.name).toBe("v2");
   });
 
   test("another pick, the row in the sidebar and another bundle leave it", async () => {

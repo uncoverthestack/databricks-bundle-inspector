@@ -185,15 +185,32 @@ describe("which branch the changes are on, and which one they are compared with"
     expect(html).toContain('title="Compared with the last commit shared with main. Click to pick another branch."');
     expect(html).not.toContain("data-is-ahead");
     expect((await opened(text("raw"), text("raw"), {}, { ...rest, showsAhead: true })).words).toContain("No settings changed on example/work .");
-    // No branch checked out: there is none to name.
-    const { current: __, ...detached } = rest;
-    expect((await opened(text("raw"), text("raw_v2"), {}, { ...detached, showsAhead: true })).words).toContain("Ahead on example/work ‹ Back to your changes");
+    // Git hasn't said what is checked out.
+    const { current: __, ...unknown } = rest;
+    expect((await opened(text("raw"), text("raw_v2"), {}, { ...unknown, showsAhead: true })).words).toContain("Ahead on example/work ‹ Back to your changes");
   });
 
-  test("the last commit is no branch, and with none checked out nothing is made up", async () => {
+  test.each([
+    ["a tag", { name: "v1.0.2", isTag: true as const }, "lucide-tag"],
+    ["a commit", { name: "9930bb3" }, "lucide-git-commit-horizontal"],
+  ])("with %s checked out, both sides are still named, and it doesn't look like a branch", async (_, detached, icon) => {
+    const { current: __, ...rest } = picked;
+    const { name } = detached;
+    const none = await opened(text("raw"), text("raw"), {}, { ...rest, detached });
+    expect(none.words).toContain(`You are on ${name} · no branch Compared with example/work No settings changed on ${name} . example/work is 5 commits ahead`);
+    expect(buttons(none.html)).toEqual([`${name}: switch to a branch`, "example/work: compare with another branch"]);
+    // In the button, and in the sentence.
+    expect(none.html.split(icon).length - 1).toBe(2);
+    const { commitsAhead: ___, ...level } = rest;
+    const ahead = await opened(text("raw"), text("raw_v2"), {}, { ...level, detached, showsAhead: true });
+    expect(ahead.words).toContain(`Ahead on example/work , not on ${name} yet ‹ Back to your changes`);
+    expect(ahead.html).toContain(`title="Compared with the last commit shared with ${name}. Click to pick another branch."`);
+  });
+
+  test("the last commit is no branch, and before Git has answered nothing is made up", async () => {
     const last = await opened(text("raw"), text("raw_v2"), {}, { choice: "lastCommit", current: "main" });
     expect([last.words.includes("You are on main Compared with your last commit 1 change."), buttons(last.html)]).toEqual([true, ["main: switch to another branch", "your last commit: compare with another branch"]]);
-    const detached = await opened(text("raw"), text("raw_v2"), {}, { choice: "start", branch: "main" });
-    expect(detached.words).not.toContain("You are on");
+    const unknown = await opened(text("raw"), text("raw_v2"), {}, { choice: "start", branch: "main" });
+    expect(unknown.words).not.toContain("You are on");
   });
 });

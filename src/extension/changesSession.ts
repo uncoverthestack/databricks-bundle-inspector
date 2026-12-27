@@ -10,6 +10,7 @@ import type { Ahead, BranchStart, OnPicked, PickedBranch } from "../bundle/diff/
 import { changesMarkdown } from "../bundle/diff/words/changesMarkdown.js";
 import { outdatedWords } from "../bundle/diff/words/compareWords.js";
 import type { ChangesMessage, ChangesState, ComparedDiff, ComparedWith } from "../shared/changesMessages.js";
+import { checkedOut } from "../shared/comparedWith.js";
 import path from "node:path";
 
 /** What to compare with: where the branch started, a picked branch, or what isn't committed yet. */
@@ -197,9 +198,10 @@ export class ChangesSession {
     const outdated = since && outdatedWords(since);
     const { now, old } = await shown.draw(null);
     const name: unknown = now.config.bundle?.name;
-    const { choice, branch, showsAhead, current } = shown.comparedWith;
-    // The last commit has no name of its own, only its number.
-    const other = showsAhead ? current : choice === "lastCommit" ? undefined : branch;
+    const { choice, branch, showsAhead } = shown.comparedWith;
+    const on = checkedOut(shown.comparedWith);
+    // A commit has no name of its own, only its number, which the report has already.
+    const other = showsAhead ? (on?.kind === "commit" ? undefined : on?.name) : choice === "lastCommit" ? undefined : branch;
     return changesMarkdown({
       version,
       ...(shown.cliVersion !== undefined ? { databricksCli: shown.cliVersion } : {}),
@@ -274,7 +276,7 @@ export class ChangesSession {
     try {
       const [start, ahead] = await Promise.all([this.parts.branchStart(bundleRoot), this.parts.aheadOn(bundleRoot, question.branch)]);
       if (this.asked !== asked) return;
-      if (!ahead || start?.current !== asked.start?.current) return await this.showOwn();
+      if (!ahead || isElsewhere(start, asked.start)) return await this.showOwn();
       if (start) asked.start = start;
       const cliPath = this.parts.cliPath();
       const comparing = [ahead.from, ahead.to, cliPath].join("\n");
@@ -338,7 +340,7 @@ export class ChangesSession {
   /** Told at once when another branch is checked out, or that makes it another comparison: one takes a while, and can fail. */
   private startsAt(asked: Asked, start: BranchStart | undefined, question: Question): void {
     if (this.asked !== asked) return;
-    const hasSwitched = start !== undefined && asked.start !== undefined && asked.start.current !== start.current;
+    const hasSwitched = start !== undefined && asked.start !== undefined && isElsewhere(start, asked.start);
     const isOther = refOf(question) !== refOf(asked.used);
     if (start) asked.start = start;
     asked.used = question;
@@ -364,6 +366,9 @@ const message = ({ bundleRoot }: Asked, compared: ComparedWith, state: ChangesSt
   ...state,
 });
 
+/** Another branch, tag or commit is checked out. A commit made on a branch is no switch. */
+const isElsewhere = (now: BranchStart | undefined, before: BranchStart | undefined) => now?.current !== before?.current || now?.detached?.name !== before?.detached?.name;
+
 const refOf = (question: Question) => (question.choice === "branch" ? question.branch.ref : question.choice);
 const withOf = ({ own, used, start }: Asked): ComparedWith => ({ ...comparedWith(used, start), ...(own ? { showsAhead: true } : {}) });
 
@@ -385,7 +390,7 @@ export function comparedWith(question: Question, start: BranchStart | undefined)
   const picked = question.choice === "branch" ? question.branch : undefined;
   // By its name too: a branch and its copy on the server are one entry there.
   const others = (start?.others ?? []).filter(({ name, ref }) => ref !== picked?.ref && name !== picked?.name).map(({ name }) => name);
-  const offers = { ...(start?.current !== undefined ? { current: start.current } : {}), ...(start?.branch !== undefined ? { startBranch: start.branch } : {}), ...(others.length > 0 ? { others } : {}) };
+  const offers = { ...(start?.current !== undefined ? { current: start.current } : {}), ...(start?.detached ? { detached: start.detached } : {}), ...(start?.branch !== undefined ? { startBranch: start.branch } : {}), ...(others.length > 0 ? { others } : {}) };
   // On a branch made from no other, what isn't committed yet is the difference.
   // Asked again after each commit and switch, so a branch made later is compared with a branch.
   if (question.choice === "lastCommit" || (question.choice === "start" && start?.isLastCommit)) return { choice: "lastCommit", ...offers };

@@ -408,7 +408,7 @@ function Changes({ view, latest, cameBack, onBack, post, actions }) {
                   <ChangesPanel
                     bundle={bundleName}
                     // The view is the last one drawn, which can be from before a switch.
-                    comparedWith={{ ...comparedWith, current: latest.comparedWith.current }}
+                    comparedWith={{ ...comparedWith, current: latest.comparedWith.current, detached: latest.comparedWith.detached }}
                     comparing={latest.state === "comparing"}
                     cameBack={cameBack}
                     changes={shown}

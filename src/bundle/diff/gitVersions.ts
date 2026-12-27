@@ -286,6 +286,25 @@ export async function startingPoint(folder: string, chosen?: string): Promise<St
   return { branch: base.name, ...(commit ? { commit } : {}) };
 }
 
+/** What is checked out when it is no branch, which Git calls a detached HEAD. */
+export interface Detached {
+  /** The tag, or the commit's short number. */
+  name: string;
+  isTag?: true;
+}
+
+/** Several tags can be on one commit, as for the packages of one release: the one that was checked out is meant, by Git's log. */
+async function detachedAt(folder: string, head: string): Promise<Detached> {
+  const tags = (await ask(folder, "for-each-ref", "--sort=-creatordate", "--format=%(refname:strip=2)", "--points-at=HEAD", "refs/tags"))?.split("\n") ?? [];
+  if (tags.length > 0) {
+    const [last] = tags.length > 1 ? await gitLog(folder, "HEAD", "checkout: moving from .*") : [];
+    const asked = / to (\S+)$/.exec(last?.what ?? "")?.[1]?.replace(/^(refs\/)?tags\//, "");
+    return { name: tags.find((tag) => tag === asked) ?? tags[0]!, isTag: true };
+  }
+  // The length is said here: a Git setting can ask for the whole number.
+  return { name: (await ask(folder, "rev-parse", "--short=7", "HEAD")) ?? head.slice(0, 7) };
+}
+
 /** Enough to have the right one among them. Every branch is in the list "another branch" opens. */
 const BRANCHES_TO_OFFER = 4;
 
@@ -300,6 +319,8 @@ export interface BranchStart {
   isLastCommit?: true;
   /** The checked-out branch. */
   current?: string;
+  /** What is checked out when that is no branch. */
+  detached?: Detached;
   /** Other branches to offer, by the names people say: the server's first one, then the last one worked on. */
   others: Branch[];
 }
@@ -308,7 +329,12 @@ export interface BranchStart {
 export async function branchStart(folder: string): Promise<BranchStart> {
   const [head, current, servers] = await Promise.all([lastCommit(folder), checkedOutBranch(folder), serverNames(folder)]);
   if (head === undefined) return { leftIt: false, others: [] };
-  const [base, branches, defaults] = await Promise.all([defaultBase(folder, current, servers), otherBranches(folder), serverDefaults(folder, servers)]);
+  const [base, branches, defaults, detached] = await Promise.all([
+    defaultBase(folder, current, servers),
+    otherBranches(folder),
+    serverDefaults(folder, servers),
+    current === undefined ? detachedAt(folder, head) : undefined,
+  ]);
   const short = (branch: Branch) => shortName(branch, servers);
   const baseName = base === undefined || base === "lastCommit" ? undefined : short(base);
   // One entry for a branch and its copy on the server, which is where a pull request goes.
@@ -321,6 +347,7 @@ export async function branchStart(folder: string): Promise<BranchStart> {
   }
   return {
     ...(current !== undefined ? { current } : {}),
+    ...(detached ? { detached } : {}),
     leftIt: baseName !== undefined && current !== undefined && current !== baseName,
     // On `main`, `origin/main` is another thing: what isn't pushed yet is the difference.
     ...(base === "lastCommit" ? { isLastCommit: true as const } : base ? { branch: baseName === current ? base.name : baseName!, ref: base.ref } : {}),

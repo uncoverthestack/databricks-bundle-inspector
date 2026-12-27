@@ -696,6 +696,46 @@ export function bundleChangesSuite() {
       await says("No settings changed on trunk.", "[data-changes-panel]");
     });
 
+    it("with a tag checked out, or a commit, the panel says so and still leads to a branch", async () => {
+      const youAreOn = (name: string) => until(async () => (await text("[data-you-are-on]")) === name, `You are on ${name}`);
+      git("tag", "v1.0.2", "trunk");
+      git("checkout", "-q", "v1.0.2");
+      await youAreOn("v1.0.2");
+      await comparedWith("the last commit shared with feature");
+      await says("no branch", "[data-changes-panel]");
+      await says("No settings changed on v1.0.2.", "[data-changes-panel]");
+      await screenshot("on-a-tag");
+      await click("[data-show-ahead]");
+      await until(async () => (await text("[data-ahead-strip]")).replace(/\s+/g, " ").includes("Ahead on feature, not on v1.0.2 yet"), "whose changes these are");
+      await says("sales_v3", "[data-changes-panel]");
+      await screenshot("ahead-of-a-tag");
+      await click("[data-back-to-own]");
+      await says("No settings changed on v1.0.2.", "[data-changes-panel]");
+
+      // A name that fills the line is cut, and what stands beside it stays in the panel.
+      const long = `release-${"x".repeat(92)}`;
+      git("tag", long, "trunk");
+      git("checkout", "-q", "trunk");
+      git("checkout", "-q", long);
+      await youAreOn(long);
+      const past = await evaluate(`(() => {
+        const button = document.querySelector("[data-you-are-on]");
+        return button.nextElementSibling.getBoundingClientRect().right - button.closest("dl").getBoundingClientRect().right;
+      })()`);
+      assert.ok(past <= 0.5, `"no branch" ends ${past}px past the panel's text`);
+      await screenshot("on-a-long-tag");
+
+      git("checkout", "-q", "trunk");
+      git("tag", "-d", "v1.0.2", long);
+      await youAreOn("trunk");
+      git("checkout", "-q", "--detach");
+      await youAreOn(git("rev-parse", "--short=7", "HEAD"));
+      await screenshot("on-a-commit");
+      git("checkout", "-q", "trunk");
+      await youAreOn("trunk");
+      await says("No settings changed on trunk.", "[data-changes-panel]");
+    });
+
     it("the branch you are on opens VS Code's own list, and after a switch to the picked branch the two trade places", async () => {
       await inWindow(async (sessionId) => {
         const inPage = async (expression: string) => (await browser.call("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result.value;

@@ -55,6 +55,37 @@ describe("the branch the work is compared with, as people say it", () => {
     expect(await startOf(clone)).toEqual({ with: "main", leftIt: false, others: [] });
   });
 
+  test("with no branch checked out, it says which tag or commit is", async () => {
+    const repository = await create();
+    const on = async () => {
+      const { current, detached } = await branchStart(repository.root);
+      return current ?? detached;
+    };
+    const short = async () => (await repository.git("rev-parse", "HEAD")).slice(0, 7);
+    await repository.git("tag", "v1.0.0");
+    // On a branch, the branch is what counts.
+    expect(await on()).toBe("main");
+    await repository.git("checkout", "-q", "v1.0.0");
+    expect(await on()).toEqual({ name: "v1.0.0", isTag: true });
+
+    // Two tags on one commit: the one that was asked for, however it was written, and whichever is newer.
+    await repository.git("tag", "-a", "shop/v2", "-m", "Shop");
+    for (const [asked, name] of [["shop/v2", "shop/v2"], ["v1.0.0", "v1.0.0"], ["tags/shop/v2", "shop/v2"], ["refs/tags/v1.0.0", "v1.0.0"]]) {
+      await repository.git("checkout", "-q", "main");
+      await repository.git("checkout", "-q", asked!);
+      expect([asked, await on()]).toEqual([asked, { name, isTag: true }]);
+    }
+    // Without Git's log, either is true.
+    await forgetHow(repository);
+    expect(["v1.0.0", "shop/v2"]).toContain((await branchStart(repository.root)).detached?.name);
+
+    // A commit after the tag has no name, only its number, in the same length whatever the settings say.
+    await repository.commit({ "b.yml": "b: 1\n" });
+    expect(await on()).toEqual({ name: await short() });
+    await repository.git("config", "core.abbrev", "no");
+    expect(await on()).toEqual({ name: await short() });
+  });
+
   test.each(["main", "master", "trunk", "develop", "team/base"])("made from %s, with no server", async (first) => {
     const repository = await madeFrom(first);
     expect(await startOf(repository)).toEqual({ with: first, leftIt: true, others: [] });
