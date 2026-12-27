@@ -4,6 +4,7 @@
  */
 import type { BundleDiff, CannotCompare, DiffLocation } from "../bundle/diff/bundleDiff.js";
 import type { DrawnChanges } from "../bundle/diff/drawChanges.js";
+import type { Detached } from "../bundle/diff/gitVersions.js";
 import type { PanelSizeMessage } from "./panelSize.js";
 
 export type ComparedDiff = Extract<BundleDiff, { status: "compared" }>;
@@ -23,6 +24,8 @@ export interface ComparedWith {
   others?: string[];
   /** The branch checked out, if there is one. */
   current?: string | undefined;
+  /** The tag or the commit checked out, when that is no branch. */
+  detached?: Detached | undefined;
   /** Commits for this bundle that `branch` has and yours doesn't. Not there when it has none. */
   commitsAhead?: number;
   /** The tab shows what those commits change instead of your own changes: the new version is `branch`. */

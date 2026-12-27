@@ -3,7 +3,7 @@ import { useState } from "react";
 import { causeWords, changedFiles, checksOf, countEdits, filesNamed, foldAlike, joinedWords, linesOf, onlyWords, resourceLines, variableWords } from "../../bundle/diff/words/bundleChanges";
 import { beforeDeploy, moreWords } from "../../bundle/diff/words/changeLines";
 import { KIND_WORDS, plural, sentenceOf } from "../../bundle/diff/words/changeWords";
-import { aheadWords } from "../../shared/comparedWith";
+import { aheadWords, checkedOut } from "../../shared/comparedWith";
 import { taskWords } from "../lib/overviewView";
 import { useKeptFocus } from "../hooks/useKeptFocus";
 import { Branches, BranchName, GO, LastBranchName } from "./BranchNames";
@@ -549,8 +549,8 @@ export function ChangesPanel({ bundle, comparedWith, comparing, cameBack, change
   const others = targets.filter((name) => name !== target);
   const checks = checksOf(changes);
   const isAhead = comparedWith.showsAhead === true;
-  // Which branch has no changes, when there is another one that may have some.
-  const without = isAhead ? comparedWith.branch : comparedWith.commitsAhead ? comparedWith.current : undefined;
+  // What has no changes, when there is another branch that may have some.
+  const without = isAhead ? comparedWith.branch && { name: comparedWith.branch } : comparedWith.commitsAhead ? checkedOut(comparedWith) : undefined;
   const { folds, rest } = foldAlike(changes);
   const owners = [...new Set(rest.map(({ owner }) => owner))];
   return (
@@ -571,7 +571,7 @@ export function ChangesPanel({ bundle, comparedWith, comparing, cameBack, change
         <Branches comparedWith={comparedWith} onSwitch={onSwitchBranch} onPick={onPickBranch} />
         <div role="status">
           <span data-change-total={total} className="font-semibold text-fg">
-            {total > 0 ? `${count === total ? plural(total, "change") : `${count} of ${plural(total, "change")}`}${isAhead ? " ahead" : ""}.` : without !== undefined ? <>{noChanges} on <LastBranchName name={without} /></> : `${noChanges}.`}
+            {total > 0 ? `${count === total ? plural(total, "change") : `${count} of ${plural(total, "change")}`}${isAhead ? " ahead" : ""}.` : without ? <>{noChanges} on <LastBranchName {...without} /></> : `${noChanges}.`}
           </span>
           {comparing && <span className="text-[11px] text-muted"> Comparing again…</span>}
         </div>

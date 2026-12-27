@@ -1,9 +1,20 @@
 /** What a comparison is with, in the same words in the sidebar and the Bundle Changes tab (#1145). */
 import type { ComparedWith } from "./changesMessages.js";
 
+export interface CheckedOut {
+  name: string;
+  kind: "branch" | "tag" | "commit";
+}
+
+/** What the changes are on. Nothing before Git has answered. */
+export function checkedOut({ current, detached }: Pick<ComparedWith, "current" | "detached">): CheckedOut | undefined {
+  if (current !== undefined) return { name: current, kind: "branch" };
+  return detached && { name: detached.name, kind: detached.isTag ? "tag" : "commit" };
+}
+
 /** Where the old version is from, to stand after "compared with". */
-export function oldVersionWords({ choice, branch, leftIt, showsAhead, current }: ComparedWith): string {
-  if (showsAhead) return `the last commit shared with ${current ?? "yours"}`;
+export function oldVersionWords({ choice, branch, leftIt, showsAhead, current, detached }: ComparedWith): string {
+  if (showsAhead) return `the last commit shared with ${checkedOut({ current, detached })?.name ?? "yours"}`;
   if (choice === "lastCommit") return "your last commit";
   if (branch === undefined) return "where your branch started";
   return leftIt ? `where your branch left ${branch}` : `the last commit shared with ${branch}`;
