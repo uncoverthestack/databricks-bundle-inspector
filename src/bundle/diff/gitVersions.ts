@@ -25,10 +25,11 @@ interface GitResult {
 }
 
 /**
- * Git reads only: no command here writes to the repository, its settings or its index (`filteredIn`
- * has one of its own, in our folder, and `copyCommit` a whole repository there). Nothing is
- * downloaded either, so a partial clone reports a missing file instead of fetching it, and no
- * program the repository's settings name is started.
+ * Git reads only: no command here writes to the repository or its settings (`filteredIn` has an index
+ * of its own, in our folder, and `copyCommit` a whole repository there). All `git diff` may do is note
+ * in the index that a file written again is still the same. Nothing is downloaded either, so a partial
+ * clone reports a missing file instead of fetching it, and no program the repository's settings name is
+ * started: see `ALWAYS_OFF` and `noPrograms`.
  */
 function gitEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -45,9 +46,15 @@ function gitEnv(): NodeJS.ProcessEnv {
   };
 }
 
+/**
+ * What can start a program under one fixed name, off for every command. `git reflog` has no option of
+ * its own against checking signatures. There can be no hook in that folder: it would be inside a file.
+ */
+const ALWAYS_OFF = ["core.fsmonitor=false", "log.showSignature=false", `core.hooksPath=${path.join(process.execPath, "no-hooks")}`].flatMap((setting) => ["-c", setting]);
+
 export function runGit(cwd: string, args: readonly string[], input?: string | Buffer, more?: NodeJS.ProcessEnv): Promise<GitResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn("git", ["-c", "core.fsmonitor=false", ...args], { cwd, env: { ...gitEnv(), ...more }, timeout: GIT_TIMEOUT_MS, windowsHide: true });
+    const child = spawn("git", [...ALWAYS_OFF, ...args], { cwd, env: { ...gitEnv(), ...more }, timeout: GIT_TIMEOUT_MS, windowsHide: true });
     const out: Buffer[] = [];
     let size = 0;
     let stderr = "";
@@ -224,7 +231,7 @@ const sharedCommit = async (folder: string, ref: string) => (await ask(folder, "
 async function madeElsewhere(folder: string, after: string, upTo: string): Promise<string | undefined> {
   const me = /<([^>]*)>/.exec((await ask(folder, "var", "GIT_COMMITTER_IDENT")) ?? "")?.[1]?.toLowerCase();
   if (!me) return undefined;
-  const commits = (await ask(folder, "log", "--no-show-signature", "--topo-order", "--format=%H%x00%ce", `${after}..${upTo}`))?.split("\n") ?? [];
+  const commits = (await ask(folder, "log", "--topo-order", "--format=%H%x00%ce", `${after}..${upTo}`))?.split("\n") ?? [];
   return commits.map((line) => line.split("\0")).find(([, committer]) => committer?.toLowerCase() !== me)?.[0];
 }
 
@@ -436,13 +443,13 @@ async function filtered(root: string, files: readonly string[], ...from: Paramet
 
 /**
  * The same by the attributes a commit has, not the ones on disk now. Git before 2.40 can only read
- * those from an index, so the commit gets one of its own, in our folder. Writing it would start the
- * repository's `post-index-change` hook, and a split index would leave a file in the repository.
+ * those from an index, so the commit gets one of its own, in our folder. Writing it can start a hook,
+ * and a split index would leave a file in the repository.
  */
 async function filteredIn(root: string, commit: string, files: readonly string[], temp: string): Promise<string[]> {
   if (files.length === 0) return [];
   const env = { GIT_INDEX_FILE: path.join(temp, "old-index") };
-  await must(root, ["-c", `core.hooksPath=${path.join(temp, "no-hooks")}`, "-c", "core.splitIndex=false", "read-tree", commit], undefined, env);
+  await must(root, [...(await noPrograms(root)), "-c", "core.splitIndex=false", "read-tree", commit], undefined, env);
   return filtered(root, files, env);
 }
 
@@ -635,7 +642,7 @@ export async function bundleFilesOnDisk(root: string): Promise<string[]> {
 }
 
 /** Of some files on disk that aren't in Git's index, the ones a commit has just the same: text, kind, and whether it can be run. */
-async function sameAsIn(folder: string, commit: string, names: readonly string[], withoutFilters: readonly string[]): Promise<string[]> {
+async function sameAsIn(folder: string, commit: string, names: readonly string[], withoutPrograms: readonly string[]): Promise<string[]> {
   if (names.length === 0) return [];
   const committed = new Map(
     list(await must(folder, ["--literal-pathspecs", "ls-tree", "-z", commit, "--", ...names])).map((entry) => {
@@ -655,33 +662,72 @@ async function sameAsIn(folder: string, commit: string, names: readonly string[]
     if (!old || mode !== old.mode) continue;
     const id = isLink
       ? await must(folder, ["hash-object", "--stdin"], await readlink(file))
-      : await must(folder, [...withoutFilters, "hash-object", "--", name]);
+      : await must(folder, [...withoutPrograms, "hash-object", "--", name]);
     if (id.toString("utf8").trim() === old.id) same.push(name);
   }
   return same;
 }
 
-/** Options that keep Git from starting the programs the settings name for files stored through a filter. */
-export async function noFilters(root: string): Promise<string[]> {
-  const names = (await ask(root, "config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|smudge|process|required)$"))?.split("\n") ?? [];
-  return names.flatMap((name) => ["-c", `${name}=${name.endsWith(".required") ? "false" : ""}`]);
+/**
+ * Options that keep Git from starting the programs the settings give a name of their own: the ones
+ * files are stored through, and hooks written in the settings (Git 2.54). For every command that reads
+ * files on disk or writes an index.
+ */
+export async function noPrograms(root: string, more?: NodeJS.ProcessEnv): Promise<string[]> {
+  // Exits with 1 when there are none. Only the start is matched here: a name can have bytes no pattern takes.
+  const { code, stdout, stderr } = await runGit(root, ["config", "-z", "--name-only", "--get-regexp", "^(filter|hook)\\."], undefined, more);
+  if (code > 1) throw new GitError(stderr || "git config failed");
+  const off = new Set<string>();
+  for (const setting of list(stdout)) {
+    const [, name, last] = /^(filter\..*)\.(clean|smudge|process|required)$/s.exec(setting) ?? /^(hook\..*)\.(command|event)$/s.exec(setting) ?? [];
+    if (name === undefined) continue;
+    // Git ends the name of an option at its first "=", and only text can be passed on from here.
+    if (/[=\uFFFD]/.test(name)) throw new GitError(`Comparing starts none of the programs in Git's settings, and this one can't be switched off: ${name}`);
+    off.add(name.startsWith("hook.") ? `${name}.enabled=false` : `${name}.${last}=${last === "required" ? "false" : ""}`);
+  }
+  return [...off].flatMap((setting) => ["-c", setting]);
 }
 
-const DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "-z"];
+/** Without a look at what isn't committed in a submodule: its own settings can name programs too. See `isEdited`. */
+const DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=dirty", "-z"];
+
+/** The submodules of a repository that are here, by their folders from its top. */
+async function submodulesHere(root: string, more?: NodeJS.ProcessEnv): Promise<string[]> {
+  return list(await must(root, ["ls-files", "-z", "-s"], undefined, more)).flatMap((entry) => {
+    const name = entry.slice(entry.indexOf("\t") + 1);
+    return entry.startsWith("160000 ") && existsSync(path.join(root, name, ".git")) ? [name] : [];
+  });
+}
+
+/**
+ * Whether a submodule, or one inside it, has edits that aren't committed there. As in `git diff`, new
+ * files don't count. A file stored through a filter counts once it is staged, as in `changedFiles`.
+ */
+async function isEdited(submodule: string): Promise<boolean> {
+  // As Git asks it: never the repository around it, whatever is wrong with this one.
+  const own = { GIT_DIR: path.join(submodule, ".git") };
+  // Each with two letters in front: what is staged, and what is on disk.
+  const edits = list(await must(submodule, [...(await noPrograms(submodule, own)), "status", "--porcelain", "-z", "--untracked-files=no", "--ignore-submodules=dirty"], undefined, own));
+  const onDisk = edits.flatMap((edit) => (edit.startsWith(" ") ? [edit.slice(3)] : []));
+  if (edits.length > onDisk.length || onDisk.length > (await filtered(submodule, onDisk, own)).length) return true;
+  for (const name of await submodulesHere(submodule, own)) if (await isEdited(path.join(submodule, name))) return true;
+  return false;
+}
 
 /**
  * Every file in the repository that changed since a commit, new ones too, apart from what Git
  * ignores: a bundle can use files beside its own folder. To read a file stored through a filter
  * (Git LFS), `git diff` starts the program the settings name for it: that is switched off, and such
- * a file counts when its committed or staged version changed.
+ * a file counts when its committed or staged version changed. A submodule is one entry, by its folder.
  */
 export async function changedFiles(root: string, commit: string): Promise<ChangedFile[]> {
-  const withoutFilters = await noFilters(root);
-  const diff = async (...options: string[]) => list(await must(root, [...withoutFilters, ...DIFF, "--name-status", ...options, commit, "--"]));
-  const [onDisk, staged, untracked] = await Promise.all([
+  const withoutPrograms = await noPrograms(root);
+  const diff = async (...options: string[]) => list(await must(root, [...withoutPrograms, ...DIFF, "--name-status", ...options, commit, "--"]));
+  const [onDisk, staged, untracked, submodules] = await Promise.all([
     diff(),
     diff("--cached"),
     must(root, ["ls-files", "-z", "--others", "--exclude-standard"]).then(list),
+    submodulesHere(root),
   ]);
   const KINDS: Record<string, ChangedFile["change"]> = { A: "added", D: "removed" };
   const read = (fields: string[]) => new Map(fields.flatMap((name, index) => (index % 2 === 1 ? [[name, KINDS[fields[index - 1]![0]!] ?? "changed"] as const] : [])));
@@ -695,7 +741,8 @@ export async function changedFiles(root: string, commit: string): Promise<Change
   const both = untracked.filter((name) => found.has(name));
   for (const name of untracked) found.set(name, "added");
   for (const name of both) found.set(name, "changed");
-  for (const name of await sameAsIn(root, commit, both, withoutFilters)) found.delete(name);
+  for (const name of await sameAsIn(root, commit, both, withoutPrograms)) found.delete(name);
+  for (const name of submodules) if (!found.has(name) && (await isEdited(path.join(root, name)))) found.set(name, "changed");
   return [...found].map(([file, change]) => ({ file, change })).sort((a, b) => (a.file < b.file ? -1 : 1));
 }
 
@@ -751,7 +798,7 @@ export async function lineCounts(root: string, commit: string, files: readonly C
     batches.at(-1)!.push(file);
     length += file.length + 1;
   }
-  const options = [...(await noFilters(root)), "--literal-pathspecs"];
+  const options = [...(await noPrograms(root)), "--literal-pathspecs"];
   for (const names of batches) {
     const [counted, untracked] = await Promise.all([
       must(root, [...options, ...DIFF, "--numstat", commit, "--", ...names]).then(list),

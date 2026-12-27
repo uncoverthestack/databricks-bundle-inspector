@@ -82,7 +82,7 @@ describe("a commit in a folder of ours", () => {
     await mkdir(hooks, { recursive: true });
     for (const hook of ["post-checkout", "post-index-change", "reference-transaction"]) await writeFile(path.join(hooks, hook), `#!/bin/sh\ntouch "${started}"\n`, { mode: 0o755 });
     const settings = path.join(folder, "settings");
-    await writeFile(settings, `[core]\n\thooksPath = ${hooks.split(path.sep).join("/")}\n[filter "mark"]\n\tsmudge = touch started && cat\n\tclean = touch started && cat\n\trequired = true\n`);
+    await writeFile(settings, `[core]\n\thooksPath = ${hooks.split(path.sep).join("/")}\n[filter "mark"]\n\tsmudge = touch started && cat\n\tclean = touch started && cat\n\trequired = true\n[hook "mark"]\n\tevent = post-index-change\n\tevent = reference-transaction\n\tcommand = touch '${started.split(path.sep).join("/")}'\n`);
     process.env.GIT_CONFIG_GLOBAL = settings;
     try {
       const { copy, names } = await copied(mine);
