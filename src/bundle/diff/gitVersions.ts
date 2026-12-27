@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
 import { constants, existsSync } from "node:fs";
 import { lstat, mkdir, open, readFile, readlink, realpath, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { programOnPath } from "../../databricksCli/cliCandidates.js";
 import { BUNDLE_FILE_NAMES, includeEntriesOf } from "../includeFiles.js";
 import type { ChangedFile, FileReason } from "./bundleDiff.js";
 import type { Links } from "./fileChanges.js";
@@ -17,6 +19,7 @@ const GIT_TIMEOUT_MS = 30_000;
 const MAX_GIT_OUTPUT_BYTES = 256 * 1024 * 1024;
 
 export class GitError extends Error {}
+const NO_GIT = "Git was not found on this computer.";
 
 interface GitResult {
   code: number;
@@ -52,9 +55,16 @@ function gitEnv(): NodeJS.ProcessEnv {
  */
 const ALWAYS_OFF = ["core.fsmonitor=false", "log.showSignature=false", `core.hooksPath=${path.join(process.execPath, "no-hooks")}`].flatMap((setting) => ["-c", setting]);
 
+/** By its full path: by name, Windows looks in the folder Git runs in first, and a program there came with the repository. */
+function gitFile(): string {
+  const file = programOnPath("git", os.homedir());
+  if (file === undefined) throw new GitError(NO_GIT);
+  return file;
+}
+
 export function runGit(cwd: string, args: readonly string[], input?: string | Buffer, more?: NodeJS.ProcessEnv): Promise<GitResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn("git", [...ALWAYS_OFF, ...args], { cwd, env: { ...gitEnv(), ...more }, timeout: GIT_TIMEOUT_MS, windowsHide: true });
+    const child = spawn(gitFile(), [...ALWAYS_OFF, ...args], { cwd, env: { ...gitEnv(), ...more }, timeout: GIT_TIMEOUT_MS, windowsHide: true });
     const out: Buffer[] = [];
     let size = 0;
     let stderr = "";
@@ -67,7 +77,7 @@ export function runGit(cwd: string, args: readonly string[], input?: string | Bu
       if (stderr.length < 10_000) stderr += chunk.toString("utf8");
     });
     child.on("error", (error: NodeJS.ErrnoException) =>
-      reject(new GitError(error.code === "ENOENT" ? "Git was not found on this computer." : error.message)),
+      reject(new GitError(error.code === "ENOENT" ? NO_GIT : error.message)),
     );
     child.on("close", (code) => {
       if (size > MAX_GIT_OUTPUT_BYTES) reject(new GitError(`Git gave more than ${MAX_GIT_OUTPUT_BYTES / 1024 / 1024} MB, too much to compare: git ${args[0]}`));
