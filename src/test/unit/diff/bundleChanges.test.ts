@@ -193,6 +193,42 @@ ${TARGETS}`;
     });
   });
 
+  test("a removed catalog whose data is kept somewhere else doesn't say that the data goes (#1290)", async () => {
+    const old = `resources:
+  catalogs:
+    own: { name: own, connection_name: "" }
+    outside: { name: outside, connection_name: shop_db }
+    shared: { name: shared, provider_name: partner, share_name: sales }
+    moved: { name: moved, connection_name: one }
+${TARGETS}`;
+    const { changes } = await changedBundle(old, `resources: { catalogs: { moved: { name: moved, connection_name: two } } }\n${TARGETS}`);
+    expect(Object.fromEntries(changes.map(({ ownerKey, check }) => [ownerKey, check?.text]))).toEqual({
+      own: "The next deploy may delete this catalog and everything in it.",
+      outside: "The next deploy may delete this catalog.",
+      shared: "The next deploy may delete this catalog.",
+      moved: "The next deploy may delete and recreate this catalog.",
+    });
+  });
+
+  test("a removed pipeline takes its tables along only with cascade_on_destroy: true (#1290)", async () => {
+    const old = `resources:
+  pipelines:
+    unset: { name: unset }
+    kept: { name: kept, cascade_on_destroy: false }
+    cascades: { name: cascades, cascade_on_destroy: true }
+    unknown: { name: unknown, cascade_on_destroy: "\${var.not_declared}" }
+    recreated: { name: recreated, cascade_on_destroy: true, storage: /one }
+${TARGETS}`;
+    const { changes } = await changedBundle(old, `resources: { pipelines: { recreated: { name: recreated, cascade_on_destroy: true, storage: /two } } }\n${TARGETS}`);
+    expect(Object.fromEntries(changes.map(({ ownerKey, check }) => [ownerKey, check?.text]))).toEqual({
+      unset: "The next deploy may delete this pipeline.",
+      kept: "The next deploy may delete this pipeline.",
+      cascades: "The next deploy may delete this pipeline and its tables.",
+      unknown: "The next deploy may delete this pipeline.",
+      recreated: "The next deploy may delete and recreate this pipeline.",
+    });
+  });
+
   test("a removed Lakebase project can be restored for some days, unless it is purged, and a branch or database can't", async () => {
     const old = `resources:
   postgres_projects:

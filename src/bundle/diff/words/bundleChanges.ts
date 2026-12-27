@@ -226,7 +226,8 @@ function valueAt(config: ParsedBundleConfig, { type, key }: DiffResource, path: 
 function checkOf(change: BundleChange, kind: string, now: ParsedBundleConfig): DeployCheck | undefined {
   const { resource, warning, contents, sameSettingsAs, oldNameIn = [], path, before } = change;
   const sentences: string[] = [];
-  if (warning) sentences.push(DEPLOY_DOES[warning].says(`this ${kind}${warning === "mayBeDeleted" && contents ? " and everything in it" : ""}`));
+  const goesToo = resource.type === "pipelines" ? " and its tables" : " and everything in it";
+  if (warning) sentences.push(DEPLOY_DOES[warning].says(`this ${kind}${warning === "mayBeDeleted" && contents ? goesToo : ""}`));
   if (warning === "mayBeRecreated" && contents) sentences.push("Everything in it may be lost.");
   if (contents === "restorable") sentences.push("Databricks keeps a deleted project for some days, so it can be restored.");
   if (warning && sameSettingsAs !== undefined) {
