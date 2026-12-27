@@ -32,6 +32,11 @@
         "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
         "parent": "${resources.postgres_branches.staging.id}"
       },
+      "half_in_prod": {
+        "endpoint_id": "half-rw",
+        "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
+        "parent": "${resources.postgres_branches.staging.id}"
+      },
       "id_only": {
         "endpoint_id": "primary",
         "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
@@ -61,6 +66,11 @@
       "ok_read_only": {
         "endpoint_id": "reader",
         "endpoint_type": "ENDPOINT_TYPE_READ_ONLY",
+        "parent": "${resources.postgres_branches.staging.id}"
+      },
+      "ok_set_in_each_target": {
+        "endpoint_id": "primary",
+        "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
         "parent": "${resources.postgres_branches.staging.id}"
       },
       "ok_snapshot": {
@@ -100,6 +110,17 @@
         "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
         "parent": "${resources.postgres_branches.staging.id}",
         "replace_existing": true
+      },
+      "set_in_prod": {
+        "endpoint_id": "primary",
+        "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
+        "parent": "${resources.postgres_branches.staging.id}"
+      },
+      "wrong_in_prod": {
+        "endpoint_id": "primary",
+        "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
+        "parent": "${resources.postgres_branches.staging.id}",
+        "replace_existing": true
       }
     },
     "postgres_projects": {
@@ -110,7 +131,37 @@
   },
   "targets": {
     "dev": {
-      "default": true
+      "default": true,
+      "resources": {
+        "postgres_endpoints": {
+          "ok_set_in_each_target": {
+            "replace_existing": true
+          }
+        }
+      }
+    },
+    "prod": {
+      "resources": {
+        "postgres_endpoints": {
+          "half_in_prod": {
+            "replace_existing": true
+          },
+          "ok_set_in_each_target": {
+            "replace_existing": true
+          },
+          "only_in_prod": {
+            "endpoint_id": "only-rw",
+            "endpoint_type": "ENDPOINT_TYPE_READ_WRITE",
+            "parent": "${resources.postgres_branches.staging.id}"
+          },
+          "set_in_prod": {
+            "replace_existing": true
+          },
+          "wrong_in_prod": {
+            "endpoint_id": "prod-rw"
+          }
+        }
+      }
     }
   },
   "variables": {

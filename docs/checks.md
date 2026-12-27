@@ -1334,6 +1334,7 @@ A read-write endpoint in `postgres_endpoints` for a Lakebase branch this bundle 
 - **Severity:** warning. `replace_existing` only matters when the endpoint is first created, so a bundle that is already deployed can work without it. It would still fail on a new target.
 - **Example:** `endpoint_id: main-rw` with `endpoint_type: ENDPOINT_TYPE_READ_WRITE`.
 - **Fix:** set both `endpoint_id: primary` and `replace_existing: true`, to take over the endpoint that is there. One without the other fails too.
+- **Targets:** what a target sets on the endpoint, its branch or its project counts, and so do its variables. The finding names the targets it holds for when that isn't all of them.
 - **Checked:** by deploying with Databricks CLI v1.33.0, two runs each: another ID, `primary` alone, `replace_existing: true` alone, another ID on `production`, and a second read-write endpoint on a branch all fail. Both settings together deploy, and so does a later change to that endpoint without `replace_existing`. Read-only endpoints deploy.
 - **Limits:** only for a branch in this bundle, or `production` of a project in it, named with `${resources...}`. Not for a branch made from a snapshot, which wasn't tested, or a setting whose variable has no known value.
 

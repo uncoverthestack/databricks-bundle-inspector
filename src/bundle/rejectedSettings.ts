@@ -34,7 +34,8 @@ type Settings = Record<string, unknown>;
 
 const record = (value: unknown): Settings | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Settings) : undefined;
-const entry = (value: unknown, key: string): unknown => {
+/** A setting, or nothing when what should hold it isn't a mapping or doesn't have it. */
+export const entry = (value: unknown, key: string): unknown => {
   const fields = record(value);
   return fields && hasOwnKey(fields, key) ? fields[key] : undefined;
 };
@@ -122,7 +123,7 @@ const NAME_CHECKS = [
 ] as const;
 
 /** One resource as one target deploys it. */
-interface Deployed {
+export interface Deployed {
   target: string | undefined;
   own: Settings | undefined;
   override: Settings | undefined;
@@ -131,7 +132,7 @@ interface Deployed {
 }
 
 /** What each target deploys of a group's resources, with its variables filled in. */
-function deployedResources(cliOutput: unknown, activeTarget?: string | null) {
+export function deployedResources(cliOutput: unknown, activeTarget?: string | null) {
   const bundle = cliOutput as ParsedBundleConfig;
   const targets = record(entry(cliOutput, "targets")) ?? {};
   // With a target picked, the CLI prints that target's settings filled in, and no `targets`.
