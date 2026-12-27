@@ -260,7 +260,7 @@ export default function AppHeader({
 }
 
 /**
- * What the bundle is compared with. "Another branch" opens VS Code's own list, so the menu keeps
+ * What the bundle is compared with. "vs branch or tag" opens VS Code's own list, so the menu keeps
  * showing the comparison in view until another one is done.
  * @param {NonNullable<Parameters<typeof AppHeader>[0]["changes"]>} props
  */
@@ -286,7 +286,7 @@ function CompareMenu({ comparedWith, onCompareWith }) {
           vs {name}
         </option>
       ))}
-      <option value="another">vs another branch…</option>
+      <option value="another">vs branch or tag…</option>
       <option value="lastCommit">{choice === "lastCommit" ? label : "vs last commit"}</option>
     </select>
   );

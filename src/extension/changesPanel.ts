@@ -4,7 +4,7 @@ import * as vscode from "vscode";
 import type { DiffLocation } from "../bundle/diff/bundleDiff.js";
 import { compareToDraw } from "../bundle/diff/compareWithGit.js";
 import { drawChanges } from "../bundle/diff/drawChanges.js";
-import { aheadOn, gitChangePlaces, hasUnignored, oldFile, onPickedBranch, otherBranches, type Branch, type BranchStart, type PickedBranch } from "../bundle/diff/gitVersions.js";
+import { aheadOn, gitChangePlaces, hasUnignored, oldFile, onPickedBranch, otherBranches, otherTags, type BranchStart, type PickedBranch } from "../bundle/diff/gitVersions.js";
 import type { ChangesMessage, CompareChoice } from "../shared/changesMessages.js";
 import type { PanelSize, PanelSizeMessage } from "../shared/panelSize.js";
 import { routeChangesRequest } from "./changesRequestRouter.js";
@@ -90,7 +90,7 @@ export class ChangesPanel implements vscode.Disposable {
     if (branch) await this.session.compareWith({ choice, branch });
   }
 
-  /** Lists every branch, and compares the bundle with the one picked. From the sidebar, that opens the tab. */
+  /** Lists every branch and tag, and compares the bundle with the one picked. From the sidebar, that opens the tab. */
   async pickBranch(bundleRoot: string, opens = true): Promise<void> {
     const [branch, start] = await Promise.all([askForBranch(bundleRoot), this.parts.branchStart(bundleRoot)]);
     if (!branch) return;
@@ -279,12 +279,13 @@ const oldLabel = (file: string) => `${path.basename(file)} (old version)`;
 const sayWhy = (what: string) => (error: unknown) =>
   void vscode.window.showWarningMessage(`Could not ${what}: ${error instanceof Error ? error.message : String(error)}`);
 
-async function askForBranch(bundleRoot: string): Promise<Branch | undefined> {
-  const items = otherBranches(bundleRoot).then((branches) =>
-    branches.map((branch) => ({ label: branch.name, description: branch.isOnServer ? "remote" : "local", iconPath: new vscode.ThemeIcon("git-branch"), branch })),
-  );
+async function askForBranch(bundleRoot: string): Promise<PickedBranch | undefined> {
+  const items = Promise.all([otherBranches(bundleRoot), otherTags(bundleRoot)]).then(([branches, tags]) => [
+    ...branches.map((branch) => ({ label: branch.name, description: branch.isOnServer ? "remote" : "local", iconPath: new vscode.ThemeIcon("git-branch"), branch })),
+    ...tags.map((tag) => ({ label: tag.name, description: "tag", iconPath: new vscode.ThemeIcon("tag"), branch: tag })),
+  ]);
   const picked = await vscode.window.showQuickPick(items, {
-    title: "Compare with another branch",
+    title: "Compare with another branch or tag",
     placeHolder: "Your pick is remembered for this bundle",
   });
   return picked?.branch;

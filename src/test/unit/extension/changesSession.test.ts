@@ -543,6 +543,31 @@ describe("something else to compare with", () => {
     expect(comparedWith({ choice: "branch", branch: local }, MAIN)).toEqual({ choice: "branch", current: "feat", branch: "dev", startBranch: "main", leftIt: false });
   });
 
+  test("a picked tag is said to be one, and one with the name of a branch hides no branch and is never taken for it", () => {
+    const tag = (name: string) => comparedWith({ choice: "branch", branch: { name, ref: `refs/tags/${name}` } }, MAIN);
+    expect(tag("v1")).toEqual({ choice: "branch", branch: "v1", isTag: true, leftIt: false, current: "feat", startBranch: "main", others: ["dev"] });
+    // The branch checked out, the one it started from, and one the menu offers.
+    for (const name of ["feat", "main", "dev"]) expect(tag(name)).toMatchObject({ branch: `tags/${name}`, isTag: true, others: ["dev"] });
+    expect(comparedWith({ choice: "branch", branch: DEV }, MAIN)).not.toHaveProperty("isTag");
+  });
+
+  test("a remembered tag that is gone is forgotten, and one that goes while it is compared is named", async () => {
+    const TAG = { name: "v1", ref: "refs/tags/v1" };
+    const { session, comparisons, drawings, sent, picked } = start({ start: MAIN, picked: { "/w/shop": TAG as PickedBranch }, onPicked: undefined });
+    void session.open("/w/shop");
+    await settle();
+    expect(comparisons[0]!.options).toMatchObject({ branch: TAG.ref });
+    await comparisons[0]!.answer(fails({ code: "noBranch", branch: TAG.ref, lastCommit: "x" }));
+    await settle();
+    expect([picked["/w/shop"], comparisons[1]!.options.branch]).toEqual([undefined, undefined]);
+    await comparisons[1]!.answer(works("one"));
+    await drawings[0]!.answer();
+    void session.compareWith({ choice: "branch", branch: TAG });
+    await settle();
+    await comparisons[2]!.answer(fails({ code: "noBranch", branch: TAG.ref, lastCommit: "x" }));
+    expect(sent.at(-1)).toMatchObject({ state: "cannotCompare", reason: { branch: "v1" }, comparedWith: { branch: "v1", isTag: true } });
+  });
+
   test("the branch the user came from going meanwhile is no reason to forget the pick", async () => {
     const git = { start: { current: "dev", leftIt: false, others: [] } as BranchStart, picked: { "/w/shop": DEV }, onPicked: { cameFrom: { name: "old", ref: "refs/heads/old", isOnServer: false } } };
     const { session, comparisons, sent, picked } = start(git);

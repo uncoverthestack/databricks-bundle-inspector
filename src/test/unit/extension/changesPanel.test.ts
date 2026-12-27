@@ -7,6 +7,8 @@ const mockShown: { command: string; args: unknown[] }[] = [];
 const mockPanels: MockPanel[] = [];
 const mockWatchers: { folder: string; pattern: string; isOpen: boolean; tell: (file: string) => void; kinds: () => number }[] = [];
 let mockPick: string | undefined;
+/** What the list of branches and tags had, each time it was opened. */
+const mockListed: string[][] = [];
 interface MockPanel {
   visible: boolean;
   revealed: number;
@@ -82,7 +84,10 @@ jest.mock(
         showTextDocument: (...args: unknown[]) => run("showTextDocument", ...args),
         showInformationMessage: () => Promise.resolve(),
         showWarningMessage: (text: string) => run("warning", text),
-        showQuickPick: async (items: Promise<{ label: string }[]>) => (await items).find(({ label }) => label === mockPick),
+        showQuickPick: async (items: Promise<{ label: string; description: string }[]>) => {
+          mockListed.push((await items).map(({ label, description }) => `${label} ${description}`));
+          return (await items).find(({ label }) => label === mockPick);
+        },
       },
       workspace: {
         workspaceFolders: undefined,
@@ -139,7 +144,7 @@ afterAll(async () => {
   await rm(folder, { recursive: true, force: true, maxRetries: 5 });
 });
 beforeEach(() => {
-  for (const list of [mockShown, mockPanels, mockCompared, mockWatchers]) list.length = 0;
+  for (const list of [mockShown, mockPanels, mockCompared, mockWatchers, mockListed]) list.length = 0;
   mockPick = undefined;
 });
 
@@ -227,6 +232,31 @@ describe("the tab", () => {
       await repository.git("checkout", "-q", "mine");
     }
     panel.dispose();
+  });
+
+  test("a tag is listed after the branches, stays picked, and checked out itself trades places too", async () => {
+    await repository.git("tag", "v1");
+    const { panel, picked, root } = changesPanel();
+    try {
+      mockPick = "v1";
+      await panel.pickBranch(root);
+      await until(() => lastState() === "compared");
+      const listed = mockListed.at(-1)!;
+      expect([listed.at(-1), listed.slice(0, -1).sort()]).toEqual(["v1 tag", ["other local", "trunk local"]]);
+      expect(picked[root]).toEqual({ name: "v1", ref: "refs/tags/v1", on: "mine" });
+      expect([mockCompared.at(-1), mockPanels[0]!.sent.at(-1)?.comparedWith]).toMatchObject([{ branch: "refs/tags/v1" }, { choice: "branch", branch: "v1", isTag: true, current: "mine" }]);
+      await repository.git("checkout", "-q", "v1");
+      panel.bundleChanged(root);
+      await until(() => mockCompared.length === 2 && lastState() === "compared");
+      const { comparedWith } = mockPanels[0]!.sent.at(-1)!;
+      expect([mockCompared.at(-1), comparedWith]).toMatchObject([{ branch: "refs/heads/mine" }, { branch: "mine", detached: { name: "v1", isTag: true } }]);
+      expect(comparedWith).not.toHaveProperty("isTag");
+      expect(picked[root]?.ref).toBe("refs/tags/v1");
+    } finally {
+      await repository.git("checkout", "-q", "mine");
+      await repository.git("tag", "-d", "v1");
+      panel.dispose();
+    }
   });
 
   describe("shows what is ahead on the picked branch", () => {

@@ -12,6 +12,9 @@ export function checkedOut({ current, detached }: Pick<ComparedWith, "current" |
   return detached && { name: detached.name, kind: detached.isTag ? "tag" : "commit" };
 }
 
+/** The branch or tag it is compared with, or the one looked at. Nothing while none is known. */
+export const comparedName = ({ branch, isTag }: Pick<ComparedWith, "branch" | "isTag">): CheckedOut | undefined => (branch === undefined ? undefined : { name: branch, kind: isTag ? "tag" : "branch" });
+
 /** Where the old version is from, to stand after "compared with". */
 export function oldVersionWords({ choice, branch, leftIt, showsAhead, current, detached }: ComparedWith): string {
   if (showsAhead) return `the last commit shared with ${checkedOut({ current, detached })?.name ?? "yours"}`;

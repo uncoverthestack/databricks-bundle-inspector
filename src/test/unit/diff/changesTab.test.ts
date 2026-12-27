@@ -159,8 +159,8 @@ describe("which branch the changes are on, and which one they are compared with"
   test("both open a list, and pointed at, the second says from which commit", async () => {
     const { html, words } = await opened(text("raw"), text("raw_v2"), {}, picked);
     expect(words).toContain("You are on main Compared with example/work 1 change.");
-    expect(buttons(html)).toEqual(["main: switch to another branch", "example/work: compare with another branch"]);
-    expect(html).toContain('title="Compared with the last commit shared with example/work. Click to pick another branch."');
+    expect(buttons(html)).toEqual(["main: switch to another branch", "example/work: compare with another branch or tag"]);
+    expect(html).toContain('title="Compared with the last commit shared with example/work. Click to pick another branch or tag."');
   });
 
   test("what the other branch has is one line and a way to see it, with changes here or without", async () => {
@@ -182,7 +182,7 @@ describe("which branch the changes are on, and which one they are compared with"
     expect(words).toContain("You are on main Looking at example/work 1 change ahead.");
     expect(words).toContain("Check before this is deployed");
     expect(words).not.toContain("before you deploy");
-    expect(html).toContain('title="Compared with the last commit shared with main. Click to pick another branch."');
+    expect(html).toContain('title="Compared with the last commit shared with main. Click to pick another branch or tag."');
     expect(html).not.toContain("data-is-ahead");
     expect((await opened(text("raw"), text("raw"), {}, { ...rest, showsAhead: true })).words).toContain("No settings changed on example/work .");
     // Git hasn't said what is checked out.
@@ -198,18 +198,34 @@ describe("which branch the changes are on, and which one they are compared with"
     const { name } = detached;
     const none = await opened(text("raw"), text("raw"), {}, { ...rest, detached });
     expect(none.words).toContain(`You are on ${name} · no branch Compared with example/work No settings changed on ${name} . example/work is 5 commits ahead`);
-    expect(buttons(none.html)).toEqual([`${name}: switch to a branch`, "example/work: compare with another branch"]);
+    expect(buttons(none.html)).toEqual([`${name}: switch to a branch`, "example/work: compare with another branch or tag"]);
     // In the button, and in the sentence.
     expect(none.html.split(icon).length - 1).toBe(2);
     const { commitsAhead: ___, ...level } = rest;
     const ahead = await opened(text("raw"), text("raw_v2"), {}, { ...level, detached, showsAhead: true });
     expect(ahead.words).toContain(`Ahead on example/work , not on ${name} yet ‹ Back to your changes`);
-    expect(ahead.html).toContain(`title="Compared with the last commit shared with ${name}. Click to pick another branch."`);
+    expect(ahead.html).toContain(`title="Compared with the last commit shared with ${name}. Click to pick another branch or tag."`);
+  });
+
+  test("a picked tag has the icon of a tag wherever it is named, and a branch keeps its own", async () => {
+    const icons = (html: string) => [html.split("lucide-tag").length - 1, html.split("lucide-git-branch").length - 1];
+    const tag: ComparedWith = { ...picked, branch: "v1.0.1", isTag: true };
+    const none = await opened(text("raw"), text("raw"), {}, tag);
+    expect(none.words).toContain("You are on main Compared with v1.0.1 No settings changed on main . v1.0.1 is 5 commits ahead for this bundle.");
+    expect(buttons(none.html)).toEqual(["main: switch to another branch", "v1.0.1: compare with another branch or tag"]);
+    // Each once in its button and once in a sentence.
+    expect(icons(none.html)).toEqual([2, 2]);
+    const { commitsAhead: _, ...level } = tag;
+    const ahead = await opened(text("raw"), text("raw"), {}, { ...level, showsAhead: true });
+    expect(ahead.words).toContain("Ahead on v1.0.1 , not on main yet");
+    expect(ahead.words).toContain("No settings changed on v1.0.1 .");
+    // The strip, its button and the sentence; the branch in the strip and its button.
+    expect(icons(ahead.html)).toEqual([3, 2]);
   });
 
   test("the last commit is no branch, and before Git has answered nothing is made up", async () => {
     const last = await opened(text("raw"), text("raw_v2"), {}, { choice: "lastCommit", current: "main" });
-    expect([last.words.includes("You are on main Compared with your last commit 1 change."), buttons(last.html)]).toEqual([true, ["main: switch to another branch", "your last commit: compare with another branch"]]);
+    expect([last.words.includes("You are on main Compared with your last commit 1 change."), buttons(last.html)]).toEqual([true, ["main: switch to another branch", "your last commit: compare with another branch or tag"]]);
     const unknown = await opened(text("raw"), text("raw_v2"), {}, { choice: "start", branch: "main" });
     expect(unknown.words).not.toContain("You are on");
   });

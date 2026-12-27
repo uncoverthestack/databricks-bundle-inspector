@@ -1,6 +1,6 @@
 // @ts-check
 import { ChevronDown, GitBranch, GitCommitHorizontal, Tag } from "lucide-react";
-import { checkedOut, oldVersionWords } from "../../shared/comparedWith";
+import { checkedOut, comparedName, oldVersionWords } from "../../shared/comparedWith";
 import { useKeptFocus } from "../hooks/useKeptFocus";
 
 /** @typedef {import("../../shared/changesMessages").ComparedWith} ComparedWith */
@@ -12,7 +12,7 @@ const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent
 /** Leads to another view: as heavy as "and 3 more", so it isn't passed over beside plain text. */
 export const GO = `max-w-full rounded text-left text-[13px] font-medium text-link wrap-anywhere hover:text-link-active ${FOCUS}`;
 
-/** A branch in a sentence, or the tag or commit checked out instead. Its name can be any word: the icon says what it is. No frame, which is for the ones that can be clicked. @param {{ name: string, kind?: Kind }} props */
+/** A branch in a sentence, or a tag or commit. Its name can be any word: the icon says what it is. No frame, which is for the ones that can be clicked. @param {{ name: string, kind?: Kind }} props */
 export function BranchName({ name, kind = "branch" }) {
   const Icon = ICONS[kind];
   return (
@@ -55,16 +55,16 @@ function Pick({ words, kind, does, title, onClick, ...data }) {
 }
 
 /**
- * What the changes are on, a branch or else the tag or commit checked out, and which branch they
- * are compared with. Each opens VS Code's own list: one to check out another branch, one to compare
- * with another.
+ * What the changes are on, a branch or else the tag or commit checked out, and which branch or tag
+ * they are compared with. Each opens VS Code's own list: one to check out another branch, one to
+ * compare with another branch or tag.
  * @param {{ comparedWith: ComparedWith, onSwitch: () => void, onPick: () => void }} props
  */
 export function Branches({ comparedWith, onSwitch, onPick }) {
-  const { choice, branch, showsAhead } = comparedWith;
+  const { choice, showsAhead } = comparedWith;
   const on = checkedOut(comparedWith);
   const words = oldVersionWords(comparedWith);
-  const isBranch = choice !== "lastCommit" && branch !== undefined;
+  const other = choice === "lastCommit" ? undefined : comparedName(comparedWith);
   return (
     <dl className="my-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-1">
       {on && (
@@ -86,10 +86,10 @@ export function Branches({ comparedWith, onSwitch, onPick }) {
       <dt className="text-muted">{showsAhead ? "Looking at" : "Compared with"}</dt>
       <dd className="min-w-0">
         <Pick
-          words={isBranch ? branch : words}
-          kind={isBranch ? "branch" : undefined}
-          does="compare with another branch"
-          title={`Compared with ${words}. Click to pick another branch.`}
+          words={other?.name ?? words}
+          kind={other?.kind}
+          does="compare with another branch or tag"
+          title={`Compared with ${words}. Click to pick another branch or tag.`}
           onClick={onPick}
           data-compared-with={words}
         />
@@ -98,20 +98,20 @@ export function Branches({ comparedWith, onSwitch, onPick }) {
   );
 }
 
-/** Across the top while the tab shows what another branch has: whose changes these are, and the way back. @param {{ comparedWith: ComparedWith, onBack: () => void }} props */
+/** Across the top while the tab shows what another branch or tag has: whose changes these are, and the way back. @param {{ comparedWith: ComparedWith, onBack: () => void }} props */
 export function AheadStrip({ comparedWith, onBack }) {
   const back = useKeptFocus();
-  const name = comparedWith.branch ?? "another branch";
+  const other = comparedName(comparedWith) ?? { name: "another branch", kind: "branch" };
   const on = checkedOut(comparedWith);
   return (
     <div data-ahead-strip className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-hover px-4 py-2 text-[13px] text-fg">
       <span role="status" className="min-w-0 max-w-full">
         Ahead on{" "}
         {on === undefined ? (
-          <BranchName name={name} />
+          <BranchName {...other} />
         ) : (
           <>
-            <LastBranchName name={name} mark="," /> not on <BranchName {...on} /> yet
+            <LastBranchName {...other} mark="," /> not on <BranchName {...on} /> yet
           </>
         )}
       </span>

@@ -19,7 +19,7 @@ import {
   noPrograms,
   oldFile,
   onPickedBranch,
-  otherBranches,
+  otherBranches, otherTags,
   readOldFiles,
   repositoryRoot,
   startingPoint,
@@ -75,6 +75,7 @@ async function makeOriginal(): Promise<string> {
   await repository.commit({ "b.py": "1\n" });
   await sign(repository);
   await repository.git("branch", "other");
+  await repository.git("tag", "-a", "v1", "-m", "v1");
   await repository.git("checkout", "-qb", "feat");
   await repository.commit({ "databricks.yml": "a: 2\n" });
   await sign(repository);
@@ -109,6 +110,8 @@ async function askEverything({ root }: GitRepository): Promise<void> {
   const [other] = await otherBranches(root);
   await aheadOn(root, other!);
   await onPickedBranch(root, other!);
+  await otherTags(root);
+  await onPickedBranch(root, { name: "v1", ref: "refs/tags/v1" });
   await gitChangePlaces(root);
   await oldFile(root, commit, "databricks.yml");
   await readOldFiles(root, commit, "", temp);

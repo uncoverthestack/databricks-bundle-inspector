@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, jest, test } from "@jest/globals
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { aheadOn, branchStart, gitChangePlaces, oldFile, onPickedBranch, otherBranches, readOldFiles, startingPoint, writeOldFiles } from "../../../bundle/diff/gitVersions.js";
+import { aheadOn, branchStart, gitChangePlaces, oldFile, onPickedBranch, otherBranches, otherTags, readOldFiles, startingPoint, writeOldFiles } from "../../../bundle/diff/gitVersions.js";
 import { GitRepository, useEmptyGitSettings } from "../../gitRepository.js";
 
 /** What the Bundle Changes tab asks Git, on real repositories. The comparison's own questions are in `compareWithGit.test.ts`. */
@@ -273,6 +273,93 @@ describe("the other branches", () => {
 
   test("none in a repository with one", async () => {
     expect(await otherBranches((await create()).root)).toEqual([]);
+  });
+});
+
+describe("the tags to pick from", () => {
+  const names = async (folder: string) => (await otherTags(folder)).map(({ name }) => name);
+
+  test("every one on a commit, the newest first, and never among the branches", async () => {
+    const repository = await create();
+    expect([await otherTags(repository.root), (await branchStart(repository.root)).hasTags]).toEqual([[], undefined]);
+    const at = async (day: number, ...args: string[]) => {
+      repository.date = `2026-01-0${day}T00:00:00Z`;
+      await repository.git(...args);
+      repository.date = undefined;
+    };
+    await at(1, "commit", "-q", "--allow-empty", "-m", "one");
+    await at(3, "tag", "-a", "shop/v2", "-m", "Shop");
+    // Made at one time, as a release of several packages is: by number, not by letter.
+    for (const name of ["v1.9.0", "v1.10.0"]) await at(2, "tag", "-a", name, "-m", name);
+    await repository.git("tag", "plain");
+    // A signing key, and a folder, have no bundle in them.
+    await repository.git("tag", "key", await repository.git("rev-parse", "HEAD:a.yml"));
+    await repository.git("tag", "-a", "noted-key", "-m", "Key", await repository.git("rev-parse", "HEAD:a.yml"));
+    await repository.git("tag", "folder", await repository.git("rev-parse", "HEAD^{tree}"));
+    expect(await otherTags(repository.root)).toEqual(["shop/v2", "v1.10.0", "v1.9.0", "plain"].map((name) => ({ name, ref: `refs/tags/${name}` })));
+    expect(await otherBranches(repository.root)).toEqual([]);
+    expect(await branchStart(repository.root)).toEqual({ current: "main", leftIt: false, isLastCommit: true, others: [], hasTags: true });
+  });
+
+  test("not the one checked out, but the others on that commit, and all of them on a branch", async () => {
+    const repository = await create();
+    for (const name of ["v1", "v2"]) await repository.git("tag", name);
+    expect((await names(repository.root)).sort()).toEqual(["v1", "v2"]);
+    await repository.git("checkout", "-q", "v1");
+    expect(await names(repository.root)).toEqual(["v2"]);
+    // From one to the other on the same commit, Git itself still says it is on the first.
+    await repository.git("checkout", "-q", "main");
+    await repository.git("checkout", "-q", "v2");
+    expect(await names(repository.root)).toEqual(["v1"]);
+  });
+});
+
+describe("a picked tag", () => {
+  const tag = (name: string, on?: string) => ({ name, ref: `refs/tags/${name}`, ...(on !== undefined ? { on } : {}) });
+
+  test.each([["plain", []], ["annotated", ["-a", "-m", "Release"]]])("that is %s is a commit to start from, and can be ahead", async (_, how) => {
+    const repository = await create();
+    const first = await repository.git("rev-parse", "HEAD");
+    await repository.git("tag", ...how, "v1");
+    await repository.commit({ "a.yml": "a: 2\n" });
+    const second = await repository.git("rev-parse", "HEAD");
+    await repository.git("tag", ...how, "v2");
+    expect(await startingPoint(repository.root, "refs/tags/v1")).toEqual({ branch: "refs/tags/v1", commit: first });
+    expect(await aheadOn(repository.root, tag("v1"))).toBeUndefined();
+    await repository.git("checkout", "-q", "v1");
+    expect(await startingPoint(repository.root, "refs/tags/v2")).toEqual({ branch: "refs/tags/v2", commit: first });
+    expect(await aheadOn(repository.root, tag("v2"))).toEqual({ commits: 1, from: first, to: second });
+  });
+
+  test("trades places with the branch before it once it is checked out itself, and only then", async () => {
+    const repository = await create();
+    for (const name of ["v1", "same"]) await repository.git("tag", name);
+    const other = async (name: string, on?: string) => {
+      const onPicked = await onPickedBranch(repository.root, tag(name, on));
+      return onPicked ? (onPicked.cameFrom?.ref ?? "none") : "not on it";
+    };
+    // The branch is on the tag's commit, but it is the branch that is checked out.
+    expect([await other("v1"), await other("v1", "main")]).toEqual(["not on it", "not on it"]);
+    await repository.git("checkout", "-q", "v1");
+    expect([await other("v1"), await other("v1", "main"), await other("same")]).toEqual(["refs/heads/main", "refs/heads/main", "not on it"]);
+    await repository.git("checkout", "-q", "main");
+    await repository.git("checkout", "-q", "same");
+    expect([await other("v1"), await other("same")]).toEqual(["not on it", "refs/heads/main"]);
+    await repository.commit({ "a.yml": "a: 2\n" });
+    expect([await other("v1"), await other("same")]).toEqual(["not on it", "not on it"]);
+    await repository.git("checkout", "-q", "v1");
+    await repository.git("branch", "-D", "main");
+    expect(await other("v1")).toBe("none");
+  });
+
+  test("with the name of a branch is not that branch, checked out or not", async () => {
+    const repository = await create();
+    const first = await repository.git("rev-parse", "HEAD");
+    await repository.git("tag", "main");
+    await repository.commit({ "a.yml": "a: 2\n" });
+    expect(await otherTags(repository.root)).toEqual([{ name: "main", ref: "refs/tags/main" }]);
+    expect(await onPickedBranch(repository.root, tag("main", "work"))).toBeUndefined();
+    expect((await startingPoint(repository.root, "refs/tags/main")).commit).toBe(first);
   });
 });
 

@@ -12,7 +12,7 @@ const BUTTON =
 /** @param {ChangesMessage["comparedWith"]} comparedWith @returns {Record<CompareChoice, string>} */
 const offerWords = ({ startBranch }) => ({
   start: `Compare with ${startBranch}`,
-  branch: "Another branch…",
+  branch: "Another branch or tag…",
   lastCommit: "Last commit",
 });
 

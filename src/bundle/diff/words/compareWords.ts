@@ -65,7 +65,7 @@ export function cannotCompareWords(reason: CannotCompare, comparedWith: Compared
         return { title: "Pick a branch to compare with.", next, offers: others, branches: comparedWith.others ?? [] };
       }
       return {
-        title: reason.branch === undefined ? "No branch to compare with was found." : `Branch ${reason.branch} was not found.`,
+        title: reason.branch === undefined ? "No branch to compare with was found." : `${comparedWith.isTag ? "Tag" : "Branch"} ${reason.branch} was not found.`,
         next: "Pick what to compare with.",
         offers: others,
         branches: comparedWith.others ?? [],
