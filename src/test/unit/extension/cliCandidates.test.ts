@@ -9,6 +9,7 @@ import {
   moreCliCandidates,
   parseRegQueryPath,
   pathEntries,
+  programOnPath,
   projectFolders,
   storedWindowsPath,
   WINDOWS_PATH_KEYS,
@@ -238,6 +239,34 @@ describe("PATH folders that come with a project are never searched", () => {
 
   test("a folder only named like node_modules is kept", () => {
     expect(pathEntries("/opt/node_modules_tools/bin", "linux")).toEqual(["/opt/node_modules_tools/bin"]);
+  });
+});
+
+describe("programOnPath", () => {
+  const files = ["C:\\work\\tools\\git.exe", "C:\\Users\\me\\scoop\\shims\\git.exe", "C:\\Program Files\\Git\\cmd\\git.exe"];
+  const pathValue = files.map((file) => path.win32.dirname(file)).join(";");
+  const git = (overrides: Parameters<typeof machine>[0]) => programOnPath("git", "C:\\Users\\me", machine({ files, pathValue, ...overrides }));
+
+  test("the first one, never one in an open folder", () => {
+    expect(git({})).toBe(files[0]);
+    expect(git({ workspaceFolders: () => ["c:\\Work"] })).toBe(files[1]);
+    expect(git({ workspaceFolders: () => ["C:\\work", "C:\\Users\\me\\scoop"] })).toBe(files[2]);
+  });
+
+  test("with the whole home folder open, one installed there counts", () => {
+    expect(git({ workspaceFolders: () => ["C:\\work", "C:\\Users\\me"] })).toBe(files[1]);
+    expect(git({ workspaceFolders: () => ["C:\\"] })).toBe(files[0]);
+  });
+
+  test("none when there is only a script, or one where the program would run", () => {
+    expect(git({ files: ["C:\\work\\tools\\git.cmd", "C:\\work\\tools\\git"] })).toBeUndefined();
+    expect(git({ pathValue: ".;;tools", files: ["git.exe", ".\\git.exe", "tools\\git.exe"] })).toBeUndefined();
+    expect(git({ pathValue: undefined })).toBeUndefined();
+  });
+
+  test("on macOS and Linux, one that can't be run is passed over", () => {
+    const lookup = machine({ platform: "linux", pathValue: "/a:/usr/bin", files: ["/a/git", "/usr/bin/git"], canRun: (file) => file !== "/a/git" });
+    expect(programOnPath("git", "/home/me", lookup)).toBe("/usr/bin/git");
   });
 });
 

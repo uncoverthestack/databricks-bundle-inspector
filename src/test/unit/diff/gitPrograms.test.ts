@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, jest, test } from "@jest/globals";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, mkdtemp, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, cp, mkdir, mkdtemp, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -20,6 +21,7 @@ import {
   onPickedBranch,
   otherBranches,
   readOldFiles,
+  repositoryRoot,
   startingPoint,
   trackedOffLimits,
   untrackedOffLimits,
@@ -58,9 +60,10 @@ async function sign(repository: GitRepository): Promise<void> {
   await repository.git("update-ref", "-m", "commit: signed", "HEAD", await repository.git("hash-object", "-t", "commit", "-w", "--no-filters", slashes(signed)));
 }
 
-/** A repository on the branch `feat` with work of its own, and a program that only leaves a mark. */
-async function prepare() {
-  const place = path.join(folder, String(made++));
+/** A repository on the branch `feat` with work of its own, made once: each test gets a copy. */
+let original: Promise<string> | undefined;
+async function makeOriginal(): Promise<string> {
+  const place = path.join(folder, "original");
   const library = await GitRepository.create(path.join(place, "library"), { "a.py": "1\n", "b.sql": "1\n", ".gitattributes": "*.py filter=own\n" });
   const repository = await GitRepository.create(path.join(place, "me"), { "databricks.yml": "a: 1\n", "a.py": "1\n", "same.py": "1\n", ".gitattributes": "*.py filter=mine diff=mine\n" });
   await repository.git("submodule", "add", "-q", library.url, "sub");
@@ -75,6 +78,14 @@ async function prepare() {
   await repository.git("checkout", "-qb", "feat");
   await repository.commit({ "databricks.yml": "a: 2\n" });
   await sign(repository);
+  return place;
+}
+
+/** A copy of that repository, and a program that only leaves a mark. */
+async function prepare() {
+  const place = path.join(folder, String(made++));
+  await cp(await (original ??= makeOriginal()), place, { recursive: true });
+  const repository = new GitRepository(path.join(place, "me"));
 
   const mark = path.join(place, "started");
   const program = slashes(path.join(place, "program"));
@@ -191,6 +202,29 @@ describe("a program the repository's settings name is not started", () => {
     await repository.gitMayStop("diff", "HEAD");
     expect(hasStarted()).toBe(true);
   });
+});
+
+test("a program called git that came with the repository is not run", async () => {
+  const { repository, program, hasStarted } = await prepare();
+  const { root } = repository;
+  const before = process.env.PATH;
+  // Windows looks in the folder it runs in by itself, other systems when PATH says so.
+  if (process.platform === "win32") await copyFile(path.join(process.env.SystemRoot!, "System32", "whoami.exe"), path.join(root, "git.exe"));
+  else {
+    await copyFile(program, path.join(root, "git"));
+    process.env.PATH = `.:${before}`;
+  }
+  try {
+    expect(await repositoryRoot(root)).toBe(root);
+    expect(hasStarted()).toBe(false);
+    // Run by its name, it is the one that starts, so the lines above can fail. In a process of its own: a
+    // variable can keep Windows from looking there, and it counts as it was when the process started.
+    const { NoDefaultCurrentDirectoryInExePath: _, ...env } = process.env;
+    const byName = 'process.stdout.write(String(require("child_process").spawnSync("git", ["--version"]).stdout))';
+    expect(spawnSync(process.execPath, ["-e", byName], { cwd: root, env, encoding: "utf8" })).toMatchObject({ status: 0, stdout: expect.not.stringContaining("git version") });
+  } finally {
+    process.env.PATH = before;
+  }
 });
 
 test("the names in the settings, each switched off once, and what isn't a program left alone", async () => {

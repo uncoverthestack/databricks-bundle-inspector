@@ -122,6 +122,21 @@ export function cliOnPath(lookup: CliLookupEnvironment): string | undefined {
   return fileRunByName(lookupPathFiles(lookup), lookup.platform, lookup.canRun ?? isExecutable);
 }
 
+/**
+ * The program that running `name` starts, by its full path, and never one that came with a project:
+ * see {@link pathEntries}. A workspace that holds the whole home folder is no project, and what is on
+ * PATH there was installed by the user.
+ */
+export function programOnPath(name: string, home: string, lookup: CliLookupEnvironment = realLookupEnvironment()): string | undefined {
+  const { platform, pathValue } = lookup;
+  const join = platform === "win32" ? path.win32.join : path.posix.join;
+  const projects = (lookup.workspaceFolders?.() ?? []).flatMap((folder) => projectFolders(folder, home, platform));
+  const canRun = platform === "win32" ? () => true : (lookup.canRun ?? isExecutable);
+  return pathEntries(pathValue, platform, projects)
+    .map((entry) => join(entry, platform === "win32" ? `${name}.exe` : name))
+    .find((file) => lookup.isFile(file) && canRun(file));
+}
+
 function isExecutable(file: string): boolean {
   try {
     accessSync(file, constants.X_OK);
