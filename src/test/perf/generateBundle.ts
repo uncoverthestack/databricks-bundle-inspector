@@ -5,6 +5,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { BundleGraph } from "../../bundle/graph/bundleGraph.js";
 
 export interface BundleSize {
   jobs: number;
@@ -44,13 +45,16 @@ export function expectedCounts({ jobs, tasksPerJob }: BundleSize): { tasks: numb
   return {
     // Each job also has a condition, the task behind it and a for-each; each pipeline is run by one task.
     tasks: jobs * (tasksPerJob + 3) + runJobs + pipelines,
-    // Tables the SQL pipeline files create: all of the first pipeline's, and the two in three
-    // that are SQL in the others. No finding comes from those, so the run counts them.
-    datasets: TABLES_PER_PIPELINE + (pipelines - 1) * (TABLES_PER_PIPELINE - Math.floor(TABLES_PER_PIPELINE / 3)),
+    // Each pipeline file creates one table, in SQL or Python. No finding comes from those, so the run counts them.
+    datasets: pipelines * TABLES_PER_PIPELINE,
     pythonSecrets: (pipelines - 1) * Math.floor(TABLES_PER_PIPELINE / 3),
     findings: Object.fromEntries(Object.entries(findings).filter(([, count]) => count > 0)),
   };
 }
+
+/** The tables and views the pipelines' files create, as the data flow page counts them. */
+export const datasetsIn = ({ nodes }: BundleGraph): number =>
+  nodes.reduce((sum, { pipelineDataFlow }) => sum + (pipelineDataFlow?.nodes.filter(({ kind }) => kind !== "outside" && kind !== "files").length ?? 0), 0);
 
 export function generateBundle(root: string, size: BundleSize): void {
   const write = (file: string, lines: string[]) => {

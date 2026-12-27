@@ -17,7 +17,7 @@ import { inspectorFindings } from "../../bundle/inspectBundle.js";
 import { validateBundle } from "../../bundle/validateBundle.js";
 import { privateBundleTempDir } from "../../databricksCli/restrictedExecution.js";
 import { verifyCliPath } from "../../databricksCli/validateDatabricksCli.js";
-import { DEFAULT_SIZE, expectedCounts, generateBundle } from "./generateBundle.js";
+import { datasetsIn, DEFAULT_SIZE, expectedCounts, generateBundle } from "./generateBundle.js";
 import { median, recordRow, report, type Measurement, type Sample } from "./summary.js";
 
 const RECORD_FILE = "docs/performance.md";
@@ -79,7 +79,7 @@ async function child(folder: string): Promise<void> {
     findings: first.issues.length,
     pythonSecrets: first.graph.edges.filter((edge) => edge.source.startsWith("resources.pipelines.") && String(edge.data?.file).endsWith(".py")).length,
     byCode: countsOf(first.issues),
-    datasets: first.graph.nodes.reduce((sum, node) => sum + (node.pipelineDataFlow?.nodes.filter((n) => n.kind !== "outside" && n.kind !== "files").length ?? 0), 0),
+    datasets: datasetsIn(first.graph),
   };
   // The last line: the checks log to the console as they go.
   process.stdout.write(`\n${JSON.stringify(run)}`);
