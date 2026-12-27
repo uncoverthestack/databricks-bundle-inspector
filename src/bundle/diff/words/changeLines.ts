@@ -225,12 +225,67 @@ export function targetParts(more: readonly MoreInTarget[], most: number, isAhead
   return [...groups.values()].flatMap(({ targets, words, lines }) => part(`${targets.length === 1 ? "Target" : "Targets"} ${listed(targets.map(clean))}: ${words}`, lines, most));
 }
 
-/** What wasn't compared, with the files to look at. */
-export function noteLines(notes: readonly NotComparedNote[], most: number): string[] {
+type NoteFile = NotComparedNote["files"][number];
+/** Up to this many, files read well inside a sentence. */
+const FEW_FILES = 5;
+
+/** The files below the name of their folder, which is empty for the bundle folder itself. Both by name. */
+function byFolder(files: readonly NoteFile[]): [string, NoteFile[]][] {
+  const folders = new Map<string, NoteFile[]>();
+  for (const file of [...files].sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const folder = file.name.slice(0, Math.max(0, file.name.lastIndexOf("/")));
+    const list = folders.get(folder);
+    if (list) list.push(file);
+    else folders.set(folder, [file]);
+  }
+  return [...folders].sort(([a], [b]) => (a < b ? -1 : 1));
+}
+
+/** Such as `(new)`, to stand behind the name of a file. */
+const fileNote = ({ change, lines }: NoteFile): string => (change === "added" ? " (new)" : lines ? ` (${lineWords(lines)})` : "");
+
+/** Such as `41 in tests, 20 in src and 4 more folders`, with the most files first. */
+function folderCounts(files: readonly NoteFile[]): string {
+  const folders = byFolder(files).sort(([, a], [, b]) => b.length - a.length);
+  const shown = folders.length > MOST_NAMES + 1 ? folders.slice(0, MOST_NAMES) : folders;
+  const names = shown.map(([folder, list]) => `${list.length} in ${folder === "" ? "the bundle folder" : clean(folder)}`);
+  return listed([...names, ...(shown.length < folders.length ? [`${folders.length - shown.length} more folders`] : [])]);
+}
+
+/**
+ * Every file on a line of its own, folded away. The names are code: at the start of a line,
+ * `1. load.py` would be a list and `# load.py` a title.
+ */
+function foldedFiles(files: readonly NoteFile[]): string[] {
+  const folders = byFolder(files);
+  return [
+    `  <details><summary>Show the ${files.length} files, in ${plural(folders.length, "folder")}</summary>`,
+    "",
+    ...folders.flatMap(([folder, list]) => {
+      const counts = (["added", "changed", "removed"] as const).flatMap((kind) => {
+        const count = list.filter(({ change = "changed" }) => change === kind).length;
+        return count > 0 ? [`${count} ${kind === "added" ? "new" : kind}`] : [];
+      });
+      return [
+        `  - ${folder === "" ? "Bundle folder" : code(cut(folder))}: ${counts.join(", ")}`,
+        ...list.map((file) => {
+          const name = code(cut(file.name.slice(folder === "" ? 0 : folder.length + 1)));
+          return `    - ${file.change === "removed" ? `~~${name}~~` : name}${fileNote(file)}`;
+        }),
+      ];
+    }),
+    "",
+    "  </details>",
+  ];
+}
+
+/** What wasn't compared, with the files to look at. More than a few are counted by folder, or listed in a fold. */
+export function noteLines(notes: readonly NotComparedNote[], longLists: "counted" | "folded"): string[] {
   return notes.map(({ text, files, location }) => {
-    const names = files.map(({ name, change, lines }) => `${change === "removed" ? `~~${clean(name)}~~` : clean(name)}${change === "added" ? " (new)" : lines ? ` (${lineWords(lines)})` : ""}`);
-    const shown = names.length > most ? `${names.slice(0, most).join(", ")} and ${names.length - most} more` : names.join(", ");
-    return `- ${cleanSentence(text)}${writtenAt(location ? { location } : {})}${shown ? ` ${shown}` : ""}`;
+    const at = writtenAt(location ? { location } : {});
+    if (files.length > FEW_FILES && longLists === "folded") return [`- ${cleanSentence(text.replace(/:$/, "."))}${at}`, ...foldedFiles(files)].join("\n");
+    const names = files.length > FEW_FILES ? folderCounts(files) : files.map((file) => `${file.change === "removed" ? `~~${clean(file.name)}~~` : clean(file.name)}${fileNote(file)}`).join(", ");
+    return `- ${cleanSentence(text)}${at}${names ? ` ${names}` : ""}`;
   });
 }
 

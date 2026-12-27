@@ -57,7 +57,7 @@ export function changesAsText(view: ChangesInView): string {
         ...[...byOwner.values()].flatMap((list) => resourceBullet(list, telling)),
       ], every),
       ...targetParts(more, every, onBranch !== undefined),
-      ...part("Not compared", noteLines(notes, every), every),
+      ...part("Not compared", noteLines(notes, "counted"), every),
     ],
     LONGEST_TEXT - lengthOf([head]) - 100,
   );

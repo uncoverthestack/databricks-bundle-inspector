@@ -149,7 +149,7 @@ It compares the files on your disk, saved but not necessarily committed, with wh
 
 A bundle you moved to another folder on your branch isn't compared. The tab says where it may have moved from, so check for resources you removed: by default a deploy goes by the bundle's name, not its folder in the repository, and may delete them.
 
-What couldn't be compared is listed at the end of the panel, such as resources defined in Python. Code files that changed and that no resource names, such as a module your notebooks import, are listed there too: the tab doesn't follow imports, so it can't say which task uses them. A job with a `git_source` runs the files in that repository, so changes to files here aren't marked on it. It needs Git and Databricks CLI `v1.26.0` or newer.
+What couldn't be compared is listed at the end of the panel, such as resources defined in Python. Code files that changed and that no resource names, such as a module your notebooks import, are listed there too: the tab doesn't follow imports, so it can't say which task uses them. In a copied text, more than five are counted by folder (**Short summary**) or listed by folder in a fold (**Full report**). A job with a `git_source` runs the files in that repository, so changes to files here aren't marked on it. It needs Git and Databricks CLI `v1.26.0` or newer.
 
 Git has no record of where a colleague's branch started when you only checked it out. If it was made from `develop` and there is also a `main`, pick `develop` in the first menu, or other people's work on `develop` shows as well.
 

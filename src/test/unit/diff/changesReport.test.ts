@@ -183,6 +183,95 @@ targets: { dev: {}, prod: { variables: { catalog: ${catalog} }, resources: { job
     expect(all).toContain("The report was too long and stops here.");
   });
 
+  describe("many changed code files that no resource names (#1307)", () => {
+    const same = bundle("jobs: { a: { name: a } }");
+    const changed = (...files: string[]): ChangedFile[] => files.map((file) => ({ file, change: "changed", lines: { added: 1, removed: 2 } }));
+    const foldsIn = (text: string) => [text.match(/<details/g)?.length ?? 0, text.match(/<\/details>/g)?.length ?? 0];
+
+    test("every file is in a closed fold, below its folder", async () => {
+      const files: ChangedFile[] = [
+        ...changed("setup.py", "src/shop/b.py"),
+        { file: "src/shop/a.py", change: "added", lines: { added: 9, removed: 0 } },
+        { file: "src/shop/old.py", change: "removed", lines: { added: 0, removed: 4 } },
+        { file: "src/x.sql", change: "changed" },
+        { file: "tests/a_test.py", change: "added" },
+      ];
+      expect(await report(same, same, files)).toContain(`**Not compared**
+
+- 6 code files changed that no resource names. Code that runs may still use them.
+  <details><summary>Show the 6 files, in 4 folders</summary>
+
+  - Bundle folder: 1 changed
+    - \`setup.py\` (1 line added, 2 removed)
+  - \`src\`: 1 changed
+    - \`x.sql\`
+  - \`src/shop\`: 1 new, 1 changed, 1 removed
+    - \`a.py\` (new)
+    - \`b.py\` (1 line added, 2 removed)
+    - ~~\`old.py\`~~ (4 lines removed)
+  - \`tests\`: 1 new
+    - \`a_test.py\` (new)
+
+  </details>
+
+<sub>`);
+    });
+
+    test("up to five stay in the sentence", async () => {
+      const text = await report(same, same, changed("a.py", "b.py", "c.py", "d.py", "lib/e.py"));
+      expect(linesWith(text, "code files")).toEqual(["- 5 code files changed that no resource names. Code that runs may still use them: " + ["a.py", "b.py", "c.py", "d.py", "lib/e.py"].map((name) => `${name} (1 line added, 2 removed)`).join(", ")]);
+      expect(foldsIn(text)).toEqual([0, 0]);
+    });
+
+    test("none is left out, however many there are in however many folders", async () => {
+      const names = Array.from({ length: 300 }, (_, index) => `d${index % 60}/f${index}.py`);
+      const text = await report(same, same, changed(...names));
+      expect(names.filter((name) => !text.includes(`\`${name.split("/")[1]!}\``))).toEqual([]);
+      expect(text).not.toMatch(/and \d+ more/);
+    });
+
+    test("a name that Markdown would read as a list, a title or a link stays a name", async () => {
+      const names = ["1. load.py", "# title.py", "- dash.py", "+ plus.py", "@someone.py", "a`b.py", "</details>.py", "[a](b).py"];
+      const lines = linesWith(neutraliseCommands(await report(same, same, changed(...names))), "    - ");
+      expect(lines).toHaveLength(names.length);
+      for (const line of lines) expect(line).toMatch(/^ {4}- (`+)( ?).+\2\1 \(1 line added, 2 removed\)$/);
+    });
+
+    test("without room for them they are counted, and what changed in a resource stays", async () => {
+      const name = (index: number) => `src/part_${index % 14}/${"x".repeat(60)}${index}.py`;
+      const at = (value: number) => bundle(job([task("load", `max_retries: ${value}, timeout_seconds: ${value}`)]));
+      const text = await report(at(1), at(2), changed(...Array.from({ length: 1400 }, (_, index) => name(index))));
+      expect(text.length).toBeLessThanOrEqual(LONGEST_TEXT);
+      expect(linesWith(text, "code files")).toEqual([expect.stringMatching(/^- 1400 code files changed that no resource names\. Code that runs may still use them: 100 in src\/part_0, .*, 100 in src\/part_\d+ and 4 more folders$/)]);
+      expect(text).toContain("- task load: max_retries changed: ~~1~~ → 2");
+      expect(text).not.toMatch(/left out|stops here/);
+      expect(foldsIn(text)).toEqual([1, 1]);
+    });
+
+    test("the lists of several bundles share the room: those that fit are whole, the others counted", async () => {
+      const one = await compared(same, same, changed(...Array.from({ length: 600 }, (_, index) => `src/file_${index}.py`)), { path: "x" });
+      const text = written(one, one, one, one);
+      expect(text.length).toBeLessThanOrEqual(LONGEST_TEXT);
+      expect(foldsIn(text)).toEqual([2, 2]);
+      expect(linesWith(text, "    - `file_")).toHaveLength(1200);
+      expect(linesWith(text, "still use them: 600 in src")).toHaveLength(2);
+      expect(text).not.toContain("stops here");
+    });
+
+    test("in every length of report each fold is closed, and the last line is there", async () => {
+      const at = (value: string) => bundle(`jobs: { ${Array.from({ length: 6 }, (_, index) => `j${index}: { tasks: [${Array.from({ length: 12 }, (__, key) => task(`t${key}`, `description: ${value}${index}${key}${"x".repeat(120)}`)).join(", ")}] }`).join(", ")} }`);
+      for (const count of [6, 100, 400, 700, 1000]) {
+        const one = await compared(at("a"), at("b"), changed(...Array.from({ length: count }, (_, index) => `src/p${index % 9}/file_${index}.py`)), { path: "x" });
+        for (const bundles of [1, 2, 5, 40]) {
+          const text = written(...Array.from({ length: bundles }, () => one));
+          const [opened, closed] = foldsIn(text);
+          expect({ count, bundles, fits: text.length <= LONGEST_TEXT, unclosed: opened! - closed! }).toEqual({ count, bundles, fits: true, unclosed: 0 });
+          expect(text).toMatch(/\n<sub>Values are shown .*<\/sub>\n$/);
+        }
+      }
+    }, 60_000);
+  });
+
   test("bundles without changes are named on one line, and one that can't be compared says why", async () => {
     const same = bundle("jobs: { a: { name: a } }");
     const quiet = (path: string) => compared(same, same, [], { path });

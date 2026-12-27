@@ -2,6 +2,7 @@ import { describe, expect, test } from "@jest/globals";
 import type { ChangedFile } from "../../../bundle/diff/bundleDiff.js";
 import { clean, LONGEST_TEXT, moreWords } from "../../../bundle/diff/words/changeLines.js";
 import { changesMarkdown } from "../../../bundle/diff/words/changesMarkdown.js";
+import { notComparedNotes } from "../../../bundle/diff/words/compareWords.js";
 import { moreOfKind, ofKind } from "../../../webview/lib/changesView.js";
 import { changedBundle, copiedLines, copiedText } from "../../changedBundle.js";
 
@@ -112,6 +113,29 @@ test("a changed file that a deploy may not upload says so in both texts", async 
   const words = "task load: load.py changed, 2 lines added. A deploy may not upload it: a Git ignore rule leaves it out.";
   expect(copiedLines(changed)).toEqual(["**Changes**", `- **job nightly**: ${words}`]);
   expect(report(changed)).toContain(`| job nightly | ${words} |`);
+});
+
+describe("many changed code files in the short summary (#1307)", () => {
+  const text = jobs([task("load")]);
+  const lineFor = async (files: string[]) => {
+    const changed = await changedBundle(text, text, { changedFiles: files.map((file) => ({ file, change: "changed" as const })) });
+    return copiedLines(changed, { notes: notComparedNotes(changed.diff.notAnalyzed) }).filter((line) => line.includes("code file"));
+  };
+  const said = (count: number) => `- ${count} code files changed that no resource names. Code that runs may still use them:`;
+
+  test("are counted by folder, the most files first, and never folded", async () => {
+    expect(await lineFor(["setup.py", "lib/_a.py", "src/a.py", "src/b.py", "src/c.py", "_x/@y/a.py"])).toEqual([`${said(6)} 3 in src, 1 in the bundle folder, 1 in \\_x/@\u200by and 1 in lib`]);
+  });
+
+  test("all in one folder", async () => {
+    expect(await lineFor(Array.from({ length: 6 }, (_, index) => `src/${index}.py`))).toEqual([`${said(6)} 6 in src`]);
+  });
+
+  test("the folders past ten are counted, and never as one more", async () => {
+    const folders = (count: number) => Array.from({ length: count }, (_, index) => `d${index + 10}/a.py`);
+    expect((await lineFor(folders(11)))[0]).toMatch(/, 1 in d19 and 1 in d20$/);
+    expect((await lineFor(folders(12)))[0]).toMatch(/, 1 in d19 and 2 more folders$/);
+  });
 });
 
 describe("other targets", () => {
