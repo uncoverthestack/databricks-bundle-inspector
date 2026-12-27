@@ -4,6 +4,7 @@
  * Kept apart from the component so each rule has a unit test.
  */
 import { CHECKED_RESOURCE_GROUPS, type BundleOverview, type OverviewGroup, type OverviewItem, type OverviewLink } from "../../bundle/bundleOverview.js";
+import { listed } from "../../bundle/diff/words/changeWords.js";
 import { resourceGroupWords } from "../../shared/resourceGroupWords.js";
 
 /** Up to this many boxes, every line shows and no group is folded. Above it, lines show on demand. */
@@ -153,7 +154,7 @@ export function checkedSentence(item: OverviewItem): string {
   const parts = item.checkedParts ?? [];
   if (parts.length === 0) return "";
   const several = parts.length > 1 || parts[0] === "column names";
-  return `Only its ${parts.join(" and ")} ${several ? "are" : "is"} checked.`;
+  return `Only its ${listed(parts)} ${several ? "are" : "is"} checked.`;
 }
 
 /**

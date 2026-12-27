@@ -101,7 +101,7 @@ export const OTHER_GROUP: OverviewGroupDefinition = {
 };
 
 /** A setting the inspector checks, in the words its details use. */
-export type CheckedPart = "name" | "file" | "folder" | "column names" | "value";
+export type CheckedPart = "name" | "file" | "folder" | "column names" | "empty result setting" | "value";
 
 /**
  * Resource groups where only some settings are checked, and which (#1195). A resource says which of
@@ -110,7 +110,7 @@ export type CheckedPart = "name" | "file" | "folder" | "column names" | "value";
  */
 export const PARTLY_CHECKED_GROUPS: Readonly<Record<string, readonly CheckedPart[]>> = {
   dashboards: ["file"],
-  alerts: ["file", "column names"],
+  alerts: ["file", "column names", "empty result setting"],
   apps: ["name", "folder"],
   schemas: ["name"],
   volumes: ["name"],

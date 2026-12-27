@@ -1,0 +1,34 @@
+{
+  "check": "alert_empty_result_unknown",
+  "issue": 1250,
+  "mistake": "An alert sets `empty_result_state: UNKNOWN`, one of the values the bundle schema lists",
+  "happens": "Refused: \"contains UNKNOWN in evaluation empty result state\"",
+  "note": "docs/checks.md#alert_empty_result_unknown: only the exact word is refused, in the YAML or in the alert's own file.",
+  "tested": {
+    "cli": "1.33.0",
+    "date": "2026-12-27",
+    "runs": 2
+  },
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "contains UNKNOWN in evaluation empty result state"
+    },
+    "broken_file": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "contains UNKNOWN in evaluation empty result state"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_lowercase": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

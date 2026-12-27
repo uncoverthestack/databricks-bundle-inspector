@@ -50,7 +50,9 @@ import { findUnresolvedSettingVariables, type UnresolvedSettingVariable } from "
 import { findUnfilledReferences, type UnfilledReference } from "../referenceBrackets.js";
 import { findRejectedSettings, resourcesWithJudgedName, type RejectedSetting } from "../rejectedSettings.js";
 import { findLakebaseEndpointProblems, type LakebaseEndpointFinding } from "../lakebaseEndpointChecks.js";
+import { checkAlertEmptyResults, type AlertEmptyResultFinding } from "../alertEmptyResultChecks.js";
 import { checkedParts } from "../checkedParts.js";
+import { resourcePath } from "../resourcePathChecks.js";
 import { findResourceKeyProblems, type ResourceKeyFinding } from "../resourceKeys.js";
 import { findTargetOnlyJobs, findTargetOnlyResources, type TargetOnlyJob, type TargetOnlyResources } from "../targetOnlyJobs.js";
 import {
@@ -462,6 +464,8 @@ export interface BundleGraph {
   rejectedSettings?: RejectedSetting[];
   /** Lakebase endpoints deploy may refuse (#1251), for the issue list. */
   lakebaseEndpointFindings?: LakebaseEndpointFinding[];
+  /** Alerts deploy refuses for their empty result (#1250), for the issue list. */
+  alertEmptyResultFindings?: AlertEmptyResultFinding[];
   /** Variable references outside tasks that name no declared variable (#229), for the issue list. */
   unresolvedSettingVariables?: UnresolvedSettingVariable[];
   /** Bundle values in brackets the CLI doesn't fill in, such as `{{var.region}}` (see referenceBrackets.ts). */
@@ -1410,6 +1414,16 @@ export function extractResourceNodes(parsedBundle: ParsedBundleConfig): Resource
  * `cluster`, and `warehouse` nodes plus `references` and `uses` edges derived
  * from each task's local path and expression analysis.
  */
+/** A file's text, or nothing when it isn't there, can't be read or is over 1 MB. */
+function smallFileText(file: string): string | undefined {
+  try {
+    const stats = statSync(file);
+    return stats.isFile() && stats.size <= 1_000_000 ? readFileSync(file, "utf8") : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The bundle's files in the order the CLI loads them: its databricks.yml, then the
  * files `include` loaded. The CLI's `include` output is that file list, in that order.
@@ -1861,8 +1875,13 @@ async function buildBundleGraph(
   const settings = bundleSettings(bundleSource, { ...(bundleFile ? { file: bundleFile } : {}) });
   const targetOnlyResources = findTargetOnlyResources(cliOutput);
   const judgedNames = resourcesWithJudgedName(cliOutput, activeTarget);
+  const alertEmptyResults = checkAlertEmptyResults(cliOutput, sourceFiles, activeTarget, (key) => {
+    const node = nodeMap.get(`resources.alerts.${key}`);
+    const file = node && resourcePath(node)?.resolvedPath;
+    return file ? smallFileText(file) : undefined;
+  });
   for (const node of nodeMap.values()) {
-    const parts = checkedParts(node, judgedNames);
+    const parts = checkedParts(node, judgedNames, alertEmptyResults.judged);
     if (parts.length > 0) node.checkedParts = parts;
   }
   return {
@@ -1932,12 +1951,7 @@ async function buildBundleGraph(
           const { resolvedPath, exists } = resolveLocalPath(value, dirOf("jobs", jobKey), bundleRoot);
           if (resolvedPath) environmentPaths.push(resolvedPath);
           if (!resolvedPath || !exists) return undefined;
-          try {
-            const stats = statSync(resolvedPath);
-            return stats.isFile() && stats.size <= 1_000_000 ? readFileSync(resolvedPath, "utf8") : undefined;
-          } catch {
-            return undefined;
-          }
+          return smallFileText(resolvedPath);
         },
       }),
     ],
@@ -1946,6 +1960,7 @@ async function buildBundleGraph(
     resourceKeyFindings: findResourceKeyProblems(cliOutput, sourceFiles, options.cliVersion),
     rejectedSettings: findRejectedSettings(cliOutput, sourceFiles, activeTarget),
     lakebaseEndpointFindings: findLakebaseEndpointProblems(cliOutput, sourceFiles, activeTarget),
+    alertEmptyResultFindings: alertEmptyResults.findings,
     unresolvedSettingVariables: findUnresolvedSettingVariables(cliOutput, sourceFiles, activeTarget, options.cliVersion),
     unfilledReferences: findUnfilledReferences(cliOutput, sourceFiles, activeTarget),
     targetOnlyJobs: findTargetOnlyJobs(cliOutput, sourceIndex.keyLocationMaps),

@@ -163,6 +163,7 @@ export const CHECKS = {
   pipeline_schema_and_target: { family: "configuration", stops: "deploy" },
   serverless_pipeline_clusters: { family: "configuration", stops: "deploy" },
   read_write_endpoint_exists: { family: "configuration", stops: "deploy" },
+  alert_empty_result_unknown: { family: "configuration", stops: "deploy" },
   secret_value_not_variable: { family: "configuration", stops: "validate" },
   secret_variable_has_default: { family: "configuration", stops: "validate" },
   cli_diagnostic: { family: "configuration", stops: "cli" },
