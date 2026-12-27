@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { boxMark, changeAsText, changedFiles, changesOn, checksOf, countEdits, editedFirst, filesNamed, foldAlike, joinedWords, markOf, onlyWords, reachOf, resourceLines, scopeOf, tasksFirst, type PlacedChange } from "../../../bundle/diff/words/bundleChanges.js";
+import { boxMark, changeAsText, changedFiles, changesOn, checksOf, countEdits, editedFirst, filesNamed, foldAlike, joinedWords, markOf, onlyWords, reachOf, resourceLines, scopeOf, tasksFirst, type JoinedCheck, type PlacedChange } from "../../../bundle/diff/words/bundleChanges.js";
 import { settingAsText } from "../../../bundle/diff/words/bundleSettings.js";
 import { listed, plural, shortened, valueText } from "../../../bundle/diff/words/changeWords.js";
 import { goneSentence, resourceGroupWords } from "../../../webview/lib/overviewView.js";
@@ -171,7 +171,7 @@ describe("what to check before a deploy", () => {
     expect(added?.note).toBe("Same settings as raw.");
   });
 
-  test("a removed schema, catalog or managed volume says that what is in it goes too, and an external volume or a recreated schema doesn't", async () => {
+  test("a removed schema, catalog or managed volume says that what is in it goes too, an external volume doesn't, and a recreated schema loses what is in it", async () => {
     const both = `resources:
   catalogs: { sales: { name: sales } }
   schemas: { raw: { name: raw, catalog_name: main }, moved: { name: moved, catalog_name: one } }
@@ -189,8 +189,47 @@ ${TARGETS}`;
       managed: "The next deploy may delete this volume and everything in it.",
       external: "The next deploy may delete this volume.",
       unknown: "The next deploy may delete this volume.",
-      moved: "The next deploy may delete and recreate this schema.",
+      moved: "The next deploy may delete and recreate this schema. Everything in it may be lost.",
     });
+  });
+
+  test("a removed Lakebase project can be restored for some days, unless it is purged, and a branch or database can't", async () => {
+    const old = `resources:
+  postgres_projects:
+    kept: { project_id: kept }
+    unset: { project_id: unset, purge_on_delete: false }
+    purged: { project_id: purged, purge_on_delete: true }
+    unknown: { project_id: unknown, purge_on_delete: "\${var.not_declared}" }
+  postgres_branches: { dev: { branch_id: dev, parent: projects/shop } }
+  postgres_databases: { app: { database_id: app, parent: projects/shop/branches/production } }
+  postgres_roles: { owner: { role_id: owner, parent: projects/shop/branches/production } }
+${TARGETS}`;
+    const { changes } = await changedBundle(old, TARGETS);
+    const said = Object.fromEntries(changes.map(({ ownerKey, check }) => [ownerKey, check?.text]));
+    const restored = " Databricks keeps a deleted project for some days, so it can be restored.";
+    expect(said).toEqual({
+      kept: `The next deploy may delete this Postgres project and everything in it.${restored}`,
+      unset: `The next deploy may delete this Postgres project and everything in it.${restored}`,
+      purged: "The next deploy may delete this Postgres project and everything in it.",
+      unknown: "The next deploy may delete this Postgres project and everything in it.",
+      dev: "The next deploy may delete this Postgres branch and everything in it.",
+      app: "The next deploy may delete this Postgres database and everything in it.",
+      owner: "The next deploy may delete this Postgres role.",
+    });
+  });
+
+  test("one warning for several resources names only those that lose what is in them", async () => {
+    const version = (value: string) => `variables: { c: { default: ${value} } }
+resources:
+  schemas: { raw: { name: raw, catalog_name: "\${var.c}" } }
+  volumes:
+    managed: { name: managed, catalog_name: "\${var.c}", schema_name: s }
+    external: { name: external, catalog_name: "\${var.c}", schema_name: s, volume_type: EXTERNAL }
+  registered_models: { m: { name: m, catalog_name: "\${var.c}", schema_name: s } }
+${TARGETS}`;
+    const { changes } = await changedBundle(version("one"), version("two"));
+    const [joined] = checksOf(changes);
+    expect(joinedWords(joined as JoinedCheck)).toBe("The next deploy may delete and recreate 1 schema, 2 volumes and 1 registered model. Everything in the schema and 1 volume may be lost.");
   });
 
   test("a setting that is the old name alone gets the line to write there", async () => {
@@ -482,7 +521,7 @@ ${targets}
 
   test("one edited variable is one warning, with every resource by name", async () => {
     const { changes } = await changedBundle(bundle("shop"), bundle("store"));
-    expect(cards(changes)).toEqual(["The next deploy may delete and recreate 2 schemas (raw, clean) and 1 volume (files)."]);
+    expect(cards(changes)).toEqual(["The next deploy may delete and recreate 2 schemas (raw, clean) and 1 volume (files). Everything in them may be lost."]);
     const [joined] = checksOf(changes);
     expect(joined).toMatchObject({ boxes: { length: 3 }, variables: [{ name: "c", location: { line: 1 } }], isAlike: { words: true, values: true } });
     // Each box still says it for itself.
@@ -493,7 +532,7 @@ ${targets}
     const guarded = (name: string) => `${name}: { name: ${name}, catalog_name: "\${var.c}", lifecycle: { prevent_destroy: true } }`;
     const { changes } = await changedBundle(bundle("shop", { schemas: guarded("kept") }), bundle("store", { schemas: guarded("kept") }));
     expect(cards(changes).sort()).toEqual([
-      "The next deploy may delete and recreate 2 schemas (raw, clean) and 1 volume (files).",
+      "The next deploy may delete and recreate 2 schemas (raw, clean) and 1 volume (files). Everything in them may be lost.",
       "kept: The next deploy may stop: prevent_destroy protects this schema from being deleted and recreated.",
     ]);
     expect(boxMark(changes, changes, "resources.schemas.kept").tag).toBe("deploy may stop");
@@ -507,9 +546,9 @@ ${targets}
     const extra = (catalog: string) => ({ schemas: `mine: { name: mine, catalog_name: ${catalog} }\n    mixed: { name: mixed, catalog_name: "${catalog}\${var.c}" }` });
     const { changes } = await changedBundle(bundle("shop", extra("a")), bundle("store", extra("b")));
     expect(cards(changes).sort()).toEqual([
-      "The next deploy may delete and recreate 2 schemas (raw, clean) and 1 volume (files).",
-      "mine: The next deploy may delete and recreate this schema.",
-      "mixed: The next deploy may delete and recreate this schema.",
+      "The next deploy may delete and recreate 2 schemas (raw, clean) and 1 volume (files). Everything in them may be lost.",
+      "mine: The next deploy may delete and recreate this schema. Everything in it may be lost.",
+      "mixed: The next deploy may delete and recreate this schema. Everything in it may be lost.",
     ]);
   });
 
@@ -540,8 +579,8 @@ ${TARGETS}`;
     const own = "targets: { dev: {}, prod: { resources: { schemas: { raw: { catalog_name: fixed } } } } }";
     const { changes } = await changedBundle(bundle("shop", { targets: own }), bundle("store", { targets: own }));
     expect(cards(changes).sort()).toEqual([
-      "The next deploy may delete and recreate 1 schema (clean) and 1 volume (files).",
-      "raw: The next deploy may delete and recreate this schema.",
+      "The next deploy may delete and recreate 1 schema (clean) and 1 volume (files). Everything in them may be lost.",
+      "raw: The next deploy may delete and recreate this schema. Everything in it may be lost.",
     ]);
   });
 
@@ -551,7 +590,7 @@ resources: { volumes: { files: { name: files, schema_name: "\${var.v}", catalog_
 ${TARGETS}`;
     expect(cards((await changedBundle(text("a", ""), text("b", ""))).changes)).toHaveLength(2);
     const other = ', more: { name: more, schema_name: s, catalog_name: "\${var.v}" }';
-    expect(cards((await changedBundle(text("a", other), text("b", other))).changes)).toEqual(["The next deploy may delete and recreate 2 volumes (files, more)."]);
+    expect(cards((await changedBundle(text("a", other), text("b", other))).changes)).toEqual(["The next deploy may delete and recreate 2 volumes (files, more). Everything in them may be lost."]);
   });
 
   test("two variables are two warnings, and one with another text for each resource is still one", async () => {
@@ -560,14 +599,14 @@ resources:
   schemas: { a: { name: a, catalog_name: "a_\${var.one}" }, b: { name: b, catalog_name: "b_\${var.one}" }, c: { name: c, catalog_name: "\${var.two}" }, d: { name: d, catalog_name: "\${var.two}" } }
 ${TARGETS}`;
     const { changes } = await changedBundle(text("x", "y"), text("x2", "y2"));
-    expect(cards(changes).sort()).toEqual(["The next deploy may delete and recreate 2 schemas (a, b).", "The next deploy may delete and recreate 2 schemas (c, d)."]);
+    expect(cards(changes).sort()).toEqual(["The next deploy may delete and recreate 2 schemas (a, b). Everything in them may be lost.", "The next deploy may delete and recreate 2 schemas (c, d). Everything in them may be lost."]);
     expect(checksOf(changes).find((check) => "kinds" in check && check.variables![0]!.name === "one")).toMatchObject({ isAlike: { words: true, values: false } });
   });
 
   test("the copied text has the same warnings, with every name", async () => {
     expect(copiedLines(await changedBundle(bundle("shop"), bundle("store")))).toEqual([
       "**Check before you deploy**",
-      "- variable c: catalog_name changed: ~~shop~~ → store. The next deploy may delete and recreate 2 schemas (raw and clean) and 1 volume (files).",
+      "- variable c: catalog_name changed: ~~shop~~ → store. The next deploy may delete and recreate 2 schemas (raw and clean) and 1 volume (files). Everything in them may be lost.",
       "**Changes**",
       "- variable c changed: ~~shop~~ → store, used by 3 resources (`databricks.yml:1`)",
     ]);
@@ -660,7 +699,7 @@ targets: { dev: {}, prod: { variables: { c: ${catalog} } } }
 
 **Target prod: 1 more change**
 
-- schema raw: catalog_name changed: ~~one~~ → two, from variable c (\`databricks.yml:2\`). The next deploy may delete and recreate this schema.
+- schema raw: catalog_name changed: ~~one~~ → two, from variable c (\`databricks.yml:2\`). The next deploy may delete and recreate this schema. Everything in it may be lost.
 - variable c changed: ~~one~~ → two, used by 1 resource (\`databricks.yml:3\`)`);
 });
 
@@ -847,8 +886,8 @@ targets: { dev: {}, prod: {} }
     expect(countEdits(changes)).toBe(2);
     expect(copiedLines(follows, { settings: [] })).toEqual([
       "**Check before you deploy**",
-      "- schema raw: catalog_name changed: ~~one~~ → two (`databricks.yml:3`). The next deploy may delete and recreate this schema.",
-      "- volume files: catalog_name changed: ~~one~~ → two, from schema raw (`databricks.yml:4`). The next deploy may delete and recreate this volume.",
+      "- schema raw: catalog_name changed: ~~one~~ → two (`databricks.yml:3`). The next deploy may delete and recreate this schema. Everything in it may be lost.",
+      "- volume files: catalog_name changed: ~~one~~ → two, from schema raw (`databricks.yml:4`). The next deploy may delete and recreate this volume. Everything in it may be lost.",
       "**Changes**",
       "- **schema raw**: comment changed: ~~one~~ → two (`databricks.yml:3`)",
     ]);
@@ -862,7 +901,7 @@ targets: { dev: {}, prod: {} }
   test("several of them are one warning", async () => {
     const follows = await changedBundle(bundle("one", ["a", "b", "d"]), bundle("two", ["a", "b", "d"]));
     expect(checksOf(follows.changes)).toMatchObject([{ owner: "resources.schemas.raw" }, { cause: "schema raw", variables: [], does: "mayBeRecreated", isAlike: { words: true, values: true }, boxes: ["resources.volumes.a", "resources.volumes.b", "resources.volumes.d"] }]);
-    expect(copiedLines(follows)).toContain("- schema raw: catalog_name changed: ~~one~~ → two. The next deploy may delete and recreate 3 volumes (a, b and d).");
+    expect(copiedLines(follows)).toContain("- schema raw: catalog_name changed: ~~one~~ → two. The next deploy may delete and recreate 3 volumes (a, b and d). Everything in them may be lost.");
   });
 
   test("with an edited variable behind all of it, there is one warning for the variable", async () => {

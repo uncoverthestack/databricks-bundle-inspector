@@ -162,6 +162,8 @@ export interface DeployCheck {
   warns: string;
   /** What the next deploy may do because of it, when that is all there is to say. */
   does?: DeployDoes;
+  /** Whether what is in it may be lost with that. Only together with `does`. */
+  losesContents?: true;
   /** Where the old name still is, and the line to write there when the comparison knows it. */
   places: { box: string; label: string; location?: DiffLocation; code?: string }[];
 }
@@ -222,13 +224,16 @@ function valueAt(config: ParsedBundleConfig, { type, key }: DiffResource, path: 
 }
 
 function checkOf(change: BundleChange, kind: string, now: ParsedBundleConfig): DeployCheck | undefined {
-  const { resource, warning, withContents, sameSettingsAs, oldNameIn = [], path, before } = change;
+  const { resource, warning, contents, sameSettingsAs, oldNameIn = [], path, before } = change;
   const sentences: string[] = [];
-  if (warning) sentences.push(DEPLOY_DOES[warning].says(`this ${kind}${withContents ? " and everything in it" : ""}`));
+  if (warning) sentences.push(DEPLOY_DOES[warning].says(`this ${kind}${warning === "mayBeDeleted" && contents ? " and everything in it" : ""}`));
+  if (warning === "mayBeRecreated" && contents) sentences.push("Everything in it may be lost.");
+  if (contents === "restorable") sentences.push("Databricks keeps a deleted project for some days, so it can be restored.");
   if (warning && sameSettingsAs !== undefined) {
     sentences.push(`${sameSettingsAs} has the same settings, so this may be a rename. To keep the same ${kind}, keep the key ${resource.key}.`);
   }
   const warns = sentences.join(" ");
+  const isOnlyDeploy = warning !== undefined && sameSettingsAs === undefined;
   const renamed = path.length === 1 && path[0] === "name" && change.change !== "removed";
   const places = oldNameIn.map((place) => {
     // Only when the setting is that name and nothing else: a longer text needs more than the reference.
@@ -247,7 +252,7 @@ function checkOf(change: BundleChange, kind: string, now: ParsedBundleConfig): D
     sentences.push(`${who} the old name.${followed ? " To follow the rename, write:" : ""}`);
   }
   if (sentences.length === 0) return undefined;
-  return { ...(warning ? { tag: DEPLOY_DOES[warning].tag } : {}), text: sentences.join(" "), warns, ...(warning && sentences.length === 1 ? { does: warning } : {}), places };
+  return { ...(warning ? { tag: DEPLOY_DOES[warning].tag } : {}), text: sentences.join(" "), warns, ...(isOnlyDeploy && places.length === 0 ? { does: warning, ...(contents ? { losesContents: true as const } : {}) } : {}), places };
 }
 
 /** Where a change is written, and in which targets. */
@@ -563,9 +568,20 @@ export function checksOf(changes: readonly PlacedChange[]): (PlacedChange | Join
   });
 }
 
+/** `Everything in them may be lost.`, or in which of them when the others hold no data, or that isn't known. */
+function lostIn(kinds: JoinedCheck["kinds"]): string[] {
+  const losing = kinds.flatMap(({ kind, resources }) => {
+    const count = resources.filter(({ check }) => check?.losesContents).length;
+    return count > 0 ? [{ kind, count, isAll: count === resources.length }] : [];
+  });
+  if (losing.length === 0) return [];
+  if (losing.length === kinds.length && losing.every(({ isAll }) => isAll)) return ["Everything in them may be lost."];
+  return [`Everything in ${listed(losing.map(({ kind, count, isAll }) => (isAll ? `the ${plural(count, kind).replace(/^\d+ /, "")}` : plural(count, kind))))} may be lost.`];
+}
+
 /** Such as `The next deploy may delete and recreate 8 schemas and 2 volumes.`, with the names when `listNames` says how to list them. */
 export const joinedWords = ({ does, kinds }: JoinedCheck, listNames?: (names: readonly string[]) => string): string =>
-  DEPLOY_DOES[does].says(listed(kinds.map(({ kind, resources }) => `${plural(resources.length, kind)}${listNames ? ` (${listNames(resources.map(({ ownerKey }) => ownerKey))})` : ""}`)));
+  [DEPLOY_DOES[does].says(listed(kinds.map(({ kind, resources }) => `${plural(resources.length, kind)}${listNames ? ` (${listNames(resources.map(({ ownerKey }) => ownerKey))})` : ""}`))), ...lostIn(kinds)].join(" ");
 
 /**
  * The edits to list resource by resource, below what to check first: the same one in three or more

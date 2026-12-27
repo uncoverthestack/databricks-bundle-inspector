@@ -95,7 +95,7 @@ Compared with `main` (1d0c774): **3 changes** in 2 resources. No changes found i
 
 **Check before you deploy**
 
-- volume ~~raw_files~~ removed (was at `resources/data.yml:12`). The next deploy may delete this volume.
+- volume ~~raw_files~~ removed (was at `resources/data.yml:12`). The next deploy may delete this volume and everything in it.
 
 | Resource | Changes |
 | --- | --- |

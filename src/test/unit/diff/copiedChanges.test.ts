@@ -121,7 +121,7 @@ targets: { dev: {}, prod: { resources: { volumes: { v: { name: v, catalog_name: 
 `;
     const changed = await changedBundle(bundle("one"), bundle("two"));
     for (const text of [copiedText(changed), report(changed)]) {
-      expect(text).toContain("**Target prod: 1 to check before you deploy**\n\n- volume v: catalog_name changed: ~~one~~ → two, from schema raw (`databricks.yml:2`). The next deploy may delete and recreate this volume.");
+      expect(text).toContain("**Target prod: 1 to check before you deploy**\n\n- volume v: catalog_name changed: ~~one~~ → two, from schema raw (`databricks.yml:2`). The next deploy may delete and recreate this volume. Everything in it may be lost.");
     }
   });
 

@@ -397,7 +397,7 @@ describe("what a deployment may do", () => {
       expect(told(bundle("name: s, catalog_name: one"), bundle("name: s, catalog_name: two"))).toEqual([
         {
           resource: { type: "volumes", key: "v" }, layer: "names", change: "changed", path: ["catalog_name"], before: "one", after: "two",
-          follows: { type: "schemas", key: "s" }, warning: "mayBeRecreated", targets: ["dev", "prod"], location: { version: "new", file: "databricks.yml", line: 4, column: 19 },
+          follows: { type: "schemas", key: "s" }, warning: "mayBeRecreated", contents: "lost", targets: ["dev", "prod"], location: { version: "new", file: "databricks.yml", line: 4, column: 19 },
         },
       ]);
     });
