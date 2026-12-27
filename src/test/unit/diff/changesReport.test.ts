@@ -30,7 +30,7 @@ Compared with \`main\` (c): **8 changes** in 2 resources. No changes found in 1 
 
 **Check before you deploy**
 
-- volume ~~files~~ removed (was at \`databricks.yml:2\`). The next deploy may delete this volume.
+- volume ~~files~~ removed (was at \`databricks.yml:2\`). The next deploy may delete this volume and everything in it.
 
 | Resource | Changes |
 | --- | --- |
@@ -174,7 +174,7 @@ targets: { dev: {}, prod: { variables: { catalog: ${catalog} }, resources: { job
     const one = await compared(many("a"), many("b"), [], { path: "x" });
     const text = written(one);
     expect(text.length).toBeLessThanOrEqual(LONGEST_TEXT);
-    expect(text).toContain("The next deploy may delete this volume.");
+    expect(text).toContain("The next deploy may delete this volume and everything in it.");
     expect(text).toMatch(/The details of \d+ more resources are left out: the report would be too long for a comment\./);
     expect(text.match(/<details/g)!.length).toBe(text.match(/<\/details>/g)!.length);
     // Hundreds of such bundles: still one report that fits, and says where it stops.

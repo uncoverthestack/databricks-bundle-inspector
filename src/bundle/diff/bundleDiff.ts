@@ -132,6 +132,8 @@ const ChangeSchema = EditSchema.extend({
    * a resource `prevent_destroy` protects.
    */
   warning: z.enum(["mayBeDeleted", "mayBeRecreated", "mayStopDeploy"]).optional(),
+  /** Only with `mayBeDeleted`: the tables or files in it are deleted too. */
+  withContents: z.literal(true).optional(),
   /**
    * The setting is written as it was, and takes its value from this resource, which changed. Only
    * told when a deploy may create the resource again because of it: `warning` is always there too.

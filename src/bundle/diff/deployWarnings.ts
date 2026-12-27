@@ -69,6 +69,15 @@ export function mayBeDeleted(type: string): boolean {
   return DELETED_WITH_BUNDLE.has(type);
 }
 
+/**
+ * Whether what is in the resource goes with it: the tables of a schema or catalog (#1275), and the
+ * files of a managed volume (#1277, both live, CLI v1.33.0). The files of an external volume stay. A
+ * volume without a type is managed, and one with a type that isn't known gets no answer.
+ */
+export function deletedWithContents(type: string, body: Body): boolean {
+  return type === "schemas" || type === "catalogs" || (type === "volumes" && (body.volume_type ?? "MANAGED") === "MANAGED");
+}
+
 /** `{k}` is a free name, as in `job_parameters.{k}`. */
 function onList(type: string, setting: string): readonly string[] | undefined {
   const settings = Object.hasOwn(RECREATE_SETTINGS, type) ? RECREATE_SETTINGS[type]! : {};
