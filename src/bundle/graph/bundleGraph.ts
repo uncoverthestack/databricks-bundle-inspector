@@ -48,6 +48,7 @@ import type { NotebookHeaderRule } from "../notebookFiles.js";
 import { findTargetCheckProblems, type TargetCheckFinding } from "../targetChecks.js";
 import { findUnresolvedSettingVariables, type UnresolvedSettingVariable } from "../settingVariables.js";
 import { findRejectedSettings, resourcesWithJudgedName, type RejectedSetting } from "../rejectedSettings.js";
+import { findLakebaseEndpointProblems, type LakebaseEndpointFinding } from "../lakebaseEndpointChecks.js";
 import { checkedParts } from "../checkedParts.js";
 import { findResourceKeyProblems, type ResourceKeyFinding } from "../resourceKeys.js";
 import { findTargetOnlyJobs, findTargetOnlyResources, type TargetOnlyJob, type TargetOnlyResources } from "../targetOnlyJobs.js";
@@ -458,6 +459,8 @@ export interface BundleGraph {
   resourceKeyFindings?: ResourceKeyFinding[];
   /** Names and settings deploy rejects though validate passes (#238), for the issue list. */
   rejectedSettings?: RejectedSetting[];
+  /** Lakebase endpoints deploy may refuse (#1251), for the issue list. */
+  lakebaseEndpointFindings?: LakebaseEndpointFinding[];
   /** Variable references outside tasks that name no declared variable (#229), for the issue list. */
   unresolvedSettingVariables?: UnresolvedSettingVariable[];
   /** Jobs only a target writes, which the structural preview doesn't check: a note in the panel's Issues list only. */
@@ -1939,6 +1942,7 @@ async function buildBundleGraph(
     targetCheckFindings: findTargetCheckProblems(cliOutput, sourceFiles, options.cliVersion),
     resourceKeyFindings: findResourceKeyProblems(cliOutput, sourceFiles, options.cliVersion),
     rejectedSettings: findRejectedSettings(cliOutput, sourceFiles, activeTarget),
+    lakebaseEndpointFindings: findLakebaseEndpointProblems(cliOutput, sourceFiles, activeTarget),
     unresolvedSettingVariables: findUnresolvedSettingVariables(cliOutput, sourceFiles, activeTarget, options.cliVersion),
     targetOnlyJobs: findTargetOnlyJobs(cliOutput, sourceIndex.keyLocationMaps),
     ...(targetOnlyResources ? { targetOnlyResources } : {}),

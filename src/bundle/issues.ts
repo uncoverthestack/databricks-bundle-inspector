@@ -1331,7 +1331,7 @@ function buildInspectorIssuesIndexed(
     issues.push(...found.filter((issue, index) => found.findIndex((other) => other.id === issue.id) === index));
   }
   issues.push(...alertColumnIssues(graph));
-  issues.push(...lakebaseEndpointIssues(graph));
+  issues.push(...lakebaseEndpointIssues(graph.lakebaseEndpointFindings ?? []));
   issues.push(...resourcePathIssues(graph));
   issues.push(...passedParameterIssues(graph, parsedBundle));
   issues.push(...taskValueIssues(graph));
