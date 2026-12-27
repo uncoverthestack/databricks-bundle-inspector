@@ -1142,6 +1142,9 @@ function buildInspectorIssuesIndexed(
     }
 
     for (const ref of checkedTaskData.flatMap((data) => data.variableReferences)) {
+      // `${var.region }`, with a space, isn't an undeclared variable: addUnfilledReferences lists it.
+      const written = `\${var.${ref.variableName}}`;
+      if (graph.unfilledReferences?.some(({ rename }) => rename.from.includes(written) && !rename.to.includes(written))) continue;
       const unresolved = unresolvedVariableForTarget(parsedBundle, ref.variableName, targetName);
       if (!unresolved) continue;
       // Variables that refer back to each other have their own finding (variable_reference_loop),
@@ -1371,6 +1374,8 @@ function buildInspectorIssuesIndexed(
   // With a target the CLI runs these checks itself and reports its own errors (#389).
   if (!targetName) issues.push(...targetCheckIssues(graph, bundleRoot));
 
+  addUnfilledReferences(issues, graph);
+
   // Names in findings come from the bundle: a hidden direction character must not make one
   // read as another wherever the finding is shown. Quick-fix edits keep the real text.
   return issues.map((issue) => ({
@@ -1379,6 +1384,40 @@ function buildInspectorIssuesIndexed(
     ...(issue.detail !== undefined ? { detail: withVisibleDirectionControls(issue.detail) } : {}),
     ...(issue.fixHint !== undefined ? { fixHint: withVisibleDirectionControls(issue.fixHint) } : {}),
   }));
+}
+
+/**
+ * Bundle values in brackets the CLI doesn't fill in (#1296). When a finding already quotes that text
+ * on its line, such as a file that isn't there, it gets this fix, so one mistake is listed once.
+ */
+function addUnfilledReferences(issues: InspectorIssue[], graph: BundleGraph): void {
+  for (const { reference, corrected, rename, yamlPath, resourceId, taskId, location } of graph.unfilledReferences ?? []) {
+    const how = {
+      fixHint: `Write ${corrected} instead. The Databricks CLI fills in only \${...}, with no spaces inside, and leaves ${reference} as text.`,
+      fix: replacementFix(rename.from, rename.to),
+    };
+    const place = issueLocation(location.file, location.line, location.column);
+    const here = issues.filter(({ file, line, column }) => file === place.file && line === place.line && (column ?? place.column) === place.column);
+    // Without a column, only the whole value tells which setting on the line it is.
+    const same = here.filter(({ severity, title, detail, column }) => severity !== "info" && `${title} ${detail ?? ""}`.includes(column === undefined ? rename.from : reference));
+    if (same.length > 0) {
+      for (const issue of same) if (!issue.fix) Object.assign(issue, how, place);
+      continue;
+    }
+    // Picking a target doesn't fill it in either, so "not checked" would send people the wrong way.
+    for (const issue of here) if (issue.kind === "path_not_checked") issues.splice(issues.indexOf(issue), 1);
+    const task = taskId !== undefined ? graph.nodes.find(({ id }) => id === taskId) : undefined;
+    issues.push({
+      id: `unfilled-reference:${yamlPath}`,
+      severity: "warning",
+      kind: "bundle_reference_not_filled_in",
+      title: `${reference} may stay as text, so this setting may get the wrong value.`,
+      ...(task ? { taskId: task.id, taskName: task.displayName } : resourceId ? { resourceId } : {}),
+      yamlPath,
+      ...how,
+      ...place,
+    });
+  }
 }
 
 function hasSyncAffectedLocalCheck(

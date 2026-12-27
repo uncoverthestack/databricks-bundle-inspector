@@ -24,7 +24,7 @@ import type { YamlLocation } from "./sourceLocations.js";
 import { AUTH_FIELDS, ESCAPED_REFERENCE_CLI_VERSION, variableReferences } from "./targetChecks.js";
 import { isFullFormOverride, splitVariableReference, unresolvedVariableForTarget, valueAtPath, writtenVariable } from "./targetResolution.js";
 
-type Path = (string | number)[];
+export type Path = (string | number)[];
 
 export interface UnresolvedSettingVariable {
   /** As written after `var.`: `cluster.node_type_id`. Empty for a bare `${var}`. */
@@ -48,7 +48,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** `resources.jobs.a.tasks[0]`, as the YAML location maps write a path. */
-function joinPath(path: Path): string {
+export function joinPath(path: Path): string {
   return path.reduce<string>((text, part) => (typeof part === "number" ? `${text}[${part}]` : text ? `${text}.${part}` : part), "");
 }
 
@@ -95,7 +95,7 @@ function* stringsIn(value: unknown, path: Path, skip: (path: Path) => boolean): 
 }
 
 /** The paths a setting may be written at, given its path in the CLI's output. */
-function writtenPaths(path: Path, target: string | undefined): Path[] {
+export function writtenPaths(path: Path, target: string | undefined): Path[] {
   // With a target, the CLI's output has the target's own settings merged in.
   const places: Path[] = path[0] === "targets" || !target ? [path] : [["targets", target, ...path], path];
   return places.flatMap((place) => {
@@ -111,13 +111,13 @@ function writtenPaths(path: Path, target: string | undefined): Path[] {
  * Where a reference is written, given its setting's path in the CLI's output. The text itself can
  * differ from the file's: with a target, the CLI has filled some of its variables in.
  */
-function findWritten(files: SourceFile[], places: Path[], reference: string): { path: Path; location: YamlLocation; throughAlias: boolean } | undefined {
+export function findWritten(files: SourceFile[], places: Path[], reference: string): { path: Path; text: string; location: YamlLocation; throughAlias: boolean } | undefined {
   const at = (file: SourceFile, path: Path, text: unknown) => {
     if (typeof text !== "string" || !text.includes(reference)) return undefined;
     // What an alias brings in has no lines of its own: the nearest setting above it has one.
     for (let length = path.length; length > 0; length--) {
       const location = file.locations?.get(joinPath(path.slice(0, length)));
-      if (location) return { path, location, throughAlias: length < path.length };
+      if (location) return { path, text, location, throughAlias: length < path.length };
     }
     return undefined;
   };
@@ -143,6 +143,45 @@ function findWritten(files: SourceFile[], places: Path[], reference: string): { 
   return undefined;
 }
 
+/** A setting's text, where the CLI's output has it. */
+export interface ReachedSetting {
+  path: Path;
+  text: string;
+  /** The path from the bundle's top, or from the target's for one a target writes. */
+  local: Path;
+  inTarget: boolean;
+  /** The targets that deploy this text, so not one that replaces it; `undefined` stands for none picked. */
+  reaching: (string | undefined)[];
+  /** How many targets `reaching` has when it is all of them. */
+  everywhere: number;
+}
+
+/**
+ * Every text the CLI fills variables in, that at least one target deploys as it is written.
+ *
+ * @param target The target picked; none in the structural preview.
+ */
+export function* settingsReached(cliOutput: ParsedBundleConfig, target: string | undefined): Generator<ReachedSetting> {
+  const bundleTargets = target ? {} : isRecord(cliOutput.targets) ? cliOutput.targets : {};
+  const names = Object.keys(bundleTargets);
+  function* read(config: unknown, prefix: Path, among: (string | undefined)[], everywhere: number): Generator<ReachedSetting> {
+    const inTarget = prefix.length > 0;
+    const skip = (path: Path) => {
+      const local = path.slice(prefix.length);
+      return local[0] === "include" || (!inTarget && local[0] === "targets") || hasOwnFinding(local);
+    };
+    for (const { path, text } of stringsIn(config, prefix, skip)) {
+      if (!text.includes("{")) continue;
+      const local = path.slice(prefix.length);
+      const reaching = inTarget ? among : among.filter((name) => name === undefined || !replacedByTarget(own(bundleTargets, name), local));
+      if (reaching.length > 0) yield { path, text, local, inTarget, reaching, everywhere };
+    }
+  }
+  if (target) return yield* read(cliOutput, [], [target], 1);
+  yield* read(cliOutput, [], names.length > 0 ? names : [undefined], Math.max(1, names.length));
+  for (const [name, config] of Object.entries(bundleTargets)) yield* read(config, ["targets", name], [name], Infinity);
+}
+
 /**
  * The references outside tasks that no value can be found for, one per setting and variable.
  *
@@ -156,8 +195,6 @@ export function findUnresolvedSettingVariables(
   cliVersion?: string,
 ): UnresolvedSettingVariable[] {
   const honourEscapes = !cliVersion || isAtLeastVersion(cliVersion, ESCAPED_REFERENCE_CLI_VERSION) !== false;
-  const bundleTargets = target ? {} : isRecord(cliOutput.targets) ? cliOutput.targets : {};
-  const names = Object.keys(bundleTargets);
   const found: UnresolvedSettingVariable[] = [];
 
   /** The targets among `among` in which the variable has no value; `undefined` stands for none picked. */
@@ -172,50 +209,33 @@ export function findUnresolvedSettingVariables(
     return [{ name, missing }];
   });
 
-  const read = (config: unknown, prefix: Path, among: (string | undefined)[], everywhere: number) => {
-    const inTarget = prefix.length > 0;
-    const skip = (path: Path) => {
-      const local = path.slice(prefix.length);
-      return local[0] === "include" || (!inTarget && local[0] === "targets") || hasOwnFinding(local);
+  for (const { path, text, local, inTarget, reaching, everywhere } of settingsReached(cliOutput, target)) {
+    if (!text.includes("${var")) continue;
+    // A task's own references are checked with the task, except where only a target writes them.
+    const checkedWithTask = !inTarget && local[0] === "resources" && local[1] === "jobs" && local[3] === "tasks";
+    const add = (variable: string, affected: (string | undefined)[], missing?: string) => {
+      const written = findWritten(files, writtenPaths(path, target), variable ? `\${var.${variable}}` : "${var}");
+      // With a target, the CLI builds some settings from others (`file_path` from `root_path`):
+      // only what the files write is listed.
+      if (target && !written) return;
+      found.push({
+        variable,
+        ...(missing !== undefined && missing !== variable ? { missing } : {}),
+        yamlPath: joinPath(written?.path ?? path),
+        ...(local[0] === "resources" && local.length > 2 ? { resourceId: joinPath(local.slice(0, 3)) } : {}),
+        targets: affected.length < everywhere ? affected.filter((name): name is string => name !== undefined) : [],
+        inVariable: local[0] === "variables",
+        ...(written ? { location: written.location, throughAlias: written.throughAlias } : {}),
+      });
     };
-    for (const { path, text } of stringsIn(config, prefix, skip)) {
-      if (!text.includes("${var")) continue;
-      const local = path.slice(prefix.length);
-      // A task's own references are checked with the task, except where only a target writes them.
-      const checkedWithTask = !inTarget && local[0] === "resources" && local[1] === "jobs" && local[3] === "tasks";
-      const reaching = inTarget ? among : among.filter((name) => name === undefined || !replacedByTarget(own(bundleTargets, name), local));
-      if (reaching.length === 0) continue;
-      const add = (variable: string, affected: (string | undefined)[], missing?: string) => {
-        const written = findWritten(files, writtenPaths(path, target), variable ? `\${var.${variable}}` : "${var}");
-        // With a target, the CLI builds some settings from others (`file_path` from `root_path`):
-        // only what the files write is listed.
-        if (target && !written) return;
-        found.push({
-          variable,
-          ...(missing !== undefined && missing !== variable ? { missing } : {}),
-          yamlPath: joinPath(written?.path ?? path),
-          ...(local[0] === "resources" && local.length > 2 ? { resourceId: joinPath(local.slice(0, 3)) } : {}),
-          targets: affected.length < everywhere ? affected.filter((name): name is string => name !== undefined) : [],
-          inVariable: local[0] === "variables",
-          ...(written ? { location: written.location, throughAlias: written.throughAlias } : {}),
-        });
-      };
-      if (hasBareVariable(text, honourEscapes)) add("", reaching);
-      if (checkedWithTask) continue;
-      const variables = variableReferences(text, honourEscapes).filter((name) => name.startsWith("var.")).map((name) => name.slice(4));
-      for (const variable of new Set(variables)) {
-        const failures = failing(variable, reaching);
-        if (failures.length > 0) add(variable, failures.map(({ name }) => name), failures[0]!.missing);
-      }
+    if (hasBareVariable(text, honourEscapes)) add("", reaching);
+    if (checkedWithTask) continue;
+    const variables = variableReferences(text, honourEscapes).filter((name) => name.startsWith("var.")).map((name) => name.slice(4));
+    for (const variable of new Set(variables)) {
+      const failures = failing(variable, reaching);
+      if (failures.length > 0) add(variable, failures.map(({ name }) => name), failures[0]!.missing);
     }
-  };
-
-  if (target) {
-    read(cliOutput, [], [target], 1);
-    return onePerPlace(found);
   }
-  read(cliOutput, [], names.length > 0 ? names : [undefined], Math.max(1, names.length));
-  for (const [name, config] of Object.entries(bundleTargets)) read(config, ["targets", name], [name], Infinity);
   return onePerPlace(found);
 }
 

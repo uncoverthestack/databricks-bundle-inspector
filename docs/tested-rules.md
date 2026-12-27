@@ -4,11 +4,11 @@
 
 [Back to the README](../README.md)
 
-`databricks bundle validate` can pass a bundle that then fails, or quietly does something else. This page lists **144 mistakes we made on purpose**, then deployed or ran on a real Databricks workspace to see what happens. **124 of them get past `validate`.**
+`databricks bundle validate` can pass a bundle that then fails, or quietly does something else. This page lists **145 mistakes we made on purpose**, then deployed or ran on a real Databricks workspace to see what happens. **125 of them get past `validate`.**
 
 | What happens | Mistakes |
 | --- | --- |
-| [Nothing fails, but it does something else](#nothing-fails-but-it-does-something-else-18) | 18 |
+| [Nothing fails, but it does something else](#nothing-fails-but-it-does-something-else-19) | 19 |
 | [The deploy works, then the run fails](#the-run-fails-53) | 53 |
 | [The deploy fails](#the-deploy-fails-53) | 53 |
 | [`validate` stops it](#validate-stops-it-20) | 20 |
@@ -23,7 +23,7 @@ UncoverTheStack ran these tests for [Databricks Bundle Inspector](../README.md),
 4. **The error has to be the expected one**, so a failure for another reason doesn't count.
 5. **Each bundle runs at least twice**, under a new name each time. A run that got no compute doesn't count, for or against.
 
-Some mistakes have more than one form, so there are 268 bundles with a mistake and 196 without. All of them are in this repository: the last column links to a pair.
+Some mistakes have more than one form, so there are 273 bundles with a mistake and 197 without. All of them are in this repository: the last column links to a pair.
 
 To run one on a test workspace of your own, which deploys it, runs it and removes it again:
 
@@ -36,12 +36,12 @@ npm run live-rules -- --profile <profile> --probe duplicate_task_key
 - **Your bundle.** These are small bundles with one mistake each, not large projects.
 - **Every kind of compute.** Most ran on serverless compute, few on classic. The records don't compare clouds or regions.
 - **Today's behaviour.** Databricks changes. All rows were tested on Databricks CLI v1.33.0, on the dates shown. Each week `validate` is repeated for all of them with the newest version, but not the deploy or the run.
-- **That the inspector finds them all.** It says it can't check 2 of them: [A `%run` path leaves the bundle's folder, to a notebook the bundle doesn't deploy](checks.md#run_target_not_found); [A helper creates a notebook's widgets, and the notebook reads one the helper never creates](checks.md#widget_not_set). It misses 1 more of the 268 bundles, another form of a mistake it does find. It finds 3 only once you pick a target: [A task's `environment_key` is misspelled, and the job's environments come from a variable](checks.md#unknown_environment_key); [A target gives a task a `notebook_task` when it already has a `spark_python_task`](checks.md#multiple_task_types); [A variable has no default and no value](checks.md#unresolved_variable).
+- **That the inspector finds them all.** It says it can't check 2 of them: [A `%run` path leaves the bundle's folder, to a notebook the bundle doesn't deploy](checks.md#run_target_not_found); [A helper creates a notebook's widgets, and the notebook reads one the helper never creates](checks.md#widget_not_set). It misses 1 more of the 273 bundles, another form of a mistake it does find. It finds 3 only once you pick a target: [A task's `environment_key` is misspelled, and the job's environments come from a variable](checks.md#unknown_environment_key); [A target gives a task a `notebook_task` when it already has a `spark_python_task`](checks.md#multiple_task_types); [A variable has no default and no value](checks.md#unresolved_variable).
 - **That `validate` was silent.** Getting past it means it reported no error. It prints a warning for a few of these.
 
 **Is a row wrong, or does your workspace do something else?** [Open an issue](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/new) with your Databricks CLI version. We will test it again and correct the row.
 
-## Nothing fails, but it does something else (18)
+## Nothing fails, but it does something else (19)
 
 The bundle deploys without an error. To make the mistake visible, some of these test bundles look for it and fail their own run on purpose.
 
@@ -65,6 +65,7 @@ The bundle deploys without an error. To make the mistake visible, some of these 
 | [A job parameter is called `catalog` and the notebook's widget is `CATALOG`](checks.md#parameter_name_case) | The widget keeps its default value | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/parameter_name_case_job/broken), [working](../src/test/liveRules/probes/parameter_name_case_job/working) |
 | [`root_path` uses `${bundle.name}` and the bundle's name is empty](checks.md#empty_bundle_name_in_root_path) | The bundle goes to a folder without its name in the path, which another nameless bundle would share | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/empty_bundle_name_in_root_path/broken), [working](../src/test/liveRules/probes/empty_bundle_name_in_root_path/working) |
 | [`bundle.name` uses `${...}`](checks.md#variable_in_bundle_name) | `validate` only warns. When the name changes, the bundle is deployed again beside the first one | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/variable_in_bundle_name/broken), [working](../src/test/liveRules/probes/variable_in_bundle_name/working) |
+| [A task writes a bundle variable as `{{var.region}}`, `${{ var.region }}` or `${ var.region }` instead of `${var.region}`](checks.md#bundle_reference_not_filled_in) | The notebook gets that text, not the variable's value | v1.33.0<br>2026-12-27 | [broken](../src/test/liveRules/probes/bundle_reference_not_filled_in/broken), [working](../src/test/liveRules/probes/bundle_reference_not_filled_in/working) |
 
 ## The run fails (53)
 

@@ -1,0 +1,45 @@
+{
+  "check": "bundle_reference_not_filled_in",
+  "issue": 1296,
+  "mistake": "A task writes a bundle variable as `{{var.region}}`, `${{ var.region }}` or `${ var.region }` instead of `${var.region}`",
+  "happens": "The notebook gets that text, not the variable's value",
+  "note": "docs/checks.md#bundle_reference_not_filled_in: Databricks CLI v1.33.0, 2026-12-27, 2 runs each, serverless. The notebook raises NOT_FILLED_IN to make the silent text visible.",
+  "tested": { "cli": "1.33.0", "date": "2026-12-27", "runs": 2 },
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "NOT_FILLED_IN"
+    },
+    "broken_spaced": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "NOT_FILLED_IN"
+    },
+    "broken_dollar": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "NOT_FILLED_IN"
+    },
+    "broken_dollar_spaced": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "NOT_FILLED_IN"
+    },
+    "broken_space": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "NOT_FILLED_IN"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

@@ -12,10 +12,11 @@ import type { InspectorIssue, InspectorIssueKind } from "./analysis/findings.js"
 import type { ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { issueLocation, replacementFix } from "./issueParts.js";
 import type { SourceFile } from "./jobStructure.js";
-import { hasOwnKey, own } from "./ownKeys.js";
+import { hasOwnKey } from "./ownKeys.js";
 import type { YamlLocation } from "./sourceLocations.js";
 import { keyLocator } from "./targetChecks.js";
-import { resolveExpressionForTarget, splitVariableReference } from "./targetResolution.js";
+import { withBundleBrackets } from "./referenceBrackets.js";
+import { resolveExpressionForTarget } from "./targetResolution.js";
 
 export interface RejectedSetting {
   kind: Extract<InspectorIssueKind,
@@ -50,18 +51,8 @@ interface Problem {
 }
 
 const REFERENCE = /\$\{[^}]*\}/g;
-/** A bundle value in the brackets a job uses for its own values, which the CLI leaves as text. */
-const BUNDLE_VALUE_IN_JOB_BRACKETS = /\$?\{\{\s*(?:(bundle\.(?:name|target))|var\.([A-Za-z][^\s{}]*))\s*\}\}/g;
 /** Part of a reference, right or wrong: cleaned up, `{{var.sales}}` would become the name `sales}}`. */
 const LOOKS_LIKE_REFERENCE = /[{}$]/;
-
-/** The same text with the bundle's name, target and variables written so that the CLI fills them in. */
-function withBundleBrackets(text: string, bundle: ParsedBundleConfig): string {
-  return text.replace(BUNDLE_VALUE_IN_JOB_BRACKETS, (written, setting: string | undefined, variable = "") => {
-    if (setting) return `\${${setting}}`;
-    return own(bundle.variables, splitVariableReference(variable).name) === undefined ? written : `\${var.${variable}}`;
-  });
-}
 
 /** What to do about `{{...}}` in a name: it stays as text, so changing its characters is no fix. */
 function jobBracketsRule(name: string, bundle: ParsedBundleConfig): string | undefined {
