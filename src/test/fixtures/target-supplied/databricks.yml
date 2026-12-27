@@ -1,0 +1,130 @@
+bundle:
+  name: target-supplied
+targets:
+  dev:
+    default: true
+    resources:
+      jobs: &supplied
+        ok_supplied:
+          parameters:
+            - name: region
+              default: eu
+          environments:
+            - environment_key: packages
+              spec:
+                environment_version: "4"
+          tasks:
+            - task_key: prepare
+              notebook_task:
+                notebook_path: ./src/prepare.py
+            - task_key: load
+              depends_on:
+                - task_key: prepare
+              notebook_task:
+                notebook_path: ./src/load.py
+                base_parameters:
+                  day: today
+            - task_key: query
+              sql_task:
+                parameters:
+                  day: today
+            - task_key: moved
+              notebook_task:
+                notebook_path: ./src/prepare.py
+        ok_order_supplied:
+          tasks:
+            - task_key: load
+              depends_on:
+                - task_key: prepare
+        half_supplied:
+          tasks:
+            - task_key: load
+              notebook_task:
+                base_parameters:
+                  day: today
+        unrelated:
+          tags:
+            team: sales
+        only_in_prod:
+          tags:
+            team: sales
+  prod:
+    resources:
+      jobs:
+        <<: *supplied
+        only_in_prod:
+          parameters:
+            - name: region
+              default: us
+        not_in_dev:
+          parameters:
+            - name: region
+              default: us
+resources:
+  jobs:
+    ok_supplied:
+      name: ok_supplied
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ./src/load.py
+            base_parameters:
+              region: "{{job.parameters.region}}"
+              rows: "{{tasks.prepare.values.rows}}"
+        - task_key: query
+          depends_on:
+            - task_key: prepare
+          sql_task:
+            warehouse_id: abc123
+            file:
+              path: ./src/query.sql
+        - task_key: script
+          environment_key: packages
+          spark_python_task:
+            python_file: ./src/script.py
+        - task_key: moved
+          notebook_task:
+            notebook_path: ./src/gone.py
+    ok_order_supplied:
+      name: ok_order_supplied
+      tasks:
+        - task_key: prepare
+          notebook_task:
+            notebook_path: ./src/prepare.py
+        - task_key: load
+          notebook_task:
+            notebook_path: ./src/load.py
+            base_parameters:
+              day: today
+              region: eu
+              rows: "{{tasks.prepare.values.rows}}"
+    half_supplied:
+      name: half_supplied
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ./src/load.py
+            base_parameters:
+              region: eu
+    unrelated:
+      name: unrelated
+      tasks:
+        - task_key: moved
+          notebook_task:
+            notebook_path: ./src/gone.py
+    only_in_prod:
+      name: only_in_prod
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ./src/prepare.py
+            base_parameters:
+              region: "{{job.parameters.region}}"
+    not_in_dev:
+      name: not_in_dev
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ./src/prepare.py
+            base_parameters:
+              region: "{{job.parameters.region}}"
