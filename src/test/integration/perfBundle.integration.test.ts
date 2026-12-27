@@ -5,7 +5,7 @@ import path from "node:path";
 import { inspectorFindings } from "../../bundle/inspectBundle.js";
 import { validateBundle } from "../../bundle/validateBundle.js";
 import { privateBundleTempDir } from "../../databricksCli/restrictedExecution.js";
-import { expectedCounts, generateBundle } from "../perf/generateBundle.js";
+import { datasetsIn, expectedCounts, generateBundle } from "../perf/generateBundle.js";
 import { cliIsAtLeast } from "./cliVersion.js";
 
 const cli = process.env.SEMANTIC_CLI_COMMAND?.trim() || "databricks";
@@ -34,4 +34,5 @@ test("the speed measurement's bundle gives the findings it expects", async () =>
   const { pipeline_selection_not_found, ...others } = expected.findings;
   expect(counts).toEqual(cliIsAtLeast(1, 1, 0) ? { ...others, pipeline_selection_not_found } : { ...others, unknown_or_deprecated_field: 2 });
   expect(graph.nodes.filter((node) => node.nodeType === "task")).toHaveLength(expected.tasks);
+  expect(datasetsIn(graph)).toBe(expected.datasets);
 });
