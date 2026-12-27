@@ -60,9 +60,11 @@ interface Block {
 
 interface BundleText {
   head: string[];
-  /** One for each resource with more to say than its row. They go first when the report gets too long. */
+  /** One for each resource with more to say than its row. When the report gets too long they go after the long lists of files. */
   details: Block[];
   foot: string[];
+  /** The foot with every file in it, for when there is room. */
+  longFoot?: string[];
 }
 
 const titleOf = ({ path, name }: ReportedBundle): string => `## Bundle changes: ${path === "." && name ? clean(name) : `${markdownCode(path, { tableCell: false })}${name ? ` (${clean(name)})` : ""}`}`;
@@ -120,6 +122,8 @@ function bundleText(bundle: Extract<BundleChanges, { diff: ComparedDiff }>, room
     return `| ${first.ownerKind} ${clean(first.ownerKey)} | ${words} |`;
   });
 
+  const notes = notComparedNotes(diff.notAnalyzed);
+  const foot = (longLists: "counted" | "folded") => [...targetParts(more, MOST_ROWS, isAhead), ...part("Not compared", noteLines(notes, longLists), MOST_ROWS)];
   return {
     head: [
       titleOf(bundle),
@@ -132,11 +136,12 @@ function bundleText(bundle: Extract<BundleChanges, { diff: ComparedDiff }>, room
       ...(table.length > 0 ? ["", "| Resource | Changes |", "| --- | --- |", ...table.slice(0, MOST_ROWS), ...(table.length > MOST_ROWS ? [`| and ${table.length - MOST_ROWS} more | |`] : [])] : []),
     ],
     details,
-    foot: [...targetParts(more, MOST_ROWS, isAhead), ...part("Not compared", noteLines(notComparedNotes(diff.notAnalyzed), MOST_ROWS), MOST_ROWS)],
+    foot: foot("counted"),
+    longFoot: foot("folded"),
   };
 }
 
-/** The whole report. Too long for a comment, the parts for single resources go first, and that is said. */
+/** The whole report. Too long for a comment, long lists of files are counted by folder first. Then the parts for single resources go, and that is said. */
 export function changesMarkdown({ version, databricksCli, bundles }: ChangesReport): string {
   const room = { boxes: MOST_BOXES };
   const isQuiet = (bundle: BundleChanges) => "diff" in bundle && bundle.outdated === undefined && [bundle.diff, bundle.diff.preview].every(({ changes, settings }) => changes.length + settings.length === 0) && bundle.diff.notAnalyzed.length === 0;
@@ -150,14 +155,20 @@ export function changesMarkdown({ version, databricksCli, bundles }: ChangesRepo
   const NOTE = 200;
   let left = LONGEST_TEXT - NOTE - lengthOf(end) - texts.reduce((sum, { head, foot }) => sum + lengthOf(head) + lengthOf(foot) + 2, 0);
   let leftOut = 0;
-  const lines = texts.flatMap(({ head, details, foot }, index) => {
-    const shown = details.filter(({ lines: block }) => {
+  const shown = texts.map(({ details }) =>
+    details.filter(({ lines: block }) => {
       const fits = lengthOf(block) <= left;
       if (fits) left -= lengthOf(block);
       else leftOut++;
       return fits;
-    });
-    return [...(index > 0 ? [""] : []), ...head, ...shown.flatMap(({ lines: block }) => block), ...foot];
+    }),
+  );
+  // Only then the long lists of files: what changed in a resource says more.
+  const lines = texts.flatMap(({ head, foot, longFoot = foot }, index) => {
+    const extra = lengthOf(longFoot) - lengthOf(foot);
+    const fits = extra <= left;
+    if (fits) left -= extra;
+    return [...(index > 0 ? [""] : []), ...head, ...shown[index]!.flatMap(({ lines: block }) => block), ...(fits ? longFoot : foot)];
   });
   // Dozens of bundles with long lists each: whole lines, from the end.
   const { lines: kept, isCut } = cutToFit(lines, LONGEST_TEXT - lengthOf(end) - NOTE);
