@@ -43,14 +43,14 @@ export function nextChanges(previous: ChangesInTab | undefined, message: Changes
     return previous;
   }
   const view = previous?.view;
-  const { choice, branch, current, showsAhead } = message.comparedWith;
+  const { choice, branch, isTag, current, showsAhead } = message.comparedWith;
   const isSame =
     view !== undefined &&
     !isUnknown &&
     view.bundleRoot === message.bundleRoot &&
     view.comparedWith.choice === choice &&
     view.comparedWith.showsAhead === showsAhead &&
-    (branch === undefined || view.comparedWith.branch === branch) &&
+    (branch === undefined || (view.comparedWith.branch === branch && view.comparedWith.isTag === isTag)) &&
     (message.state === "comparing" || view.comparedWith.current === current);
   return { latest: message, ...(isSame ? { view } : {}) };
 }

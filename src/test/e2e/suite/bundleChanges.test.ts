@@ -195,8 +195,8 @@ export function bundleChangesSuite() {
       await sleep(800);
       await screenshot("sidebar");
       // Even with only the branch it is compared with to pick.
-      assert.deepEqual(await buttonsOnRow(), ["Compare with Another Branch"]);
-      assert.deepEqual(await menuOnRow(), ["Compare with Another Branch"]);
+      assert.deepEqual(await buttonsOnRow(), ["Compare with Another Branch or Tag"]);
+      assert.deepEqual(await menuOnRow(), ["Compare with Another Branch or Tag"]);
     });
 
     it("the row opens the tab, which draws what changed on the bundle", async () => {
@@ -736,6 +736,57 @@ export function bundleChangesSuite() {
       await says("No settings changed on trunk.", "[data-changes-panel]");
     });
 
+    it("a tag is picked as a branch is, shows what is ahead on it, and checked out itself trades places", async () => {
+      const long = `release-${"x".repeat(92)}`;
+      git("tag", "v1.0.0", "trunk");
+      git("tag", "-a", "v1.1.0", "-m", "Release", "feature");
+      git("tag", long, "feature");
+      const sharedWith = (name: string) => () => comparedWith(`the last commit shared with ${name}`);
+      const openList = () => click("[data-compared-with]");
+      assert.deepEqual(await pickInList("v1.1.0", openList, sharedWith("v1.1.0")), ["feature", "other", long, "v1.0.0", "v1.1.0"]);
+      await says("No settings changed on trunk.", "[data-changes-panel]");
+      assert.match(await text("[data-is-ahead]"), /^v1\.1\.0 is \d+ commits? ahead for this bundle\.\s+Show what's ahead ›$/);
+      const hasTagIcon = (selector: string) => evaluate(`document.querySelector('${selector} .lucide-tag') !== null`);
+      assert.deepEqual([await hasTagIcon("[data-compared-with]"), await hasTagIcon("[data-is-ahead]"), await hasTagIcon("[data-you-are-on]")], [true, true, false]);
+      await sidebarRow("vs v1.1.0");
+      await screenshot("against-a-tag");
+      await click("[data-show-ahead]");
+      await until(async () => (await text("[data-ahead-strip]")).replace(/\s+/g, " ").includes("Ahead on v1.1.0, not on trunk yet"), "whose changes these are");
+      await says("sales_v3", "[data-changes-panel]");
+      await screenshot("ahead-on-a-tag");
+      await click("[data-back-to-own]");
+      await says("No settings changed on trunk.", "[data-changes-panel]");
+
+      git("checkout", "-q", "v1.1.0");
+      await sharedWith("trunk")();
+      await says("sales_v3", "[data-changes-panel]");
+      assert.deepEqual([await text("[data-you-are-on]"), await text("[data-compared-with]"), await hasTagIcon("[data-compared-with]")], ["v1.1.0", "trunk", false]);
+      await sidebarRow("vs trunk");
+      git("checkout", "-q", "trunk");
+      await sharedWith("v1.1.0")();
+      await sidebarRow("vs v1.1.0");
+
+      // A tag on the commit you are on has nothing to show, and one with a long name stays in the panel.
+      await pickInList("v1.0.0", openList, sharedWith("v1.0.0"));
+      await says("No settings changed.", "[data-changes-panel]");
+      await pickInList(long, openList, sharedWith(long));
+      await says("No settings changed on trunk.", "[data-changes-panel]");
+      const past = await evaluate(`(() => {
+        const panel = document.querySelector("[data-compared-with]").closest("dl").getBoundingClientRect().right;
+        return Math.max(...[...document.querySelectorAll("[data-compared-with], [data-is-ahead] *")].map((item) => item.getBoundingClientRect().right - panel));
+      })()`);
+      assert.ok((past as number) <= 0.5, `the tag's name ends ${past}px past the panel's text`);
+      await screenshot("against-a-long-tag");
+
+      // One that is deleted while it is compared is called a tag.
+      git("tag", "-d", long);
+      await says(`Tag ${long} was not found.`);
+      await pick("Compare with", "offered:feature");
+      await sharedWith("feature")();
+      git("tag", "-d", "v1.0.0", "v1.1.0");
+      await says("No settings changed on trunk.", "[data-changes-panel]");
+    });
+
     it("the branch you are on opens VS Code's own list, and after a switch to the picked branch the two trade places", async () => {
       await inWindow(async (sessionId) => {
         const inPage = async (expression: string) => (await browser.call("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result.value;
@@ -801,7 +852,7 @@ export function bundleChangesSuite() {
       assert.equal(await evaluate(`document.querySelector("[data-changes-panel]") === null`), true, "the comparison with a branch that is no longer known is gone");
       assert.equal(await evaluate(`document.querySelector('select[aria-label="Compare with"]').selectedOptions[0].textContent`), "Pick a branch");
       await sidebarRow("pick a branch");
-      assert.deepEqual(await buttonsOnRow(), ["Compare with Another Branch"]);
+      assert.deepEqual(await buttonsOnRow(), ["Compare with Another Branch or Tag"]);
       await screenshot("pick-a-branch");
       await click('[data-compare-with-branch="trunk"]');
       await comparedWith("the last commit shared with trunk");

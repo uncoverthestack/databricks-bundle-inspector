@@ -3,7 +3,7 @@ import { useState } from "react";
 import { causeWords, changedFiles, checksOf, countEdits, filesNamed, foldAlike, joinedWords, linesOf, onlyWords, resourceLines, variableWords } from "../../bundle/diff/words/bundleChanges";
 import { beforeDeploy, moreWords } from "../../bundle/diff/words/changeLines";
 import { KIND_WORDS, plural, sentenceOf } from "../../bundle/diff/words/changeWords";
-import { aheadWords, checkedOut } from "../../shared/comparedWith";
+import { aheadWords, checkedOut, comparedName } from "../../shared/comparedWith";
 import { taskWords } from "../lib/overviewView";
 import { useKeptFocus } from "../hooks/useKeptFocus";
 import { Branches, BranchName, GO, LastBranchName } from "./BranchNames";
@@ -502,12 +502,12 @@ function NotCompared({ notes, onOpenLocation, onOpenDiff }) {
 /** What the picked branch has and this tab doesn't show, and how to see it. @param {{ comparedWith: import("../../shared/changesMessages").ComparedWith, cameBack: { current: boolean }, onShow: () => void }} props `cameBack`: the user was just there. */
 function IsAhead({ comparedWith, cameBack, onShow }) {
   const show = useKeptFocus(cameBack);
-  const { branch } = comparedWith;
+  const other = comparedName(comparedWith);
   const words = aheadWords(comparedWith);
-  if (branch === undefined || words === undefined) return null;
+  if (other === undefined || words === undefined) return null;
   return (
     <div data-is-ahead className="mt-1 wrap-anywhere">
-      <BranchName name={branch} /> {words}
+      <BranchName {...other} /> {words}
       <button ref={show} type="button" data-show-ahead className={`block ${GO}`} onClick={onShow}>
         Show what's ahead ›
       </button>
@@ -550,7 +550,7 @@ export function ChangesPanel({ bundle, comparedWith, comparing, cameBack, change
   const checks = checksOf(changes);
   const isAhead = comparedWith.showsAhead === true;
   // What has no changes, when there is another branch that may have some.
-  const without = isAhead ? comparedWith.branch && { name: comparedWith.branch } : comparedWith.commitsAhead ? checkedOut(comparedWith) : undefined;
+  const without = isAhead ? comparedName(comparedWith) : comparedWith.commitsAhead ? checkedOut(comparedWith) : undefined;
   const { folds, rest } = foldAlike(changes);
   const owners = [...new Set(rest.map(({ owner }) => owner))];
   return (

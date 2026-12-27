@@ -6,7 +6,7 @@
 import type { BundleDiff, DiffLocation } from "../bundle/diff/bundleDiff.js";
 import type { Compared, CompareOptions } from "../bundle/diff/compareWithGit.js";
 import type { DrawnChanges } from "../bundle/diff/drawChanges.js";
-import type { Ahead, BranchStart, OnPicked, PickedBranch } from "../bundle/diff/gitVersions.js";
+import { isTag, type Ahead, type BranchStart, type OnPicked, type PickedBranch } from "../bundle/diff/gitVersions.js";
 import { changesMarkdown } from "../bundle/diff/words/changesMarkdown.js";
 import { outdatedWords } from "../bundle/diff/words/compareWords.js";
 import type { ChangesMessage, ChangesState, ComparedDiff, ComparedWith } from "../shared/changesMessages.js";
@@ -388,12 +388,18 @@ export function questionFor(branch: PickedBranch, onPicked: OnPicked | undefined
 
 export function comparedWith(question: Question, start: BranchStart | undefined): ComparedWith {
   const picked = question.choice === "branch" ? question.branch : undefined;
-  // By its name too: a branch and its copy on the server are one entry there.
-  const others = (start?.others ?? []).filter(({ name, ref }) => ref !== picked?.ref && name !== picked?.name).map(({ name }) => name);
+  const isTagged = picked !== undefined && isTag(picked.ref);
+  // By its name too: a branch and its copy on the server are one entry there. A tag of that name is another thing.
+  const others = (start?.others ?? []).filter(({ name, ref }) => ref !== picked?.ref && (isTagged || name !== picked?.name)).map(({ name }) => name);
   const offers = { ...(start?.current !== undefined ? { current: start.current } : {}), ...(start?.detached ? { detached: start.detached } : {}), ...(start?.branch !== undefined ? { startBranch: start.branch } : {}), ...(others.length > 0 ? { others } : {}) };
   // On a branch made from no other, what isn't committed yet is the difference.
   // Asked again after each commit and switch, so a branch made later is compared with a branch.
   if (question.choice === "lastCommit" || (question.choice === "start" && start?.isLastCommit)) return { choice: "lastCommit", ...offers };
+  if (isTagged) {
+    // Where only words can tell it from a branch of the same name, it is `tags/trunk`, as Git takes it too.
+    const isShared = [start?.current, start?.branch, ...others].includes(picked.name);
+    return { choice: "branch", branch: isShared ? `tags/${picked.name}` : picked.name, isTag: true, leftIt: false, ...offers };
+  }
   if (picked) {
     // `trunk` is the name of the branch checked out: its copy on the server needs its own.
     const name = start?.current !== undefined && picked.name === start.current ? picked.ref.replace(/^refs\/remotes\//, "") : picked.name;

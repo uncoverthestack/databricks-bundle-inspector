@@ -130,7 +130,7 @@
       },
       {
         "command": "databricksBundleInspector.sidebar.compareWith",
-        "title": "Compare with Another Branch",
+        "title": "Compare with Another Branch or Tag",
         "icon": "$(git-branch)"
       },
       {

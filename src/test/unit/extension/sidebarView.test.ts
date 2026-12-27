@@ -137,6 +137,9 @@ describe("BundlesTreeProvider", () => {
     ["vs develop", { start: { branch: "develop", ref: "refs/heads/develop", leftIt: true, others: [] }, picked: develop }, "Compares this bundle with where your branch left develop. Click to see what changed.", true],
     ["vs last commit", { start: { leftIt: false, others: [] }, picked: develop, onPicked: {} }, "Compares this bundle with your last commit. Click to see what changed.", true],
     ["vs last commit", { start: { leftIt: false, isLastCommit: true, others: [] } }, "Compares this bundle with your last commit. Click to see what changed.", false],
+    // A tag is enough to have something to pick.
+    ["vs last commit", { start: { leftIt: false, isLastCommit: true, others: [], hasTags: true } }, "Compares this bundle with your last commit. Click to see what changed.", true],
+    ["vs v1.0.1", { start: { current: "main", leftIt: false, isLastCommit: true, others: [], hasTags: true }, picked: { name: "v1.0.1", ref: "refs/tags/v1.0.1" } }, "Compares this bundle with the last commit shared with v1.0.1. Click to see what changed.", true],
     ["pick a branch", { start: { leftIt: false, others: [develop] } }, "This repository has no main or master branch. Click to pick the branch to compare this bundle with.", true],
     // Git hasn't answered yet, or can't.
     ["", {}, "Click to see what changed in this bundle.", false],

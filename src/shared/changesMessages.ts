@@ -9,13 +9,15 @@ import type { PanelSizeMessage } from "./panelSize.js";
 
 export type ComparedDiff = Extract<BundleDiff, { status: "compared" }>;
 
-/** What the bundle is compared with: where the branch started, a branch the user picked, or what isn't committed yet. */
+/** What the bundle is compared with: where the branch started, a branch or tag the user picked, or what isn't committed yet. */
 export type CompareChoice = "start" | "branch" | "lastCommit";
 
 export interface ComparedWith {
   choice: CompareChoice;
   /** As people say it, without `origin/`. Not known until the first comparison is done, or when Git has no record of it. */
   branch?: string;
+  /** `branch` is a tag the user picked. */
+  isTag?: true;
   /** The branch `start` compares with, for its entry in the menu. Without one there is no such entry. */
   startBranch?: string;
   /** The current branch was made from it. Not so on that branch itself, or with no branch checked out. */

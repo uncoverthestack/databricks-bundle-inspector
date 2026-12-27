@@ -36,6 +36,8 @@ function gitEnvironment(root: string): NodeJS.ProcessEnv {
 export class GitRepository {
   /** Whoever commits next, when it isn't the one who runs the tests. */
   committer: string | undefined;
+  /** When the next commit or tag is made, when that isn't now. */
+  date: string | undefined;
 
   constructor(readonly root: string) {}
 
@@ -48,7 +50,7 @@ export class GitRepository {
   /** For a merge or rebase that stops on a conflict. */
   gitMayStop(...args: string[]): Promise<{ failed: boolean; stdout: string; stderr: string }> {
     const settings = ["-c", "init.defaultBranch=main", "-c", "protocol.file.allow=always", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"];
-    const env = { ...gitEnvironment(this.root), ...(this.committer !== undefined ? { GIT_COMMITTER_EMAIL: this.committer } : {}) };
+    const env = { ...gitEnvironment(this.root), ...(this.committer !== undefined ? { GIT_COMMITTER_EMAIL: this.committer } : {}), ...(this.date !== undefined ? { GIT_COMMITTER_DATE: this.date } : {}) };
     return new Promise((resolve) => {
       execFile("git", [...settings, ...args], { cwd: this.root, env }, (error, stdout, stderr) => resolve({ failed: Boolean(error), stdout, stderr }));
     });

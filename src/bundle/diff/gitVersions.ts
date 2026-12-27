@@ -159,6 +159,9 @@ export interface Branch {
 
 const branchOf = (ref: string): Branch => ({ name: ref.replace(/^refs\/(?:heads|remotes)\//, ""), ref, isOnServer: ref.startsWith("refs/remotes/") });
 
+/** A tag can be picked to compare with, as a branch can. Its full name in Git says which it is, also for a pick from another time. */
+export const isTag = (ref: string): boolean => ref.startsWith("refs/tags/");
+
 /** As people say it: `trunk` for `origin/trunk`. */
 function shortName({ name, isOnServer }: Branch, servers: readonly string[]): string {
   const server = isOnServer ? servers.find((candidate) => name.startsWith(`${candidate}/`)) : undefined;
@@ -305,7 +308,14 @@ async function detachedAt(folder: string, head: string): Promise<Detached> {
   return { name: (await ask(folder, "rev-parse", "--short=7", "HEAD")) ?? head.slice(0, 7) };
 }
 
-/** Enough to have the right one among them. Every branch is in the list "another branch" opens. */
+/** The full name of the tag that is checked out. Nothing on a branch, whatever tags its last commit has. */
+async function checkedOutTag(folder: string): Promise<string | undefined> {
+  const [head, current] = await Promise.all([lastCommit(folder), checkedOutBranch(folder)]);
+  const on = head === undefined || current !== undefined ? undefined : await detachedAt(folder, head);
+  return on?.isTag ? `refs/tags/${on.name}` : undefined;
+}
+
+/** Enough to have the right one among them. Every branch is in the list "branch or tag" opens. */
 const BRANCHES_TO_OFFER = 4;
 
 export interface BranchStart {
@@ -323,17 +333,20 @@ export interface BranchStart {
   detached?: Detached;
   /** Other branches to offer, by the names people say: the server's first one, then the last one worked on. */
   others: Branch[];
+  /** There is a tag to pick. None is ever the start, or among the others. */
+  hasTags?: true;
 }
 
 /** What `startingPoint` compares with, and what else could be, in the words a menu needs. */
 export async function branchStart(folder: string): Promise<BranchStart> {
   const [head, current, servers] = await Promise.all([lastCommit(folder), checkedOutBranch(folder), serverNames(folder)]);
   if (head === undefined) return { leftIt: false, others: [] };
-  const [base, branches, defaults, detached] = await Promise.all([
+  const [base, branches, defaults, detached, tags] = await Promise.all([
     defaultBase(folder, current, servers),
     otherBranches(folder),
     serverDefaults(folder, servers),
     current === undefined ? detachedAt(folder, head) : undefined,
+    otherTags(folder),
   ]);
   const short = (branch: Branch) => shortName(branch, servers);
   const baseName = base === undefined || base === "lastCommit" ? undefined : short(base);
@@ -352,10 +365,11 @@ export async function branchStart(folder: string): Promise<BranchStart> {
     // On `main`, `origin/main` is another thing: what isn't pushed yet is the difference.
     ...(base === "lastCommit" ? { isLastCommit: true as const } : base ? { branch: baseName === current ? base.name : baseName!, ref: base.ref } : {}),
     others: [...byName.values()].slice(0, BRANCHES_TO_OFFER),
+    ...(tags.length > 0 ? { hasTags: true as const } : {}),
   };
 }
 
-/** A branch someone picked to compare with. `on` is the branch that was checked out then. */
+/** A branch or a tag someone picked to compare with. `on` is the branch that was checked out then. */
 export type PickedBranch = Pick<Branch, "name" | "ref"> & { on?: string };
 
 /**
@@ -371,7 +385,7 @@ async function isCurrentBranch(folder: string, ref: string, current: string | un
   return followed === undefined || !copies.includes(followed) || followed === ref;
 }
 
-/** The picked branch is the one checked out. */
+/** The picked branch or tag is the one checked out. */
 export interface OnPicked {
   /** The branch checked out before it, while that one still exists. */
   cameFrom?: Branch;
@@ -384,7 +398,8 @@ export interface OnPicked {
  */
 export async function onPickedBranch(folder: string, { ref, on }: PickedBranch): Promise<OnPicked | undefined> {
   const current = await checkedOutBranch(folder);
-  if (current === undefined || (ref !== `refs/heads/${current}` && on === current) || !(await isCurrentBranch(folder, ref, current))) return undefined;
+  const isOn = isTag(ref) ? (await checkedOutTag(folder)) === ref : (ref === `refs/heads/${current}` || on !== current) && (await isCurrentBranch(folder, ref, current));
+  if (!isOn) return undefined;
   const [switches, found] = await Promise.all([gitLog(folder, "HEAD", "checkout: moving from .*"), ask(folder, "for-each-ref", "--format=%(refname)", "refs/heads")]);
   const branches = new Set(found?.split("\n"));
   // A repository can keep no log. Then it is the branch the pick was made on.
@@ -418,6 +433,18 @@ export async function otherBranches(folder: string): Promise<Branch[]> {
     const [ref = "", pointsTo] = line.split("\0");
     // `origin/HEAD` is another name for one of the others.
     return ref === "" || pointsTo || ref === current ? [] : [branchOf(ref)];
+  });
+}
+
+/** Every tag but the one checked out, the newest first. One of a file or a folder, such as a signing key, is no version of a bundle. */
+export async function otherTags(folder: string): Promise<Pick<Branch, "name" | "ref">[]> {
+  const [found = "", on] = await Promise.all([
+    ask(folder, "for-each-ref", "--sort=-version:refname", "--sort=-creatordate", "--format=%(refname)%00%(objecttype)%00%(*objecttype)", "refs/tags"),
+    checkedOutTag(folder),
+  ]);
+  return found.split("\n").flatMap((line) => {
+    const [ref = "", type, inside] = line.split("\0");
+    return ref === "" || ref === on || ["blob", "tree"].includes(inside || type!) ? [] : [{ name: ref.slice("refs/tags/".length), ref }];
   });
 }
 

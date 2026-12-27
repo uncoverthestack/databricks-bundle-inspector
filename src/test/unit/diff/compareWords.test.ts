@@ -92,6 +92,7 @@ describe("why nothing could be compared", () => {
       branches: ["trunk", "develop"],
     });
     expect(cannotCompareWords({ code: "noBranch", branch: "gone", lastCommit: "c" }, { choice: "branch", branch: "gone", others: ["trunk"] })).toMatchObject({ title: "Branch gone was not found.", branches: ["trunk"] });
+    expect(cannotCompareWords({ code: "noBranch", branch: "v1", lastCommit: "c" }, { choice: "branch", branch: "v1", isTag: true }).title).toBe("Tag v1 was not found.");
   });
 
   test("a new bundle is said to be new, with where it wasn't", () => {

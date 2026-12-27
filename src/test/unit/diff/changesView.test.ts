@@ -21,6 +21,7 @@ describe("the last comparison that worked", () => {
     ["another bundle", comparing(MAIN, "/other")],
     ["another choice", comparing({ choice: "lastCommit" })],
     ["another branch", comparing({ choice: "start", branch: "develop" })],
+    ["a tag of the same name", comparing({ ...MAIN, isTag: true })],
     ["a branch that is no longer known", comparing({ choice: "start", others: ["develop"] })],
   ])("is dropped for %s", (_name, message) => {
     expect(nextChanges(before, message)).toEqual({ latest: message });
