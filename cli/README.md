@@ -6,7 +6,7 @@
 
 Find Databricks bundle problems before you deploy, including ones `databricks bundle validate` misses, from a terminal or a CI pipeline.
 
-Databricks Bundle Inspector is an independent open source project, not made by Databricks.
+Databricks Bundle Inspector is an independent open source project. Not affiliated with, endorsed by, or sponsored by Databricks. Databricks is a trademark of Databricks, Inc.
 
 It runs the same checks as the [Databricks Bundle Inspector extension](https://marketplace.visualstudio.com/items?itemName=UncoverTheStack.databricks-bundle-inspector) for VS Code, on every Declarative Automation Bundle (formerly Databricks Asset Bundle) under a folder, and exits with `1` when it finds errors, so a pull request can fail before anything is deployed. It can also [report what a pull request changes](#what-a-pull-request-changes) in each bundle.
 

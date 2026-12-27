@@ -14,7 +14,7 @@ A free extension for VS Code, Cursor and Windsurf, and a [command for CI](#in-a-
 
 **Install:** [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=UncoverTheStack.databricks-bundle-inspector) · [Open VSX](https://open-vsx.org/extension/UncoverTheStack/databricks-bundle-inspector) for Cursor and Windsurf
 
-An independent open source project, not made by Databricks.
+An independent open source project. Not affiliated with, endorsed by, or sponsored by Databricks. Databricks is a trademark of Databricks, Inc.
 
 **See it first:** [1-minute video](https://github.com/user-attachments/assets/1b79c3ab-05d5-419d-b700-f2c7c73320ae) · [example bundles to try it on](https://github.com/uncoverthestack/bundle-inspector-playground), also in your browser
 
