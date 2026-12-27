@@ -1,0 +1,39 @@
+{
+  "check": "read_write_endpoint_exists",
+  "issue": 1251,
+  "mistake": "A bundle adds a read-write endpoint to a new Lakebase branch, which already comes with one",
+  "happens": "Refused: \"read_write endpoint already exists\"",
+  "note": "docs/checks.md#read_write_endpoint_exists: only `endpoint_id: primary` with `replace_existing: true` deploys.",
+  "tested": {
+    "cli": "1.33.0",
+    "date": "2026-12-27",
+    "runs": 2
+  },
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "read_write endpoint already exists"
+    },
+    "broken_id_only": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "read_write endpoint already exists"
+    },
+    "broken_replace_only": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "read_write endpoint already exists"
+    },
+    "broken_production": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "read_write endpoint already exists"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

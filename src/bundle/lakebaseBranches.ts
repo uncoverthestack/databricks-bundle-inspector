@@ -581,9 +581,9 @@ export function sourceWords(branch: LakebaseBranch): string {
 export function branchStates(branch: LakebaseBranch): string[] {
   const states: string[] = [];
   if (branch.expiry && branch.expiry.kind !== "never") states.push(branch.expiry.text);
-  // The project gives its first branch an endpoint itself, so only other branches are noted.
+  // Every branch comes with a read-write endpoint (live, CLI v1.33.0, #1251). Said only where the bundle doesn't set it.
   if (branch.origin === "bundle" && !branch.isDefault && !branch.endpoints.some((endpoint) => endpoint.readWrite)) {
-    states.push("No read-write endpoint in this bundle");
+    states.push("Default read-write endpoint");
   }
   return states;
 }

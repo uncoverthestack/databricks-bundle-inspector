@@ -27,7 +27,7 @@ Problems that get past `databricks bundle validate`. Most fail when you deploy o
 - **Task values** read from a task that isn't upstream, or that never sets them.
 - **Secret scopes** named by their resource key instead of their name.
 
-We made 143 mistakes on purpose and tested them on a real Databricks workspace: 123 got past `validate` without an error. [What each one does](docs/tested-rules.md)
+We made 144 mistakes on purpose and tested them on a real Databricks workspace: 124 got past `validate` without an error. [What each one does](docs/tested-rules.md)
 
 Problems `validate` stops too, once it checks a target. The inspector shows them before that, with no sign-in:
 

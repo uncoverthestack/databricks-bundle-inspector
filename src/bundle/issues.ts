@@ -48,6 +48,7 @@ import { passedParameterIssues } from "./passedParameterChecks.js";
 import { alertFileNote } from "./alertFileNote.js";
 import { resourcePathIssues } from "./resourcePathChecks.js";
 import { rejectedResourceKey } from "./resourceKeys.js";
+import { lakebaseEndpointIssues } from "./lakebaseEndpointChecks.js";
 import { schemaRenameIssues, schemasRenamedBySomeTarget, schemasRenamedByTarget } from "./schemaRenameChecks.js";
 
 import { type InspectorIssue } from "./analysis/findings.js";
@@ -1330,6 +1331,7 @@ function buildInspectorIssuesIndexed(
     issues.push(...found.filter((issue, index) => found.findIndex((other) => other.id === issue.id) === index));
   }
   issues.push(...alertColumnIssues(graph));
+  issues.push(...lakebaseEndpointIssues(graph));
   issues.push(...resourcePathIssues(graph));
   issues.push(...passedParameterIssues(graph, parsedBundle));
   issues.push(...taskValueIssues(graph));
