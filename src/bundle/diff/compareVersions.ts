@@ -6,7 +6,7 @@ import { bundleSettingChanges, editedName, isSensitive } from "./bundleSettingCh
 import { isCliDefault, withNewServingNames, withOldServingNames } from "./cliRewrites.js";
 import { compareValues, sameValue, type SameValue, type ValueChange } from "./compareValues.js";
 import { editOf, withLocation } from "./edits.js";
-import { mayBeDeleted, orderCanRecreate } from "./deployWarnings.js";
+import { deletedWithContents, mayBeDeleted, orderCanRecreate } from "./deployWarnings.js";
 import { layerOf } from "./layers.js";
 import { ChangedFiles, changeBehind, fileUses, listedFiles, useKey, type FileUse, type Links, type NotUploaded } from "./fileChanges.js";
 import { Recreations, type OwnChange } from "./recreations.js";
@@ -148,7 +148,7 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
           change: oldBody ? "removed" : "added",
           path: [],
           ...withLocation(written.setting(resource, [], target)?.location),
-          ...(oldBody && mayBeDeleted(type) ? { warning: "mayBeDeleted" as const } : {}),
+          ...(oldBody && mayBeDeleted(type) ? { warning: "mayBeDeleted" as const, ...(deletedWithContents(type, oldBody) ? { withContents: true as const } : {}) } : {}),
           ...(twins.has(key) ? { sameSettingsAs: twins.get(key)! } : {}),
           ...oldNameIn(),
         });
