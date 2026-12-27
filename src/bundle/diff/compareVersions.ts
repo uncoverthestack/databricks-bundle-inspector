@@ -6,7 +6,7 @@ import { bundleSettingChanges, editedName, isSensitive } from "./bundleSettingCh
 import { isCliDefault, withNewServingNames, withOldServingNames } from "./cliRewrites.js";
 import { compareValues, sameValue, type SameValue, type ValueChange } from "./compareValues.js";
 import { editOf, withLocation } from "./edits.js";
-import { deletedWithContents, mayBeDeleted, orderCanRecreate } from "./deployWarnings.js";
+import { contentsAfter, mayBeDeleted, orderCanRecreate } from "./deployWarnings.js";
 import { layerOf } from "./layers.js";
 import { ChangedFiles, changeBehind, fileUses, listedFiles, useKey, type FileUse, type Links, type NotUploaded } from "./fileChanges.js";
 import { Recreations, type OwnChange } from "./recreations.js";
@@ -100,8 +100,10 @@ function hasPreset({ config }: VersionToCompare, target: string | undefined, pre
 
 function resourceChanges(versions: VersionsToCompare, target: string | undefined, old: Side, now: Side, changedFiles: ChangedFiles): Omit<BundleChange, "targets">[] {
   const changes: Omit<BundleChange, "targets">[] = [];
-  const add = (resource: DiffResource, change: Omit<BundleChange, "targets" | "resource" | "layer">, item?: unknown) =>
-    changes.push({ resource, layer: layerOf(resource.type, change.path, item), ...change });
+  const add = (resource: DiffResource, change: Omit<BundleChange, "targets" | "resource" | "layer">, item?: unknown) => {
+    const contents = contentsAfter(change.warning, resource.type, old.resources.get(resource.type)?.get(resource.key) ?? {});
+    changes.push({ resource, layer: layerOf(resource.type, change.path, item), ...change, ...(contents ? { contents } : {}) });
+  };
   const notUploaded = versions.notUploaded?.(target) ?? (() => undefined);
   const isPreset = (preset: string) => [versions.old, versions.new].some((version) => hasPreset(version, target, preset));
   const sameOf = (type: string): SameValue => (a, b, setting) => {
@@ -148,7 +150,7 @@ function resourceChanges(versions: VersionsToCompare, target: string | undefined
           change: oldBody ? "removed" : "added",
           path: [],
           ...withLocation(written.setting(resource, [], target)?.location),
-          ...(oldBody && mayBeDeleted(type) ? { warning: "mayBeDeleted" as const, ...(deletedWithContents(type, oldBody) ? { withContents: true as const } : {}) } : {}),
+          ...(oldBody && mayBeDeleted(type) ? { warning: "mayBeDeleted" as const } : {}),
           ...(twins.has(key) ? { sameSettingsAs: twins.get(key)! } : {}),
           ...oldNameIn(),
         });

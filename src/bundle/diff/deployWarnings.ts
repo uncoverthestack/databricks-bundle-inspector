@@ -69,13 +69,26 @@ export function mayBeDeleted(type: string): boolean {
   return DELETED_WITH_BUNDLE.has(type);
 }
 
+/** Emptied when a deploy deletes or recreates them, as the new one starts empty (#1275, #1277, #1280). */
+const HOLDS_DATA: ReadonlySet<string> = new Set(["catalogs", "schemas", "volumes"]);
+/** Emptied when a deploy deletes them. Recreating them wasn't tested. */
+const LAKEBASE_WITH_DATA: ReadonlySet<string> = new Set(["postgres_projects", "postgres_branches", "postgres_databases"]);
+
 /**
- * Whether what is in the resource goes with it: the tables of a schema or catalog (#1275), and the
- * files of a managed volume (#1277, both live, CLI v1.33.0). The files of an external volume stay. A
- * volume without a type is managed, and one with a type that isn't known gets no answer.
+ * What happens to what is in a resource, by its settings in the old version, when the next deploy
+ * deletes or recreates it (live, CLI v1.33.0, 2026-12-26 and 2026-12-27). Nothing when the resource
+ * holds no data, or that isn't known.
+ *
+ * The files of an external volume stay. A volume without a type is managed, and one with a type that
+ * isn't known gets no answer. A deleted Lakebase project can be restored for some days, unless
+ * `purge_on_delete` is set or isn't known; a branch could not, with or without it.
  */
-export function deletedWithContents(type: string, body: Body): boolean {
-  return type === "schemas" || type === "catalogs" || (type === "volumes" && (body.volume_type ?? "MANAGED") === "MANAGED");
+export function contentsAfter(warning: "mayBeDeleted" | "mayBeRecreated" | "mayStopDeploy" | undefined, type: string, body: Body): "lost" | "restorable" | undefined {
+  if (warning !== "mayBeDeleted" && warning !== "mayBeRecreated") return undefined;
+  if (type === "volumes" && (body.volume_type ?? "MANAGED") !== "MANAGED") return undefined;
+  if (HOLDS_DATA.has(type)) return "lost";
+  if (warning !== "mayBeDeleted" || !LAKEBASE_WITH_DATA.has(type)) return undefined;
+  return type === "postgres_projects" && String(body.purge_on_delete ?? false) === "false" ? "restorable" : "lost";
 }
 
 /** `{k}` is a free name, as in `job_parameters.{k}`. */

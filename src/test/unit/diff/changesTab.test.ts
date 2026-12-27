@@ -57,7 +57,7 @@ targets: { dev: {} }
     const { words, html } = await opened(text("shop"), text("store"));
     expect(html.match(/data-joined-check="24"/g)).toHaveLength(1);
     expect(html).not.toContain("data-change-card");
-    expect(words).toContain("Variable catalog shop → store The next deploy may delete and recreate 23 schemas and 1 volume. databricks.yml:1 Schemas s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 and 13 more Volume v1");
+    expect(words).toContain("Variable catalog shop → store The next deploy may delete and recreate 23 schemas and 1 volume. Everything in them may be lost. databricks.yml:1 Schemas s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 and 13 more Volume v1");
   });
 
   test("gives every \"and 3 more\" an arrow and a click that shows them", async () => {

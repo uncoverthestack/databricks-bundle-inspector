@@ -111,7 +111,7 @@ flowchart LR
     const text = await report(at("one"), at("two"));
     expect(text).toContain("**1 change** in 8 resources.");
     expect(linesWith(text, "variable catalog")).toEqual([
-      "- variable catalog: catalog_name changed: ~~one~~ → two. The next deploy may delete and recreate 6 schemas (s0, s1, s2, s3, s4 and s5) and 1 volume (v).",
+      "- variable catalog: catalog_name changed: ~~one~~ → two. The next deploy may delete and recreate 6 schemas (s0, s1, s2, s3, s4 and s5) and 1 volume (v). Everything in them may be lost.",
       "- variable catalog changed: ~~one~~ → two, used by 8 resources (`databricks.yml:2`)",
     ]);
     expect(linesWith(text, "| ")).toEqual([]);
@@ -141,7 +141,7 @@ resources:
 targets: { dev: {}, prod: { variables: { catalog: ${catalog} }, resources: { jobs: { a: { max_concurrent_runs: ${runs} } } } } }
 `;
     const variable = "- variable catalog changed: ~~old~~ → new, used by 3 resources (`databricks.yml:7`)";
-    const check = "- variable catalog: catalog_name changed: ~~old~~ → new. The next deploy may delete and recreate 1 schema (raw) and 1 volume (files).";
+    const check = "- variable catalog: catalog_name changed: ~~old~~ → new. The next deploy may delete and recreate 1 schema (raw) and 1 volume (files). Everything in them may be lost.";
     expect(await report(at("old"), at("new"))).toContain(`**Target prod: 1 more change**\n\n${check}\n${variable}\n\n`);
     // Beside an edit made by hand too, and that one is told once.
     expect(await report(at("old"), at("new", 4))).toContain(`**Target prod: 2 more changes**\n\n${check}\n${variable}\n- job a: max_concurrent_runs changed: ~~1~~ → 4 (\`databricks.yml:7\`)\n\n`);
@@ -149,7 +149,7 @@ targets: { dev: {}, prod: { variables: { catalog: ${catalog} }, resources: { job
 
   test("a warning in one target that has no variable behind it is told once", async () => {
     const at = (catalog: string) => `bundle: { name: shop }\nresources: { schemas: { raw: { name: raw, catalog_name: dev_cat } } }\ntargets: { dev: {}, prod: { resources: { schemas: { raw: { catalog_name: ${catalog} } } } } }\n`;
-    expect(linesWith(await report(at("old"), at("new")), "catalog")).toEqual(["- schema raw: catalog_name changed: ~~old~~ → new (`databricks.yml:3`). The next deploy may delete and recreate this schema."]);
+    expect(linesWith(await report(at("old"), at("new")), "catalog")).toEqual(["- schema raw: catalog_name changed: ~~old~~ → new (`databricks.yml:3`). The next deploy may delete and recreate this schema. Everything in it may be lost."]);
   });
 
   test("text from a bundle stays text", async () => {

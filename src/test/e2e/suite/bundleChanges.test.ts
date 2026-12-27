@@ -615,7 +615,7 @@ export function bundleChangesSuite() {
       git("commit", "-qam", "schemas");
       await says("No settings changed", "[data-changes-panel]");
       await edit("databricks.yml", "default: shop", "default: store");
-      await says("The next deploy may delete and recreate 12 schemas.", "[data-joined-check]");
+      await says("The next deploy may delete and recreate 12 schemas. Everything in them may be lost.", "[data-joined-check]");
       const names = () => evaluate('document.querySelectorAll("[data-joined-check] [data-changed-resource]").length');
       assert.equal(await names(), 10);
       assert.equal(await evaluate('document.querySelectorAll("[data-changes-panel] [data-change-card]").length'), 0);
