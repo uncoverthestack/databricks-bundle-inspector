@@ -1276,6 +1276,7 @@ An app's `name` that Databricks doesn't accept. `bundle validate` passes, and `b
 - **Example:** `name: my_app`, or a name longer than 30 characters.
 - **Fix:** use 2 to 30 lowercase letters, numbers and dashes, with no dash at the start or end.
 - **Quick fix:** yes, when the file writes the whole name: `my_app` becomes `my-app`. A name that is too long gets none, as cutting it would pick a name for you.
+- **Wrong brackets:** only `${...}` is filled in here, so `{{var.shop}}` stays as text and the name is refused. When the bundle has that variable, the quick fix writes `${var.shop}`; `{{bundle.target}}` and `{{bundle.name}}` work the same way. Any other `{{...}}` gets no quick fix.
 - **Targets:** the finding names the targets it holds for when that isn't all of them. When a variable gives each target a different wrong name, the finding lists them.
 - **Checked:** by deploying with Databricks CLI v1.33.0, two runs each: `My_App`, 31 characters, one character and a dash at the end all fail. A 30-character name that starts with a digit deploys.
 - **Limits:** with a reference the files don't fill, such as `my_app-${workspace.current_user.short_name}`, only the text around it is checked, so a name that gets too long once it is filled in isn't reported until a target is picked. Whether the name is already taken isn't checked.
@@ -1287,7 +1288,7 @@ A schema's `name` with a space, a dot, a slash or a control character. `bundle v
 - **Severity:** error.
 - **Example:** `name: main.sales`. The catalog goes in `catalog_name`, and `name` is only `sales`.
 - **Fix:** write the schema's own name, with `_` for a space.
-- **Quick fix:** yes, when the file writes the whole name: `main.sales` becomes `sales`.
+- **Quick fix:** yes, when the file writes the whole name: `main.sales` becomes `sales`. A variable in the wrong brackets, `{{var.sales}}`, becomes `${var.sales}`, as for [`invalid_app_name`](#invalid_app_name).
 - **Targets:** as for [`invalid_app_name`](#invalid_app_name).
 - **Checked:** by deploying with Databricks CLI v1.33.0, two runs each: a space, a dot and a slash fail. Capitals and dashes deploy.
 - **Limits:** only the characters the error names are checked. The catalog's name isn't. With a development target picked, the name shown starts with the prefix the CLI adds, such as `dev_ana_`.
@@ -1299,7 +1300,7 @@ A volume's `name` with a space, a dot, a slash or a control character. `bundle v
 - **Severity:** error.
 - **Example:** `name: raw files`.
 - **Fix:** write the volume's own name, with `_` for a space. The catalog and schema go in `catalog_name` and `schema_name`.
-- **Quick fix:** yes, when the file writes the whole name: `raw files` becomes `raw_files`.
+- **Quick fix:** yes, when the file writes the whole name: `raw files` becomes `raw_files`. A variable in the wrong brackets, `{{var.raw}}`, becomes `${var.raw}`, as for [`invalid_app_name`](#invalid_app_name).
 - **Targets:** as for [`invalid_app_name`](#invalid_app_name).
 - **Checked:** by deploying with Databricks CLI v1.33.0, two runs each: a space, a dot and a slash fail. Capitals, dashes, `@` and accents deploy.
 - **Limits:** only the characters the error names are checked.

@@ -12,10 +12,10 @@ import type { InspectorIssue, InspectorIssueKind } from "./analysis/findings.js"
 import type { ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { issueLocation, replacementFix } from "./issueParts.js";
 import type { SourceFile } from "./jobStructure.js";
-import { hasOwnKey } from "./ownKeys.js";
+import { hasOwnKey, own } from "./ownKeys.js";
 import type { YamlLocation } from "./sourceLocations.js";
 import { keyLocator } from "./targetChecks.js";
-import { resolveExpressionForTarget } from "./targetResolution.js";
+import { resolveExpressionForTarget, splitVariableReference } from "./targetResolution.js";
 
 export interface RejectedSetting {
   kind: Extract<InspectorIssueKind,
@@ -49,6 +49,28 @@ interface Problem {
 }
 
 const REFERENCE = /\$\{[^}]*\}/g;
+/** A bundle value in the brackets a job uses for its own values, which the CLI leaves as text. */
+const BUNDLE_VALUE_IN_JOB_BRACKETS = /\$?\{\{\s*(?:(bundle\.(?:name|target))|var\.([A-Za-z][^\s{}]*))\s*\}\}/g;
+/** Part of a reference, right or wrong: cleaned up, `{{var.sales}}` would become the name `sales}}`. */
+const LOOKS_LIKE_REFERENCE = /[{}$]/;
+
+/** The same text with the bundle's name, target and variables written so that the CLI fills them in. */
+function withBundleBrackets(text: string, bundle: ParsedBundleConfig): string {
+  return text.replace(BUNDLE_VALUE_IN_JOB_BRACKETS, (written, setting: string | undefined, variable = "") => {
+    if (setting) return `\${${setting}}`;
+    return own(bundle.variables, splitVariableReference(variable).name) === undefined ? written : `\${var.${variable}}`;
+  });
+}
+
+/** What to do about `{{...}}` in a name: it stays as text, so changing its characters is no fix. */
+function jobBracketsRule(name: string, bundle: ParsedBundleConfig): string | undefined {
+  const written = /\$?\{\{[^{}]*\}\}/.exec(name)?.[0];
+  if (written === undefined) return undefined;
+  const corrected = withBundleBrackets(written, bundle);
+  return corrected === written
+    ? `Use the name itself, or a bundle variable written \${var.<name>}: ${written} isn't filled in here.`
+    : `Write ${corrected} instead of ${written}, which isn't filled in here.`;
+}
 
 /**
  * An app's name. With a reference in it that the files don't fill, such as
@@ -57,7 +79,7 @@ const REFERENCE = /\$\{[^}]*\}/g;
 function appNameProblem(name: string): Problem | undefined {
   const known = !name.includes("${");
   const written = name.replace(REFERENCE, "");
-  const suggestion = known
+  const suggestion = !LOOKS_LIKE_REFERENCE.test(name)
     ? name.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "")
     : "";
   // A longer one would have to be cut, which gives a name nobody wants.
@@ -85,8 +107,8 @@ function catalogNameProblem(what: "Schema" | "Volume", name: string): Problem | 
   if (found.length === 0) return undefined;
   const parents = what === "Schema" ? "the catalog in catalog_name" : "the catalog and schema in catalog_name and schema_name";
   // `main.sales` is most likely the full name: what is after the last dot is the schema's own.
-  const own = written.includes(".") ? name.split(".").at(-1)! : name;
-  const suggestion = name.includes("${") ? "" : own.replace(/[ ./\u0000-\u001f\u007f]+/g, "_").replace(/^_+|_+$/g, "");
+  const ownName = written.includes(".") ? name.split(".").at(-1)! : name;
+  const suggestion = LOOKS_LIKE_REFERENCE.test(name) ? "" : ownName.replace(/[ ./\u0000-\u001f\u007f]+/g, "_").replace(/^_+|_+$/g, "");
   const rule = written.includes(".")
     ? `Write only the ${what.toLowerCase()}'s own name here, and ${parents}.`
     : `Use a name without spaces, dots or slashes.`;
@@ -160,6 +182,7 @@ export function resourcesWithJudgedName(cliOutput: unknown, activeTarget?: strin
  */
 export function findRejectedSettings(cliOutput: unknown, files: SourceFile[], activeTarget?: string | null): RejectedSetting[] {
   const { resolved, resourcesOf } = deployedResources(cliOutput, activeTarget);
+  const bundle = cliOutput as ParsedBundleConfig;
   // With a target picked, the CLI puts its prefix (`dev_ana_`) in front of a schema's name, which the file doesn't have.
   const prefixed = resolved && Boolean(entry(entry(cliOutput, "presets"), "name_prefix"));
   const locate = keyLocator(files);
@@ -191,6 +214,9 @@ export function findRejectedSettings(cliOutput: unknown, files: SourceFile[], ac
       const values = [...new Set(on.map((each) => each.problem.name))];
       const same = values.length === 1;
       const suggestion = same ? problem.suggestion : undefined;
+      const text = typeof written === "string" ? written : "";
+      const refilled = field === "name" ? withBundleBrackets(text, bundle) : text;
+      const rename = suggestion && !text.includes("${") ? suggestion : refilled !== text && !refilled.includes("{{") ? refilled : undefined;
       const quoted = (list: Array<string | undefined>) => list.map((text) => `"${text}"`).join(", ");
       // A target's own line says which target it is. Two mistakes on one line need telling apart.
       const where = resolved || (everywhere && (inOverride || ownMistakes === 1))
@@ -210,7 +236,7 @@ export function findRejectedSettings(cliOutput: unknown, files: SourceFile[], ac
         field: inOverride || ownReported ? `${field}@${at.target}` : field,
         title: `${problem.subject} "${same ? problem.name : String(written)}" ${problem.what}${where}, so deploy may fail.`,
         fixHint: suggestion ? `${problem.rule} Try "${suggestion}".` : same ? problem.rule : `${problem.rule} It is ${quoted(values)} there.`,
-        ...(suggestion && typeof written === "string" && !written.includes("${") ? { rename: { from: written, to: suggestion } } : {}),
+        ...(rename ? { rename: { from: text, to: rename } } : {}),
         ...(location ? { location } : {}),
       });
       ownReported ||= !inOverride;
@@ -223,6 +249,8 @@ export function findRejectedSettings(cliOutput: unknown, files: SourceFile[], ac
         const name = at.value("name");
         if (typeof name !== "string" || name === "") return undefined;
         const found = problem(name);
+        const rule = jobBracketsRule(name, bundle);
+        if (found && rule) return { ...found, rule };
         if (found && prefixed && group === "schemas" && !name.includes(".")) delete found.suggestion;
         return found;
       });
