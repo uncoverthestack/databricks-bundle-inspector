@@ -52,7 +52,7 @@ jobs:
       - run: npx @uncoverthestack/databricks-bundle-inspector@<version> check --format github # an exact version, such as the one you tested
 ```
 
-`--format github` shows each finding as an annotation on its file and line, in the pull request's changed files where the line is part of the change, and the full report on the run's summary page. Pin an exact version of the inspector, and actions to a commit, as above.
+`--format github` shows each finding as an annotation on its file and line, in the pull request's changed files where the line is part of the change, and the full report on the run's summary page. It also works from a step with a `working-directory`: the annotations name files from the top of the repository, as GitHub expects. Pin an exact version of the inspector, and actions to a commit, as above.
 
 In other CI systems, install the Databricks CLI the way you do for `bundle deploy`, then run the same command with `--format text`, `markdown` or `json`.
 

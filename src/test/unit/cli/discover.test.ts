@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "@jest/globals";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { discoverBundles, displayPath } from "../../../cli/discover.js";
+import { discoverBundles, displayPath, repositoryPath } from "../../../cli/discover.js";
 import { runCli } from "../../../cli/main.js";
 
 let dir: string;
@@ -43,6 +43,37 @@ describe("finding bundles (#348)", () => {
   test("a bundle file or a folder given directly", () => {
     const found = discoverBundles([path.join("jobs", "nightly", "databricks.yaml"), path.join("jobs", "both")], dir);
     expect(rel((found as { roots: string[] }).roots)).toEqual(["jobs/both", "jobs/nightly"]);
+  });
+
+  describe("a file as GitHub looks it up for a note on its line", () => {
+    const at = (...parts: string[]) => path.join(dir, "run", ...parts);
+    const git = (...parts: string[]) => mkdirSync(at(...parts, ".git"), { recursive: true });
+    beforeAll(() => {
+      git("repo");
+      git("workspace", "main");
+      mkdirSync(at("repo", "libs", "sub"), { recursive: true });
+      writeFileSync(at("repo", "libs", "sub", ".git"), "gitdir: ../../.git/modules/sub\n");
+    });
+
+    test("from the top of the repository, wherever the command ran", () => {
+      expect(repositoryPath("databricks.yml", at("repo", "teams", "shop"), at("repo"))).toBe("teams/shop/databricks.yml");
+      expect(repositoryPath("../jobs/a.yml", at("repo", "teams", "shop"), at("repo"))).toBe("teams/jobs/a.yml");
+      expect(repositoryPath("teams/shop/databricks.yml", at("repo"), at("repo"))).toBe("teams/shop/databricks.yml");
+      expect(repositoryPath("databricks.yml", at("repo", "teams"), undefined)).toBe("teams/databricks.yml");
+    });
+
+    test("in a repository checked out in a folder of the workspace, from that folder", () => {
+      expect(repositoryPath("databricks.yml", at("workspace", "main", "shop"), at("workspace"))).toBe("shop/databricks.yml");
+    });
+
+    test("in a submodule, from the top of the repository it is in", () => {
+      expect(repositoryPath("databricks.yml", at("repo", "libs", "sub"), at("repo"))).toBe("libs/sub/databricks.yml");
+    });
+
+    test("in a checkout made without Git, from the workspace; with neither, as it is", () => {
+      expect(repositoryPath("databricks.yml", at("plain", "shop"), at("plain"))).toBe("shop/databricks.yml");
+      expect(repositoryPath("databricks.yml", path.join(path.parse(dir).root, "no-such-folder"), at("plain"))).toBe("databricks.yml");
+    });
   });
 
   test("a path given twice counts once", () => {

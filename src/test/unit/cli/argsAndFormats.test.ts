@@ -232,6 +232,12 @@ describe("formats (#348)", () => {
     );
   });
 
+  test("github: an annotation names the file as GitHub looks it up, and the title the bundle as the report does", () => {
+    const annotation = formatReport(report([finding({ file: "databricks.yml", line: 4 })]), "github", "error", false, false, (file) => `teams/shop/${file}`).split("\n")[0]!;
+    expect(annotation).toMatch(/^::error file=teams\/shop\/databricks\.yml,line=4,/);
+    expect(formatReport(report([finding({ file: "databricks.yml" })]), "text", "error", false, false, (file) => `teams/shop/${file}`)).not.toContain("teams/shop");
+  });
+
   test("github: text from a bundle can't end the command, start another, or mention anyone", () => {
     const out = formatGithub(
       report([finding({ message: "bad\n::error::injected\r\n%0A @team", file: "a,b:c\n::warning::x.yml" })]),

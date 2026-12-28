@@ -1,6 +1,6 @@
 /** Finds the bundles under the paths given on the command line, by the extension's rules (#348). */
 
-import { readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { hasBundleFile, selectBundleRoots, SKIPPED_FOLDERS } from "../bundle/bundleDiscovery.js";
 
@@ -72,6 +72,29 @@ export function displayPath(file: string, cwd: string): string {
     return path.resolve(file).split(path.sep).join("/");
   }
   return posixRelative;
+}
+
+/**
+ * A file as GitHub looks it up for a note on its line: from the top of the checkout, wherever the
+ * command ran. The top is the highest folder with a `.git`, as a submodule has one of its own, and
+ * no higher than the run's workspace. A checkout made without Git has none: then it is the workspace.
+ *
+ * @param shown The path as the report has it, from where the command ran.
+ * @param workspace `GITHUB_WORKSPACE`, in GitHub Actions.
+ */
+export function repositoryPath(shown: string, cwd: string, workspace: string | undefined): string {
+  const file = path.resolve(cwd, shown);
+  const below = (folder: string) => {
+    const relative = path.relative(folder, file);
+    return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  };
+  const highest = workspace && below(path.resolve(workspace)) ? path.resolve(workspace) : undefined;
+  let top = highest;
+  for (let folder = path.dirname(file); ; folder = path.dirname(folder)) {
+    if (existsSync(path.join(folder, ".git"))) top = folder;
+    if (folder === highest || folder === path.dirname(folder)) break;
+  }
+  return top === undefined ? shown : path.relative(top, file).split(path.sep).join("/");
 }
 
 /** Whether a path names an existing file (not a folder). */
