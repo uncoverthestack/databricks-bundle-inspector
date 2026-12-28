@@ -7,7 +7,7 @@ import { validateBundle } from "../../bundle/validateBundle.js";
  * Validates every fixture that holds recorded CLI output (validated-bundle.json) with the
  * installed CLI, the way the inspector does, and fails when the output differs from the
  * recording. Unit tests read these files in place of the CLI, so they must stay what the
- * CLI produces. CI runs this on the latest CLI, weekly too, so a CLI release that changes
+ * CLI produces. CI runs this on the latest CLI, daily too, so a CLI release that changes
  * its output shows up here. To accept a change, re-record the fixture:
  * npm run fixtures:update:validated-bundle -- --fixture src/test/fixtures/<name>
  */

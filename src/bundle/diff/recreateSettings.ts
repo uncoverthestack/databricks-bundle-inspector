@@ -15,7 +15,7 @@ export type SettingChange = "changed" | "added" | "removed";
  * supports, to v1.33.0; 23 settings on a real workspace too). A setting on the list was recreated
  * in every release that has it, unless `deployWarnings.ts` names the release.
  *
- * `docs/databricks-cli-facts.txt` is the record for the latest release (#1137). The weekly CLI
+ * `docs/databricks-cli-facts.txt` is the record for the latest release (#1137). The daily CLI
  * workflow fails when a new release differs from it, and `cliFacts.test.ts` when this list does.
  */
 export const RECREATE_SETTINGS: Readonly<Record<string, Readonly<Record<string, readonly SettingChange[]>>>> = {

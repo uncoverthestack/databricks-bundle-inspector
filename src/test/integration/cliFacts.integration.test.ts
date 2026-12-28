@@ -20,7 +20,7 @@ const RECORD = path.resolve(__dirname, "../../../docs/databricks-cli-facts.txt")
 const cliVersion = /v\d+\.\d+\.\d+/.exec(spawnSync(databricksCli, ["--version"], { encoding: "utf-8" }).stdout ?? "")?.[0] ?? "unknown";
 const recorded = existsSync(RECORD) ? readFileSync(RECORD, "utf-8").trimEnd().split(/\r?\n/) : [];
 const isUpdate = process.env.UPDATE_CLI_FACTS === "1";
-/** Where to write the lines that changed, for the issue the weekly run opens (#1207). */
+/** Where to write the lines that changed, for the issue the daily run opens (#1207). */
 const changesFile = process.env.CLI_FACTS_CHANGES;
 
 const HEADER = [
