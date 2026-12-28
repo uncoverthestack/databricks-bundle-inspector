@@ -9,6 +9,7 @@ import {
   moreCliCandidates,
   parseRegQueryPath,
   pathEntries,
+  programAt,
   programOnPath,
   projectFolders,
   storedWindowsPath,
@@ -267,6 +268,33 @@ describe("programOnPath", () => {
   test("on macOS and Linux, one that can't be run is passed over", () => {
     const lookup = machine({ platform: "linux", pathValue: "/a:/usr/bin", files: ["/a/git", "/usr/bin/git"], canRun: (file) => file !== "/a/git" });
     expect(programOnPath("git", "/home/me", lookup)).toBe("/usr/bin/git");
+  });
+});
+
+describe("programAt: a program found some other way than on PATH", () => {
+  const file = "D:\\Tools\\Git\\cmd\\git.exe";
+  const at = (given: string | undefined, overrides: Parameters<typeof machine>[0] = {}) =>
+    programAt(given, "C:\\Users\\me", machine({ files: given ? [given] : [], pathValue: undefined, ...overrides }));
+
+  test("used by its full path", () => {
+    expect(at(file)).toBe(file);
+    expect(at(undefined)).toBeUndefined();
+    expect(at(file, { files: [] })).toBeUndefined();
+  });
+
+  test("by the rules for PATH: no bare name, nothing from an open folder or a node_modules, no script", () => {
+    expect(at("git.exe")).toBeUndefined();
+    expect(at("\\Git\\git.exe")).toBeUndefined();
+    expect(at(file, { workspaceFolders: () => ["d:\\tools"] })).toBeUndefined();
+    expect(at("D:\\app\\node_modules\\.bin\\git.exe")).toBeUndefined();
+    expect(at("D:\\Tools\\git.cmd")).toBeUndefined();
+  });
+
+  test("on macOS and Linux, only one that can be run", () => {
+    const linux = { platform: "linux" as const, files: ["/opt/git/bin/git"] };
+    expect(at("/opt/git/bin/git", { ...linux, canRun: () => true })).toBe("/opt/git/bin/git");
+    expect(at("/opt/git/bin/git", { ...linux, canRun: () => false })).toBeUndefined();
+    expect(at("git", { ...linux, files: ["git"], canRun: () => true })).toBeUndefined();
   });
 });
 

@@ -49,6 +49,17 @@ export function projectFolders(cwd: string, home: string, platform: NodeJS.Platf
   return isInside(home, cwd, platform) ? [] : [cwd];
 }
 
+/** Whether a program in this folder may be run: see {@link pathEntries}. */
+function isProgramFolder(folder: string, platform: NodeJS.Platform, skipInside: readonly string[]): boolean {
+  if (!(platform === "win32" ? path.win32 : path.posix).isAbsolute(folder)) return false;
+  // `C:foo` is relative to the drive's current folder, and `\foo` to the current drive.
+  if (platform === "win32" && !/^([a-zA-Z]:[\\/]|\\\\[^\\])/.test(folder)) return false;
+  if (skipInside.some((project) => isInside(folder, project, platform))) return false;
+  // npm exec and npx add <folder>/node_modules/.bin for the folder they run in and every
+  // parent: what is there came with a project, so a `databricks` in it is never run.
+  return !folder.split(/[\\/]/).some((part) => part.toLowerCase() === "node_modules");
+}
+
 /**
  * The folders in a PATH value: trimmed, unquoted, without empty or repeated entries. Only
  * full paths: an empty entry, `.` or any other relative one means the folder the CLI runs
@@ -62,18 +73,11 @@ export function pathEntries(
   skipInside: readonly string[] = [],
 ): string[] {
   const separator = platform === "win32" ? ";" : ":";
-  const paths = platform === "win32" ? path.win32 : path.posix;
   const seen = new Set<string>();
   const entries: string[] = [];
   for (const raw of (pathValue ?? "").split(separator)) {
     const entry = raw.trim().replace(/^"(.*)"$/, "$1");
-    if (!entry || !paths.isAbsolute(entry)) continue;
-    // `C:foo` is relative to the drive's current folder, and `\foo` to the current drive.
-    if (platform === "win32" && !/^([a-zA-Z]:[\\/]|\\\\[^\\])/.test(entry)) continue;
-    if (skipInside.some((folder) => isInside(entry, folder, platform))) continue;
-    // npm exec and npx add <folder>/node_modules/.bin for the folder they run in and every
-    // parent: what is there came with a project, so a `databricks` in it is never run.
-    if (entry.split(/[\\/]/).some((part) => part.toLowerCase() === "node_modules")) continue;
+    if (!isProgramFolder(entry, platform, skipInside)) continue;
     const key = platform === "win32" ? entry.toLowerCase() : entry;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -130,12 +134,25 @@ export function cliOnPath(lookup: CliLookupEnvironment): string | undefined {
 export function programOnPath(name: string, home: string, lookup: CliLookupEnvironment = realLookupEnvironment()): string | undefined {
   const { platform, pathValue } = lookup;
   const join = platform === "win32" ? path.win32.join : path.posix.join;
-  const projects = (lookup.workspaceFolders?.() ?? []).flatMap((folder) => projectFolders(folder, home, platform));
-  const canRun = platform === "win32" ? () => true : (lookup.canRun ?? isExecutable);
-  return pathEntries(pathValue, platform, projects)
+  return pathEntries(pathValue, platform, openProjects(home, lookup))
     .map((entry) => join(entry, platform === "win32" ? `${name}.exe` : name))
-    .find((file) => lookup.isFile(file) && canRun(file));
+    .find((file) => canStart(file, lookup));
 }
+
+/** A program that was found some other way than on PATH, when {@link programOnPath}'s rules allow it too. */
+export function programAt(file: string | undefined, home: string, lookup: CliLookupEnvironment = realLookupEnvironment()): string | undefined {
+  if (file === undefined) return undefined;
+  const { platform } = lookup;
+  const folder = (platform === "win32" ? path.win32 : path.posix).dirname(file);
+  // Node starts a `.cmd` or `.bat` only through a shell.
+  if (platform === "win32" && !/\.exe$/i.test(file)) return undefined;
+  return isProgramFolder(folder, platform, openProjects(home, lookup)) && canStart(file, lookup) ? file : undefined;
+}
+
+const openProjects = (home: string, { platform, workspaceFolders }: CliLookupEnvironment) =>
+  (workspaceFolders?.() ?? []).flatMap((folder) => projectFolders(folder, home, platform));
+
+const canStart = (file: string, { platform, isFile, canRun }: CliLookupEnvironment) => isFile(file) && (platform === "win32" || (canRun ?? isExecutable)(file));
 
 function isExecutable(file: string): boolean {
   try {

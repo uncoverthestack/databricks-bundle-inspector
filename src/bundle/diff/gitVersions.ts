@@ -3,7 +3,7 @@ import { constants, existsSync } from "node:fs";
 import { lstat, mkdir, open, readFile, readlink, realpath, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { programOnPath } from "../../databricksCli/cliCandidates.js";
+import { programAt, programOnPath } from "../../databricksCli/cliCandidates.js";
 import { BUNDLE_FILE_NAMES, includeEntriesOf } from "../includeFiles.js";
 import type { ChangedFile, FileReason } from "./bundleDiff.js";
 import type { Links } from "./fileChanges.js";
@@ -55,16 +55,24 @@ function gitEnv(): NodeJS.ProcessEnv {
  */
 const ALWAYS_OFF = ["core.fsmonitor=false", "log.showSignature=false", `core.hooksPath=${path.join(process.execPath, "no-hooks")}`].flatMap((setting) => ["-c", setting]);
 
+let otherGit: () => Promise<string | undefined> = async () => undefined;
+
+/** Set by the extension at start: the Git that VS Code runs, for a computer with none on PATH. */
+export function configureGitLookup(find: typeof otherGit): void {
+  otherGit = find;
+}
+
 /** By its full path: by name, Windows looks in the folder Git runs in first, and a program there came with the repository. */
-function gitFile(): string {
-  const file = programOnPath("git", os.homedir());
+async function gitFile(): Promise<string> {
+  const file = programOnPath("git", os.homedir()) ?? programAt(await otherGit(), os.homedir());
   if (file === undefined) throw new GitError(NO_GIT);
   return file;
 }
 
-export function runGit(cwd: string, args: readonly string[], input?: string | Buffer, more?: NodeJS.ProcessEnv): Promise<GitResult> {
+export async function runGit(cwd: string, args: readonly string[], input?: string | Buffer, more?: NodeJS.ProcessEnv): Promise<GitResult> {
+  const git = await gitFile();
   return new Promise((resolve, reject) => {
-    const child = spawn(gitFile(), [...ALWAYS_OFF, ...args], { cwd, env: { ...gitEnv(), ...more }, timeout: GIT_TIMEOUT_MS, windowsHide: true });
+    const child = spawn(git, [...ALWAYS_OFF, ...args], { cwd, env: { ...gitEnv(), ...more }, timeout: GIT_TIMEOUT_MS, windowsHide: true });
     const out: Buffer[] = [];
     let size = 0;
     let stderr = "";
