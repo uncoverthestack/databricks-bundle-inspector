@@ -985,7 +985,7 @@ function endsExpression(token: SqlToken): boolean {
  * - `:name` parameter markers, where an expression starts: after `=`, `(`, `,` or a
  *   keyword such as `WHERE` or `LIMIT`, and in `IDENTIFIER(:name)`. Not `::` casts, and
  *   not JSON paths, where the colon follows an expression (`raw:owner`, `details :a.b`)
- *   or the name continues with `.` or `[`.
+ *   or the name continues with `.` or `[`. Not a type's fields either (`STRUCT<date:STRING>`).
  * - Legacy `${name}` references, in code, strings or backtick identifiers.
  * - `CREATE WIDGET TEXT|DROPDOWN|COMBOBOX|MULTISELECT name DEFAULT ...` sets a default.
  */
@@ -1011,9 +1011,13 @@ function scanSqlWidgets(
     target.push(detection);
   };
 
+  // How many `STRUCT<`, `ARRAY<` and `MAP<` are open at this token.
+  let openTypes = 0;
   tokens.forEach((token, i) => {
     const previous = tokens[i - 1];
     const next = tokens[i + 1];
+    if (token.kind === "op" && token.value === "<" && previous?.kind === "word" && /^(STRUCT|ARRAY|MAP)$/i.test(previous.value)) openTypes++;
+    if (token.kind === "op" && token.value === ">" && openTypes > 0) openTypes--;
     if (token.kind === "op" && token.value === ":") {
       const afterName = tokens[i + 2];
       // OF alone can be a column name (of:field is JSON extraction). Recognize
@@ -1022,10 +1026,13 @@ function scanSqlWidgets(
         const before = tokens[i - 3 + offset];
         return before?.kind === "word" && before.value.toUpperCase() === word;
       });
+      // `date` in STRUCT<id:INT, date:STRING> is a field's name there, not the keyword.
+      const beforeName = tokens[i - 2];
+      const isTypeField = openTypes > 0 && previous?.kind === "word" && beforeName?.kind === "op" && (beforeName.value === "<" || beforeName.value === ",");
       const isJsonPath =
         (previous !== undefined && endsExpression(previous) && !versionAsOf) ||
         (afterName?.kind === "op" && (afterName.value === "." || afterName.value === "[") && afterName.start === next?.end);
-      if (!isJsonPath && next?.kind === "word" && next.start === token.end && WIDGET_NAME.test(next.value)) {
+      if (!isJsonPath && !isTypeField && next?.kind === "word" && next.start === token.end && WIDGET_NAME.test(next.value)) {
         pushRead(reads, token.start, { name: next.value, method: "sqlParameterMarker" });
       }
     }

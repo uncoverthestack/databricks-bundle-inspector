@@ -761,6 +761,16 @@ describe("widgets — SQL", () => {
     expect(await detectWidgetsInFile(file)).toEqual([]);
   });
 
+  // `date`, `order` and `from` are also SQL words that a parameter can follow.
+  test("near miss (sql_parameter_not_set): a type's fields are not parameters (#1339), and what stands beside the type still is", async () => {
+    const names = async (name: string, text: string) => (await detectWidgetsInFile(await sql(name, text))).map((r) => r.name);
+    expect(await names("wgt-sql-type-fields", [
+      "CREATE TABLE a (p STRUCT<id:INT, date:STRING, timestamp:TIMESTAMP, from:STRING>);",
+      "SELECT CAST(x AS struct <order:BIGINT, items:ARRAY<STRUCT<default:INT>>, m:MAP<STRING, STRUCT<`a b`:INT, to:INT>>>)",
+    ].join("\n"))).toEqual([]);
+    expect(await names("wgt-sql-type-beside", "SELECT CAST(:a AS STRUCT<date:STRING>), DATE :b, x < :c, map < :d WHERE e = :e")).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
   test("finds legacy ${name} references, also inside strings", async () => {
     const file = await sql("wgt-sql-legacy", "SELECT * FROM ${db}.t WHERE d = '${run_date}'");
     const results = await detectWidgetsInFile(file);
