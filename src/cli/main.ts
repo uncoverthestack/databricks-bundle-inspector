@@ -6,7 +6,7 @@ import { HELP, parseCliArgs, type ChangesOptions, type CheckOptions } from "./ar
 import { changesIn, summaryFile } from "./changes.js";
 import { changesMarkdown } from "../bundle/diff/words/changesMarkdown.js";
 import { checkBundles, findDatabricksCli } from "./check.js";
-import { discoverBundles } from "./discover.js";
+import { discoverBundles, repositoryPath } from "./discover.js";
 import { exitCodeFor, formatMarkdown, formatReport, neutraliseCommands } from "./formats.js";
 
 export const EXIT = { ok: 0, findings: 1, usage: 2, setup: 3, failed: 4 } as const;
@@ -67,7 +67,7 @@ async function check(options: CheckOptions, io: CliIo): Promise<number> {
     io.stderr(`${outcome.message}\n`);
     return outcome.kind === "usage" ? EXIT.usage : EXIT.setup;
   }
-  const text = formatReport(outcome.report, options.format, options.failOn, options.color && !options.output && io.isTty, options.showIgnored);
+  const text = formatReport(outcome.report, options.format, options.failOn, options.color && !options.output && io.isTty, options.showIgnored, (file) => repositoryPath(file, io.cwd, io.env.GITHUB_WORKSPACE));
   if (options.output) writeFileSync(path.resolve(io.cwd, options.output), text);
   else io.stdout(text);
   // In GitHub Actions, the markdown report also goes on the run's summary page.

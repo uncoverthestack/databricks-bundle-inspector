@@ -195,13 +195,17 @@ export function escapeCommandProperty(text: string): string {
 
 const COMMAND: Record<Severity, string> = { error: "error", warning: "warning", info: "notice" };
 
-/** One annotation per finding, on its file and line when it has one, then a plain summary line. */
-export function formatGithub(report: CheckReport): string {
+/**
+ * One annotation per finding, on its file and line when it has one, then a plain summary line.
+ *
+ * @param inRepository A file's path as GitHub looks it up, which isn't always the one the report shows.
+ */
+export function formatGithub(report: CheckReport, inRepository: (file: string) => string = (file) => file): string {
   const lines: string[] = [];
   for (const bundle of report.bundles) {
     for (const finding of orderFindings(bundle.findings)) {
       const properties = [
-        ...(finding.file ? [`file=${escapeCommandProperty(finding.file)}`] : []),
+        ...(finding.file ? [`file=${escapeCommandProperty(inRepository(finding.file))}`] : []),
         ...(finding.file && finding.line !== undefined ? [`line=${finding.line}`] : []),
         ...(finding.file && finding.column !== undefined ? [`col=${finding.column}`] : []),
         `title=${escapeCommandProperty(`${finding.code} (${bundle.path})`)}`,
@@ -226,14 +230,14 @@ export function neutraliseCommands(text: string): string {
   return text.replace(/^(\s*):(?=:)/gm, "$1:​");
 }
 
-export function formatReport(report: CheckReport, format: Format, failOn: FailOn, color: boolean, showIgnored = false): string {
+export function formatReport(report: CheckReport, format: Format, failOn: FailOn, color: boolean, showIgnored = false, inRepository?: (file: string) => string): string {
   switch (format) {
     case "json":
       return neutraliseCommands(formatJson(report, failOn));
     case "markdown":
       return neutraliseCommands(formatMarkdown(report));
     case "github":
-      return formatGithub(report);
+      return formatGithub(report, inRepository);
     case "text":
       return neutraliseCommands(formatText(report, color, showIgnored));
   }
