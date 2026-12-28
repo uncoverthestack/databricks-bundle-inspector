@@ -127,7 +127,8 @@ function filesFullyLookedAt(issues: readonly InspectorIssue[], { bundleRoot, gra
   const uncheckedOwners = new Set<string>();
   const uncheckedFiles = new Set<string>();
   for (const issue of issues) {
-    if (!isNotChecked(issue) && !NEVER_IGNORED.has(issue.kind)) continue;
+    // The code of a file that isn't a notebook may not have been read either.
+    if (!isNotChecked(issue) && !NEVER_IGNORED.has(issue.kind) && issue.kind !== "not_a_notebook") continue;
     if (issue.taskId) uncheckedOwners.add(issue.taskId);
     if (issue.resourceId) uncheckedOwners.add(issue.resourceId);
     if (issue.file) uncheckedFiles.add(path.resolve(issue.file));
