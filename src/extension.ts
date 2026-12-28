@@ -427,10 +427,18 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         invalidateDatabricksCliCache();
         void cliInUse.lookUp();
         changesPanel.bundleChanged();
+        checkBundlesWaitingForCli();
       }
       if (event.affectsConfiguration("databricksBundleInspector.profile")) refreshSidebar?.();
     }),
   );
+
+  /** Checks the bundles that had no working CLI again, also after the setting was corrected by hand. */
+  function checkBundlesWaitingForCli(): void {
+    for (const [bundleRoot, check] of bundleChecks.entries()) {
+      if (check.state === "cli_missing") scheduleRefresh(bundleRoot, "config");
+    }
+  }
 
   // Re-checks a bundle when a file it depends on is saved, created, changed or
   // deleted. Saves and watcher events share one debounce, so a save (which also
@@ -1171,12 +1179,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     void vscode.window.showInformationMessage(
       `Using Databricks CLI${cli.versionOutput ? ` ${cli.versionOutput}` : ""} from ${file}. Saved to the databricksBundleInspector.cliPath setting.`,
     );
-    // Other bundles that were waiting for the CLI get checked too.
-    for (const [bundleRoot, check] of bundleChecks.entries()) {
-      if (check.state === "cli_missing" && bundleRoot !== panelNavigation.current.bundleRoot) {
-        scheduleRefresh(bundleRoot, "config");
-      }
-    }
+    // The setting may already have named this file, and then nothing else says it works now.
+    checkBundlesWaitingForCli();
     await inspectAgain();
   }
 
@@ -2007,15 +2011,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     vscode.commands.registerCommand("databricksBundleInspector.reportIssue", () =>
       vscode.env.openExternal(vscode.Uri.parse(NEW_ISSUE_URL)),
     ),
-    vscode.commands.registerCommand("databricksBundleInspector.locateCli", () =>
-      // locateCli re-checks every bundle that waited for the CLI, except the graph's,
-      // which is the one it hands back here.
-      locateCli(async () => {
-        if (panelNavigation.current.bundleRoot && bundleChecks.get(panelNavigation.current.bundleRoot)?.state === "cli_missing") {
-          scheduleRefresh(panelNavigation.current.bundleRoot, "config");
-        }
-      }),
-    ),
+    // Every bundle that waited for the CLI is checked again, so there is nothing more to inspect.
+    vscode.commands.registerCommand("databricksBundleInspector.locateCli", () => locateCli(async () => {})),
     vscode.commands.registerCommand("databricksBundleInspector.openCliInstallGuide", () =>
       vscode.env.openExternal(vscode.Uri.parse(databricksCliInstallUrl(process.platform))),
     ),
