@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, jest, test } from "@jest/globals";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -77,6 +77,27 @@ describe("failed notebook reads", () => {
       expect(issues[0]!.detail).toContain("widget reads");
       spy.mockRestore();
       expect(buildInspectorIssues(await enrichGraphWithFileContent(graph), config, [], root).filter((issue) => issue.kind === "file_scan_failed")).toEqual([]);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  test("a broken .ipynb is listed once, on what runs it as a notebook, and still as unread where it runs as a file", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "dbi-broken-notebook-"));
+    try {
+      await writeFile(path.join(root, "nb.ipynb"), '{\n<<<<<<< HEAD\n "cells": [],\n=======\n "cells": [1],\n>>>>>>> feat\n "metadata": {}, "nbformat": 4\n}\n');
+      const notebook = { notebook_task: { notebook_path: "./nb.ipynb" } };
+      const kinds = async (resources: Record<string, unknown>) => {
+        const config = { bundle: { name: "broken" }, resources };
+        const issues = buildInspectorIssues(await enrichGraphWithFileContent(await extractBundleGraph(config, root)), config, [], root);
+        return issues.map((issue) => `${issue.kind} ${issue.taskName ?? issue.resourceId}`).filter((line) => /^(not_a_notebook|file_scan_failed)/.test(line));
+      };
+      expect(await kinds({ jobs: { j: { tasks: [{ task_key: "t", ...notebook }] } } })).toEqual(["not_a_notebook t"]);
+      expect(await kinds({ jobs: { j: { tasks: [{ task_key: "t", for_each_task: { inputs: "[1]", task: { task_key: "n", ...notebook } } }] } } })).toEqual(["not_a_notebook t"]);
+      expect(await kinds({ pipelines: { p: { libraries: [{ notebook: { path: "./nb.ipynb" } }] } } })).toEqual([expect.stringMatching(/^not_a_notebook /)]);
+      expect(await kinds({ jobs: { j: { tasks: [{ task_key: "f", spark_python_task: { python_file: "./nb.ipynb" } }] } } })).toEqual(["file_scan_failed f"]);
+      // One that can't be opened may be a fine notebook. Permissions don't stop root, nor anyone on Windows.
+      if (process.platform === "win32" || process.getuid?.() === 0) return;
+      await chmod(path.join(root, "nb.ipynb"), 0);
+      expect(await kinds({ jobs: { j: { tasks: [{ task_key: "t", ...notebook }] } } })).toEqual(["file_scan_failed t"]);
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 });

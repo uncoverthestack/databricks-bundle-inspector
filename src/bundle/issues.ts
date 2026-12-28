@@ -843,6 +843,15 @@ export function buildInspectorIssues(
   }
 }
 
+/** Whether `not_a_notebook` reports this `.ipynb` file on the task or pipeline that runs it. */
+function reportedAsNoJupyterNotebook(graph: BundleGraph, owner: BundleGraphNode, file: string): boolean {
+  if (!/\.ipynb$/i.test(file)) return false;
+  const refs = owner.nodeType === "task"
+    ? parentJobHasGitSource(graph, owner) ? [] : [owner.taskData, owner.taskData?.nestedTask].flatMap((data) => data?.fileReferences ?? [])
+    : (owner.pipelineLibraries ?? []).filter((ref) => ref.checked);
+  return refs.some((ref) => ref.resolvedPath === file && ref.notebookProblem?.kind === "not_a_notebook");
+}
+
 function buildInspectorIssuesIndexed(
   graph: BundleGraph,
   parsedBundle: ParsedBundleConfig,
@@ -860,6 +869,8 @@ function buildInspectorIssuesIndexed(
         [task.taskData, task.taskData?.nestedTask].some((data) =>
           data?.fileReferences.some((ref) => ref.resolvedPath === failure.file))) : [node];
       for (const owner of owners.length ? owners : [node]) {
+        // `not_a_notebook` says it for this owner: one mistake is listed once.
+        if (reportedAsNoJupyterNotebook(graph, owner, failure.file)) continue;
         issues.push({
           id: `scan-failed:${owner.id}:${failure.file}`, kind: "file_scan_failed", severity: failure.directory ? "error" : "warning",
           title: failure.directory ? "Pipeline source folder could not be read" : "Source file could not be fully checked",

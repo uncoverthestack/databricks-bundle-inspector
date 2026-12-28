@@ -95,9 +95,9 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
  * the CLI also takes text after the JSON and keys in other letter cases (`"Cells"`),
  * and turns down `"nbformat": 4.0`, which JSON.parse can't tell from `4`.
  */
-function isJupyterNotebook(filePath: string): boolean {
+function isJupyterNotebook(text: string): boolean {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
+    const parsed: unknown = JSON.parse(text);
     if (!isObject(parsed)) return false;
     const { cells, metadata, nbformat, nbformat_minor: minor } = parsed;
     return (
@@ -125,10 +125,10 @@ export function isNotebookFile(filePath: string, rule: NotebookHeaderRule = "con
     return undefined;
   }
   const extension = extname(filePath).toLowerCase();
-  if (extension === ".ipynb") return isJupyterNotebook(filePath);
   const header = NOTEBOOK_HEADERS[extension];
-  if (!header) return false;
+  if (!header && extension !== ".ipynb") return false;
   try {
+    if (!header) return isJupyterNotebook(readFileSync(filePath, "utf8"));
     const firstLine = readFirstLine(filePath, rule);
     return rule === "exact" ? firstLine === header : firstLine.includes(NOTEBOOK_MARKER);
   } catch {
