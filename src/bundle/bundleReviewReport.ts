@@ -6,6 +6,7 @@ import { reportLocation } from "./reportLocation.js";
 import { ignoredText, plural, REVIEW_REPORT_MAX_CHARACTERS, REVIEW_REPORT_TASK_LIMIT, startsText, type ReviewReportContext } from "./reviewReport.js";
 import { buildBundleOverview, CHECKED_RESOURCE_GROUPS, hasChecks, PARTLY_CHECKED_GROUPS } from "./bundleOverview.js";
 import { listed } from "./diff/words/changeWords.js";
+import { definesResourcesInPython, PYTHON_RESOURCES_NOT_CHECKED } from "./notChecked.js";
 import { own } from "./ownKeys.js";
 import { escapeMarkdown, withoutDevUser } from "./markdownText.js";
 
@@ -57,34 +58,39 @@ export function bundleReviewReport(
     }
     return [name, { definition, result, outside }] as const;
   }));
+  const people: string[] = [];
   const host = text(record(parsed.workspace).host);
-  if (host) hidden.push(host);
+  if (host) people.push(host);
   const user = record(record(parsed.workspace).current_user);
   for (const field of ["userName", "short_name", "domain_friendly_name", "displayName"]) {
-    if (typeof user[field] === "string" && user[field]) hidden.push(user[field] as string);
+    if (typeof user[field] === "string" && user[field]) people.push(user[field] as string);
   }
   // A value of 3 characters or fewer is left out only where it stands alone, not inside a
   // longer run of letters and digits: hiding every "r" or "1" made the whole report
   // unreadable, line numbers included. Longer values are left out wherever they appear.
   const SHORT = 3;
-  const privatePattern = hidden.some(Boolean)
+  const patternOf = (values: readonly string[]) => values.some(Boolean)
     ? new RegExp(
-        [...new Set(hidden)]
+        [...new Set(values)]
           .filter(Boolean)
           .sort((a, b) => b.length - a.length)
           .map((value) => (value.length <= SHORT ? `(?<![A-Za-z0-9])${escapeRegex(value)}(?![A-Za-z0-9])` : escapeRegex(value)))
           .join("|"),
         "g",
       )
-    : undefined;
+    : null;
+  const privatePattern = patternOf([...hidden, ...people]);
+  const peoplePattern = patternOf(people);
   // Redact values before formatting, so even a one-character override cannot corrupt
   // Markdown tables, Mermaid identifiers or the report's character-budget accounting.
-  const publicText = (value: unknown) => {
+  const publicText = (value: unknown, pattern: RegExp | null = privatePattern) => {
     let result = withoutDevUser(text(value));
-    if (privatePattern) result = result.replace(privatePattern, "[omitted]");
+    if (pattern) result = result.replace(pattern, "[omitted]");
     return result.includes("@") ? result.replace(/\S+/g, token => token.includes("@") ? "[user omitted]" : token) : result;
   };
   const inline = (value: unknown) => markdownText(publicText(value));
+  // The target is a name from the bundle: an outside value that happens to be the same, such as BUNDLE_VAR_env=dev, doesn't hide it.
+  const targetText = markdownText(publicText(context.targetLabel, peoplePattern));
   const nodes = new Map(graph.nodes.map(node => [node.id, node]));
   const resources = graph.nodes.filter(node => node.resourceGroup && node.resourceKey && node.id === `resources.${node.resourceGroup}.${node.resourceKey}`);
   // With no target, a value no target deploys stays as written.
@@ -196,7 +202,7 @@ export function bundleReviewReport(
     `## Databricks Bundle Review: ${inline(parsed.bundle.name ?? "Unknown bundle")}`, "",
     "| | |", "|---|---|",
     `| Bundle | ${inline(parsed.bundle.name)} |`,
-    `| Target | ${inline(context.targetLabel)} |`,
+    `| Target | ${targetText} |`,
     `| Mode | ${context.structuralPreview ? "structural preview" : inline(record(parsed.bundle).mode ?? record(record(parsed.targets)[target ?? ""]).mode ?? "target")} |`,
     `| Databricks CLI | ${inline(context.cliVersion ?? "Unknown")} |`,
     `| Databricks Bundle Inspector | ${inline(context.extensionVersion)} |`,
@@ -204,6 +210,7 @@ export function bundleReviewReport(
     `**${plural(errors.length, "error")}, ${plural(warnings.length, "warning")}**, ${plural(resources.length, "resource")}, ${plural(variableNames.length, "variable")}, ${plural(files.size, "file")}.${ignoredText(context.ignored?.length ?? 0)}`,
   ].join("\n");
   const notChecked = ["### Not checked", "",
+    ...(definesResourcesInPython(parsed) ? [`- ${PYTHON_RESOURCES_NOT_CHECKED}`] : []),
     ...issues.filter(issue => issue.kind === "check_incomplete")
       .map(issue => `- ${inline(issue.title)}${issue.file ? ` (${where(issue.file, issue.line)})` : ""}`),
     ...(context.structuralPreview ? ["- The workspace: this structural preview reads the bundle's files without a login."] : []),
