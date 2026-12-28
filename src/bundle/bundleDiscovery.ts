@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 /** Matches a bundle file anywhere below a folder. */
@@ -65,4 +65,52 @@ export function selectBundleRoots(
   return [...roots]
     .sort((a, b) => depth(a) - depth(b) || a.localeCompare(b))
     .slice(0, Math.max(0, limit));
+}
+
+/**
+ * The folder of the repository a linked Git worktree was made from. Nothing for the repository
+ * itself, whose `.git` is a folder, for a submodule, and for a worktree of a bare repository.
+ */
+function mainCheckoutOf(worktree: string): string | undefined {
+  try {
+    const link = path.join(worktree, ".git");
+    if (!statSync(link).isFile()) return undefined;
+    const gitFolder = /^gitdir: (.+)$/m.exec(readFileSync(link, "utf8"))?.[1]?.trim();
+    if (!gitFolder) return undefined;
+    const worktrees = path.dirname(path.resolve(worktree, gitFolder));
+    const shared = path.dirname(worktrees);
+    return path.basename(worktrees) === "worktrees" && path.basename(shared) === ".git" ? path.dirname(shared) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Leaves out the same bundle found again in Git worktrees inside its own repository, such as
+ * `.worktrees/feature` or `.claude/worktrees/task` (#1332). Each is a whole copy of the repository.
+ *
+ * Kept: a bundle only the worktree has, and everything in a worktree that was searched itself.
+ *
+ * @param searched The folders that were opened, or given on the command line.
+ */
+export function withoutWorktreeCopies(bundleRoots: readonly string[], searched: readonly string[]): string[] {
+  const real = (folder: string) => {
+    try {
+      return realpathSync.native(folder);
+    } catch {
+      return folder;
+    }
+  };
+  const holds = (folder: string, inside: string) => inside === folder || inside.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep);
+  let found: Set<string> | undefined;
+  return bundleRoots.filter((bundleRoot) => {
+    for (let folder = bundleRoot; ; folder = path.dirname(folder)) {
+      if (folder === path.dirname(folder) || searched.some((each) => holds(folder, each))) return true;
+      if (!existsSync(path.join(folder, ".git"))) continue;
+      const main = mainCheckoutOf(folder);
+      if (main === undefined) return true;
+      found ??= new Set(bundleRoots.map(real));
+      return !found.has(real(path.join(main, path.relative(folder, bundleRoot))));
+    }
+  });
 }

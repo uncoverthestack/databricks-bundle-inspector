@@ -2,7 +2,7 @@
 
 import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
-import { hasBundleFile, selectBundleRoots, SKIPPED_FOLDERS } from "../bundle/bundleDiscovery.js";
+import { hasBundleFile, selectBundleRoots, SKIPPED_FOLDERS, withoutWorktreeCopies } from "../bundle/bundleDiscovery.js";
 
 const BUNDLE_FILE_NAMES = new Set(["databricks.yml", "databricks.yaml"]);
 
@@ -55,7 +55,10 @@ export function discoverBundles(paths: readonly string[], cwd: string): Discover
       return { ok: false, message: `Not a bundle file or a folder: ${given} (expected databricks.yml or databricks.yaml)` };
     }
   }
-  const roots = selectBundleRoots(walkedFiles, Infinity, { explicitFilePaths: explicitFiles });
+  const roots = withoutWorktreeCopies(
+    selectBundleRoots(walkedFiles, Infinity, { explicitFilePaths: explicitFiles }),
+    paths.map((given) => path.resolve(cwd, given)),
+  );
   if (roots.length === 0) {
     return { ok: false, message: `No databricks.yml or databricks.yaml found under: ${paths.join(", ")}` };
   }

@@ -1,8 +1,12 @@
-import { describe, test, expect } from "@jest/globals";
+import { afterAll, describe, test, expect } from "@jest/globals";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   MAX_BUNDLES_CHECKED_ON_OPEN,
   SKIPPED_FOLDERS_GLOB,
   selectBundleRoots,
+  withoutWorktreeCopies,
 } from "../../../bundle/bundleDiscovery.js";
 
 describe("selectBundleRoots", () => {
@@ -77,5 +81,55 @@ describe("selectBundleRoots", () => {
 describe("SKIPPED_FOLDERS_GLOB", () => {
   test("lists every skipped folder at any depth", () => {
     expect(SKIPPED_FOLDERS_GLOB).toBe("**/{node_modules,.git,.databricks,.venv,venv,site-packages,.tox,__pycache__}/**");
+  });
+});
+
+describe("the same bundle in Git worktrees inside its repository (#1332)", () => {
+  const dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "dbi-worktrees-")));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const at = (...parts: string[]) => path.join(dir, ...parts);
+  /** A folder whose `.git` is a file with this link in it, as Git writes one. */
+  const linked = (folder: string, gitFolder: string) => {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, ".git"), `gitdir: ${gitFolder}\n`);
+    return folder;
+  };
+  const folders = (...all: string[]) => {
+    for (const folder of all) mkdirSync(folder, { recursive: true });
+    return all;
+  };
+  const repo = at("repo");
+  folders(at("repo", ".git", "worktrees", "a"), at("repo", "etl"));
+  const worktree = linked(at("repo", ".worktrees", "a"), at("repo", ".git", "worktrees", "a"));
+  const [copy, onlyThere] = folders(path.join(worktree, "etl"), path.join(worktree, "new")) as [string, string];
+  const etl = at("repo", "etl");
+
+  test("the copy is left out, a bundle only the worktree has is kept", () => {
+    expect(withoutWorktreeCopies([etl, copy, onlyThere], [repo])).toEqual([etl, onlyThere]);
+    // The bundle at the top of the repository, and a link written from the worktree's own folder.
+    const relative = linked(at("repo", ".worktrees", "b"), "../../.git/worktrees/b");
+    expect(withoutWorktreeCopies([repo, worktree, relative], [repo])).toEqual([repo]);
+  });
+
+  test("a worktree that was opened itself keeps its bundles, also next to its repository", () => {
+    expect(withoutWorktreeCopies([copy], [worktree])).toEqual([copy]);
+    expect(withoutWorktreeCopies([etl, copy], [repo, worktree])).toEqual([etl, copy]);
+    expect(withoutWorktreeCopies([etl, copy], [repo, copy])).toEqual([etl, copy]);
+  });
+
+  test("kept when the repository's own copy wasn't found", () => {
+    expect(withoutWorktreeCopies([copy], [repo])).toEqual([copy]);
+  });
+
+  test("a submodule, a repository inside another, and worktrees of a bare repository are no copies", () => {
+    const submodule = linked(at("repo", "libs", "etl"), at("repo", ".git", "modules", "etl"));
+    const [nested] = folders(at("repo", "nested")) as [string];
+    folders(path.join(nested, ".git"));
+    const bare = linked(at("bare", "main"), at("bare", "repo.git", "worktrees", "main"));
+    const other = linked(at("bare", "feature"), at("bare", "repo.git", "worktrees", "feature"));
+    const all = [repo, submodule, nested, bare, other];
+    expect(withoutWorktreeCopies(all, [dir])).toEqual(all);
+    writeFileSync(path.join(submodule, ".git"), "not a link");
+    expect(withoutWorktreeCopies(all, [dir])).toEqual(all);
   });
 });

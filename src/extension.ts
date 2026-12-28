@@ -50,6 +50,7 @@ import {
   MAX_BUNDLES_CHECKED_ON_OPEN,
   SKIPPED_FOLDERS_GLOB,
   selectBundleRoots,
+  withoutWorktreeCopies,
 } from "./bundle/bundleDiscovery.js";
 import type { BundleGraph, ParsedBundleConfig } from "./bundle/graph/bundleGraph.js";
 import type { BundleChange } from "./bundle/watchedFiles.js";
@@ -566,6 +567,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     void vscode.commands.executeCommand("setContext", "databricksBundleInspector.bundlesSearched", true);
   }
 
+  const openFolders = () => (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
+
   /** Every bundle in the folders, by the same rules on open and on Check All. */
   async function findBundleRoots(folders: readonly vscode.WorkspaceFolder[]): Promise<string[]> {
     const found = await Promise.all(
@@ -579,7 +582,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
           ),
         ),
     );
-    return selectBundleRoots(found.flat().map((uri) => uri.fsPath), Infinity);
+    return withoutWorktreeCopies(selectBundleRoots(found.flat().map((uri) => uri.fsPath), Infinity), openFolders());
   }
 
   async function checkBundlesIn(
@@ -664,6 +667,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       if (uri.scheme !== "file" || !vscode.workspace.getWorkspaceFolder(uri)) return;
       const [bundleRoot] = selectBundleRoots([uri.fsPath], Infinity);
       if (!bundleRoot || foundBundles.has(bundleRoot)) return;
+      // `git worktree add` writes every bundle of the repository again.
+      if (!withoutWorktreeCopies([...foundBundles, bundleRoot], openFolders()).includes(bundleRoot)) return;
       foundBundles.add(bundleRoot);
       renderStatusBar();
       scheduleRefresh(bundleRoot, "config");

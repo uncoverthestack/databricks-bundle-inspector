@@ -67,6 +67,23 @@ async function addFolder(name: string): Promise<void> {
   await idle();
 }
 
+/**
+ * Makes one folder and waits until VS Code has seen it. On Linux it can miss what is made in a
+ * folder the instant that folder is (#257, #284), a folder inside it too, which Check All covers.
+ */
+async function makeSeenFolder(made: string): Promise<void> {
+  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(path.dirname(made), path.basename(made)), false, true, true);
+  try {
+    const seen = new Promise<void>((resolve, reject) => {
+      watcher.onDidCreate(() => resolve());
+      setTimeout(() => reject(new Error(`VS Code never reported the new folder ${path.basename(made)}`)), 10_000);
+    });
+    await Promise.all([seen, mkdir(made)]);
+  } finally {
+    watcher.dispose();
+  }
+}
+
 /** Replaces a document's text in the editor, without saving. */
 async function replaceText(document: vscode.TextDocument, text: string): Promise<void> {
   const edit = new vscode.WorkspaceEdit();
@@ -223,21 +240,12 @@ export function workspaceChangesSuite(): void {
 
     it("finds a bundle made on disk while the folder is open", async () => {
       const made = path.join(folder("alpha"), "made-later");
-      // On Linux VS Code can miss a file written the instant its folder is made (#257, #284),
-      // which Check All covers (next test). So the file is written once VS Code has seen the folder.
-      const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder("alpha"), "made-later"), false, true, true);
-      const seen = new Promise<void>((resolve, reject) => {
-        watcher.onDidCreate(() => resolve());
-        setTimeout(() => reject(new Error("VS Code never reported the new folder")), 10_000);
-      });
-      await mkdir(made);
       try {
-        await seen;
+        await makeSeenFolder(made);
         await writeFile(path.join(made, "databricks.yml"), "bundle:\n  name: made_later\n\ntargets:\n  dev:\n    default: true\n");
         await waitFor(async () => (await bundles()).some((bundle) => bundle.root === made), "the new bundle in the sidebar");
         await waitFor(async () => (await bundles()).find((bundle) => bundle.root === made)?.problems.description === "none found · structural preview", "its check");
       } finally {
-        watcher.dispose();
         await rm(made, { recursive: true, force: true });
         // Its watcher's check finds the file gone and forgets the bundle.
         await vscode.commands.executeCommand("databricksBundleInspector.checkAllBundles");
@@ -261,6 +269,34 @@ export function workspaceChangesSuite(): void {
         await rm(made, { recursive: true, force: true });
         await vscode.commands.executeCommand("databricksBundleInspector.checkAllBundles");
         await waitFor(async () => !(await bundles()).some((bundle) => bundle.root === made), "the deleted bundle to leave");
+        await idle();
+      }
+    });
+
+    it("a Git worktree made inside a repository: its copy of a bundle is listed once saved, a new bundle right away (#1332)", async () => {
+      const worktree = path.join(folder("alpha"), ".worktrees", "feature");
+      const onlyThere = path.join(worktree, "only-there");
+      const listed = async (root: string) => (await bundles()).some((bundle) => bundle.root === root);
+      try {
+        for (const made of [path.dirname(worktree), worktree, onlyThere]) await makeSeenFolder(made);
+        await writeFile(path.join(worktree, ".git"), `gitdir: ${path.join(folder("alpha"), ".git", "worktrees", "feature")}\n`);
+        const copy = path.join(worktree, "databricks.yml");
+        await writeFile(copy, await readFile(bundleFile("alpha"), "utf8"));
+        await writeFile(path.join(onlyThere, "databricks.yml"), "bundle:\n  name: only_there\n\ntargets:\n  dev:\n    default: true\n");
+        await waitFor(() => listed(onlyThere), "the bundle only the worktree has");
+        assert.equal(await listed(worktree), false, "the watcher leaves the copy out");
+        await vscode.commands.executeCommand("databricksBundleInspector.checkAllBundles");
+        assert.equal(await listed(worktree), false, "and so does Check All");
+
+        const document = await vscode.workspace.openTextDocument(copy);
+        await replaceText(document, `${document.getText()}\n# edited\n`);
+        await document.save();
+        await waitFor(() => listed(worktree), "the copy after a save");
+      } finally {
+        await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+        await rm(path.join(folder("alpha"), ".worktrees"), { recursive: true, force: true });
+        await vscode.commands.executeCommand("databricksBundleInspector.checkAllBundles");
+        await waitFor(async () => !(await listed(worktree)) && !(await listed(onlyThere)), "the worktree's bundles to leave");
         await idle();
       }
     });
