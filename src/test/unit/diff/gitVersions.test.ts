@@ -180,14 +180,37 @@ describe("the branch the work is compared with, as people say it", () => {
     expect(await startOf(repository)).toEqual({ with: "last commit", leftIt: false, others: ["other"] });
   });
 
-  test("on the server's first branch, or the only one here, its copy on the server is the start", async () => {
+  test("on the server's first branch, its copy on the server is the start", async () => {
     const origin = await create({}, "origin");
     await origin.git("branch", "-m", "main", "trunk");
     await origin.git("branch", "develop");
     const clone = await origin.clone("me");
     expect(await startOf(clone)).toEqual({ with: "origin/trunk", leftIt: false, others: ["develop"] });
-    const single = await origin.clone("single", "--single-branch", "--branch", "develop");
-    expect(await startOf(single)).toEqual({ with: "origin/develop", leftIt: false, others: [] });
+    const single = await origin.clone("single", "--single-branch");
+    expect(await startOf(single)).toEqual({ with: "origin/trunk", leftIt: false, others: [] });
+  });
+
+  test("with only this branch fetched, none is named: its own copy would say nothing changed", async () => {
+    const origin = await create({}, "origin");
+    await origin.git("checkout", "-qb", "feat");
+    const none = { with: undefined, leftIt: false, others: [] };
+    expect(await startOf(await origin.clone("single", "--single-branch", "--branch", "feat"))).toEqual(none);
+    // As `actions/checkout` does for a push, with its default of one commit and with more of them.
+    for (const depth of ["--depth=1", "--depth=50"]) {
+      const run = new GitRepository(await mkdtemp(path.join(folder, "run-")));
+      await run.git("init", "-q");
+      await run.git("remote", "add", "origin", origin.url);
+      await run.git("fetch", "-q", "--no-tags", depth, "origin", "+refs/heads/feat:refs/remotes/origin/feat");
+      await run.git("checkout", "-q", "--force", "-B", "feat", "refs/remotes/origin/feat");
+      expect(await startOf(run)).toEqual(none);
+    }
+  });
+
+  test("on the only branch of a repository made here, also once Git's log of it is gone", async () => {
+    const repository = await create();
+    await repository.git("branch", "-m", "main", "trunk");
+    await forgetHow(repository);
+    expect(await startOf(repository)).toEqual({ with: "last commit", leftIt: false, others: [] });
   });
 
   test("a folder outside Git, and a repository with no commits, name none", async () => {

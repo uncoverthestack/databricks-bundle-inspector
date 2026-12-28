@@ -275,9 +275,10 @@ targets: { dev: {}, prod: { variables: { catalog: ${catalog} }, resources: { job
   test("bundles without changes are named on one line, and one that can't be compared says why", async () => {
     const same = bundle("jobs: { a: { name: a } }");
     const quiet = (path: string) => compared(same, same, [], { path });
-    expect(written(await quiet("etl"), await quiet("ml"))).toMatch(/^## Bundle changes\n\nNo settings changed in `etl` and `ml`\.\n/);
+    const start = "compared with `main` \\(\\w+\\)";
+    expect(written(await quiet("etl"), await quiet("ml"))).toMatch(new RegExp(`^## Bundle changes\n\nNo settings changed in \`etl\` and \`ml\`, ${start}\\.\n\n<sub>`));
     const text = written({ path: "new", notCompared: ["This bundle is new: everything in it is added."] }, await quiet("ml"));
-    expect(text).toMatch(/^## Bundle changes: `new`\n\nThis bundle is new: everything in it is added\.\n\nNo settings changed in `ml`\.\n/);
+    expect(text).toMatch(new RegExp(`^## Bundle changes: \`new\`\n\nThis bundle is new: everything in it is added\\.\n\nNo settings changed in \`ml\`, ${start}\\.\n`));
   });
 });
 
