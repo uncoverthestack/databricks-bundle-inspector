@@ -2,13 +2,13 @@ name: Databricks CLI compatibility
 
 # Runs the inspector against real Databricks CLI releases: the semantic fixtures
 # (graph, labels and diagnostics with file locations) and the bundle schema
-# coverage check. The weekly run catches a new CLI release changing its output
+# coverage check. The daily run catches a new CLI release changing its output
 # or adding task/resource types, without waiting for a code change.
 
 on:
   schedule:
-    # Saturdays 06:00 UTC, the day before the weekly release. GitHub can start it hours late.
-    - cron: "0 6 * * 6"
+    # Every day, 05:37 UTC: the CLI releases about once a week, on no fixed day. GitHub can start it hours late.
+    - cron: "37 5 * * *"
   workflow_dispatch:
   pull_request:
     branches: [main]
@@ -103,7 +103,7 @@ jobs:
         run: npm run test:recorded-fixtures:cli
 
       # What a deploy does with every setting, against a fake workspace on 127.0.0.1. The Bundle
-      # Changes tab warns from these answers. When a new release differs, the weekly run fails
+      # Changes tab warns from these answers. When a new release differs, the daily run fails
       # with the lines that changed: `npm run cli-facts:update` writes them. A new release differs
       # for everyone at once, so a pull request asks the release the record was made from.
       # Runs when an earlier step failed too: a release with new types can fail those first (#1207).
@@ -132,7 +132,7 @@ jobs:
         id: facts
         if: ${{ !cancelled() && steps.cli.outcome == 'success' && steps.recorded.outcome != 'failure' && matrix.cli == 'latest' }}
         env:
-          # Empty in the weekly run and by hand: the latest release, installed above.
+          # Empty in the daily run and by hand: the latest release, installed above.
           SEMANTIC_CLI_COMMAND: ${{ steps.recorded.outputs.command }}
           CLI_FACTS_CHANGES: ${{ runner.temp }}/cli-facts-changes.txt
         run: npm run test:cli-facts
@@ -148,14 +148,14 @@ jobs:
 
       # The random task-graph test with 20,000 jobs instead of the 400 every push runs
       # (about 2 minutes). It doesn't use the CLI, so once per run, not per CLI version.
-      # Weekly and by hand only, not for each pull request in the merge queue.
+      # Daily and by hand only, not for each pull request in the merge queue.
       - name: Random task graphs, 20,000 jobs
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.cli == 'latest'
         env:
           RANDOM_RUNS: "20000"
         run: npx jest src/test/unit/extension/jobStructure.random.test.ts
 
-  # Checks out and runs no repository code, so the write permission never reaches it. Weekly run
+  # Checks out and runs no repository code, so the write permission never reaches it. Daily run
   # only: whoever starts a run by hand, or opens a pull request, sees it fail (#1207).
   report:
     name: Open or update the issue
@@ -175,7 +175,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          title="The weekly run on the latest Databricks CLI failed"
+          title="The daily run on the latest Databricks CLI failed"
           body="$RUNNER_TEMP/body.md"
           {
             echo "What failed, by Databricks CLI version:"

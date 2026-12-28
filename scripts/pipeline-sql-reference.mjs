@@ -8,8 +8,8 @@
 //
 // The snapshot keeps each statement page's code blocks (its syntax and Databricks' own
 // examples). src/test/unit/extension/pipelineSqlReference.test.ts runs the parser over those
-// examples on every push, without the network. The weekly CLI compatibility run does the
-// comparison. The AWS and GCP copies of these pages were identical on 2026-11-11.
+// examples on every push, without the network. The weekly run of .github/workflows/pipeline-sql-docs.yml
+// does the comparison. The AWS and GCP copies of these pages were identical on 2026-11-11.
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
