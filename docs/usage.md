@@ -209,6 +209,7 @@ The light bulb writes it for you: **Ignore warnings on this line**. `# bundle-in
 
 - **Where:** a bundle's YAML, Python files, SQL files (`--`) and notebooks, including `%sql` cells. In a Jupyter notebook, write it in the cell by hand.
 - **What it covers:** every warning and error on that one line, and nothing else. Comment lines may sit between it and the line, a blank line may not.
+- **After a closing bracket:** in Python, a comment behind a lone `)` covers the line that bracket opens on. A formatter that spreads a long call over several lines moves the comment there.
 - **Ignored is still counted:** **Ignored** in the graph lists them, the sidebar says `none found, 2 ignored`, and the command-line tool ends with `2 ignored`.
 - **What it can't hide:** the Databricks CLI's own messages (`cli_diagnostic`), a file or check that couldn't be read (`file_scan_failed`, `inspector_check_failed`), what is listed under **Not checked**, and findings about no line in particular.
 - **`%run` lines:** a comment above `%run` in its cell changes what the notebook does, so one there isn't used.
