@@ -167,6 +167,27 @@ async function setCliPath(value: string | undefined) {
     .update("cliPath", value, vscode.ConfigurationTarget.Global);
 }
 
+/**
+ * Clears cliPath and waits for the check that starts (#1323), with no CLI on PATH as in the
+ * tests. Left running, it would look the CLI up on the next test's PATH, and the test after
+ * that would be given its answer.
+ */
+async function clearCliPath() {
+  const pathBefore = process.env.PATH;
+  process.env.PATH = SYSTEM_PATH;
+  try {
+    await setCliPath(undefined);
+    const pending = async () =>
+      (await vscode.commands.executeCommand<{ checksPending: boolean }>("databricksBundleInspector.test.statusBar"))?.checksPending;
+    for (let waited = 0; (await pending()) && waited < 30_000; waited += 100) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(await pending(), false, "checks still running after cliPath was cleared");
+  } finally {
+    process.env.PATH = pathBefore;
+  }
+}
+
 /** The bundle's row in the sidebar, once `wanted` says it is the one to wait for. */
 async function bundleRow(wanted: (row: { status: string; description: string }) => boolean, label: string, timeout = 15_000) {
   const read = async () =>
@@ -208,7 +229,7 @@ export function cliNotFoundSuite() {
     before(showBundleFile);
 
     afterEach(async () => {
-      await setCliPath(undefined);
+      await clearCliPath();
       // A test that finds the CLI opens the graph, which takes the front from databricks.yml.
       await showBundleFile();
       // Watch mode leaves each popup's copy on screen; clear them so they do not stack.
