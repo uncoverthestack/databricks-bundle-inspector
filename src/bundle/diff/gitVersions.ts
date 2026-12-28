@@ -216,6 +216,9 @@ const serverDefaults = async (folder: string, servers: readonly string[]) =>
  * else `main` or `master`, unless Git knows it started on work they don't have. With neither there is
  * no answer, and one is asked for: no other name is a safe guess. A branch made from no other is
  * compared with its copy on the server, or with its last commit when there is none.
+ *
+ * That it is the only branch here doesn't show it was made from no other: a build machine, and a clone
+ * of one branch, fetch only that one. Compared with its own copy, nothing would ever have changed.
  */
 async function defaultBase(folder: string, current: string | undefined, servers: readonly string[]): Promise<Branch | "lastCommit" | undefined> {
   const recorded = current === undefined ? undefined : await recordedBase(folder, current, servers);
@@ -231,7 +234,7 @@ async function defaultBase(folder: string, current: string | undefined, servers:
 
   const copies = servers.map((server) => `refs/remotes/${server}/${current}`);
   const [branches, defaults, first] = await Promise.all([otherBranches(folder), serverDefaults(folder, servers), gitLog(folder, own, "commit (initial).*")]);
-  const isMadeFromNone = first.length > 0 || defaults.some((ref) => copies.includes(ref)) || branches.every(({ ref }) => copies.includes(ref));
+  const isMadeFromNone = first.length > 0 || defaults.some((ref) => copies.includes(ref)) || (servers.length === 0 && branches.length === 0);
   return isMadeFromNone ? (branches.find(({ ref }) => copies.includes(ref)) ?? "lastCommit") : undefined;
 }
 

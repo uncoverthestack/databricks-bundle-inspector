@@ -173,6 +173,27 @@ const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name
     expect(await changes(me.root, ["--base", "gone"])).toMatchObject({ code: 3, stdout: "", stderr: expect.stringContaining('"gone" was not found in this repository.') });
   });
 
+  test.concurrent("a push of a branch: with only that branch checked out it says so, never that nothing changed", async () => {
+    const origin = await server({ "databricks.yml": bundle(START) });
+    await origin.git("checkout", "-qb", "feat");
+    await origin.commit({ "databricks.yml": bundle({ ...START, load: "renamed" }) });
+    const env = { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/feat", GITHUB_REF_NAME: "feat", GITHUB_SHA: await origin.git("rev-parse", "HEAD") };
+    /** What `actions/checkout` does for a push: 0 is the whole history and every branch. */
+    const pushed = async (depth: number) => {
+      const root = path.join(path.dirname(origin.root), `push-${depth}`);
+      await mkdir(root);
+      const run = new GitRepository(root);
+      await run.git("init", "-q");
+      await run.git("remote", "add", "origin", origin.url);
+      await run.git("fetch", "-q", "--no-tags", ...(depth === 0 ? ["origin", "+refs/heads/*:refs/remotes/origin/*"] : [`--depth=${depth}`, "origin", "+refs/heads/feat:refs/remotes/origin/feat"]));
+      await run.git("checkout", "-q", "--force", "-B", "feat", "refs/remotes/origin/feat");
+      return changes(root, [], env);
+    };
+    const [one, more, whole] = await Promise.all([1, 50, 0].map(pushed));
+    for (const result of [one, more]) expect(result).toMatchObject({ code: 3, stdout: "", stderr: expect.stringMatching(/^Git has no record of the branch this one was made from\. .* fetch-depth: 0 in actions\/checkout\.\n$/) });
+    expect(whole).toMatchObject({ code: 0, stdout: expect.stringMatching(ITS_CHANGE) });
+  });
+
   test.concurrent("several bundles: changed, new, broken now, broken before and the same", async () => {
     const same = bundle(START);
     const broken = "bundle:\n  name: t\nresources: [\n";
@@ -187,7 +208,7 @@ const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name
     expect(Object.keys(parts)).toEqual(["a", "b", "c", "d"]);
     expect(parts.c).toContain("This bundle can't be loaded.");
     expect(parts.d).toContain("The old version can't be loaded.");
-    expect(parts.d).toContain("No settings changed in `e`.");
+    expect(parts.d).toMatch(/\nNo settings changed in `e`, compared with `main` \(\w{7}\)\.\n/);
     // No path of the machine it ran on, also not in what the Databricks CLI says.
     for (const place of [folder, os.tmpdir(), os.homedir()]) expect(stdout).not.toContain(place);
     // One that doesn't load now has no report, so the run fails. One that didn't load before is no reason to.
