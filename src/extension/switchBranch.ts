@@ -6,9 +6,27 @@ import { repositoryRoot } from "../bundle/diff/gitVersions.js";
 interface GitExtension {
   readonly enabled: boolean;
   getAPI(version: 1): {
+    readonly git: { readonly path: string };
     readonly repositories: readonly { readonly rootUri: vscode.Uri }[];
     openRepository(root: vscode.Uri): Promise<unknown>;
   };
+}
+
+async function gitExtension(): Promise<GitExtension | undefined> {
+  const extension = vscode.extensions.getExtension<GitExtension>("vscode.git");
+  return extension?.isActive ? extension.exports : await extension?.activate();
+}
+
+/** The Git that VS Code runs: from its `git.path` setting, which no folder can set, or the one it found itself. */
+export async function gitOfVsCode(): Promise<string | undefined> {
+  try {
+    const git = await gitExtension();
+    return git?.enabled ? git.getAPI(1).git.path : undefined;
+  } catch (error) {
+    // It found none either.
+    console.warn("[BundleInspector] asking VS Code for its Git failed:", error);
+    return undefined;
+  }
 }
 
 /**
@@ -18,8 +36,7 @@ interface GitExtension {
  * isn't asked.
  */
 export async function switchBranch(folder: string): Promise<void> {
-  const extension = vscode.extensions.getExtension<GitExtension>("vscode.git");
-  const git = extension?.isActive ? extension.exports : await extension?.activate();
+  const git = await gitExtension();
   if (!git?.enabled) return say("Git is turned off in VS Code.");
   const root = await repositoryRoot(folder);
   const api = git.getAPI(1);

@@ -73,7 +73,8 @@ import {
   taskKinds,
   bundleResourceTypes,
 } from "./telemetry/events.js";
-import type { PickedBranch } from "./bundle/diff/gitVersions.js";
+import { configureGitLookup, type PickedBranch } from "./bundle/diff/gitVersions.js";
+import { gitOfVsCode } from "./extension/switchBranch.js";
 import { BranchStarts } from "./extension/branchStarts.js";
 import { ChangesPanel } from "./extension/changesPanel.js";
 import { openFileFromPanel } from "./extension/openFile.js";
@@ -209,6 +210,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       process.env.INSPECTOR_TEST_NO_STORED_PATH === "1"
     ),
   });
+  configureGitLookup(gitOfVsCode);
 
   const diagnosticCollection = vscode.languages.createDiagnosticCollection(
     "databricks-bundle-inspector",

@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, jest, test } from "@jest/globals
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { aheadOn, branchStart, gitChangePlaces, oldFile, onPickedBranch, otherBranches, otherTags, readOldFiles, startingPoint, writeOldFiles } from "../../../bundle/diff/gitVersions.js";
+import { aheadOn, branchStart, configureGitLookup, gitChangePlaces, oldFile, onPickedBranch, otherBranches, otherTags, readOldFiles, repositoryRoot, startingPoint, writeOldFiles } from "../../../bundle/diff/gitVersions.js";
+import { programOnPath } from "../../../databricksCli/cliCandidates.js";
 import { GitRepository, useEmptyGitSettings } from "../../gitRepository.js";
 
 /** What the Bundle Changes tab asks Git, on real repositories. The comparison's own questions are in `compareWithGit.test.ts`. */
@@ -627,4 +628,21 @@ test("the files Git writes for a commit, a switch and a fetch, in a worktree too
     expect(await isThere(path.join(places.shared, "refs", "heads", "tree"))).toBe(true);
   }
   expect(await gitChangePlaces(await mkdtemp(path.join(folder, "plain-")))).toBeUndefined();
+});
+
+test("with no Git on PATH, the one VS Code runs is used, and none from anywhere else (#1334)", async () => {
+  const repository = await create();
+  const git = programOnPath("git", os.homedir())!;
+  const pathBefore = process.env.PATH;
+  process.env.PATH = path.join(folder, "nothing-here");
+  try {
+    await expect(repositoryRoot(repository.root)).rejects.toThrow("Git was not found on this computer.");
+    configureGitLookup(async () => "git");
+    await expect(repositoryRoot(repository.root)).rejects.toThrow("Git was not found on this computer.");
+    configureGitLookup(async () => git);
+    expect(await realpath(await repositoryRoot(repository.root))).toBe(await realpath(repository.root));
+  } finally {
+    process.env.PATH = pathBefore;
+    configureGitLookup(async () => undefined);
+  }
 });

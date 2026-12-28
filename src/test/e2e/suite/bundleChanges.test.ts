@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import * as vscode from "vscode";
 import type { ChangesMessage } from "../../../shared/changesMessages.js";
@@ -538,6 +539,23 @@ export function bundleChangesSuite() {
       await edit("resources/data.yml", "schemas: [", "schemas:");
       await until(async () => !(await text()).includes("Still showing"), "the comparison to work again");
       await comparedWith("where your branch left trunk");
+    });
+
+    it("with no Git on the PATH, it uses the one VS Code found (#1334)", async function () {
+      // There VS Code runs `git` from the PATH itself, unless its git.path setting names one.
+      if (process.platform === "linux") this.skip();
+      const pathBefore = process.env.PATH;
+      process.env.PATH = path.join(os.tmpdir(), "no-such-folder");
+      try {
+        await edit("resources/data.yml", "sales_v3", "sales_v4");
+        await says("sales_v4", "[data-changes-panel]");
+        await comparedWith("where your branch left trunk");
+      } finally {
+        process.env.PATH = pathBefore;
+        // Also after a failure: the tests below start from this text.
+        await edit("resources/data.yml", "sales_v4", "sales_v3");
+      }
+      await says("sales_v3", "[data-changes-panel]");
     });
 
     it("a change to the bundle's own settings opens its line and what uses it, and says when a deploy may create a second copy", async () => {
