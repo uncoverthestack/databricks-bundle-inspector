@@ -1,5 +1,6 @@
 import { notCheckedLine } from "../bundle/notCheckedFindings.js";
 import path from "path";
+import { BUNDLES_SHOWN_AT_ONCE } from "../bundle/bundleDiscovery.js";
 import { LineCounter, parseDocument } from "yaml";
 import { anchorsOf, entries } from "../bundle/variableSources.js";
 import { isOlderThanSupported, legacyCliVersion, MIN_SUPPORTED_CLI_VERSION } from "../databricksCli/parsing.js";
@@ -477,9 +478,25 @@ export function profileRow(profile: string | undefined): SettingRow {
   };
 }
 
+const withCommas = (count: number) => count.toLocaleString("en-US");
+
+/** The last row of a list that leaves bundles out (#1343). Clicking it lists the next ones. */
+export function moreRow(notShown: number): (ChildRow & { label: string }) | undefined {
+  if (notShown <= 0) return undefined;
+  return {
+    label: `Show ${Math.min(BUNDLES_SHOWN_AT_ONCE, notShown)} more`,
+    description: `${withCommas(notShown)} not shown`,
+    tooltip: "Lists more bundles, those nearest the top of the folder first. They are not checked until you save one of their files or use Check Again.",
+  };
+}
+
 /** A line above the bundles when none of them could be checked for want of a CLI. */
-export function bundlesMessage(bundles: readonly SidebarBundle[]): string | undefined {
-  if (bundles.length === 0 || !bundles.every((bundle) => bundle.state === "cli_missing")) return undefined;
+export function bundlesMessage(bundles: readonly SidebarBundle[], notShown = 0): string | undefined {
+  if (bundles.length === 0 || !bundles.every((bundle) => bundle.state === "cli_missing")) {
+    return notShown > 0
+      ? `Showing ${withCommas(bundles.length)} of ${withCommas(bundles.length + notShown)} bundles.`
+      : undefined;
+  }
   if (bundles.some((bundle) => bundle.cliIssue?.problem === "no_answer")) {
     return "Not checked yet: the Databricks CLI is taking a while to start. Use Check Again on a bundle.";
   }

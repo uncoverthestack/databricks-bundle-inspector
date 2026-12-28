@@ -6,6 +6,7 @@ import {
   cliRow,
   graphRow,
   graphRowOffersSignIn,
+  moreRow,
   notCheckedRow,
   problemsRow,
   profileRow,
@@ -27,6 +28,7 @@ export const OPEN_NOT_CHECKED_COMMAND = "databricksBundleInspector.sidebar.openN
 export const INSPECT_COMMAND = "databricksBundleInspector.sidebar.inspect";
 export const CHANGES_COMMAND = "databricksBundleInspector.sidebar.openChanges";
 export const COMPARE_WITH_COMMAND = "databricksBundleInspector.sidebar.compareWith";
+export const SHOW_MORE_COMMAND = "databricksBundleInspector.sidebar.showMore";
 export const SIGN_IN_COMMAND = "databricksBundleInspector.sidebar.openSignInTerminal";
 
 /** A row of the Bundles view. Rows are things (a bundle, its graph, its problems, its targets); actions are icons on them. */
@@ -38,6 +40,10 @@ export type BundlesElement =
   | { kind: "notChecked"; root: string }
   | { kind: "targets"; root: string }
   | { kind: "target"; root: string; target: string };
+
+/** The last row, when the list leaves bundles out. It belongs to no bundle. */
+type MoreElement = { kind: "more" };
+const MORE: MoreElement = { kind: "more" };
 
 type RowKind = Exclude<BundlesElement["kind"], "target">;
 
@@ -67,7 +73,7 @@ function problemsIcon(status: ProblemsRow["status"]): vscode.ThemeIcon {
   return new vscode.ThemeIcon("circle-large-outline");
 }
 
-export class BundlesTreeProvider implements vscode.TreeDataProvider<BundlesElement> {
+export class BundlesTreeProvider implements vscode.TreeDataProvider<BundlesElement | MoreElement> {
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChangeTreeData = this.changed.event;
   // The same object for the same row, so `reveal` finds a row the view already shows.
@@ -80,11 +86,13 @@ export class BundlesTreeProvider implements vscode.TreeDataProvider<BundlesEleme
    * `inspectIcon`: the extension's logo, the same icon as the editor title's Inspect button.
    * `branchStart`: what a bundle's changes are counted from, asked only for a bundle that is open
    * in the view. Nothing outside a Git repository.
+   * `notShown`: how many bundles were found but are not in the list.
    */
   constructor(
     private readonly bundles: () => SidebarBundle[],
     private readonly inspectIcon: { light: vscode.Uri; dark: vscode.Uri },
     private readonly branchStart: (root: string) => RowStart | undefined,
+    private readonly notShown: () => number = () => 0,
   ) {}
 
   refresh(): void {
@@ -115,11 +123,12 @@ export class BundlesTreeProvider implements vscode.TreeDataProvider<BundlesEleme
     return created;
   }
 
-  getChildren(element?: BundlesElement): BundlesElement[] {
+  getChildren(element?: BundlesElement | MoreElement): (BundlesElement | MoreElement)[] {
     if (!element) {
       // A render starts here: read the bundles afresh.
       this.snapshot = undefined;
-      return this.current().list.map((bundle) => this.element("bundle", bundle.root));
+      const rows = this.current().list.map((bundle) => this.element("bundle", bundle.root));
+      return this.notShown() > 0 ? [...rows, MORE] : rows;
     }
     if (element.kind === "bundle") {
       const bundle = this.find(element.root);
@@ -139,13 +148,15 @@ export class BundlesTreeProvider implements vscode.TreeDataProvider<BundlesEleme
     return [];
   }
 
-  getParent(element: BundlesElement): BundlesElement | undefined {
+  getParent(element: BundlesElement | MoreElement): BundlesElement | undefined {
+    if (element.kind === "more") return undefined;
     if (element.kind === "target") return this.element("targets", element.root);
     if (element.kind === "bundle") return undefined;
     return this.element("bundle", element.root);
   }
 
-  getTreeItem(element: BundlesElement): vscode.TreeItem {
+  getTreeItem(element: BundlesElement | MoreElement): vscode.TreeItem {
+    if (element.kind === "more") return this.moreItem();
     const bundle = this.find(element.root);
     if (!bundle) return new vscode.TreeItem("");
     const id = elementId(element.kind, element.root, element.kind === "target" ? element.target : undefined);
@@ -236,6 +247,19 @@ export class BundlesTreeProvider implements vscode.TreeDataProvider<BundlesEleme
         return created;
       }
     }
+  }
+
+  private moreItem(): vscode.TreeItem {
+    const row = moreRow(this.notShown());
+    const item = new vscode.TreeItem(row?.label ?? "");
+    // A new id each time, so the selection does not follow the row to the new end of the list.
+    item.id = `more:${this.current().list.length}`;
+    item.contextValue = "more";
+    item.description = row?.description ?? "";
+    item.tooltip = row?.tooltip ?? "";
+    item.iconPath = new vscode.ThemeIcon("add");
+    item.command = { command: SHOW_MORE_COMMAND, title: "Show More Bundles" };
+    return item;
   }
 
   private find(root: string): SidebarBundle | undefined {

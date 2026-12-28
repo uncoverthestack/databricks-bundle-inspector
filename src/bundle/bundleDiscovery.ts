@@ -27,6 +27,9 @@ export const SKIPPED_FOLDERS_GLOB = `**/{${SKIPPED_FOLDERS.join(",")}}/**`;
 /** How many bundles are checked when a folder opens. The rest are checked on save. */
 export const MAX_BUNDLES_CHECKED_ON_OPEN = 10;
 
+/** How many bundles of a folder the sidebar lists at first, and how many more each Show More adds (#1343). */
+export const BUNDLES_SHOWN_AT_ONCE = 200;
+
 export interface SelectBundleRootsOptions {
   /** When true, keep bundle files even when an ancestor folder matches {@link SKIPPED_FOLDERS}. */
   includeSkipped?: boolean;
@@ -85,6 +88,37 @@ function mainCheckoutOf(worktree: string): string | undefined {
   }
 }
 
+/** Where the repository itself has a bundle that is in one of its worktrees. Nothing for any other bundle. */
+function originalOf(bundleRoot: string, searched: readonly string[]): string | undefined {
+  const holds = (folder: string, inside: string) => inside === folder || inside.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep);
+  for (let folder = bundleRoot; ; folder = path.dirname(folder)) {
+    if (folder === path.dirname(folder) || searched.some((each) => holds(folder, each))) return undefined;
+    if (!existsSync(path.join(folder, ".git"))) continue;
+    const main = mainCheckoutOf(folder);
+    return main === undefined ? undefined : path.join(main, path.relative(folder, bundleRoot));
+  }
+}
+
+/** Says whether a folder is one of `bundleRoots`, also when a link leads to it. */
+function lookupIn(bundleRoots: readonly string[]): (folder: string) => boolean {
+  const real = (folder: string) => {
+    try {
+      return realpathSync.native(folder);
+    } catch {
+      return folder;
+    }
+  };
+  const asFound = new Set(bundleRoots);
+  let resolved: Set<string> | undefined;
+  return (folder) => {
+    if (asFound.has(folder)) return true;
+    if (!existsSync(folder)) return false;
+    // Reads the disk for every bundle, so only when the path as written isn't there.
+    resolved ??= new Set(bundleRoots.map(real));
+    return resolved.has(real(folder));
+  };
+}
+
 /**
  * Leaves out the same bundle found again in Git worktrees inside its own repository, such as
  * `.worktrees/feature` or `.claude/worktrees/task` (#1332). Each is a whole copy of the repository.
@@ -94,23 +128,18 @@ function mainCheckoutOf(worktree: string): string | undefined {
  * @param searched The folders that were opened, or given on the command line.
  */
 export function withoutWorktreeCopies(bundleRoots: readonly string[], searched: readonly string[]): string[] {
-  const real = (folder: string) => {
-    try {
-      return realpathSync.native(folder);
-    } catch {
-      return folder;
-    }
-  };
-  const holds = (folder: string, inside: string) => inside === folder || inside.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep);
-  let found: Set<string> | undefined;
+  const isFound = lookupIn(bundleRoots);
   return bundleRoots.filter((bundleRoot) => {
-    for (let folder = bundleRoot; ; folder = path.dirname(folder)) {
-      if (folder === path.dirname(folder) || searched.some((each) => holds(folder, each))) return true;
-      if (!existsSync(path.join(folder, ".git"))) continue;
-      const main = mainCheckoutOf(folder);
-      if (main === undefined) return true;
-      found ??= new Set(bundleRoots.map(real));
-      return !found.has(real(path.join(main, path.relative(folder, bundleRoot))));
-    }
+    const original = originalOf(bundleRoot, searched);
+    return original === undefined || !isFound(original);
   });
+}
+
+/**
+ * Whether one new bundle is such a copy of one in `known`. `git worktree add` makes hundreds at
+ * once in a large repository, so this looks at the new one only, not at every known bundle again.
+ */
+export function isWorktreeCopy(bundleRoot: string, known: readonly string[], searched: readonly string[]): boolean {
+  const original = originalOf(bundleRoot, searched);
+  return original !== undefined && lookupIn(known)(original);
 }

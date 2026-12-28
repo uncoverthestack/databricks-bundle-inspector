@@ -82,7 +82,7 @@ describe("BundlesTreeProvider", () => {
     roots = ["/w/a", "/w/b"];
     tree.refresh();
     const top = tree.getChildren();
-    expect(top.map((element) => element.root)).toEqual(["/w/a", "/w/b"]);
+    expect(top.map((element) => "root" in element && element.root)).toEqual(["/w/a", "/w/b"]);
     expect(tree.getTreeItem(top[1]!).label).toBe("b");
   });
 
@@ -145,5 +145,28 @@ describe("BundlesTreeProvider", () => {
     ["", {}, "Click to see what changed in this bundle.", false],
   ])("beside Changes it says '%s', and never main by itself", (description, start, tooltip, canPick) => {
     expect(changesRow(start)).toEqual({ description, tooltip, canPick });
+  });
+});
+
+describe("the last row of a list that leaves bundles out (#1343)", () => {
+  const icons = { light: {} as never, dark: {} as never };
+
+  test("comes after the bundles, lists more on a click, and goes when nothing is left out", () => {
+    let notShown = 250;
+    const tree = new BundlesTreeProvider(() => [bundle("/w/a"), bundle("/w/b")], icons, () => undefined, () => notShown);
+    const top = tree.getChildren();
+    expect(top.map((element) => element.kind)).toEqual(["bundle", "bundle", "more"]);
+    const more = top[2]!;
+    expect(tree.getTreeItem(more)).toMatchObject({
+      label: "Show 200 more",
+      description: "250 not shown",
+      contextValue: "more",
+      command: { command: "databricksBundleInspector.sidebar.showMore" },
+    });
+    expect(tree.getChildren(more)).toEqual([]);
+    expect(tree.getParent(more)).toBeUndefined();
+    notShown = 0;
+    tree.refresh();
+    expect(tree.getChildren().map((element) => element.kind)).toEqual(["bundle", "bundle"]);
   });
 });

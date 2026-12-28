@@ -49,6 +49,7 @@ import {
   hasBundleFile,
   MAX_BUNDLES_CHECKED_ON_OPEN,
   SKIPPED_FOLDERS_GLOB,
+  isWorktreeCopy,
   selectBundleRoots,
   withoutWorktreeCopies,
 } from "./bundle/bundleDiscovery.js";
@@ -114,6 +115,7 @@ import {
   cliChoices,
   cliRow,
   graphRow,
+  moreRow,
   pathHints,
   problemsRow,
   notCheckedRow,
@@ -133,6 +135,7 @@ import {
   OPEN_NOT_CHECKED_COMMAND,
   OPEN_TARGET_COMMAND,
   SETTINGS_VIEW,
+  SHOW_MORE_COMMAND,
   SIGN_IN_COMMAND,
   SIDEBAR_ORIGIN,
   SettingsTreeProvider,
@@ -561,7 +564,6 @@ export function activate(extensionContext: vscode.ExtensionContext) {
 
   // When a folder opens: check the bundles in it, so the Problems panel is filled
   // before the first save. Runs unasked, so it shows no messages and opens no panel.
-  const BUNDLE_SEARCH_MAX_FILES = 200;
   interface OpenFoldersCheck {
     bundleCount: number;
     bundleAtRoot: boolean;
@@ -579,7 +581,11 @@ export function activate(extensionContext: vscode.ExtensionContext) {
 
   const openFolders = () => (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
 
-  /** Every bundle in the folders, by the same rules on open and on Check All. */
+  /**
+   * Finds every bundle in the folders, by the same rules on open and on Check All, and returns
+   * those the sidebar lists. The search has no limit: VS Code finds files in no fixed order, so
+   * a limit there kept different bundles each time (#1343).
+   */
   async function findBundleRoots(folders: readonly vscode.WorkspaceFolder[]): Promise<string[]> {
     const found = await Promise.all(
       folders
@@ -588,11 +594,13 @@ export function activate(extensionContext: vscode.ExtensionContext) {
           vscode.workspace.findFiles(
             new vscode.RelativePattern(folder, BUNDLE_FILE_GLOB),
             SKIPPED_FOLDERS_GLOB,
-            BUNDLE_SEARCH_MAX_FILES,
           ),
         ),
     );
-    return withoutWorktreeCopies(selectBundleRoots(found.flat().map((uri) => uri.fsPath), Infinity), openFolders());
+    const roots = withoutWorktreeCopies(selectBundleRoots(found.flat().map((uri) => uri.fsPath), Infinity), openFolders());
+    // A folder closed while the search ran must not bring its bundles back.
+    const stillOpen = new Set(openFolders());
+    return session.takeFound(roots, folders.map((folder) => folder.uri.fsPath).filter((folder) => stillOpen.has(folder)));
   }
 
   async function checkBundlesIn(
@@ -609,7 +617,6 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       const localFolders = folders.filter((folder) => folder.uri.scheme === "file");
       const allRoots = await findBundleRoots(localFolders);
       check.bundleCount = allRoots.length;
-      for (const bundleRoot of allRoots) foundBundles.add(bundleRoot);
       bundlesSearched();
       renderStatusBar();
       check.bundleAtRoot = localFolders.some((folder) => allRoots.includes(folder.uri.fsPath));
@@ -658,6 +665,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       // Which PATH folders count as part of the repo changed, so find the CLI again (#459).
       invalidateDatabricksCliCache();
       void cliInUse.lookUp();
+      session.forgetNotShown(event.removed.map((folder) => folder.uri.fsPath));
       for (const folder of event.removed) {
         for (const root of [...foundBundles]) {
           if (root === folder.uri.fsPath || root.startsWith(folder.uri.fsPath + path.sep)) forgetBundle(root);
@@ -678,7 +686,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       const [bundleRoot] = selectBundleRoots([uri.fsPath], Infinity);
       if (!bundleRoot || foundBundles.has(bundleRoot)) return;
       // `git worktree add` writes every bundle of the repository again.
-      if (!withoutWorktreeCopies([...foundBundles, bundleRoot], openFolders()).includes(bundleRoot)) return;
+      if (isWorktreeCopy(bundleRoot, [...foundBundles, ...session.notShown()], openFolders())) return;
       foundBundles.add(bundleRoot);
       renderStatusBar();
       scheduleRefresh(bundleRoot, "config");
@@ -1639,7 +1647,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       vscode.commands.registerCommand("databricksBundleInspector.test.sidebar", () => {
         const bundles = sidebarBundles();
         return {
-          message: bundlesMessage(bundles),
+          message: bundlesMessage(bundles, session.notShown().length),
+          more: moreRow(session.notShown().length),
           bundles: bundles.map((bundle) => ({
             root: bundle.root,
             ...bundleRow(bundle),
@@ -1728,7 +1737,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   const bundlesTree = new BundlesTreeProvider(sidebarBundles, {
     light: vscode.Uri.joinPath(extensionContext.extensionUri, "resources", "inspect-light.svg"),
     dark: vscode.Uri.joinPath(extensionContext.extensionUri, "resources", "inspect-dark.svg"),
-  }, (root) => branchStarts.known(root));
+  }, (root) => branchStarts.known(root), () => session.notShown().length);
   const settingsTree = new SettingsTreeProvider(() => ({
     cli: cliInUse.current,
     profile: getConfiguredProfile(getConfiguration()),
@@ -1752,17 +1761,15 @@ export function activate(extensionContext: vscode.ExtensionContext) {
    * the instant its folder was made (`cp -r`), and then only this finds it.
    */
   async function checkAllBundles(): Promise<void> {
-    const roots = await findBundleRoots(vscode.workspace.workspaceFolders ?? []);
-    const added = roots.filter((root) => !foundBundles.has(root));
-    for (const root of added) foundBundles.add(root);
-    if (added.length > 0) renderStatusBar();
+    await findBundleRoots(vscode.workspace.workspaceFolders ?? []);
+    renderStatusBar();
     for (const root of [...foundBundles]) await refreshBundle(root, checkAgainFlags);
   }
   refreshSidebar = () => {
     bundlesTree.refresh();
     settingsTree.refresh();
     // An empty message shows nothing above the rows.
-    bundlesView.message = bundlesMessage(sidebarBundles()) ?? "";
+    bundlesView.message = bundlesMessage(sidebarBundles(), session.notShown().length) ?? "";
   };
 
   /** Selects the open file's bundle, as the Explorer selects the open file. Never takes focus. */
@@ -2004,6 +2011,10 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     vscode.commands.registerCommand("databricksBundleInspector.sidebar.checkAll", () => {
       logSidebarAction("check_all");
       return checkAllBundles();
+    }),
+    vscode.commands.registerCommand(SHOW_MORE_COMMAND, () => {
+      session.takeMore(hasBundleFile);
+      renderStatusBar();
     }),
     vscode.commands.registerCommand(OPEN_TARGET_COMMAND, (root: string, target: string) => {
       logSidebarAction("open_target");

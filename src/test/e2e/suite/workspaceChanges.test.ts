@@ -428,6 +428,50 @@ export function workspaceChangesSuite(): void {
       }
     });
 
+    it("a folder with more than 200 bundles says how many are shown, and lists more on request", async () => {
+      const sidebar = async () =>
+        (await vscode.commands.executeCommand<{ message?: string; more?: { label: string; description: string }; bundles: ShownBundle[] }>(
+          "databricksBundleInspector.test.sidebar",
+        ))!;
+      const inFolder = async () => (await bundles()).filter((bundle) => bundle.root.startsWith(folder("hundreds")));
+      const before = (await bundles()).length;
+      const make = async (...parts: string[]) => {
+        const root = path.join(folder("hundreds"), ...parts);
+        await mkdir(root, { recursive: true });
+        await writeFile(path.join(root, "databricks.yml"), `bundle:\n  name: ${parts.at(-1)}\n`);
+        return root;
+      };
+      try {
+        for (let i = 0; i < 205; i++) await make("team", "deep", `b${String(i).padStart(3, "0")}`);
+        // Made last, and closest to the top: it must be listed whatever order the search finds files in.
+        const top = await make("top");
+        vscode.workspace.updateWorkspaceFolders(vscode.workspace.workspaceFolders!.length, 0, { uri: vscode.Uri.file(folder("hundreds")) });
+        await waitFor(async () => (await inFolder()).length > 0, "the bundles to be found");
+        await idle();
+        const listed = (await inFolder()).map((bundle) => bundle.root);
+        assert.equal(listed.length, 200);
+        assert.equal(listed[0], top);
+        assert.equal(listed.at(-1), path.join(folder("hundreds"), "team", "deep", "b198"));
+        assert.equal((await sidebar()).message, `Showing ${before + 200} of ${before + 206} bundles.`);
+        assert.deepEqual([(await sidebar()).more?.label, (await sidebar()).more?.description], ["Show 6 more", "6 not shown"]);
+        const checked = async () => (await inFolder()).filter((bundle) => bundle.problems.description !== "not checked yet").length;
+        assert.equal(await checked(), 10);
+
+        await vscode.commands.executeCommand("databricksBundleInspector.sidebar.showMore");
+        await idle();
+        assert.equal((await inFolder()).length, 206);
+        assert.equal((await sidebar()).message, undefined);
+        assert.equal((await sidebar()).more, undefined);
+        assert.equal(await checked(), 10, "listing more bundles checks none of them");
+      } finally {
+        const index = vscode.workspace.workspaceFolders!.findIndex((f) => f.uri.fsPath === folder("hundreds"));
+        if (index >= 0) vscode.workspace.updateWorkspaceFolders(index, 1);
+        await waitFor(async () => (await inFolder()).length === 0, "the bundles to leave");
+        await rm(folder("hundreds"), { recursive: true, force: true });
+        await idle();
+      }
+    });
+
     it("a check still running when its folder is removed doesn't bring the bundle back", async function () {
       // The CLI is held by a #!/bin/sh wrapper, which Windows can't run.
       if (process.platform === "win32") this.skip();
