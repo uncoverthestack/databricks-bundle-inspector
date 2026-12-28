@@ -177,6 +177,10 @@
         "title": "Open Bundle Problems"
       },
       {
+        "command": "databricksBundleInspector.sidebar.showMore",
+        "title": "Show More Bundles"
+      },
+      {
         "command": "databricksBundleInspector.sidebar.openSignInTerminal",
         "title": "Open Sign-in Terminal",
         "icon": "$(key)"
@@ -342,6 +346,10 @@
         },
         {
           "command": "databricksBundleInspector.sidebar.openProblems",
+          "when": "false"
+        },
+        {
+          "command": "databricksBundleInspector.sidebar.showMore",
           "when": "false"
         },
         {

@@ -2,6 +2,7 @@ import { describe, test, expect } from "@jest/globals";
 import {
   bundleRow,
   bundlesMessage,
+  moreRow,
   bundleStatus,
   cliCandidates,
   cliChoices,
@@ -320,6 +321,25 @@ describe("bundlesMessage", () => {
     expect(bundlesMessage([bundle({ state: "cli_missing", cliIssue: { problem: "configured_path_invalid" } })])).toContain(
       "couldn't use the one it found",
     );
+  });
+
+  test("says how many bundles are shown only when some are left out (#1343)", () => {
+    const shown = Array.from({ length: 200 }, () => bundle());
+    expect(bundlesMessage(shown, 0)).toBeUndefined();
+    expect(bundlesMessage(shown, 1)).toBe("Showing 200 of 201 bundles.");
+    expect(bundlesMessage(shown, 2990)).toBe("Showing 200 of 3,190 bundles.");
+    // A CLI that can't be used matters more; the last row still says how many are left out.
+    const missing = bundle({ state: "cli_missing", cliIssue: { problem: "not_installed" } });
+    expect(bundlesMessage([missing], 5)).toContain("couldn't find it");
+  });
+});
+
+describe("moreRow (#1343)", () => {
+  test("offers the next 200, or the few that are left", () => {
+    expect(moreRow(0)).toBeUndefined();
+    expect(moreRow(1)).toMatchObject({ label: "Show 1 more", description: "1 not shown" });
+    expect(moreRow(200)).toMatchObject({ label: "Show 200 more", description: "200 not shown" });
+    expect(moreRow(2990)).toMatchObject({ label: "Show 200 more", description: "2,990 not shown" });
   });
 });
 

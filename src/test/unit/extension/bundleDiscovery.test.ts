@@ -1,10 +1,11 @@
 import { afterAll, describe, test, expect } from "@jest/globals";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
   MAX_BUNDLES_CHECKED_ON_OPEN,
   SKIPPED_FOLDERS_GLOB,
+  isWorktreeCopy,
   selectBundleRoots,
   withoutWorktreeCopies,
 } from "../../../bundle/bundleDiscovery.js";
@@ -119,6 +120,20 @@ describe("the same bundle in Git worktrees inside its repository (#1332)", () =>
 
   test("kept when the repository's own copy wasn't found", () => {
     expect(withoutWorktreeCopies([copy], [repo])).toEqual([copy]);
+  });
+
+  test("one new bundle is told apart the same way, also when the folder was opened through a link", () => {
+    expect(isWorktreeCopy(copy, [repo, etl], [repo])).toBe(true);
+    expect(isWorktreeCopy(onlyThere, [repo, etl], [repo])).toBe(false);
+    expect(isWorktreeCopy(copy, [repo], [repo])).toBe(false);
+    expect(isWorktreeCopy(copy, [etl], [worktree])).toBe(false);
+    expect(isWorktreeCopy(etl, [repo], [repo])).toBe(false);
+    const link = at("link");
+    // "junction" needs no special rights on Windows; elsewhere it is ignored.
+    symlinkSync(repo, link, "junction");
+    const throughLink = path.join(link, ".worktrees", "a", "etl");
+    expect(isWorktreeCopy(throughLink, [path.join(link, "etl")], [link])).toBe(true);
+    expect(withoutWorktreeCopies([path.join(link, "etl"), throughLink], [link])).toEqual([path.join(link, "etl")]);
   });
 
   test("a submodule, a repository inside another, and worktrees of a bare repository are no copies", () => {

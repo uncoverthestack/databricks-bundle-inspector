@@ -272,3 +272,84 @@ describe("the bundle the status bar is about (#652)", () => {
     expect(session.bundleInView(undefined)).toBeUndefined();
   });
 });
+
+describe("more bundles than the sidebar lists at first (#1343)", () => {
+  const names = (folder: string, count: number) =>
+    Array.from({ length: count }, (_, i) => path.join(folder, `b${String(i).padStart(3, "0")}`));
+
+  test("lists the first 200 found, then the next ones on request, without watching any", () => {
+    const open = at("open");
+    const all = names(open, 450);
+    expect(session.takeFound(all, [open])).toEqual(all.slice(0, 200));
+    expect([...session.found]).toEqual(all.slice(0, 200));
+    expect(session.notShown()).toEqual(all.slice(200));
+    session.takeMore(always);
+    expect([...session.found]).toEqual(all.slice(0, 400));
+    session.takeMore(always);
+    expect([...session.found]).toEqual(all);
+    expect(session.notShown()).toEqual([]);
+    session.takeMore(always);
+    expect(session.found.size).toBe(450);
+    expect(started).toBe(0);
+  });
+
+  test("exactly 200 leaves nothing out", () => {
+    session.takeFound(names(at("open"), 200), [at("open")]);
+    expect(session.notShown()).toEqual([]);
+  });
+
+  test("each open folder has its own first 200, so a large one can't push out a small one", () => {
+    const large = names(at("large"), 300);
+    // Its name starts like the other folder's.
+    const small = names(at("large-not"), 3);
+    session.takeFound([...large, ...small], [at("large"), at("large-not")]);
+    expect(session.found.size).toBe(203);
+    expect(session.notShown()).toEqual(large.slice(200));
+  });
+
+  test("a bundle saved or opened before its turn is listed once and no longer counted", () => {
+    const all = names(at("open"), 402);
+    session.takeFound(all, [at("open")]);
+    session.found.add(all[250]!);
+    expect(session.notShown()).toHaveLength(201);
+    session.takeMore(always);
+    expect(session.found.size).toBe(401);
+    expect(session.notShown()).toEqual([all[401]]);
+  });
+
+  test("searching again keeps what was added, and finds what is new or gone", () => {
+    const all = names(at("open"), 450);
+    session.takeFound(all, [at("open")]);
+    session.takeMore(always);
+    const near = at("open");
+    // One is new at the top, and one of those not listed yet was deleted.
+    session.takeFound([near, ...all.slice(0, 449)], [at("open")]);
+    expect(session.found.size).toBe(401);
+    expect(session.found.has(near)).toBe(true);
+    expect(session.notShown()).toEqual(all.slice(400, 449));
+  });
+
+  test("bundles deleted since the search are passed over, and a forgotten one doesn't come back", () => {
+    const all = names(at("open"), 403);
+    session.takeFound(all, [at("open")]);
+    session.found.add(all[402]!);
+    session.forgetBundle(all[402]!);
+    expect(session.notShown()).toHaveLength(202);
+    session.takeMore((root) => root !== all[200]);
+    expect(session.found.has(all[200]!)).toBe(false);
+    expect(session.found.size).toBe(400);
+    expect(session.notShown()).toEqual([all[401]]);
+  });
+
+  test("a closed folder takes its waiting bundles along, and a search it was closed in adds none", () => {
+    const one = names(at("one"), 201);
+    const two = names(at("two"), 201);
+    session.takeFound([...one, ...two], [at("one"), at("two")]);
+    session.forgetNotShown([at("one")]);
+    expect(session.notShown()).toEqual([two[200]]);
+    session.forgetNotShown([at("two")]);
+    session.found.clear();
+    expect(session.takeFound([...one, ...two], [at("two")])).toEqual(two.slice(0, 200));
+    expect(session.notShown()).toEqual([two[200]]);
+  });
+});
