@@ -26,6 +26,7 @@ module.exports = {
     "<rootDir>/src/test/integration/bundleFolderUntouched.integration.test.ts",
     "<rootDir>/src/test/integration/realTargetPaths.integration.test.ts",
     "<rootDir>/src/test/integration/realTargetFallback.integration.test.ts",
+    "<rootDir>/src/test/integration/cliMessages.integration.test.ts",
     "<rootDir>/src/test/integration/verifyCliPath.integration.test.ts",
     "<rootDir>/src/test/integration/signInProfilesCli.integration.test.ts",
     "<rootDir>/src/test/integration/noCredentialLeaks.integration.test.ts",

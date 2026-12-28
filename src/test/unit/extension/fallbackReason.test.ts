@@ -150,6 +150,9 @@ describe("targetFallback: the short reason in the graph's note", () => {
     ["another workspace, curly apostrophe", "Error: cannot resolve bundle auth configuration: the host in the profile (https://x.cloud.databricks.com) doesn\u2019t match the host configured in the bundle (https://y.cloud.databricks.com)", undefined, "other_workspace"],
     ["another workspace, written without https://", "the host in the profile (https://x.cloud.databricks.com) doesn't match the host configured in the bundle (adb-123.4.azuredatabricks.net)", undefined, "other_workspace"],
     ["unreachable", 'error getting token: token refresh: Post "https://h/oidc/v1/token": dial tcp', undefined, "login_unreachable"],
+    // Word for word from CLI v1.33.0 (#1315): it starts like "unreachable", but Databricks answered.
+    ["expired, as the CLI prints it", 'Error: failed during request visitor: error getting token: token refresh: Post "https://h/oidc/v1/token": http 400: {"error":"invalid_grant","request_id":"x","error_description":"Refresh token is invalid"}', undefined, "login_expired"],
+    ["unreachable, the connection dropped", 'error getting token: token refresh: Post "https://h/oidc/v1/token": Post "https://h/oidc/v1/token": EOF', undefined, "login_unreachable"],
     ["expired", "error getting token: token refresh: Refresh token is invalid", undefined, "login_expired"],
     ["no saved login", "error getting token: cache: no cached credentials", undefined, "not_logged_in"],
     // CLI 0.299.0's words for the same, captured with a browser profile that has no saved sign-in.
