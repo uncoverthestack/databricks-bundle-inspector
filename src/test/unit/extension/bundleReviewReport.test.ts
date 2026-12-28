@@ -76,10 +76,11 @@ describe("the whole bundle's short summary (#1312)", () => {
   });
 
   test("from a graph that is out of date, the summary and the report say so first", async () => {
+    const afterTitle = (text: string) => text.slice(text.indexOf("\n"));
     const line = "\n\n**Out of date:** the last check didn't finish. This is the last version that could be checked.\n\n";
     const outOfDate = { ...context, outOfDate: "notChecked" } as const;
-    expect(await short(fixture(), [], outOfDate)).toMatch(new RegExp(`^## [^\n]*${line.replace(/[*.]/g, "\\$&")}`));
-    expect(await report(fixture(), [], outOfDate)).toMatch(new RegExp(`^## [^\n]*${line.replace(/[*.]/g, "\\$&")}`));
+    expect(afterTitle(await short(fixture(), [], outOfDate)).startsWith(line)).toBe(true);
+    expect(afterTitle(await report(fixture(), [], outOfDate)).startsWith(line)).toBe(true);
     expect(await short(fixture(), [])).not.toContain("Out of date");
   });
 
