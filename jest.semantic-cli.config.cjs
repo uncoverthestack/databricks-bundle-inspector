@@ -44,6 +44,7 @@ module.exports = {
     "<rootDir>/src/test/integration/perfBundle.integration.test.ts",
     "<rootDir>/src/test/integration/bundleDiffGit.integration.test.ts",
     "<rootDir>/src/test/integration/cliChanges.integration.test.ts",
+    "<rootDir>/src/test/integration/cliWording.integration.test.ts",
   ],
   modulePathIgnorePatterns: ["<rootDir>/.vscode-test/", "<rootDir>/out/"],
   verbose: true,

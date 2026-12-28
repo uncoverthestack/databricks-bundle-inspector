@@ -230,13 +230,59 @@ describe("parseBundleDiagnostics: CLI recommendations", () => {
     expect(parseBundleDiagnostics(CLI_1_28_OUTPUT, PROBE)).toEqual([
       {
         severity: "info",
-        message: "define a single job in a file with the .job.yml extension.",
+        message: "You have defined more than one job in this file. Define a single job in a file with the .job.yml extension.",
         yamlPath: "resources.jobs.a",
         path: "resources/two.job.yml",
         line: 4,
         column: 7,
       },
     ]);
+  });
+
+  // What each file defines, as CLI v1.33.0 lists it under the same advice.
+  it.each([
+    ["two of the type", "model serving endpoint", "model_serving_endpoint.yml", ["m1 (model_serving_endpoint)", "m2 (model_serving_endpoint)"], "You have defined more than one model serving endpoint in this file. "],
+    ["two of the type and another", "job", "job.yaml", ["e (job)", "f (job)", "v (volume)"], "You have defined more than one job in this file. "],
+    ["one of the type and another", "job", "job.yml", ["d (job)", "p (pipeline)"], "You have defined another type of resource in this file. "],
+    ["only another type", "pipeline", "pipeline.yml", ["c (job)"], "You have defined another type of resource in this file. "],
+  ])("says what the file defines: %s", (_case, type, extension, resources, found) => {
+    const advice = `define a single ${type} in a file with the .${extension} extension.`;
+    const stderr = [
+      `Recommendation: ${advice}`,
+      `  in resources/x.${extension}:4:7`,
+      "",
+      "The following resources are defined or configured in this file:",
+      ...resources.map((resource) => `  - ${resource}`),
+      "",
+      "",
+      // The next file's list is not read as this one's.
+      "Recommendation: define a single job in a file with the .job.yml extension.",
+      "  in resources/next.job.yml:4:7",
+      "",
+      "The following resources are defined or configured in this file:",
+      "  - a (job)",
+      "  - b (job)",
+    ].join("\n");
+    expect(parseBundleDiagnostics(stderr, PROBE)[0]?.message).toBe(`${found}D${advice.slice(1)}`);
+  });
+
+  it.each([2, 3, 10, 1000])("says the same for any number of one type: %i volumes", (count) => {
+    const stderr = [
+      "Recommendation: define a single volume in a file with the .volume.yml extension.",
+      "  in resources/evidence.volume.yml:4:7",
+      "",
+      "The following resources are defined or configured in this file:",
+      ...Array.from({ length: count }, (_, index) => `  - v${index} (volume)`),
+    ].join("\n");
+    expect(parseBundleDiagnostics(stderr, PROBE).map((d) => d.message)).toEqual([
+      "You have defined more than one volume in this file. Define a single volume in a file with the .volume.yml extension.",
+    ]);
+  });
+
+  it("keeps the CLI's text when it doesn't list what the file defines", () => {
+    const advice = "define a single job in a file with the .job.yml extension.";
+    const stderr = [`Recommendation: ${advice}`, "  in resources/two.job.yml:4:7", "", "Found 1 recommendation"].join("\n");
+    expect(parseBundleDiagnostics(stderr, PROBE)[0]?.message).toBe(advice);
   });
 
   it("keeps each diagnostic's own level when errors, warnings and recommendations mix", () => {

@@ -18,6 +18,10 @@ const FAILED_LOAD_YAML_LOC_RE = /^failed to load (.+?): yaml \((.+?):(\d+):(\d+)
 const FAILED_LOAD_YAML_LINE_RE = /^failed to load (.+?): yaml: line (\d+):/;
 const FAILED_LOAD_YAML_UNMARSHAL_RE = /^failed to load (.+?): yaml: unmarshal errors:/;
 const DETAIL_LINE_RE = /^\s+line (\d+):/;
+/** `define a single job in a file with the .job.yml extension.` (bundle/config/loader/process_include.go) */
+const SINGLE_RESOURCE_RE = /^define a single (.+) in a file with the \.(\w+)\.ya?ml extension\.$/;
+const RESOURCE_LIST_HEADER = "The following resources are defined or configured in this file:";
+const RESOURCE_LIST_LINE_RE = /^\s+- .+ \((\w*)\)$/;
 const AVAILABLE_TARGETS_RE = /Available targets:\s*(.+)$/i;
 
 export function parseAvailableTargets(stderr: string): string[] {
@@ -34,6 +38,35 @@ export function parseAvailableTargets(stderr: string): string[] {
   }
 
   return [...targets];
+}
+
+/**
+ * The CLI's advice on a file named for one resource, with what it found put first. The CLI
+ * gives the same advice for two jobs in a `.job.yml` file, a job next to a pipeline, and a
+ * job in a `.pipeline.yml` file, so the list it prints below decides which is said. Without
+ * that list the CLI's text stays as it is.
+ */
+function explainSingleResource(message: string, following: string[]): string {
+  const match = SINGLE_RESOURCE_RE.exec(message);
+  if (!match) return message;
+  const start = following.findIndex((line) => line.trim() !== "");
+  if (following[start]?.trim() !== RESOURCE_LIST_HEADER) return message;
+
+  const types: string[] = [];
+  for (const line of following.slice(start + 1)) {
+    const type = RESOURCE_LIST_LINE_RE.exec(line)?.[1];
+    if (type === undefined) break;
+    types.push(type);
+  }
+
+  const advice = `D${message.slice(1)}`;
+  if (types.filter((type) => type === match[2]).length > 1) {
+    return `You have defined more than one ${match[1]} in this file. ${advice}`;
+  }
+  if (types.some((type) => type !== match[2])) {
+    return `You have defined another type of resource in this file. ${advice}`;
+  }
+  return message;
 }
 
 /**
@@ -130,6 +163,10 @@ export function parseBundleDiagnostics(
       if (detailLineMatch?.[1] !== undefined && diagnostic.line === undefined) {
         diagnostic.line = parseInt(detailLineMatch[1], 10);
       }
+    }
+
+    if (severity === "info") {
+      diagnostic.message = explainSingleResource(message, lines.slice(i + 1));
     }
 
     diagnostics.push(diagnostic);
