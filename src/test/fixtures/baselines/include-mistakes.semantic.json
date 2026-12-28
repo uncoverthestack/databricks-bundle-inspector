@@ -72,7 +72,7 @@
     {
       "severity": "info",
       "kind": "cli_diagnostic",
-      "title": "define a single job in a file with the .job.yml extension.",
+      "title": "You have defined more than one job in this file. Define a single job in a file with the .job.yml extension.",
       "file": "resources/top.job.yml",
       "line": 10,
       "column": 7,
