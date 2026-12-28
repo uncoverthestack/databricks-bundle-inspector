@@ -446,7 +446,9 @@ export function workspaceChangesSuite(): void {
         // Made last, and closest to the top: it must be listed whatever order the search finds files in.
         const top = await make("top");
         vscode.workspace.updateWorkspaceFolders(vscode.workspace.workspaceFolders!.length, 0, { uri: vscode.Uri.file(folder("hundreds")) });
-        await waitFor(async () => (await inFolder()).length > 0, "the bundles to be found");
+        const checked = async () => (await inFolder()).filter((bundle) => bundle.problems.description !== "not checked yet").length;
+        // Not idle() alone: the bundles are listed a moment before the first check starts.
+        await waitFor(async () => (await checked()) >= 10, "the first ten bundles to be checked");
         await idle();
         const listed = (await inFolder()).map((bundle) => bundle.root);
         assert.equal(listed.length, 200);
@@ -454,7 +456,6 @@ export function workspaceChangesSuite(): void {
         assert.equal(listed.at(-1), path.join(folder("hundreds"), "team", "deep", "b198"));
         assert.equal((await sidebar()).message, `Showing ${before + 200} of ${before + 206} bundles.`);
         assert.deepEqual([(await sidebar()).more?.label, (await sidebar()).more?.description], ["Show 6 more", "6 not shown"]);
-        const checked = async () => (await inFolder()).filter((bundle) => bundle.problems.description !== "not checked yet").length;
         assert.equal(await checked(), 10);
 
         await vscode.commands.executeCommand("databricksBundleInspector.sidebar.showMore");
