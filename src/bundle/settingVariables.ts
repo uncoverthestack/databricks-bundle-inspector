@@ -14,6 +14,9 @@
  *   a plain value reached through mappings does. Lists are joined first and merged by their
  *   keys later, an empty mapping adds nothing, and `null` is ignored.
  * - A target's `run_as` replaces the bundle's whole.
+ * - A target can only set a variable the bundle declares, in any of its files. Another name under
+ *   its `variables` stops that target ("is not defined but is assigned a value"), used or not and
+ *   whatever it is set to, `null` too.
  */
 import type { SourceFile } from "./jobStructure.js";
 import type { ParsedBundleConfig } from "./graph/bundleGraph.js";
@@ -39,6 +42,8 @@ export interface UnresolvedSettingVariable {
   targets: string[];
   /** Written in a variable's own definition. Reported only when nothing that uses it is. */
   inVariable: boolean;
+  /** Not a reference: a target gives this variable a value. Once per variable, at the first target. */
+  assigned?: true;
   location?: YamlLocation;
   /** Written once and used here through a YAML alias, so `location` is the alias's line. */
   throughAlias?: boolean;
@@ -236,7 +241,30 @@ export function findUnresolvedSettingVariables(
       if (failures.length > 0) add(variable, failures.map(({ name }) => name), failures[0]!.missing);
     }
   }
-  return onePerPlace(found);
+  return target ? onePerPlace(found) : withUndeclared(onePerPlace(found), cliOutput, files);
+}
+
+/** Adds the variables that targets set and the bundle doesn't declare, and those targets to the findings on their uses. */
+function withUndeclared(found: UnresolvedSettingVariable[], cliOutput: ParsedBundleConfig, files: SourceFile[]): UnresolvedSettingVariable[] {
+  const targets = Object.entries(isRecord(cliOutput.targets) ? cliOutput.targets : {});
+  const setBy = new Map<string, string[]>();
+  for (const [target, config] of targets) {
+    for (const variable of Object.keys(isRecord(config) && isRecord(config.variables) ? config.variables : {})) {
+      if (own(cliOutput.variables, variable) === undefined) setBy.set(variable, [...(setBy.get(variable) ?? []), target]);
+    }
+  }
+  if (setBy.size === 0) return found;
+  const unlessAll = (names: string[]) => (names.length < targets.length ? names : []);
+  const uses = found.map((finding) => {
+    const setting = setBy.get(splitVariableReference(finding.missing ?? finding.variable).name);
+    return setting && finding.targets.length > 0 ? { ...finding, targets: unlessAll([...new Set([...finding.targets, ...setting])]) } : finding;
+  });
+  const assigned = [...setBy].map(([variable, names]): UnresolvedSettingVariable => {
+    const path: Path = ["targets", names[0]!, "variables", variable];
+    const location = files.map((file) => file.locations?.get(joinPath(path))).find((at) => at !== undefined);
+    return { variable, yamlPath: joinPath(path), targets: unlessAll(names), inVariable: true, assigned: true, ...(location ? { location } : {}) };
+  });
+  return [...uses, ...assigned];
 }
 
 /** Settings an anchor writes once for several places have one mistake: listed once, with every target it fails. */

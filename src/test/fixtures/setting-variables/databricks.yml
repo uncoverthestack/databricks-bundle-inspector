@@ -43,11 +43,19 @@ targets:
     resources:
       jobs: *shared
   staging:
+    variables:
+      # The bundle doesn't declare it, so these targets stop. Listed once, with both.
+      regins: [us-east-1]
     resources:
       jobs: *shared
   prod:
     variables:
       owner: ${var.typo_in_prod}
+      regins: [us-west-2]
+      # Not declared either, and listed where resources/settings.yml uses it.
+      mail: team@example.com
+      # Declared with no value, which is what a target is for.
+      no_default: set here
     resources:
       jobs:
         settings:

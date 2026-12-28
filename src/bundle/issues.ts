@@ -13,8 +13,8 @@ import { taskRuntimeSecrets } from "./runtimeSecrets.js";
 import type { ValidationIssue } from "./validateBundle.js";
 import type { FileReference, TaskNodeData } from "./resources/task.js";
 import { FILE_EXTENSIONS, type RunTarget, type TaskValueUsage } from "./taskFileDetections.js";
-import { unresolvedVariableForTarget } from "./targetResolution.js";
-import { rejectedVariable, suggestReference } from "./settingVariables.js";
+import { splitVariableReference, unresolvedVariableForTarget } from "./targetResolution.js";
+import { rejectedVariable, suggestReference, type UnresolvedSettingVariable } from "./settingVariables.js";
 import { notebookHeaderFor, NOTEBOOK_MARKER_RULE_CLI_VERSION, type NotebookHeaderRule, type NotebookPathProblem } from "./notebookFiles.js";
 import { createSyncExclusion, ignoreFileLabel, syncsFromBundleRoot, type SyncExclusion, type UploadSyncLimitation } from "./syncRules.js";
 import { globSync, hasGlobCharacters } from "./goGlob.js";
@@ -1583,9 +1583,20 @@ function unresolvedVariableText(
   };
 }
 
+/** What the finding says about a variable that a target sets and the bundle doesn't declare. */
+function undeclaredVariableText(parsedBundle: ParsedBundleConfig, variable: string): { detail: string; fixHint: string } {
+  const suggestion = suggestReference(parsedBundle, variable);
+  return {
+    detail: `${variable} is given a value but isn't defined`,
+    fixHint: suggestion
+      ? `Rename it to ${suggestion} if you meant that one, or define ${variable} under the bundle's own variables.`
+      : `Define ${variable} under the bundle's own variables, or remove it from the target.`,
+  };
+}
+
 /**
- * Variable references outside tasks that name no declared variable (#229), and a reference
- * with no name at all (#1163).
+ * Variable references outside tasks that name no declared variable (#229), a reference with no
+ * name at all (#1163), and a target's value for a variable that isn't declared (#1336).
  *
  * @param reported The variables a task's finding already names. The ones listed here are added.
  */
@@ -1600,16 +1611,20 @@ function settingVariableIssues(
   for (const { variable, missing } of used) reported.add(missing ?? variable);
   // A variable's own value or description is listed only when nothing that uses it is, so one
   // mistake is listed once. One that only passes another variable's mistake on is left out.
-  const definitions = all.filter((found) => found.inVariable && found.variable !== "" && !found.missing && !reported.has(found.variable));
+  const isReported = ({ variable, assigned }: UnresolvedSettingVariable) =>
+    reported.has(variable) || (assigned === true && [...reported].some((reference) => splitVariableReference(reference).name === variable));
+  const definitions = all.filter((found) => found.inVariable && found.variable !== "" && !found.missing && !isReported(found));
   for (const { variable } of definitions) reported.add(variable);
   const findings = [...used, ...definitions];
   // A setting reached through an alias has no line: the finding goes on databricks.yml.
   const bundleFile = findings.some((finding) => !finding.location)
     ? path.join(bundleRoot, readIncludeEntries(bundleRoot).file ?? "databricks.yml")
     : undefined;
-  return findings.map(({ variable, missing, yamlPath, resourceId, targets, location }) => {
+  return findings.map(({ variable, missing, assigned, yamlPath, resourceId, targets, location }) => {
     const { file = bundleFile, line, column } = location ?? {};
-    const { detail, fixHint } = variable
+    const { detail, fixHint } = assigned
+      ? undeclaredVariableText(parsedBundle, variable)
+      : variable
       ? unresolvedVariableText(parsedBundle, variable, missing)
       : {
           detail: "${var} names no variable",
