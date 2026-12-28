@@ -166,6 +166,16 @@ export function notCheckedForResource(items: readonly NotChecked[], resourceId: 
   return items.filter((item) => item.resourceId === resourceId);
 }
 
+export const PYTHON_RESOURCES_NOT_CHECKED =
+  "Jobs and pipelines defined in Python (python: resources:) aren't checked: the inspector doesn't run bundle code.";
+
+/** Whether the bundle's Python returns resources: the inspector never runs bundle code, so none of them are in the graph. */
+export function definesResourcesInPython(bundle: object | undefined): boolean {
+  // `python` isn't in ParsedBundleConfig: only the "not checked" notes and the panel's empty-state reason read it.
+  const python = (bundle as { python?: { resources?: unknown } | null } | undefined)?.python?.resources;
+  return Array.isArray(python) && python.length > 0;
+}
+
 /** How many "not checked" lines a copied summary lists before "...and N more." */
 export const NOT_CHECKED_SUMMARY_LIMIT = 8;
 

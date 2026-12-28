@@ -38,6 +38,29 @@ async function report(parsed = fixture(), issues: InspectorIssue[] = [], ctx = c
   return bundleReviewReport(parsed, graph, issues, ctx);
 }
 
+describe("what the whole-bundle review says about its target and Python (#1311)", () => {
+  const onTarget = (target: string): BundleReviewContext => ({
+    ...context, structuralPreview: false, targetLabel: target, targetName: target, outsideVariables: [{ name: "env", source: "environment" }],
+  });
+
+  test("an outside value that equals the target's name doesn't hide the target", async () => {
+    const markdown = await report(Object.assign(fixture(), { variables: { env: { default: "q", value: "dev" } } }), [], onTarget("dev"));
+    expect(markdown).toContain("| Target | dev |");
+    expect(markdown).toContain("| env | omitted |");
+  });
+
+  test("a target named after the signed-in user stays hidden", async () => {
+    const markdown = await report(Object.assign(fixture(), { workspace: { current_user: { short_name: "alice" } } }), [], onTarget("alice"));
+    expect(markdown).not.toContain("alice");
+  });
+
+  test("jobs defined in Python are said to be unchecked", async () => {
+    const line = "- Jobs and pipelines defined in Python (python: resources:) aren't checked";
+    expect((await report(Object.assign(fixture(), { python: { resources: ["resources:load"] } }))).split("### Not checked")[1]).toContain(line);
+    expect(await report()).not.toContain(line);
+  });
+});
+
 describe("whole-bundle review (#410)", () => {
   test("inventories every resource kind, variables, relationships, counts and provenance", async () => {
     const markdown = await report();

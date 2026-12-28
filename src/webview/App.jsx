@@ -613,8 +613,10 @@ export default function App({
     actions.changeMode(value);
   }
 
+  // With no job or pipeline open it is about the whole bundle, also when there is nothing to draw.
+  const copiesBundle = !selection;
   function handleCopyReviewSummary() {
-    if (atOverview) {
+    if (copiesBundle) {
       onCopyReviewReport?.();
       return;
     }
@@ -655,7 +657,7 @@ export default function App({
       style={{ backgroundColor: UI_COLOR.surface }}
     >
       <AppHeader
-        copyReviewTitle={atOverview ? "Copy the full bundle report as Markdown" : undefined}
+        copyReviewTitle={copiesBundle ? "Copy the full bundle report as Markdown" : undefined}
         bundleName={parsedBundle?.bundle?.name}
         targetLabel={targetLabel}
         targetTitle={targetTitle}

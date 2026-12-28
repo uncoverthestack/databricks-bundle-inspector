@@ -11,7 +11,7 @@ import { issueDocsUrl } from "../bundle/issueDocs.js";
 import { issueFix } from "../bundle/issueMessage.js";
 import { CHECK_WITH_TARGET_CLI, issueMessage, PICK_TARGET_IN_GRAPH, type InspectorIssue, type InspectorIssueKind } from "../bundle/issues.js";
 import { validateBundle, type BundleResult } from "../bundle/validateBundle.js";
-import { notCheckedIn, type NotChecked, type NotCheckedReason } from "../bundle/notChecked.js";
+import { definesResourcesInPython, notCheckedIn, PYTHON_RESOURCES_NOT_CHECKED, type NotChecked, type NotCheckedReason } from "../bundle/notChecked.js";
 import { oncePerNotebookLine, type ListedFinding } from "../bundle/repeatedFindings.js";
 import type { BundleGraph } from "../bundle/graph/bundleGraph.js";
 import type { BundleSettings } from "../bundle/bundleSettings.js";
@@ -197,13 +197,9 @@ export function targetOnlyJobFindings(jobs: readonly TargetOnlyJob[] | undefined
   });
 }
 
-/** Resources the bundle's Python returns: the inspector never runs bundle code, so none of them are checked. */
+/** Resources the bundle's Python returns, as the command line's note. */
 export function pythonResourcesNotChecked(bundle: object | undefined): NotCheckedEntry[] {
-  // `python` isn't in ParsedBundleConfig: only this note and the panel's empty-state reason read it.
-  const python = (bundle as { python?: { resources?: unknown } | null } | undefined)?.python?.resources;
-  return Array.isArray(python) && python.length > 0
-    ? [{ reason: "python_resources", message: "Jobs and pipelines defined in Python (python: resources:) aren't checked: the inspector doesn't run bundle code." }]
-    : [];
+  return definesResourcesInPython(bundle) ? [{ reason: "python_resources", message: PYTHON_RESOURCES_NOT_CHECKED }] : [];
 }
 
 export function findingFromIssue(issue: ListedFinding, cwd: string, version: string): Finding {
