@@ -103,8 +103,19 @@
         }
       },
       "variables": {
+        "mail": {
+          "default": "team@example.com"
+        },
+        "no_default": {
+          "default": "set here"
+        },
         "owner": {
           "default": "${var.typo_in_prod}"
+        },
+        "regins": {
+          "default": [
+            "us-west-2"
+          ]
         }
       }
     },
@@ -114,6 +125,13 @@
           "shared_job": {
             "name": "shared ${var.typo_in_anchor}"
           }
+        }
+      },
+      "variables": {
+        "regins": {
+          "default": [
+            "us-east-1"
+          ]
         }
       }
     }

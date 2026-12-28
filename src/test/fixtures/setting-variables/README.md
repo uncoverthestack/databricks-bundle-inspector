@@ -7,6 +7,7 @@ Each `typo_*` and misspelled name is one mistake in a setting outside a job's ta
 | `viewr`, `mail`, `cluster.node_type`, `clustr.node_type_id`, `${var}` | Listed at its line |
 | `regon` | Listed with its task, as before |
 | `ownr` | Listed for `dev` and `staging`: `prod` replaces the setting |
+| `regins` | Listed once, for the two targets that set it: the bundle declares `regions` |
 | `typo_in_prod_tag` | Listed for `prod`, where only that target writes it |
 | `typo_in_prod` | Listed at the setting that uses `owner`, for `prod` |
 | `only_here` | Listed at the setting that uses `passes_it_on`, not again at its default |

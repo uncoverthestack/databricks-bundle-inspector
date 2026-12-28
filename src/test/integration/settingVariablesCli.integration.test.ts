@@ -61,6 +61,18 @@ const CASES: Record<string, Section> = {
   prod_replaces_a_default: { ...job(), variables: { z: { default: TYPO } }, ...prod({ variables: { z: "fine" } }) },
   prod_breaks_a_tag: { ...job(), ...prod(job({ tags: { a: TYPO } })) },
   prod_breaks_a_variable: { ...job({ description: "${var.ok}" }), ...prod({ variables: { ok: TYPO } }) },
+  // A target's value for a variable the bundle doesn't declare.
+  prod_sets_an_undeclared_one: { ...job(), ...prod({ variables: { typo: "x" } }) },
+  prod_sets_it_to_nothing: { ...job(), ...prod({ variables: { typo: null } }) },
+  prod_declares_it_there: { ...job(), ...prod({ variables: { typo: { description: "d", default: "x" } } }) },
+  prod_sets_it_in_other_letters: { ...job(), ...prod({ variables: { OK: "x" } }) },
+  prod_sets_one_that_is_used: { ...job({ description: TYPO }), ...prod({ variables: { typo: "x" } }) },
+  prod_sets_one_whose_field_is_used: { ...job({ description: "${var.typo.a}" }), ...prod({ variables: { typo: { type: "complex", default: { a: "x" } } } }) },
+  prod_sets_one_that_another_uses: { ...job({ description: "${var.z}" }), variables: { z: { default: TYPO } }, ...prod({ variables: { typo: "x" } }) },
+  dev_uses_what_prod_sets: { ...job(), targets: { dev: { default: true, ...job({ description: TYPO }) }, prod: { variables: { typo: "x" } } } },
+  both_set_an_undeclared_one: { ...job({ description: TYPO }), targets: { dev: { default: true, variables: { typo: "x" } }, prod: { variables: { typo: "x" } } } },
+  prod_sets_a_declared_one: { ...job(), ...prod({ variables: { ok: "2", map: { default: { a: 2 } } } }) },
+  both_set_one_declared_with_nothing: { ...job(), variables: { z: null }, targets: { dev: { default: true, variables: { z: "x" } }, prod: { variables: { z: "x" } } } },
 };
 
 let server: http.Server;
@@ -108,7 +120,7 @@ function writeCase(name: string): string {
   return dir;
 }
 
-/** Whether the CLI stops at a variable. A bare `${var}` crashes it (#1163). */
+/** Whether the CLI stops at a variable, also one that is only set (#1336). A bare `${var}` crashes it (#1163). */
 async function cliStops(dir: string, target: string): Promise<boolean> {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("DATABRICKS_") && !key.startsWith("BUNDLE_VAR_")));
   let output = "";
@@ -122,7 +134,7 @@ async function cliStops(dir: string, target: string): Promise<boolean> {
   } catch (error) {
     output = (error as { stderr?: string }).stderr ?? "";
   }
-  if (/reference does not exist: \$\{var\.|expected a map to index "variables\.|unexpectedly had a fatal error/.test(output)) return true;
+  if (/reference does not exist: \$\{var\.|is not defined but is assigned a value|expected a map to index "variables\.|unexpectedly had a fatal error/.test(output)) return true;
   // Anything else would mean the fake workspace didn't get the CLI as far as variables.
   expect(output).not.toMatch(/^Error:/m);
   return false;

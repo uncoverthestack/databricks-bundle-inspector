@@ -1150,16 +1150,17 @@ A `whl` artifact in a project with `pyproject.toml` leaves both `build` and `fil
 
 ### `unresolved_variable`
 
-A `${var.*}` reference names a variable the bundle doesn't declare under `variables`, or a field its value doesn't have.
+A `${var.*}` reference names a variable the bundle doesn't declare under `variables`, or a field its value doesn't have. Or a target's own `variables` sets a variable the bundle doesn't declare.
 
 - **Severity:** error.
-- **When it fails:** `bundle validate` with a target stops: "reference does not exist: ${var.name}". It names only the first one, and no line.
+- **When it fails:** `bundle validate` with a target stops: "reference does not exist: ${var.name}". It names only the first one, and no line. For a target that sets an undeclared variable: "variable name is not defined but is assigned a value". Other targets still work, so this often shows first when production is deployed.
 - **Where:** tasks, and every other setting the CLI fills variables in: other job settings, pipelines and other resources, `workspace`, `run_as`, `permissions`, `presets`, `artifacts`, `sync`, a script's `env`, and a variable's own default. What a target writes is read too.
 - **Example:** `owner: ${var.ownr}` in a job's `tags`, with `owner` under `variables`. The fix suggests `${var.owner}`.
 - **Fix:** declare the variable, or correct the name in the reference. When the variable is declared but its value uses one that has no value (`a` defaults to `${var.b}`), the finding names `b`.
 - **Targets:** outside tasks, the finding names the targets it fails when that isn't all of them. A target that gives the same setting a plain value replaces the reference. A list item, an empty mapping or `null` doesn't.
+- **Set by a target:** `warehous_id: abc` under a target's `variables`, with `warehouse_id` declared. The target stops even when nothing uses the variable, whatever its value, and also when the names differ only in letter case. A target can't declare a variable of its own. When a setting uses the undeclared variable too, it is listed there, with the targets that set it.
 - **No name:** a bare `${var}` is listed too, as the Databricks CLI crashes on it. Write the variable's name, or `$${var}` to keep the text (Databricks CLI v1.15.0 or later).
-- **Checked:** 30 bundles, each validated with two targets on Databricks CLI v0.299.2 and v1.33.0. The CLI compatibility workflow repeats them.
+- **Checked:** 41 bundles, each validated with two targets on Databricks CLI v0.299.2 and v1.33.0. The CLI compatibility workflow repeats them.
 - **Limits:** variables that refer to each other in a loop get [`variable_reference_loop`](#variable_reference_loop) instead, not this finding too. A declared variable with no default and no value isn't reported in the structural preview. Once a target is picked, the Databricks CLI reports it itself: "no value assigned to required variable" (checked by deploying, Databricks CLI v1.28.0). Values from `BUNDLE_VAR_<name>`, `--var` or `.databricks/bundle/<target>/variable-overrides.json` aren't seen in the structural preview. An item past the end of a list, such as `${var.regions[9]}`, is listed though validate passes: the CLI leaves the text as written.
 
 ### `variable_reference_loop`

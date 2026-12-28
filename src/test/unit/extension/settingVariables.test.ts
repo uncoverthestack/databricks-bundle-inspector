@@ -34,6 +34,7 @@ describe("unresolved variables outside tasks", () => {
       viewr: lineOf("databricks.yml", "${var.viewr}"),
       typo_in_default: lineOf("databricks.yml", "${var.typo_in_default}"),
       'typo_in_prod_tag (target "prod")': lineOf("databricks.yml", "${var.typo_in_prod_tag}"),
+      'regins is given a value but isn\'t defined (targets "prod", "staging")': lineOf("databricks.yml", "[us-west-2]"),
       'typo_in_anchor (targets "dev", "staging")': "databricks.yml:44",
       'ownr (targets "dev", "staging")': lineOf(yml, "${var.ownr}"),
       'owner (its value uses typo_in_prod, which has no value) (target "prod")': lineOf(yml, "${var.owner}"),
@@ -55,6 +56,15 @@ describe("unresolved variables outside tasks", () => {
 
   test("near miss: a mistake that something uses is listed there, not again at the variable's own value", async () => {
     expect((await unresolved()).filter((issue) => issue.detail?.includes("only_here"))).toHaveLength(1);
+  });
+
+  test("a target's value for an undeclared variable: the fix names the declared one it looks like", async () => {
+    const hint = (await unresolved()).find((issue) => issue.detail?.startsWith("regins"))?.fixHint;
+    expect(hint).toBe("Rename it to regions if you meant that one, or define regins under the bundle's own variables.");
+  });
+
+  test("near miss: an undeclared variable that a target sets and a setting uses is listed where it is used", async () => {
+    expect((await unresolved()).filter((issue) => issue.detail?.startsWith("mail")).map((issue) => issue.detail)).toEqual(["mail"]);
   });
 
   test("a CLI older than v1.15.0 doesn't know $${...}, so it reads it as a reference", async () => {
