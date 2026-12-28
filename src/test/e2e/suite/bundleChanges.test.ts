@@ -541,7 +541,9 @@ export function bundleChangesSuite() {
       await comparedWith("where your branch left trunk");
     });
 
-    it("with no Git on the PATH, it uses the one VS Code found (#1334)", async () => {
+    it("with no Git on the PATH, it uses the one VS Code found (#1334)", async function () {
+      // There VS Code runs `git` from the PATH itself, unless its git.path setting names one.
+      if (process.platform === "linux") this.skip();
       const pathBefore = process.env.PATH;
       process.env.PATH = path.join(os.tmpdir(), "no-such-folder");
       try {
@@ -550,8 +552,9 @@ export function bundleChangesSuite() {
         await comparedWith("where your branch left trunk");
       } finally {
         process.env.PATH = pathBefore;
+        // Also after a failure: the tests below start from this text.
+        await edit("resources/data.yml", "sales_v4", "sales_v3");
       }
-      await edit("resources/data.yml", "sales_v4", "sales_v3");
       await says("sales_v3", "[data-changes-panel]");
     });
 
