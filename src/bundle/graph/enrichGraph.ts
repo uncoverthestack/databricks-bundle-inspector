@@ -7,6 +7,7 @@ import { matchSecretScope } from "../resources/secretScope.js";
 import { bundleSecretScopes, type BundleGraph, type BundleGraphNode } from "./bundleGraph.js";
 import { buildPipelineDataFlow, createdNames, withoutNearNames, type DataFlowFile } from "../pipelineDataFlow.js";
 import { findLocalImports } from "../localImports.js";
+import { pipelineParameterReads } from "../pipelineParameters.js";
 import { pipelineSettingUse } from "../pipelineSettings.js";
 import { readPipelinePython } from "../pipelinePython.js";
 import { readPipelineSql } from "../pipelineSql.js";
@@ -212,11 +213,13 @@ export async function enrichGraphWithFileContent(
         const flow = await pipelineDataFlowOf(pipeline, pipelineSources.get(pipeline.id)!, graph.sourceUpload?.root, (file) => failed(pipeline.id, file, "data flow"));
         const settings = await settingUseOf(pipeline, pipelineSources.get(pipeline.id)!, graph.sourceUpload?.root, (file) => failed(pipeline.id, file, "pipeline settings"));
         const imports = await localImportsOf(pipeline, pipelineSources.get(pipeline.id)!, (file) => failed(pipeline.id, file, "imports"));
-        if (flow || settings || imports.length > 0) {
+        const parameters = await pipelineParameterReads(pipelineSources.get(pipeline.id)!.files, (file) => failed(pipeline.id, file, "SQL parameters"));
+        if (flow || settings || parameters.length > 0 || imports.length > 0) {
           nodeMap.set(pipeline.id, {
             ...pipeline,
             ...(flow ? { pipelineDataFlow: flow } : {}),
             ...(settings ? { pipelineSettingUse: settings } : {}),
+            ...(parameters.length > 0 ? { pipelineParameterReads: parameters } : {}),
             ...(imports.length > 0 ? { pipelineLocalImports: imports } : {}),
           });
         }

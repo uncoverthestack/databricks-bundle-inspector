@@ -1,0 +1,275 @@
+{
+  "bundle": {
+    "name": "pipeline_parameters"
+  },
+  "resources": {
+    "jobs": {
+      "nightly": {
+        "tasks": [
+          {
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.orders.id}"
+            },
+            "task_key": "orders"
+          },
+          {
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.letter_case.id}"
+            },
+            "task_key": "letter_case"
+          },
+          {
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.in_configuration.id}"
+            },
+            "task_key": "in_configuration"
+          },
+          {
+            "for_each_task": {
+              "inputs": "[1, 2]",
+              "task": {
+                "pipeline_task": {
+                  "pipeline_id": "${resources.pipelines.notebook.id}"
+                },
+                "task_key": "notebook"
+              }
+            },
+            "task_key": "each_notebook"
+          },
+          {
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.one_job_passes.id}"
+            },
+            "task_key": "one_job_passes"
+          },
+          {
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.all_given.id}"
+            },
+            "task_key": "all_given"
+          },
+          {
+            "pipeline_task": {
+              "parameters": {
+                "region": "eu"
+              },
+              "pipeline_id": "${resources.pipelines.given_by_the_task.id}"
+            },
+            "task_key": "given_by_the_task"
+          },
+          {
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.given_by_a_target.id}"
+            },
+            "task_key": "given_by_a_target"
+          },
+          {
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.near_misses.id}"
+            },
+            "task_key": "near_misses"
+          }
+        ]
+      },
+      "weekly": {
+        "tasks": [
+          {
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.job_given_by_a_target.id}"
+            },
+            "task_key": "refresh"
+          }
+        ]
+      },
+      "with_parameters": {
+        "parameters": [
+          {
+            "default": "eu",
+            "name": "region"
+          }
+        ],
+        "tasks": [
+          {
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.given_by_the_job.id}"
+            },
+            "task_key": "given_by_the_job"
+          },
+          {
+            "pipeline_task": {
+              "pipeline_id": "${resources.pipelines.one_job_passes.id}"
+            },
+            "task_key": "one_job_passes"
+          }
+        ]
+      }
+    },
+    "pipelines": {
+      "all_given": {
+        "libraries": [
+          {
+            "file": {
+              "path": "src/orders.sql"
+            }
+          }
+        ],
+        "parameters": {
+          "catalog": "main",
+          "region": "eu",
+          "start_date": "2026-01-01"
+        },
+        "serverless": true
+      },
+      "given_by_a_target": {
+        "libraries": [
+          {
+            "file": {
+              "path": "src/region.sql"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "given_by_the_job": {
+        "libraries": [
+          {
+            "file": {
+              "path": "src/region.sql"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "given_by_the_task": {
+        "libraries": [
+          {
+            "file": {
+              "path": "src/region.sql"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "in_configuration": {
+        "configuration": {
+          "region": "eu"
+        },
+        "libraries": [
+          {
+            "file": {
+              "path": "src/region.sql"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "job_given_by_a_target": {
+        "libraries": [
+          {
+            "file": {
+              "path": "src/region.sql"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "letter_case": {
+        "libraries": [
+          {
+            "file": {
+              "path": "src/region.sql"
+            }
+          }
+        ],
+        "parameters": {
+          "Region": "eu"
+        },
+        "serverless": true
+      },
+      "near_misses": {
+        "libraries": [
+          {
+            "file": {
+              "path": "src/near_misses.sql"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "no_job": {
+        "libraries": [
+          {
+            "file": {
+              "path": "src/region.sql"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "notebook": {
+        "libraries": [
+          {
+            "notebook": {
+              "path": "src/notebook.sql"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "one_job_passes": {
+        "libraries": [
+          {
+            "file": {
+              "path": "src/region.sql"
+            }
+          }
+        ],
+        "serverless": true
+      },
+      "orders": {
+        "libraries": [
+          {
+            "file": {
+              "path": "src/orders.sql"
+            }
+          },
+          {
+            "file": {
+              "path": "src/region.sql"
+            }
+          }
+        ],
+        "parameters": {
+          "start_date": "2026-01-01"
+        },
+        "serverless": true
+      }
+    }
+  },
+  "targets": {
+    "dev": {
+      "default": true
+    },
+    "prod": {
+      "resources": {
+        "jobs": {
+          "weekly": {
+            "parameters": [
+              {
+                "default": "eu",
+                "name": "region"
+              }
+            ]
+          }
+        },
+        "pipelines": {
+          "given_by_a_target": {
+            "parameters": {
+              "region": "eu"
+            }
+          }
+        }
+      }
+    }
+  }
+}

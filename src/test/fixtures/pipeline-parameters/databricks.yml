@@ -1,0 +1,125 @@
+# `:name` parameters a pipeline's SQL reads, and where they get a value (#1341).
+bundle:
+  name: pipeline_parameters
+
+targets:
+  dev:
+    default: true
+  prod:
+    resources:
+      pipelines:
+        given_by_a_target:
+          parameters:
+            region: eu
+      jobs:
+        weekly:
+          parameters:
+            - name: region
+              default: eu
+
+resources:
+  pipelines:
+    orders:
+      serverless: true
+      parameters:
+        start_date: "2026-01-01"
+      libraries:
+        - file: { path: src/orders.sql }
+        - file: { path: src/region.sql }
+    letter_case:
+      serverless: true
+      parameters:
+        Region: eu
+      libraries:
+        - file: { path: src/region.sql }
+    in_configuration:
+      serverless: true
+      configuration:
+        region: eu
+      libraries:
+        - file: { path: src/region.sql }
+    notebook:
+      serverless: true
+      libraries:
+        - notebook: { path: src/notebook.sql }
+    one_job_passes:
+      serverless: true
+      libraries:
+        - file: { path: src/region.sql }
+
+    # Not settled by the files: a note.
+    no_job:
+      serverless: true
+      libraries:
+        - file: { path: src/region.sql }
+
+    # Nothing to report below here.
+    all_given:
+      serverless: true
+      parameters:
+        region: eu
+        catalog: main
+        start_date: "2026-01-01"
+      libraries:
+        - file: { path: src/orders.sql }
+    given_by_the_task:
+      serverless: true
+      libraries:
+        - file: { path: src/region.sql }
+    given_by_the_job:
+      serverless: true
+      libraries:
+        - file: { path: src/region.sql }
+    given_by_a_target:
+      serverless: true
+      libraries:
+        - file: { path: src/region.sql }
+    job_given_by_a_target:
+      serverless: true
+      libraries:
+        - file: { path: src/region.sql }
+    near_misses:
+      serverless: true
+      libraries:
+        - file: { path: src/near_misses.sql }
+
+  jobs:
+    nightly:
+      tasks:
+        - task_key: orders
+          pipeline_task: { pipeline_id: "${resources.pipelines.orders.id}" }
+        - task_key: letter_case
+          pipeline_task: { pipeline_id: "${resources.pipelines.letter_case.id}" }
+        - task_key: in_configuration
+          pipeline_task: { pipeline_id: "${resources.pipelines.in_configuration.id}" }
+        - task_key: each_notebook
+          for_each_task:
+            inputs: "[1, 2]"
+            task:
+              task_key: notebook
+              pipeline_task: { pipeline_id: "${resources.pipelines.notebook.id}" }
+        - task_key: one_job_passes
+          pipeline_task: { pipeline_id: "${resources.pipelines.one_job_passes.id}" }
+        - task_key: all_given
+          pipeline_task: { pipeline_id: "${resources.pipelines.all_given.id}" }
+        - task_key: given_by_the_task
+          pipeline_task:
+            pipeline_id: "${resources.pipelines.given_by_the_task.id}"
+            parameters: { region: eu }
+        - task_key: given_by_a_target
+          pipeline_task: { pipeline_id: "${resources.pipelines.given_by_a_target.id}" }
+        - task_key: near_misses
+          pipeline_task: { pipeline_id: "${resources.pipelines.near_misses.id}" }
+    with_parameters:
+      parameters:
+        - name: region
+          default: eu
+      tasks:
+        - task_key: given_by_the_job
+          pipeline_task: { pipeline_id: "${resources.pipelines.given_by_the_job.id}" }
+        - task_key: one_job_passes
+          pipeline_task: { pipeline_id: "${resources.pipelines.one_job_passes.id}" }
+    weekly:
+      tasks:
+        - task_key: refresh
+          pipeline_task: { pipeline_id: "${resources.pipelines.job_given_by_a_target.id}" }

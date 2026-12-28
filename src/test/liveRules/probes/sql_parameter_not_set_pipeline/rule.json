@@ -1,0 +1,56 @@
+{
+  "check": "sql_parameter_not_set",
+  "issue": 1341,
+  "mistake": "A pipeline's SQL reads `:region`, and neither the pipeline, the job nor its task passes it",
+  "happens": "`Found the unbound parameter: region`",
+  "note": "docs/checks.md#sql_parameter_not_set: Databricks CLI v1.33.0, 2026-12-28, 2 runs each, serverless. The view fails the update when the value isn't eu, so a working run means it arrived. broken_letter_case has Region under the pipeline's parameters, broken_configuration has region under configuration only. The working ones pass it from the pipeline, the pipeline task and the job.",
+  "tested": {
+    "cli": "1.33.0",
+    "date": "2026-12-28",
+    "runs": 2
+  },
+  "tables": [
+    "workspace.default.__NAME__"
+  ],
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Found the unbound parameter: region"
+    },
+    "broken_letter_case": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Found the unbound parameter: region"
+    },
+    "broken_configuration": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Found the unbound parameter: region"
+    },
+    "broken_notebook": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "Found the unbound parameter: region"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_task": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_job": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

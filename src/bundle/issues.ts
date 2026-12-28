@@ -28,6 +28,7 @@ import { closestName } from "./closestName.js";
 import { suggestName } from "./nameSuggestion.js";
 import { queryOutputColumns } from "./sqlColumns.js";
 import { splitName } from "./pipelineDataFlow.js";
+import { pipelineParameterIssues } from "./pipelineParameters.js";
 import { pipelineSettingIssues } from "./pipelineSettings.js";
 import { rejectedSettingIssues } from "./rejectedSettings.js";
 import { UNREADABLE_READ_ID } from "./notCheckedFindings.js";
@@ -1326,6 +1327,10 @@ function buildInspectorIssuesIndexed(
   issues.push(...pipelineSelectionIssues(graph));
   issues.push(...continuousPipelineTaskIssues(graph, parsedBundle, targetName));
   issues.push(...pipelineSettingIssues(graph, parsedBundle, bundleRoot));
+  // An older CLI doesn't know `parameters` there: it says so and drops them, so no value is seen (#1341).
+  const parametersDropped = validationIssues.some((issue) => issue.diagnostics?.some(({ message, yamlPath }) =>
+    /^unknown field: parameters$/i.test(message) && /^resources\.pipelines\.|\.pipeline_task$/.test(yamlPath ?? "")));
+  if (!parametersDropped) issues.push(...pipelineParameterIssues(graph, parsedBundle, bundleRoot));
   for (const pipeline of graph.nodes) {
     if (!pipeline.pipelineLocalImports) continue;
     const owner = { resourceId: pipeline.id, yamlPath: `${pipeline.id}.libraries` };
