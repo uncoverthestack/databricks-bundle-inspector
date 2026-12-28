@@ -6,6 +6,9 @@
  * passed over, so a longer explanation can follow it; a blank line or a new cell is not. Text
  * after the keyword is a note for people. Never a whole file.
  *
+ * In Python, behind nothing but closing brackets, it covers the line the last one opens on: a
+ * formatter that spreads a call over several lines moves the comment there.
+ *
  * Read with each language's own tokenizer, so the words inside a string, a docstring or a YAML
  * text block (`|`) are not a comment.
  */
@@ -14,7 +17,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Lexer } from "yaml";
 import { parseBundleYaml } from "./bundleYaml.js";
 import { notebookViews } from "./code/notebookViews.js";
-import { pythonComments, type CommentSpan } from "./code/pythonTokenizer.js";
+import { pythonComments, tokenizePython, type CommentSpan } from "./code/pythonTokenizer.js";
 import { sqlLineComments } from "./code/sqlTokenizer.js";
 
 export interface IgnoreComment {
@@ -41,6 +44,7 @@ interface Layer {
   text: string;
   comments: CommentSpan[];
   keyword: RegExp;
+  python?: true;
 }
 
 /** Every comment in YAML. Nothing when the lexer's parts don't add up to the text. */
@@ -62,6 +66,24 @@ function yamlComments(text: string): CommentSpan[] {
   return offset === text.length ? comments : [];
 }
 
+/** Python before a comment that is closing brackets and nothing else, as `)` or `]),`, up to the last one. */
+const ONLY_CLOSING = /^([\s)\]},:]*)[)\]}][\s,:]*$/;
+
+/** Where the bracket opens that closes at offset `closing`. */
+function openingBracket(python: string, closing: number): number | undefined {
+  const open: number[] = [];
+  for (const { kind, value, start } of tokenizePython(python)) {
+    if (start > closing) break;
+    if (kind !== "op") continue;
+    if ("([{".includes(value)) open.push(start);
+    else if (")]}".includes(value)) {
+      const opened = open.pop();
+      if (start === closing) return opened;
+    }
+  }
+  return undefined;
+}
+
 function layersOf(filePath: string, text: string): { layers: Layer[]; sourceLines?: readonly number[]; cellStarts: ReadonlySet<number> } | undefined {
   const extension = path.extname(filePath).toLowerCase();
   if (extension === ".yml" || extension === ".yaml") {
@@ -71,7 +93,7 @@ function layersOf(filePath: string, text: string): { layers: Layer[]; sourceLine
   const views = notebookViews(text, { jupyter: extension === ".ipynb", fileLanguage: extension === ".sql" ? "sql" : "python" });
   return {
     layers: [
-      { text: views.python, comments: pythonComments(views.python), keyword: HASH },
+      { text: views.python, comments: pythonComments(views.python), keyword: HASH, python: true },
       { text: views.sql, comments: sqlLineComments(views.sql), keyword: DASHES },
     ],
     ...(views.sourceLines ? { sourceLines: views.sourceLines } : {}),
@@ -127,7 +149,11 @@ export function ignoreCommentsIn(filePath: string, content: string): IgnoreComme
       const keyword = layer.keyword.exec(comment);
       if (!keyword) continue;
       let covers: number | undefined = line;
-      if (onlyComment(line)) {
+      const closing = layer.python ? ONLY_CLOSING.exec(lines[line]!.slice(0, at)) : null;
+      if (closing) {
+        const opened = openingBracket(layer.text, starts[line]! + closing[1]!.length);
+        if (opened !== undefined) covers = starts.findLastIndex((start) => start <= opened);
+      } else if (onlyComment(line)) {
         covers = line + 1;
         while (onlyComment(covers) && !cellStarts.has(covers + 1)) covers += 1;
         if (cellStarts.has(covers + 1) || (lines[covers] ?? "").trim() === "") covers = undefined;

@@ -40,6 +40,29 @@ describe("which line an ignore comment covers (#760)", () => {
     expect(covers("a.py", '"""\n# dabi-ignore\n"""\nx = "# dabi-ignore"\n')).toEqual([]);
   });
 
+  test.each([
+    ["the line its call starts on", 'x = f(\n    "a"\n)  # dabi-ignore\n', ["3>1"]],
+    ["with a comma or a colon after it", "if f(\n    a\n):  # dabi-ignore\n    g(\n        b\n    ),  # dabi-ignore\n", ["3>1", "6>4"]],
+    ["of several, the one the last opens on", "x = f(\n    g(\n        a\n))  # dabi-ignore\n", ["4>1"]],
+    ["past brackets in strings, comments and f-strings", 'x = f(\n    ")",  # )\n    f"{y[0]}(",\n)  # dabi-ignore\n', ["4>1"]],
+    ["Windows line endings", "x = f(\r\n    a\r\n)  # dabi-ignore\r\n", ["3>1"]],
+  ])("Python, behind a closing bracket: %s", (_name, text, expected) => {
+    expect(covers("a.py", text)).toEqual(expected);
+  });
+
+  test("Python, behind a closing bracket with other code, or one that closes nothing: its own line", () => {
+    expect(covers("a.py", 'x = f(\n    "a")  # dabi-ignore\n')).toEqual(["2>2"]);
+    expect(covers("a.py", "x = f(\n    a\n).g(b)  # dabi-ignore\n")).toEqual(["3>3"]);
+    expect(covers("a.py", ")  # dabi-ignore\n")).toEqual(["1>1"]);
+    // Only Python: a formatter doesn't move it in SQL.
+    expect(covers("a.sql", "SELECT f(\n1\n) -- dabi-ignore\n")).toEqual(["3>3"]);
+  });
+
+  test("a Jupyter cell, behind a closing bracket", () => {
+    const text = jupyter(["y = 1\n", "x = f(\n", "  a\n", ")  # dabi-ignore"]);
+    expect(covers("a.ipynb", text)).toEqual([`${lineOf(text, "dabi-ignore")}>${lineOf(text, "x = f(")}`]);
+  });
+
   test("SQL: only --, never in a string or a block comment", () => {
     expect(covers("a.sql", "-- dabi-ignore\nSELECT 1 -- dabi-ignore\n")).toEqual(["1>2", "2>2"]);
     expect(covers("a.sql", "/*\n-- dabi-ignore\n*/\nSELECT '-- dabi-ignore'\n")).toEqual([]);
