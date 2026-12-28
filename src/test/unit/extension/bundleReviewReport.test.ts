@@ -75,6 +75,14 @@ describe("the whole bundle's short summary (#1312)", () => {
     expect(markdown).toContain("- ...and 3 more.");
   });
 
+  test("from a graph that is out of date, the summary and the report say so first", async () => {
+    const line = "\n\n**Out of date:** the last check didn't finish. This is the last version that could be checked.\n\n";
+    const outOfDate = { ...context, outOfDate: "notChecked" } as const;
+    expect(await short(fixture(), [], outOfDate)).toMatch(new RegExp(`^## [^\n]*${line.replace(/[*.]/g, "\\$&")}`));
+    expect(await report(fixture(), [], outOfDate)).toMatch(new RegExp(`^## [^\n]*${line.replace(/[*.]/g, "\\$&")}`));
+    expect(await short(fixture(), [])).not.toContain("Out of date");
+  });
+
   test("notes and ignored findings are counted, and what wasn't checked is no issue", async () => {
     const notChecked = { ...problem(2, "info"), kind: "path_not_checked", title: "Path set by a variable" } as InspectorIssue;
     const markdown = await short(fixture(), [problem(1, "info"), notChecked], { ...context, ignored: [problem(3)] });

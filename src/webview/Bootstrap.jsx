@@ -8,6 +8,7 @@ import { contextMenuContext } from "./lib/textSelection";
 import { PROFILE_SOURCES } from "./lib/signsInAs";
 import { nextInitialResource, panelResetKey, resourceForBundle } from "./lib/jobSelection";
 import { panelSizeIn } from "../shared/panelSize";
+import { OUT_OF_DATE_REASONS } from "../shared/outOfDate";
 
 // acquireVsCodeApi is injected by VS Code into webview scripts at runtime.
 // It is declared as a global in eslint.config.js so the linter doesn't flag it.
@@ -37,6 +38,9 @@ function validSignIn(value) {
     : null;
 }
 
+/** @param {unknown} value the message field, checked here */
+const validOutOfDate = (value) => OUT_OF_DATE_REASONS.find((reason) => reason === value) ?? null;
+
 /** @typedef {import("../bundle/graph/bundleGraph").ParsedBundleConfig} ParsedBundleConfig */
 
 // Messages from the extension are untyped here: each field is checked before it is used.
@@ -55,6 +59,8 @@ export default function Bootstrap() {
   const [targetOptions, setTargetOptions] = useState(/** @type {string[]} */ ([]));
   const [targetFallbackMessage, setTargetFallbackMessage] = useState(/** @type {string | null} */ (null));
   const [targetFallbackReason, setTargetFallbackReason] = useState(/** @type {string | null} */ (null));
+  // A newer check gave nothing to draw: the graph is of the one before.
+  const [outOfDate, setOutOfDate] = useState(/** @type {ReturnType<typeof validOutOfDate>} */ (null));
   const [profileChoice, setProfileChoice] = useState(/** @type {{ host: string, names: string[] } | null} */ (null));
   const [signIn, setSignIn] = useState(/** @type {ReturnType<typeof validSignIn>} */ (null));
   const [focusIssuesNonce, setFocusIssuesNonce] = useState(/** @type {number | null} */ (null));
@@ -137,6 +143,7 @@ export default function Bootstrap() {
             : null,
         );
         setSignIn(validSignIn(data.signIn));
+        setOutOfDate(validOutOfDate(data.outOfDate));
         // Data refreshes keep the view; explicit Inspect or Issues requests can reset it.
         if (typeof data.focusIssuesNonce === "number") {
           setFocusIssuesNonce(data.focusIssuesNonce);
@@ -157,6 +164,7 @@ export default function Bootstrap() {
       if (data.type === "signIn") {
         setSignIn(validSignIn(data.signIn));
       }
+      if (data.type === "outOfDate") setOutOfDate(validOutOfDate(data.outOfDate));
       if (data.type === "showThanks") setShowThanks(true);
       // Kept from last time, or dragged in the other tab. Straight to the CSS: nothing here draws it.
       if (data.type === "panelSize") showPanelSize(panelSizeIn(data.size) ?? {});
@@ -299,6 +307,7 @@ export default function Bootstrap() {
         targetOptions={targetOptions}
         targetFallbackMessage={targetFallbackMessage}
         targetFallbackReason={targetFallbackReason}
+        outOfDate={outOfDate}
         profileChoice={profileChoice}
         onChooseProfile={handleChooseProfile}
         signIn={signIn}

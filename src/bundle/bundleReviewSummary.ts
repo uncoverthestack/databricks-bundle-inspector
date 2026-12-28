@@ -4,6 +4,7 @@
  * bundle is escaped, so a pasted summary never shows a link, an image, HTML or a mention (#486).
  */
 
+import { outOfDateLine, type OutOfDateReason } from "../shared/outOfDate.js";
 import { fileStatusKey, type FileStatusReference } from "./fileStatus.js";
 import { orderBySeverity, severityLabel } from "./issueSeverity.js";
 import { getCurrentJobTaskNodes } from "./jobTasks.js";
@@ -58,6 +59,8 @@ export interface BundleReviewSummaryInput {
   notChecked?: readonly NotChecked[] | undefined;
   /** How many findings an ignore comment hides in this job (#760). */
   ignoredCount?: number | undefined;
+  /** The graph shows an earlier check than the last one. */
+  outOfDate?: OutOfDateReason | undefined;
 }
 
 /** What a review says when comments hide findings, so "No issues" never does so silently. */
@@ -75,12 +78,14 @@ export function buildBundleReviewSummary({
   parameterFlows,
   notChecked,
   ignoredCount = 0,
+  outOfDate,
 }: BundleReviewSummaryInput): string {
   const bundleName = parsedBundle?.bundle?.name ?? "Unknown bundle";
   const jobName = jobNode?.displayName ?? "Selected job";
   const lines = [
     "## Databricks Bundle Review",
     "",
+    ...(outOfDate ? [outOfDateLine(outOfDate), ""] : []),
     `Bundle: ${text(bundleName)}`,
     `Target: ${text(targetLabel)}`,
     `Job: ${text(jobName)}`,

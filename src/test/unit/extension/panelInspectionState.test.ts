@@ -83,6 +83,19 @@ describe("the inspection retained for the panel and its reports", () => {
     expect(state.current?.checkedAt).toBe(firstTime);
   });
 
+  test("a check with nothing to draw marks what is shown as out of date, until the next result", () => {
+    const state = new PanelInspectionState();
+    expect(state.markOutOfDate(ROOT, "notLoaded")).toBe(false);
+    state.publish(data(), firstTime);
+    expect(state.markOutOfDate("/another-bundle", "notLoaded")).toBe(false);
+    expect(state.current).toEqual({ data: data(), checkedAt: firstTime });
+
+    expect(state.markOutOfDate(ROOT, "notLoaded")).toBe(true);
+    expect(state.current).toEqual({ data: data({ outOfDate: "notLoaded" }), checkedAt: firstTime });
+    state.publish(data({ preserveView: true }), nextTime);
+    expect(state.current?.data.outOfDate).toBeUndefined();
+  });
+
   describe("a request to open somewhere, made while the page loads (#1256)", () => {
     const job = { group: "jobs" as const, key: "nightly", nonce: 7 };
     const loading = (opened: Partial<BundleData>) => {

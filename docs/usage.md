@@ -31,6 +31,8 @@ To see the graph:
 
 The graph opens in a new editor panel, on the [bundle overview](#bundle-overview). From a resource file, it opens on the job your cursor is in, otherwise the file's first job. With the cursor in a pipeline, or in a file with only pipelines, it opens on the overview with that pipeline selected. A resource file gets the button once the bundle has been checked, which happens when the folder opens; a file `include` doesn't load gets none. It refreshes automatically when you save a file the bundle uses and keeps the job you selected.
 
+A save that breaks the YAML leaves the graph on the last version that could be checked. A note above it says that it is out of date until a check works again.
+
 A job's graph opens fitted to the panel, so every task is in view, and fits again when the panel changes size, such as when the task details close. It never zooms in past full size, or out so far that task names can't be read: a job too big for that opens at its first task, and the minimap in the corner shows the rest. Once you drag or zoom, the view stays where you put it until you click a task or open another job.
 
 Drag the line between the drawing and the side panel to make the panel wider or narrower. In a narrow tab, where the panel is under the drawing, the same line makes it higher or lower. Your size is remembered for every bundle, and the [Bundle Changes](#bundle-changes) tab uses it too. The drawing always keeps some room, so in a small tab the panel may be smaller than you made it. Double-click the line for the normal size. With the keyboard, press Tab until the line is blue, then use the arrow keys.
