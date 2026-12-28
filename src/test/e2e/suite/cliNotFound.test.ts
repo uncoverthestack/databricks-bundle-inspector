@@ -167,6 +167,54 @@ async function setCliPath(value: string | undefined) {
     .update("cliPath", value, vscode.ConfigurationTarget.Global);
 }
 
+/**
+ * Clears cliPath and waits for the check that starts (#1323), with no CLI on PATH as in the
+ * tests. Left running, it would look the CLI up on the next test's PATH, and the test after
+ * that would be given its answer.
+ */
+async function clearCliPath() {
+  const pathBefore = process.env.PATH;
+  process.env.PATH = SYSTEM_PATH;
+  try {
+    await setCliPath(undefined);
+    const pending = async () =>
+      (await vscode.commands.executeCommand<{ checksPending: boolean }>("databricksBundleInspector.test.statusBar"))?.checksPending;
+    for (let waited = 0; (await pending()) && waited < 30_000; waited += 100) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(await pending(), false, "checks still running after cliPath was cleared");
+  } finally {
+    process.env.PATH = pathBefore;
+  }
+}
+
+/** The bundle's row in the sidebar, once `wanted` says it is the one to wait for. */
+async function bundleRow(wanted: (row: { status: string; description: string }) => boolean, label: string, timeout = 15_000) {
+  const read = async () =>
+    (await vscode.commands.executeCommand<{ bundles: Array<{ status: string; description: string }> }>("databricksBundleInspector.test.sidebar"))?.bundles[0];
+  let row = await read();
+  for (let waited = 0; !(row && wanted(row)) && waited < timeout; waited += 200) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    row = await read();
+  }
+  assert.ok(row && wanted(row), `${label}: ${JSON.stringify(row)}`);
+}
+
+/** The bundle checked with a cliPath that names nothing and no CLI on PATH, then with `cliPath` as somebody corrects it. */
+async function correctCliPath(cliPath: string, wanted: (row: { status: string; description: string }) => boolean, timeout?: number) {
+  const pathBefore = process.env.PATH;
+  process.env.PATH = SYSTEM_PATH;
+  try {
+    await setCliPath(path.join(os.tmpdir(), "no-such-folder", "databricks"));
+    await vscode.commands.executeCommand("databricksBundleInspector.checkAllBundles");
+    await bundleRow((row) => row.status === "cli_missing", "with a cliPath that names nothing");
+    await setCliPath(cliPath);
+    await bundleRow(wanted, "with the corrected cliPath", timeout);
+  } finally {
+    process.env.PATH = pathBefore;
+  }
+}
+
 async function showBundleFile() {
   const folder = vscode.workspace.workspaceFolders?.[0];
   assert.ok(folder, "the fixture bundle folder should be open");
@@ -181,7 +229,7 @@ export function cliNotFoundSuite() {
     before(showBundleFile);
 
     afterEach(async () => {
-      await setCliPath(undefined);
+      await clearCliPath();
       // A test that finds the CLI opens the graph, which takes the front from databricks.yml.
       await showBundleFile();
       // Watch mode leaves each popup's copy on screen; clear them so they do not stack.
@@ -257,7 +305,8 @@ export function cliNotFoundSuite() {
           'echo \'{"bundle":{"name":"e2e_cli_not_found"}}\'',
         ].join("\n"),
       );
-      await setCliPath(path.join(bin, "databricks"));
+      // Setting the path checks the bundle, so wait for that check: it says slow too, without a popup.
+      await correctCliPath(path.join(bin, "databricks"), (row) => row.description === "Databricks CLI is slow to start", 40_000);
 
       let sidebar: Thenable<{ bundles: Array<{ description: string }>; settings: { cli: { description: string } } } | undefined> | undefined;
       const { popups, warnings, opened } = await inspectWithPath(SYSTEM_PATH, "Try Again", {
@@ -329,6 +378,17 @@ export function cliNotFoundSuite() {
       assert.equal(popups.length, 1);
       assert.deepEqual(opened, []);
       assert.deepEqual(commands, []);
+    });
+
+    it("a cliPath corrected in Settings: the bundle that waited for the CLI is checked", async function () {
+      // On Windows the real Databricks CLI, as below.
+      const cli = process.platform === "win32"
+        ? windowsProgram(this, "E2E_REAL_CLI", "the Databricks CLI (databricks.exe)")
+        : path.join(
+            await fakeCli('if [ "$1" = "--version" ]; then echo "Databricks CLI v0.299.2"; exit 0; fi\necho \'{"bundle":{"name":"e2e_cli_not_found"}}\''),
+            "databricks",
+          );
+      await correctCliPath(cli, (row) => !["cli_missing", "checking", "pending"].includes(row.status));
     });
 
     it("Locate CLI…: a working CLI is saved as cliPath and the bundle is inspected again", async function () {
