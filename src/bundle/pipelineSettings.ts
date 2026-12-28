@@ -160,11 +160,12 @@ export async function pipelineSettingUse(files: readonly string[], roots: readon
   return reads.length > 0 || modules.length > 0 ? { reads, modules } : undefined;
 }
 
-const record = (value: unknown): Record<string, unknown> | undefined =>
+/** The value as an object with keys, when it is one. */
+export const record = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
-/** The keys of a `configuration`; `undefined` when the files don't settle them. */
-function settingKeys(configuration: unknown): string[] | undefined {
+/** The keys of a `configuration` or `parameters` map; `undefined` when the files don't settle them. */
+export function settingKeys(configuration: unknown): string[] | undefined {
   if (configuration === undefined || configuration === null) return [];
   const keys = record(configuration) && Object.keys(configuration as object);
   return keys?.some((key) => key.includes("${")) ? undefined : keys;

@@ -917,6 +917,7 @@ A task passes parameters to a notebook, and the notebook reads widgets by names 
 - **Example:** `base_parameters: { a: "1", c: "2" }` on a notebook that calls `dbutils.widgets.get(name)`: `Not checked whether the notebook uses "a", "c": it reads widgets by names only known at runtime.`
 - **Fix:** check the notebook's runtime widget code by hand to confirm the parameters are used, or read the widgets by literal name. Nothing needs to change if the notebook uses them at runtime.
 - **Limits:** parameters already matched by a literal widget read or default in the notebook are excluded from this note. When every task parameter is matched, no note is shown.
+- **A pipeline that no job in the bundle runs (#1341):** its SQL reads `:region` and the pipeline's `parameters` don't have it. Whoever starts the pipeline may pass it, so the note says `Not checked whether ":region" gets a value: the bundle doesn't show what starts pipeline "orders".` Add it under the pipeline's `parameters` to give it a value on every run.
 - **A widget read that can't be read (#1020):** when the code of a widget read itself doesn't parse, such as `dbutils.widgets.get("catalog_name)` with the quote never closed, the note says so and names the line: `Not checked whether the notebook uses "table_name": line 28 can't be read.` Its step is **Fix this line to check it**. The name in such a read is a guess, so it gets no missing-widget warning and doesn't count as reading a parameter. Only the read's own call is looked at: a Python error elsewhere on the line or in the notebook leaves the read checked as usual. A missing closing `)` hides the call itself, and the read is not seen.
 
 ### `parameter_name_case`
@@ -947,6 +948,16 @@ A SQL file run by a SQL file task (`sql_task.file`) uses a parameter that neithe
   - Names are case sensitive: `:Catalog` and `{{Catalog}}` are not filled by `catalog`.
   - Legacy `${name}` text is not checked. A parameter the task passes but the file doesn't read is fine and not reported. SQL files from Git are not read.
   - Tested on a serverless SQL warehouse: `:name` with CLI v1.24.0 (2026-11-06); `{{name}}` with CLI v1.27.0 (2026-11-24, issue 484).
+
+**In a pipeline (#1341):** the same mistake in a pipeline's SQL, when a job in the bundle runs the pipeline. `bundle validate` and `bundle deploy` pass, and the run fails with "Found the unbound parameter: region".
+
+- **Example:** `WHERE region = :region` in a pipeline's SQL file, with no `region` in the pipeline's `parameters`, the job's `parameters` or the `parameters` of its pipeline task.
+- **Fix:** add the name to one of those three. A value under the pipeline's `configuration` fills `${region}`, not `:region`. Letter case counts: `Region` doesn't fill `:region`.
+- **Where it shows:** on the first line that reads the name, once per pipeline. When several jobs run the pipeline, one that doesn't pass the name is enough.
+- **When no job in the bundle runs it:** whoever starts the pipeline can pass a value, which the files don't show. This is a note then ([`parameters_not_checked`](#parameters_not_checked)), not a warning.
+- **Targets:** with no target picked, a name that any target gives counts. Pick a target to check that one.
+- **Checked:** by deploying and running serverless pipelines, Databricks CLI v1.33.0 on 2026-12-28, two runs per case: SQL files and SQL notebooks, and a value from each of the three places.
+- **Limits:** SQL in Jupyter notebooks and in Python isn't read. A name in another letter case on the job or its task wasn't tested and isn't reported. Classic compute wasn't tested. An older Databricks CLI doesn't know `parameters` on a pipeline and drops them. It says "unknown field: parameters", and nothing more is reported then.
 
 ### `sql_parameter_quoted`
 
