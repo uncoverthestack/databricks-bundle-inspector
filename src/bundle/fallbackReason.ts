@@ -113,8 +113,10 @@ function isWebAddress(host: string): boolean {
  * - `error getting token: ...` wraps every OAuth login failure.
  * - `token refresh: Post "https://.../oidc/v1/token": ...` means the login had expired
  *   and the request to renew it got no answer: no network, a VPN, a proxy or a firewall.
- *   When Databricks answers and turns the renewal down, the SDK says why instead
- *   ("Refresh token is invalid", "(error code: invalid_grant)").
+ * - `token refresh: Post "https://.../oidc/v1/token": http 400: {"error":"invalid_grant",
+ *   "error_description":"Refresh token is invalid"}` means Databricks answered and turned
+ *   the renewal down: the sign-in has expired (CLI 0.299.2 to 1.33.0). Any other refusal
+ *   reads "... (error code: invalid_grant)".
  * - `no cached credentials` (CLI 1.x) and `cache: token not found` (CLI 0.299.0): no
  *   saved sign-in for that workspace at all.
  * - `stored credentials from older CLI versions are no longer used` (CLI 1.22.0 and
@@ -124,6 +126,10 @@ function isWebAddress(host: string): boolean {
  */
 function loginReason(message: string): Reason | undefined {
   if (!/error getting token:/.test(message)) return undefined;
+  // First: an expired sign-in's message starts like a renewal that got no answer (#1315).
+  if (/Refresh token is invalid|invalid_grant|cached token has no refresh token/.test(message)) {
+    return { reason: "your Databricks sign-in has expired", code: "login_expired" };
+  }
   if (/token refresh: Post "/.test(message)) {
     return {
       reason: "your Databricks sign-in needed renewing, but Databricks couldn't be reached (check your network, VPN or proxy)",
@@ -132,9 +138,6 @@ function loginReason(message: string): Reason | undefined {
   }
   if (/no cached credentials|cache: token not found|stored credentials from older CLI versions are no longer used/.test(message)) {
     return { reason: "you're not signed in to this workspace", code: "not_logged_in" };
-  }
-  if (/Refresh token is invalid|invalid_grant|cached token has no refresh token/.test(message)) {
-    return { reason: "your Databricks sign-in has expired", code: "login_expired" };
   }
   return { reason: "your Databricks sign-in couldn't be used", code: "login_other" };
 }
