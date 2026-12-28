@@ -93,6 +93,8 @@ export type WebviewMessage =
   | { type: "openFile"; path: string; line: number | undefined; column: number | undefined; resourceType: string | undefined }
   | { type: "copyReviewReport"; jobKey?: string | undefined }
   | { type: "copyReviewSummary"; markdown: string }
+  /** The bundle overview's short summary, built by the extension: it knows which values come from outside the repository. */
+  | { type: "copyBundleSummary" }
   | { type: "contextMenuSelection"; text: string }
   | { type: "closeThanks" }
   | PanelSizeMessage

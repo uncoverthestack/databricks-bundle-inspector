@@ -18,7 +18,7 @@ import { inspectorFindingsAt, targetResolutionOf } from "./bundle/inspectBundle.
 import { withPreviewVariableReferences } from "./bundle/graph/previewVariableReferences.js";
 import type { InspectorIssue } from "./bundle/issues.js";
 import { jobReviewReport } from "./bundle/reviewReport.js";
-import { bundleReviewReport } from "./bundle/bundleReviewReport.js";
+import { bundleReviewReport, bundleShortSummary } from "./bundle/bundleReviewReport.js";
 import { outsideReportVariables, type OutsideReportVariable } from "./bundle/reportVariableSources.js";
 import {
   getConfiguration,
@@ -722,8 +722,8 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   /** Every message to the webview goes through here, so it is checked against ExtensionMessage. */
   const send = (webview: vscode.Webview, message: ExtensionMessage) => webview.postMessage(message);
 
-  /** Copy review, Full report: built from what the graph shows, with the CLI's version. */
-  async function reviewReportFor(jobKey?: string): Promise<string | undefined> {
+  /** Copy review for a job (Full report) or the whole bundle: built from what the graph shows, with the CLI's version. */
+  async function reviewReportFor(jobKey?: string, wholeBundle = bundleReviewReport): Promise<string | undefined> {
     const shown = displayedInspection.current;
     const data = shown?.data;
     if (!shown || !data?.parsedBundle || !data.graph) return undefined;
@@ -739,7 +739,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       ignored: data.ignoredIssues ?? [],
     };
     return jobKey === undefined
-      ? bundleReviewReport(data.parsedBundle, data.graph, data.inspectorIssues ?? [], {
+      ? wholeBundle(data.parsedBundle, data.graph, data.inspectorIssues ?? [], {
           ...context,
           ...(data.outsideVariables ? { outsideVariables: data.outsideVariables } : {}),
           bundleFiles: [bundleFilePath(data.bundleRoot), ...(bundleLoadedFiles().get(data.bundleRoot) ?? [])],
@@ -749,6 +749,13 @@ export function activate(extensionContext: vscode.ExtensionContext) {
         })
       : jobReviewReport(data.parsedBundle, data.graph, jobKey, data.inspectorIssues ?? [], context);
   }
+  /** Puts a short summary on the clipboard and says so. */
+  const copySummary = (markdown: string) =>
+    vscode.env.clipboard.writeText(markdown).then(
+      () => vscode.window.showInformationMessage("Bundle review summary copied as Markdown."),
+      (error: unknown) =>
+        vscode.window.showWarningMessage(`Could not copy bundle review summary: ${error instanceof Error ? error.message : String(error)}`),
+    );
   const panelNavigation = session.panelNavigation;
   /** Signing in for the target that fell back, shown as the graph's banner (see signInFlow.ts). */
   const signInFlow = new SignInFlow({
@@ -1482,21 +1489,20 @@ export function activate(extensionContext: vscode.ExtensionContext) {
             },
             copyReviewSummary: (m) => {
               telemetry?.logUsage("review_summary_copied", { format: "summary" });
-              void vscode.env.clipboard
-                .writeText(m.markdown)
-                .then(
-                  () =>
-                    vscode.window.showInformationMessage(
-                      "Bundle review summary copied as Markdown.",
-                    ),
-                  (error: unknown) =>
-                    vscode.window.showWarningMessage(
-                      `Could not copy bundle review summary: ${
-                        error instanceof Error ? error.message : String(error)
-                      }`,
-                    ),
+              void copySummary(m.markdown);
+            },
+            copyBundleSummary: () => {
+              telemetry?.logUsage("review_summary_copied", { format: "summary" });
+              void reviewReportFor(undefined, bundleShortSummary).then((markdown) =>
+                markdown === undefined
+                  ? vscode.window.showWarningMessage("Could not copy the bundle review summary: the graph has no checked bundle yet.")
+                  : copySummary(markdown),
+              ).catch((error: unknown) => {
+                console.warn("[BundleInspector] bundle review summary failed:", error);
+                void vscode.window.showWarningMessage(
+                  `Could not build the bundle review summary: ${error instanceof Error ? error.message : String(error)}`,
                 );
-
+              });
             },
             contextMenuSelection: (m) => {
               contextMenuSelection = m.text;

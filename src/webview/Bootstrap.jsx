@@ -262,7 +262,7 @@ export default function Bootstrap() {
   }
 
   // The extension builds the full report: it knows the CLI's version and its own.
-  /** @param {string} jobKey */
+  /** @param {string} [jobKey] the job, or none for the whole bundle */
   function handleCopyReviewReport(jobKey) {
     vscodeApi?.postMessage({ type: "copyReviewReport", jobKey });
   }
@@ -273,6 +273,11 @@ export default function Bootstrap() {
       type: "copyReviewSummary",
       markdown,
     });
+  }
+
+  // The overview's short summary is built by the extension too, which knows what to leave out.
+  function handleCopyBundleSummary() {
+    vscodeApi?.postMessage({ type: "copyBundleSummary" });
   }
 
   const resourceHere = resourceForBundle(initialResource, bundleRoot);
@@ -307,6 +312,7 @@ export default function Bootstrap() {
         onOpenFile={handleOpenFile}
         onCopyReviewSummary={handleCopyReviewSummary}
         onCopyReviewReport={handleCopyReviewReport}
+        onCopyBundleSummary={handleCopyBundleSummary}
         onTelemetry={handleTelemetry}
         onCloseThanks={showThanks ? handleCloseThanks : undefined}
       />

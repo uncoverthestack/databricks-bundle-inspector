@@ -22,7 +22,7 @@ import {
   pipelineReviewSummary,
 } from "./lib/pipelineView";
 import { splitNotes } from "./lib/issueSeverity";
-import { targetOnlyJobNotes } from "./lib/targetOnlyJobNotes";
+import { targetOnlyJobNotes } from "../bundle/targetOnlyJobNotes";
 import { isNotChecked } from "../bundle/notCheckedFindings";
 import { buildNotCheckedItems, taskNotChecked } from "./lib/notCheckedItems";
 import { buildBundleOverview } from "../bundle/bundleOverview";
@@ -77,7 +77,8 @@ const NO_FINDINGS = /** @type {import("../bundle/issues").InspectorIssue[]} */ (
  *   onSelectTarget: (target: string | null | undefined) => void,
  *   onOpenFile: (filePath: string, line?: number | null, column?: number | null, resourceType?: string) => void,
  *   onCopyReviewSummary: (markdown: string) => void,
- *   onCopyReviewReport: (jobKey: string) => void,
+ *   onCopyReviewReport: (jobKey?: string) => void,
+ *   onCopyBundleSummary?: () => void,
  *   onTelemetry: (event: string, properties?: Record<string, unknown>) => void,
  *   onCloseThanks?: (() => void) | undefined,
  * }} props
@@ -110,6 +111,7 @@ export default function App({
   onOpenFile,
   onCopyReviewSummary,
   onCopyReviewReport,
+  onCopyBundleSummary,
   onTelemetry,
   // Set while the year-end thank-you card shows (issue 1132).
   onCloseThanks,
@@ -617,7 +619,7 @@ export default function App({
   const copiesBundle = !selection;
   function handleCopyReviewSummary() {
     if (copiesBundle) {
-      onCopyReviewReport?.();
+      onCopyBundleSummary?.();
       return;
     }
     if (!onCopyReviewSummary) return;
@@ -657,7 +659,7 @@ export default function App({
       style={{ backgroundColor: UI_COLOR.surface }}
     >
       <AppHeader
-        copyReviewTitle={copiesBundle ? "Copy the full bundle report as Markdown" : undefined}
+        copiesBundle={copiesBundle}
         bundleName={parsedBundle?.bundle?.name}
         targetLabel={targetLabel}
         targetTitle={targetTitle}
@@ -694,10 +696,10 @@ export default function App({
         onCopyReviewSummary={
           onCopyReviewSummary && !lakebaseProject ? handleCopyReviewSummary : undefined
         }
-        // The full report is for a job; a pipeline has the summary only, for now.
+        // The full report is for a job or the whole bundle; a pipeline has the summary only, for now.
         onCopyReviewReport={
-          onCopyReviewReport && !pipelineView && jobNode?.resourceKey
-            ? () => onCopyReviewReport(jobNode.resourceKey)
+          onCopyReviewReport && !pipelineView && (copiesBundle || jobNode?.resourceKey)
+            ? () => onCopyReviewReport(copiesBundle ? undefined : jobNode.resourceKey)
             : undefined
         }
       />

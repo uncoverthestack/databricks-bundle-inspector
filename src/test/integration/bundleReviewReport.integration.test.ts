@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { bundleReviewReport } from "../../bundle/bundleReviewReport.js";
+import { bundleReviewReport, bundleShortSummary } from "../../bundle/bundleReviewReport.js";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../bundle/graph/bundleGraph.js";
 import { enrichGraphWithFileContent } from "../../bundle/graph/enrichGraph.js";
 import { buildInspectorIssues } from "../../bundle/issues.js";
@@ -123,12 +123,16 @@ describe(`bundle report from the real CLI (${profile ? "workspace" : "fake works
       const graph = await enrichGraphWithFileContent(await extractBundleGraph(parsed, root));
       const resolution = { ...parsed, variables: { ...preview.data.variables, ...parsed.variables }, targets: preview.data.targets } as ParsedBundleConfig;
       const issues = buildInspectorIssues(graph, resolution, result.issues ?? [], root, target);
-      const markdown = bundleReviewReport(parsed, graph, issues, {
+      const context = {
         bundleRoot: root, targetLabel: target ?? "structural preview", structuralPreview: !target,
         bundleFiles: [path.join(root, "databricks.yml")],
         ...(target ? { targetName: target } : {}), writtenBundle: preview.data, resolutionBundle: resolution,
         ...(result.cliVersion ? { cliVersion: result.cliVersion } : {}), extensionVersion: "test", checkedAt: new Date("2026-11-12T12:00:00Z"),
-      });
+      };
+      const markdown = bundleReviewReport(parsed, graph, issues, context);
+      const short = bundleShortSummary(parsed, graph, issues, context);
+      expect(short).toContain("Holds: ");
+      for (const hidden of ["PRIVATE-410-OVERRIDE", user.userName, user.short_name, user.domain_friendly_name, user.displayName]) if (hidden) expect(short).not.toContain(hidden);
       expect(markdown).toContain(`7 resources, ${warehouse ? 4 : 3} variables`);
       expect(markdown).toContain("resources/workloads.yml:");
       expect(markdown).toContain("resources/data.yml:");

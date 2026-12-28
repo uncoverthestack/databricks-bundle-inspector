@@ -151,11 +151,23 @@ export function overviewSuite() {
       assert.deepEqual(result, { value, injected: false });
     });
 
-    it("Copy review copies the whole bundle report directly, including unsupported resources", async () => {
+    it("Copy review is a menu: the bundle's short summary, or the full report with unsupported resources too", async () => {
       const previous = await vscode.env.clipboard.readText();
       try {
         await vscode.env.clipboard.writeText("before-copy-410");
-        await evaluate(`document.querySelector('header button[aria-label="Copy review"]').click()`);
+        const choose = async (name: string) => {
+          await evaluate(`document.querySelector('header button[aria-label="Copy review"]').click()`);
+          await waitFor(async () => await evaluate(`document.querySelectorAll('[role="menuitem"]').length`) === 2, "the Copy review menu");
+          if (name === "Short summary") await screenshot("overview-copy-menu");
+          await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find(b => b.textContent.startsWith(${JSON.stringify(name)})).click()`);
+        };
+        await choose("Short summary");
+        await waitFor(async () => (await vscode.env.clipboard.readText()).includes("Holds: "), "the copied short summary");
+        const summary = await vscode.env.clipboard.readText();
+        assert.match(summary, /^### Issues/m);
+        assert.doesNotMatch(summary, /### Inventory|```mermaid|Selected job/);
+
+        await choose("Full report");
         await waitFor(async () => (await vscode.env.clipboard.readText()).includes("### Inventory"), "the copied bundle inventory");
         const report = await vscode.env.clipboard.readText();
         const displayed = await vscode.commands.executeCommand<{ bundleRoot: string; checkedAt: string }>(
@@ -163,7 +175,7 @@ export function overviewSuite() {
         );
         assert.ok(displayed);
         assert.ok(report.includes(`| Checked | ${displayed.checkedAt} |`), "report uses the displayed inspection's checked time");
-        assert.equal(await evaluate(`document.querySelectorAll('[role="menuitem"]').length`), 0, "overview copies directly");
+        assert.equal(await evaluate(`document.querySelectorAll('[role="menuitem"]').length`), 0, "the menu closes");
         assert.match(report, /6 resources, 0 variables/);
         assert.match(report, /#### SQL warehouses/);
         assert.match(report, /#### Volumes/);

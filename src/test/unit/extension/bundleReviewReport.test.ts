@@ -1,6 +1,6 @@
 import { describe, expect, test } from "@jest/globals";
 import { parse } from "yaml";
-import { bundleReviewReport, type BundleReviewContext } from "../../../bundle/bundleReviewReport.js";
+import { bundleReviewReport, bundleShortSummary, type BundleReviewContext } from "../../../bundle/bundleReviewReport.js";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import type { InspectorIssue } from "../../../bundle/issues.js";
 import { REVIEW_REPORT_MAX_CHARACTERS, jobReviewReport } from "../../../bundle/reviewReport.js";
@@ -37,6 +37,130 @@ async function report(parsed = fixture(), issues: InspectorIssue[] = [], ctx = c
   const graph = await extractBundleGraph(parsed);
   return bundleReviewReport(parsed, graph, issues, ctx);
 }
+
+describe("the whole bundle's short summary (#1312)", () => {
+  const short = async (parsed = fixture(), issues: InspectorIssue[] = [], ctx = context) =>
+    bundleShortSummary(parsed, await extractBundleGraph(parsed), issues, ctx);
+
+  test("a clean bundle: what it holds, no issues, and what wasn't checked", async () => {
+    expect((await short()).split("\n")).toEqual([
+      "## Databricks Bundle Review", "",
+      "Bundle: sales",
+      "Target: structural preview",
+      "Holds: 2 jobs, 1 pipeline, 1 catalog, 1 schema, 1 volume, 1 SQL warehouse, 1 cluster, 1 secret scope, 1 dashboard, 2 variables", "",
+      "### Issues",
+      "- No issues detected in this bundle.", "",
+      "### Not checked",
+      "- The workspace: this structural preview reads the bundle's files without a login.",
+      "- Resource types with no checks yet: catalogs, SQL warehouses.",
+    ]);
+  });
+
+  test("errors come first, each with its job, task, file and line, and the rest are counted", async () => {
+    const markdown = await short(fixture(), [problem(1, "warning"), ...Array.from({ length: 14 }, (_, i) => problem(i + 2))]);
+    expect(markdown).toContain("### Issues (14 errors, 1 warning)");
+    const rows = markdown.split("\n").filter((line) => /^- \*\*/.test(line));
+    expect(rows).toHaveLength(12);
+    expect(rows[0]).toBe("- **Error** · daily / load: Problem 2: Full explanation 2 (resources/daily.yml:2)");
+    expect(markdown).toContain("- ...and 3 more.");
+    expect(markdown).not.toMatch(/\| |<details>|mermaid/);
+  });
+
+  test("the same finding in three places is one row, in two places it is two, and the count left stays right", async () => {
+    const same = (n: number, from: number) => Array.from({ length: n }, (_, i) => ({ ...problem(from + i), title: `Same ${from}`, detail: "x" }));
+    const markdown = await short(fixture(), [...same(3, 1), ...same(2, 10), ...Array.from({ length: 12 }, (_, i) => problem(i + 20))]);
+    expect(markdown).toContain("- **Error** · daily / load and 2 more places: Same 1: x (resources/daily.yml:1)");
+    expect(markdown.match(/Same 10/g)).toHaveLength(2);
+    // 17 findings: 3 on the first row, then 11 rows of one.
+    expect(markdown).toContain("- ...and 3 more.");
+  });
+
+  test("notes and ignored findings are counted, and what wasn't checked is no issue", async () => {
+    const notChecked = { ...problem(2, "info"), kind: "path_not_checked", title: "Path set by a variable" } as InspectorIssue;
+    const markdown = await short(fixture(), [problem(1, "info"), notChecked], { ...context, ignored: [problem(3)] });
+    expect(markdown).toContain("- No issues detected in this bundle.\n- 1 note not listed here.\n- 1 ignored by a `dabi-ignore` comment.");
+    expect(markdown.split("### Not checked")[1]).toContain("- Path set by a variable (resources/daily.yml:2)");
+  });
+
+  test("code that isn't read in several tasks is one line, and a job only one target has is named", async () => {
+    const parsed = fixture();
+    const wheel = (task_key: string) => ({ task_key, python_wheel_task: { package_name: "p", entry_point: "e" } });
+    parsed.resources!.jobs = { daily: { name: "Daily", tasks: [wheel("a"), wheel("b")] } } as never;
+    const graph = await extractBundleGraph(parsed, "/repo");
+    graph.targetOnlyJobs = [{ jobKey: "nightly", targets: ["prod"] }];
+    const markdown = bundleShortSummary(parsed, graph, [], context);
+    expect(markdown.match(/wheel code isn't read/g)).toHaveLength(1);
+    expect(markdown).toContain("- Python wheel code isn't read (several tasks).");
+    expect(markdown).toContain('- Job "nightly" is only in target "prod": pick prod to check it.');
+  });
+
+  test("private values are left out and bundle text stays text", async () => {
+    const parsed = fixture();
+    parsed.bundle.name = "sales @team <b>[x](https://evil)";
+    parsed.variables = { outside: { default: "d", value: "PRIVATE-OUTSIDE" } } as never;
+    parsed.workspace = { host: "https://private-host", current_user: { userName: "alice@private.org" } } as never;
+    const markdown = await short(parsed, [{ ...problem(), detail: "PRIVATE-OUTSIDE https://private-host alice@private.org" }], {
+      ...context, structuralPreview: false, targetName: "dev", targetLabel: "dev", outsideVariables: [{ name: "outside", source: "environment" }],
+    });
+    expect(markdown).not.toMatch(/PRIVATE-|private-host|private\.org|@team|<b>|\]\(https:\/\//);
+    expect(markdown).not.toContain("The workspace:");
+  });
+});
+
+describe("the short summary: cases found by trying to break it (#1312)", () => {
+  const summary = async (parsed: ParsedBundleConfig, issues: InspectorIssue[] = [], ctx = context) => {
+    return bundleShortSummary(parsed, await extractBundleGraph(parsed), issues, ctx);
+  };
+  const onDev = (value: string) => {
+    const parsed = fixture();
+    parsed.variables = { env: { default: "q", value } } as never;
+    return [parsed, [], { ...context, structuralPreview: false, targetLabel: "dev", targetName: "dev", outsideVariables: [{ name: "env", source: "environment" }] }] as const;
+  };
+
+  test("an outside value that equals the target's name doesn't hide the target", async () => {
+    const [parsed, , ctx] = onDev("dev");
+    const short = await summary(parsed, [], ctx as BundleReviewContext);
+    expect(short).toContain("Target: dev\n");
+  });
+
+  test("a target named after the signed-in user stays hidden", async () => {
+    const parsed = fixture();
+    parsed.workspace = { current_user: { short_name: "alice" } } as never;
+    const short = await summary(parsed, [], { ...context, structuralPreview: false, targetLabel: "alice", targetName: "alice" });
+    expect(short).not.toContain("alice");
+  });
+
+  test.each(["1", "2", "job", "app"])("an outside value %s doesn't hide the summary's own counts and words", async (value) => {
+    const [parsed, , ctx] = onDev(value);
+    expect(await summary(parsed, [], ctx as BundleReviewContext)).toContain("Holds: 2 jobs, 1 pipeline, 1 catalog,");
+  });
+
+  test("very long messages give way, and the count of what is left stays right", async () => {
+    const short = await summary(fixture(), Array.from({ length: 14 }, (_, i) => ({ ...problem(i + 1), detail: `${i}${"x".repeat(9_000)}` })));
+    expect(short.length).toBeLessThanOrEqual(REVIEW_REPORT_MAX_CHARACTERS);
+    const rows = short.split("\n").filter((line) => line.startsWith("- **Error**")).length;
+    expect(rows).toBeGreaterThan(0);
+    expect(short).toContain(`- ...and ${14 - rows} more.`);
+  });
+
+  test("jobs defined in Python are said to be unchecked, so an empty bundle never reads as clean", async () => {
+    const short = await summary(Object.assign(fixture(), { resources: {}, variables: {}, python: { resources: ["resources:load"] } }));
+    expect(short).toContain("Holds: no resources");
+    expect(short.split("### Not checked")[1]).toContain("- Jobs and pipelines defined in Python (python: resources:) aren't checked");
+  });
+
+  test("one notebook mistake run by two tasks counts once, as in the status bar", async () => {
+    const mistake = (task: string) => ({ ...problem(1), id: `run-target:${task}`, title: "Can't find it", taskName: task });
+    const short = await summary(fixture(), [mistake("load"), mistake("clean_up")]);
+    expect(short).toContain("### Issues (1 error, 0 warnings)");
+    expect(short).toContain("- **Error** · load and 1 more task: ");
+  });
+
+  test("a message over several lines stays one row", async () => {
+    const short = await summary(fixture(), [{ ...problem(1), detail: "one\r\n- two\n### three" }]);
+    expect(short).toContain("Problem 1: one - two ### three (");
+  });
+});
 
 describe("what the whole-bundle review says about its target and Python (#1311)", () => {
   const onTarget = (target: string): BundleReviewContext => ({
