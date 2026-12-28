@@ -122,7 +122,7 @@ To turn it off, use either setting:
 
 Latest release: [0.14.0](https://github.com/uncoverthestack/databricks-bundle-inspector/releases/tag/v0.14.0). This README also describes changes on `main` that are awaiting release; see [Unreleased changes](CHANGELOG.md#unreleased).
 
-Active development. Feedback, bug reports, and feature requests are welcome on the [issue tracker](https://github.com/uncoverthestack/databricks-bundle-inspector/issues). To work on the code, see [Which tests to run](docs/testing.md).
+Active development. Feedback, bug reports, and feature requests are welcome on the [issue tracker](https://github.com/uncoverthestack/databricks-bundle-inspector/issues). Pull requests from outside the project are not accepted; see [Contributing](CONTRIBUTING.md).
 
 ## License
 
