@@ -265,6 +265,43 @@ export function workspaceChangesSuite(): void {
       }
     });
 
+    it("a Git worktree made inside a repository: its copy of a bundle is listed once saved, a new bundle right away (#1332)", async () => {
+      const worktree = path.join(folder("alpha"), ".worktrees", "feature");
+      const onlyThere = path.join(worktree, "only-there");
+      const listed = async (root: string) => (await bundles()).some((bundle) => bundle.root === root);
+      // As above, the bundle files are written once VS Code has seen their folder.
+      const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder("alpha"), "**/only-there"), false, true, true);
+      const seen = new Promise<void>((resolve, reject) => {
+        watcher.onDidCreate(() => resolve());
+        setTimeout(() => reject(new Error("VS Code never reported the new folder")), 10_000);
+      });
+      await mkdir(worktree, { recursive: true });
+      try {
+        await writeFile(path.join(worktree, ".git"), `gitdir: ${path.join(folder("alpha"), ".git", "worktrees", "feature")}\n`);
+        await mkdir(onlyThere);
+        await seen;
+        const copy = path.join(worktree, "databricks.yml");
+        await writeFile(copy, await readFile(bundleFile("alpha"), "utf8"));
+        await writeFile(path.join(onlyThere, "databricks.yml"), "bundle:\n  name: only_there\n\ntargets:\n  dev:\n    default: true\n");
+        await waitFor(() => listed(onlyThere), "the bundle only the worktree has");
+        assert.equal(await listed(worktree), false, "the watcher leaves the copy out");
+        await vscode.commands.executeCommand("databricksBundleInspector.checkAllBundles");
+        assert.equal(await listed(worktree), false, "and so does Check All");
+
+        const document = await vscode.workspace.openTextDocument(copy);
+        await replaceText(document, `${document.getText()}\n# edited\n`);
+        await document.save();
+        await waitFor(() => listed(worktree), "the copy after a save");
+      } finally {
+        watcher.dispose();
+        await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+        await rm(path.join(folder("alpha"), ".worktrees"), { recursive: true, force: true });
+        await vscode.commands.executeCommand("databricksBundleInspector.checkAllBundles");
+        await waitFor(async () => !(await listed(worktree)) && !(await listed(onlyThere)), "the worktree's bundles to leave");
+        await idle();
+      }
+    });
+
     it("saving a file a removed bundle loaded doesn't bring that bundle back", async () => {
       // Checked last, so it is the last bundle known to load the shared file.
       await vscode.commands.executeCommand("databricksBundleInspector.sidebar.checkAgain", { kind: "bundle", root: folder("beta") });
