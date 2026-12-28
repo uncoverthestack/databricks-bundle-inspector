@@ -7,7 +7,7 @@ import { parseYamlLocations, type YamlLocationMap } from "../../../bundle/source
 import { findTargetOnlyJobs, findTargetOnlyResources } from "../../../bundle/targetOnlyJobs.js";
 import { bundleContents, describeContents } from "../../../extension/statusBar.js";
 import { buildIssueItems } from "../../../webview/lib/issueItems.js";
-import { targetOnlyJobNotes } from "../../../webview/lib/targetOnlyJobNotes.js";
+import { targetOnlyJobNotes } from "../../../bundle/targetOnlyJobNotes.js";
 
 // The structural preview of src/test/fixtures/target-only-jobs, captured with CLI v1.28.0: with
 // no target, `resources.jobs` has only `shared`, and each target keeps its own jobs.

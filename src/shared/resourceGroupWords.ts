@@ -12,7 +12,7 @@ const WORD_CASE: Record<string, string> = {
 const inWords = (name: string): string =>
   name
     .split("_")
-    .map((word) => WORD_CASE[word] ?? word)
+    .map((word) => (Object.hasOwn(WORD_CASE, word) ? WORD_CASE[word] : word))
     .join(" ");
 
 /** `registered_models` → `registered model`, `postgres_branches` → `Postgres branch`. */

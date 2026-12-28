@@ -1,8 +1,7 @@
-import type { TargetOnlyJob } from "../../bundle/targetOnlyJobs.js";
-import type { TaskIssue } from "./taskIssues.js";
+import type { TargetOnlyJob } from "./targetOnlyJobs.js";
 
-/** The panel's note for each job: `Job "nightly" is only in target "prod": pick prod to check it.` */
-export function targetOnlyJobNotes(jobs: readonly TargetOnlyJob[] | undefined): TaskIssue[] {
+/** The note for each job, in the panel and the copied summary: `Job "nightly" is only in target "prod": pick prod to check it.` */
+export function targetOnlyJobNotes(jobs: readonly TargetOnlyJob[] | undefined): { id: string; kind: string; severity: string; title: string; file?: string; line?: number; column?: number }[] {
   return (jobs ?? []).map(({ jobKey, targets, location, taskKeys }) => {
     const named = targets.map((target) => `"${target}"`);
     const listed = named.length === 1 ? named[0] : `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`;

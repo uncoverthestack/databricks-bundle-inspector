@@ -42,7 +42,7 @@ import { WAITING_VALUE } from "../lib/waitingTarget";
  *   nothingToFilterNote?: string,
  *   onCopyReviewSummary?: () => void,
  *   onCopyReviewReport?: () => void,
- *   copyReviewTitle?: string,
+ *   copiesBundle?: boolean,
  *   changes?: { comparedWith: import("../../shared/changesMessages").ComparedWith, onCompareWith: (choice: import("../../shared/changesMessages").CompareChoice, branch?: string) => void },
  * }} props
  */
@@ -85,7 +85,7 @@ export default function AppHeader({
   onToggleIgnored,
   onCopyReviewSummary,
   onCopyReviewReport,
-  copyReviewTitle,
+  copiesBundle = false,
   // Set on the Bundle Changes tab (issue 1145): what the bundle is compared with, and the menu to change it.
   changes,
 }) {
@@ -239,14 +239,14 @@ export default function AppHeader({
           </button>
         )}
         {onCopyReviewSummary && onCopyReviewReport ? (
-          <CopyMenu name={copyWords} words={changes ? COPY_CHANGES_WORDS : COPY_REVIEW_WORDS} onCopySummary={onCopyReviewSummary} onCopyReport={onCopyReviewReport} />
+          <CopyMenu name={copyWords} words={changes ? COPY_CHANGES_WORDS : copiesBundle ? COPY_BUNDLE_WORDS : COPY_REVIEW_WORDS} onCopySummary={onCopyReviewSummary} onCopyReport={onCopyReviewReport} />
         ) : (
           onCopyReviewSummary && (
             <button
               type="button"
               onClick={onCopyReviewSummary}
               className={COPY_BUTTON}
-              title={copyReviewTitle ?? "Copy bundle review summary as Markdown"}
+              title="Copy bundle review summary as Markdown"
               aria-label={copyWords}
             >
               <ClipboardCopy size={13} />
@@ -303,6 +303,10 @@ const COPY_LABEL = "hidden lg:inline";
 const COPY_REVIEW_WORDS = {
   summary: "Problems labelled as errors or warnings. For Slack, Teams or Jira.",
   report: "Adds a picture of the job and tables. Paste into GitHub or GitLab.",
+};
+const COPY_BUNDLE_WORDS = {
+  summary: "Problems in the whole bundle and what it holds. For Slack, Teams or Jira.",
+  report: "Adds tables of every resource and variable. Paste into GitHub or GitLab.",
 };
 const COPY_CHANGES_WORDS = {
   summary: "What is in view now. For Slack, Teams or Jira.",

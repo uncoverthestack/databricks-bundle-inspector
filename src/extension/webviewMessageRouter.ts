@@ -63,6 +63,9 @@ export function routeWebviewMessage(raw: unknown, handlers: WebviewHandlers): vo
     case "copyReviewSummary":
       if (typeof message.markdown === "string") handlers.copyReviewSummary({ type, markdown: message.markdown });
       return;
+    case "copyBundleSummary":
+      handlers.copyBundleSummary({ type });
+      return;
     case "contextMenuSelection":
       if (typeof message.text === "string") handlers.contextMenuSelection({ type, text: message.text });
       return;

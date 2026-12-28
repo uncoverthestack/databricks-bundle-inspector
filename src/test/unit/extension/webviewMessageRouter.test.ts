@@ -19,6 +19,7 @@ function recorder(): { calls: Array<[string, unknown]>; handlers: WebviewHandler
     openFile: on("openFile"),
     copyReviewReport: on("copyReviewReport"),
     copyReviewSummary: on("copyReviewSummary"),
+    copyBundleSummary: on("copyBundleSummary"),
     contextMenuSelection: on("contextMenuSelection"),
     closeThanks: on("closeThanks"),
     panelSize: on("panelSize"),
@@ -41,6 +42,7 @@ describe("routeWebviewMessage", () => {
     routeWebviewMessage({ type: "copyReviewReport", jobKey: "j" }, handlers);
     routeWebviewMessage({ type: "copyReviewReport" }, handlers);
     routeWebviewMessage({ type: "copyReviewSummary", markdown: "# x" }, handlers);
+    routeWebviewMessage({ type: "copyBundleSummary" }, handlers);
     routeWebviewMessage({ type: "contextMenuSelection", text: "abc" }, handlers);
     routeWebviewMessage({ type: "closeThanks" }, handlers);
     routeWebviewMessage({ type: "panelSize", size: { width: 480 } }, handlers);
@@ -57,6 +59,7 @@ describe("routeWebviewMessage", () => {
       "copyReviewReport",
       "copyReviewReport",
       "copyReviewSummary",
+      "copyBundleSummary",
       "contextMenuSelection",
       "closeThanks",
       "panelSize",

@@ -6,7 +6,14 @@ import { reportLocation } from "./reportLocation.js";
 import { ignoredText, plural, REVIEW_REPORT_MAX_CHARACTERS, REVIEW_REPORT_TASK_LIMIT, startsText, type ReviewReportContext } from "./reviewReport.js";
 import { buildBundleOverview, CHECKED_RESOURCE_GROUPS, hasChecks, PARTLY_CHECKED_GROUPS } from "./bundleOverview.js";
 import { listed } from "./diff/words/changeWords.js";
-import { definesResourcesInPython, PYTHON_RESOURCES_NOT_CHECKED } from "./notChecked.js";
+import { ignoredLine, REVIEW_SUMMARY_ISSUE_LIMIT } from "./bundleReviewSummary.js";
+import { issueMessage } from "./issueMessage.js";
+import { isNote, orderBySeverity, severityLabel } from "./issueSeverity.js";
+import { definesResourcesInPython, NOT_CHECKED_SUMMARY_LIMIT, notCheckedIn, PYTHON_RESOURCES_NOT_CHECKED } from "./notChecked.js";
+import { isNotChecked } from "./notCheckedFindings.js";
+import { oncePerNotebookLine, type ListedFinding } from "./repeatedFindings.js";
+import { targetOnlyJobNotes } from "./targetOnlyJobNotes.js";
+import { countOfGroup } from "../shared/resourceGroupWords.js";
 import { own } from "./ownKeys.js";
 import { escapeMarkdown, withoutDevUser } from "./markdownText.js";
 
@@ -29,13 +36,20 @@ const markdownText = (value: unknown): string => escapeMarkdown(text(value));
 interface Row { cells: string[]; problems: boolean }
 interface Table { heading: string; columns: string[]; rows: Row[] }
 
+type BundleReviewInput = [parsed: ParsedBundleConfig, graph: BundleGraph, issues: readonly InspectorIssue[], context: BundleReviewContext];
+
 /** A whole-bundle inventory. The selected job and the overview's filters never limit it. */
-export function bundleReviewReport(
-  parsed: ParsedBundleConfig,
-  graph: BundleGraph,
-  issues: readonly InspectorIssue[],
-  context: BundleReviewContext,
-): string {
+export function bundleReviewReport(...input: BundleReviewInput): string {
+  return bundleReview("report", ...input);
+}
+
+/** The short text for a chat or a ticket: the bundle's problems, what it holds and what wasn't checked. */
+export function bundleShortSummary(...input: BundleReviewInput): string {
+  return bundleReview("summary", ...input);
+}
+
+/** Both texts are built here, so they count the same things and leave out the same private values. */
+function bundleReview(format: "summary" | "report", ...[parsed, graph, issues, context]: BundleReviewInput): string {
   const written = context.writtenBundle ?? parsed;
   const resolution = context.resolutionBundle ?? parsed;
   const target = context.structuralPreview ? undefined : context.targetName ?? parsed.bundle.target;
@@ -112,6 +126,13 @@ export function bundleReviewReport(
     const node = nodes.get(id);
     return node?.resourceKey ?? boxes.get(id)?.label ?? node?.taskKey ?? node?.displayName ?? id;
   };
+  const subjectOf = (issue: ListedFinding) => {
+    // One mistake in a notebook that several tasks run.
+    if (issue.tasks?.length) return issue.tasks[0]!;
+    const id = owner(issue);
+    const resource = id ? label(id) : "Bundle";
+    return issue.taskName ? `${resource} / ${issue.taskName}` : resource;
+  };
   const links = (id: string, direction: "from" | "to") => overview.links.filter(link => link[direction] === id)
     .map(link => label(link[direction === "from" ? "to" : "from"])).join(", ");
   const summary = (list: readonly InspectorIssue[], checked: boolean) => {
@@ -120,15 +141,61 @@ export function bundleReviewReport(
     if (!checked) rows.push("not checked yet");
     return rows.join("<br>") || "none";
   };
-  const tables: Table[] = [];
   const groups = new Map<string, BundleGraphNode[]>();
   for (const node of resources) {
     const group = node.resourceGroup!;
     const list = groups.get(group) ?? [];
     list.push(node); groups.set(group, list);
   }
+  const unchecked = [...groups.keys()].filter(group => !CHECKED_RESOURCE_GROUPS.includes(group));
+  const pythonNotChecked = definesResourcesInPython(parsed) ? [`- ${PYTHON_RESOURCES_NOT_CHECKED}`] : [];
+  const incomplete = issues.filter(issue => issue.kind === "check_incomplete")
+    .map(issue => `- ${inline(issue.title)}${issue.file ? ` (${where(issue.file, issue.line)})` : ""}`);
   const groupOrder = ["jobs", "pipelines", "catalogs", "schemas", "volumes", "sql_warehouses", "clusters", "secret_scopes", ...groups.keys()];
   const headings: Record<string, string> = { jobs: "Jobs", pipelines: "Pipelines", catalogs: "Catalogs", schemas: "Schemas", volumes: "Volumes", sql_warehouses: "SQL warehouses", clusters: "Clusters", secret_scopes: "Secret scopes" };
+  if (format === "summary") {
+    // As on the overview: what wasn't checked is not a problem, so it has its own part and is in no count.
+    // One notebook mistake is listed once however many tasks run it, as in the status bar and the Problems panel.
+    const listedOnce = oncePerNotebookLine(issues.filter(issue => !isNotChecked(issue)));
+    const found = listedOnce.filter(issue => !isNote(issue.severity));
+    const count = (severity: string) => found.filter(issue => issue.severity === severity).length;
+    const rows = sameInManyPlaces(orderBySeverity(found));
+    const notes = listedOnce.length - found.length;
+    const ignored = oncePerNotebookLine(context.ignored ?? []).length;
+    const at = (file?: string, line?: number) => file ? ` (${where(file, line)})` : "";
+    const holds = [...new Set(groupOrder)].flatMap(group => groups.has(group) ? [markdownText(countOfGroup(groups.get(group)!.length, group))] : []);
+    const gaps = [...new Set([
+      ...pythonNotChecked,
+      ...(context.structuralPreview ? [PREVIEW_NOT_CHECKED] : []),
+      ...[...issues.filter(isNotChecked), ...targetOnlyJobNotes(graph.targetOnlyJobs)].map(issue => `- ${inline(issue.title)}${at(issue.file, issue.line)}`),
+      ...(unchecked.length ? [`- Resource types with no checks yet: ${unchecked.map(group => markdownText(countOfGroup(2, group).slice(2))).join(", ")}.`] : []),
+      ...sameForManyTasks(notCheckedIn(graph).map(item => item.text)).map(line => `- ${inline(line)}`),
+    ])];
+    const render = (limit: number) => {
+      const shown = rows.slice(0, limit);
+      const left = found.length - shown.reduce((sum, { more }) => sum + 1 + more, 0);
+      return [
+        "## Databricks Bundle Review", "",
+        `Bundle: ${inline(parsed.bundle.name ?? "Unknown bundle")}`,
+        `Target: ${targetText}`,
+        `Holds: ${[...holds, ...(variableNames.length ? [plural(variableNames.length, "variable")] : [])].join(", ") || "no resources"}`, "",
+        `### Issues${found.length ? ` (${plural(count("error"), "error")}, ${plural(count("warning"), "warning")})` : ""}`,
+        ...(found.length ? [] : ["- No issues detected in this bundle."]),
+        ...shown.map(({ issue, more }) => `- **${severityLabel(issue.severity)}** · ${inline(subjectOf(issue))}${more > 0 ? ` and ${more} more places` : issue.tasks && issue.tasks.length > 1 ? ` and ${plural(issue.tasks.length - 1, "more task")}` : ""}: ${inline(issueMessage(issue))}${at(issue.file, issue.line)}`),
+        ...(left > 0 ? [`- ...and ${left} more.`] : []),
+        ...(notes > 0 ? [`- ${plural(notes, "note")} not listed here.`] : []),
+        ...(ignored > 0 ? [ignoredLine(ignored)] : []),
+        ...(gaps.length ? ["", "### Not checked", ...gaps.slice(0, NOT_CHECKED_SUMMARY_LIMIT)] : []),
+        ...(gaps.length > NOT_CHECKED_SUMMARY_LIMIT ? [`- ...and ${gaps.length - NOT_CHECKED_SUMMARY_LIMIT} more.`] : []),
+      ].join("\n");
+    };
+    // Very long messages, such as a tool's output, give way so a paste fits GitHub's limit.
+    let limit = REVIEW_SUMMARY_ISSUE_LIMIT;
+    let short = render(limit);
+    while (short.length > REVIEW_REPORT_MAX_CHARACTERS && limit > 0) short = render(--limit);
+    return short;
+  }
+  const tables: Table[] = [];
   for (const group of new Set(groupOrder)) {
     const list = groups.get(group);
     if (!list?.length) continue;
@@ -196,7 +263,6 @@ export function bundleReviewReport(
     list.push(issue); fileProblems.set(issue.file, list);
   }
   if (fileProblems.size) tables.push({ heading: "Files with problems", columns: ["File", "Problems"], rows: [...fileProblems].map(([file, own]) => ({ cells: [where(file), summary(own, true)], problems: true })) });
-  const unchecked = [...groups.keys()].filter(group => !CHECKED_RESOURCE_GROUPS.includes(group));
   const partly = [...groups.keys()].flatMap(group => PARTLY_CHECKED_GROUPS[group] ? [`${inline(group)} (${listed(PARTLY_CHECKED_GROUPS[group])})`] : []);
   const header = [
     `## Databricks Bundle Review: ${inline(parsed.bundle.name ?? "Unknown bundle")}`, "",
@@ -210,10 +276,9 @@ export function bundleReviewReport(
     `**${plural(errors.length, "error")}, ${plural(warnings.length, "warning")}**, ${plural(resources.length, "resource")}, ${plural(variableNames.length, "variable")}, ${plural(files.size, "file")}.${ignoredText(context.ignored?.length ?? 0)}`,
   ].join("\n");
   const notChecked = ["### Not checked", "",
-    ...(definesResourcesInPython(parsed) ? [`- ${PYTHON_RESOURCES_NOT_CHECKED}`] : []),
-    ...issues.filter(issue => issue.kind === "check_incomplete")
-      .map(issue => `- ${inline(issue.title)}${issue.file ? ` (${where(issue.file, issue.line)})` : ""}`),
-    ...(context.structuralPreview ? ["- The workspace: this structural preview reads the bundle's files without a login."] : []),
+    ...pythonNotChecked,
+    ...incomplete,
+    ...(context.structuralPreview ? [PREVIEW_NOT_CHECKED] : []),
     "- Whether the workspace objects named in the bundle exist.",
     "- Code that the bundle's files import.",
     ...(unchecked.length ? [`- Resource groups with no checks yet: ${unchecked.map(inline).join(", ")}.`] : []),
@@ -222,10 +287,7 @@ export function bundleReviewReport(
     "- Values supplied outside the repository, workspace hosts and user names are omitted.",
   ].join("\n");
   const detailLines = important.map(issue => {
-    const id = owner(issue);
-    const resource = id ? label(id) : "Bundle";
-    const subject = issue.taskName ? `${resource} / ${issue.taskName}` : resource;
-    return { severity: issue.severity, line: `1. **${issue.severity === "error" ? "Error" : "Warning"}** · **${inline(subject)}**: ${inline(issue.detail && issue.detail !== issue.title ? `${issue.title} ${issue.detail}` : issue.title)}${issue.file ? ` (${where(issue.file, issue.line)})` : ""}` };
+    return { severity: issue.severity, line: `1. **${issue.severity === "error" ? "Error" : "Warning"}** · **${inline(subjectOf(issue))}**: ${inline(issue.detail && issue.detail !== issue.title ? `${issue.title} ${issue.detail}` : issue.title)}${issue.file ? ` (${where(issue.file, issue.line)})` : ""}` };
   });
   const details = (count: number) => ["error", "warning"].flatMap(severity => {
     const rows = detailLines.slice(0, count).filter(item => item.severity === severity);
@@ -280,6 +342,30 @@ export function bundleReviewReport(
   if (report.length > REVIEW_REPORT_MAX_CHARACTERS) report = `## Databricks Bundle Review\n\n${resources.length} resources, ${errors.length} errors, ${warnings.length} warnings.\n\n_Left out to stay under GitHub's comment size limit: the inventory and problem details._\n\n${notChecked.length < 10_000 ? notChecked : "### Not checked\n\nWorkspace objects and imported code. See the inspector for coverage."}`;
   return report;
 }
+
+/** Three or more findings that say exactly the same are one row, so one mistake in every task leaves room for the others. */
+function sameInManyPlaces(issues: readonly ListedFinding[]): Array<{ issue: ListedFinding; more: number }> {
+  const alike = new Map<string, ListedFinding[]>();
+  const key = (issue: InspectorIssue) => `${issue.severity}\n${issueMessage(issue)}`;
+  for (const issue of issues) alike.set(key(issue), [...(alike.get(key(issue)) ?? []), issue]);
+  return issues.flatMap(issue => {
+    const same = alike.get(key(issue))!;
+    if (same.length < 3) return [{ issue, more: 0 }];
+    return same[0] === issue ? [{ issue, more: same.length - 1 }] : [];
+  });
+}
+/** `Python wheel code isn't read (several tasks).` once, not a line per task. Not counted: two jobs' tasks can share a key. */
+function sameForManyTasks(lines: readonly string[]): string[] {
+  const withoutTask = (line: string) => {
+    const at = line.lastIndexOf(" (task ");
+    return at < 0 ? line : line.slice(0, at);
+  };
+  const alike = new Map<string, string[]>();
+  for (const line of lines) alike.set(withoutTask(line), [...(alike.get(withoutTask(line)) ?? []), line]);
+  return [...alike].map(([start, same]) => same.length === 1 ? same[0]! : `${start} (several tasks).`);
+}
+
+const PREVIEW_NOT_CHECKED = "- The workspace: this structural preview reads the bundle's files without a login.";
 
 function hasVariableReference(value: unknown, name: string): boolean {
   const serialized = JSON.stringify(value);

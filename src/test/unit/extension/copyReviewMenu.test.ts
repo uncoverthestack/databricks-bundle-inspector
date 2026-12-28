@@ -25,17 +25,18 @@ const recorded = JSON.parse(readFileSync("src/test/fixtures/multi-job-dag/valida
 const copyButton = async (parsedBundle: ParsedBundleConfig) => {
   const markup = renderToStaticMarkup(React.createElement(App, {
     parsedBundle, bundleRoot: "/repo", graph: await extractBundleGraph(parsedBundle), inspectedTargetMode: "probe",
-    onCopyReviewSummary: () => {}, onCopyReviewReport: () => {},
+    onCopyReviewSummary: () => {}, onCopyReviewReport: () => {}, onCopyBundleSummary: () => {},
   }));
   return /<button[^>]*aria-label="Copy review"[^>]*>/.exec(markup)?.[0];
 };
 
-describe("Copy review with no job open copies the whole bundle's report (#1311)", () => {
+// In a job, the graphRefresh window test checks it: its graph needs a browser.
+describe("Copy review is a menu with the short summary and the full report (#1312)", () => {
   test("on the bundle overview", async () => {
-    expect(await copyButton(recorded)).toContain('title="Copy the full bundle report as Markdown"');
+    expect(await copyButton(recorded)).toContain('aria-haspopup="menu"');
   });
 
-  test("with nothing to draw, such as jobs defined in Python: never a job that isn't there", async () => {
-    expect(await copyButton({ ...recorded, resources: {} })).toContain('title="Copy the full bundle report as Markdown"');
+  test("with nothing to draw, such as jobs defined in Python: it is about the bundle, not a job that isn't there", async () => {
+    expect(await copyButton({ ...recorded, resources: {} })).toContain('aria-haspopup="menu"');
   });
 });
