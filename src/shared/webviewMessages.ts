@@ -12,6 +12,7 @@ import type { OutsideReportVariable } from "../bundle/reportVariableSources.js";
 import type { GraphResource } from "../bundle/resourceFiles.js";
 import type { ValidationIssue } from "../bundle/validateBundle.js";
 import type { ProfileSource } from "../databricksCli/signIn.js";
+import type { OutOfDateReason } from "./outOfDate.js";
 import type { PanelSizeMessage } from "./panelSize.js";
 
 /**
@@ -62,6 +63,8 @@ export interface BundleData {
   signIn: SignInBanner | null;
   /** Several profiles match the target's workspace: the graph offers a choice. */
   profileChoice: { host: string; names: string[] } | null;
+  /** Set once a newer check of this bundle gave nothing to draw. */
+  outOfDate?: OutOfDateReason;
   /** Set when the panel should open on Issues; a new value each time. */
   focusIssuesNonce: number | null;
   /** With `focusIssuesNonce`: open the Not checked list in place of Issues (#979). */
@@ -76,6 +79,7 @@ export interface BundleData {
 export type ExtensionMessage =
   | ({ type: "bundleData" } & BundleData)
   | { type: "signIn"; signIn: SignInBanner | null }
+  | { type: "outOfDate"; outOfDate: OutOfDateReason }
   | { type: "focusIssues"; focusList?: "notChecked" }
   /** Show the year-end thank-you card (#1132). Sent only while there is one to show. */
   | { type: "showThanks" }

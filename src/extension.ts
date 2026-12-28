@@ -491,6 +491,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       );
       if (!current) return undefined;
       if (!recordCheck(bundleRoot, result, graph, { cliPath, generation })) return undefined;
+      if (!result.ok) markOutOfDate(bundleRoot, result);
       if (result.ok && graph) {
         await session.watches.afterCheck(bundleRoot, result.data, graph, stillOpen);
       }
@@ -512,6 +513,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   /** Drops a bundle that is gone: its diagnostics, its watchers, and its place in the status bar. */
   function forgetBundle(bundleRoot: string): void {
     session.forgetBundle(bundleRoot);
+    if (!hasBundleFile(bundleRoot)) markOutOfDate(bundleRoot, "gone");
     forgetBundleDiagnostics(bundleRoot, diagnosticCollection);
     sqlPreviewIndex.forget(bundleRoot);
     refreshScheduler.forget(bundleRoot);
@@ -737,6 +739,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       checkedAt: shown.checkedAt,
       bundleRoot: data.bundleRoot,
       ignored: data.ignoredIssues ?? [],
+      ...(data.outOfDate ? { outOfDate: data.outOfDate } : {}),
     };
     return jobKey === undefined
       ? wholeBundle(data.parsedBundle, data.graph, data.inspectorIssues ?? [], {
@@ -892,6 +895,14 @@ export function activate(extensionContext: vscode.ExtensionContext) {
   function sendDisplayedBundleData(panel = livePanel()): void {
     const shown = displayedInspection.current;
     if (panel && shown) void send(panel.webview, { type: "bundleData", ...shown.data });
+  }
+
+  /** A check of the bundle in the graph gave nothing to draw: the graph keeps the one before, and says so. */
+  function markOutOfDate(bundleRoot: string, why: "gone" | Extract<BundleValidationResult, { ok: false }>): void {
+    const reason = why === "gone" ? why : why.error.diagnostics?.length ? "notLoaded" : "notChecked";
+    if (!displayedInspection.markOutOfDate(bundleRoot, reason)) return;
+    const panel = livePanel();
+    if (panel) void send(panel.webview, { type: "outOfDate", outOfDate: reason });
   }
 
   /** The banner's plan may have finished since the data was built (#1060): the latest banner. */
@@ -1321,6 +1332,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
       };
 
       if (!result.ok) {
+        markOutOfDate(bundleDir, result);
         logInspect(result.error.errorCode?.toLowerCase() ?? "validation_failed", {
           ...cliVersionProperty,
           has_diagnostics: Boolean(result.error.diagnostics?.length),

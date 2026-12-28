@@ -38,6 +38,7 @@ import { buildDagFlow } from "./lib/dagFlow";
 import { missingJobsReason } from "./lib/missingJobsReason";
 import { problemTone } from "./lib/taskProblems";
 import { waitingTargetLabel } from "./lib/waitingTarget";
+import { outOfDateNote } from "../shared/outOfDate";
 import { UI_COLOR } from "./lib/vscodeTheme";
 import { usePanelView } from "./hooks/usePanelView";
 
@@ -65,6 +66,7 @@ const NO_FINDINGS = /** @type {import("../bundle/issues").InspectorIssue[]} */ (
  *   targetOptions?: string[],
  *   targetFallbackMessage: string | null,
  *   targetFallbackReason: string | null,
+ *   outOfDate?: import("../shared/outOfDate").OutOfDateReason | null,
  *   profileChoice: { host: string, names: string[] } | null,
  *   onChooseProfile: () => void,
  *   signIn: { target: string, stage: string, blockedReason: string | null, signsInAs: { profile: string, source: string } | null } | null,
@@ -98,6 +100,7 @@ export default function App({
   targetOptions: providedTargetOptions = [],
   targetFallbackMessage,
   targetFallbackReason,
+  outOfDate,
   profileChoice,
   onChooseProfile,
   signIn,
@@ -647,6 +650,7 @@ export default function App({
         parameterFlows: parameterFlowsForJob,
         notChecked: graph ? notCheckedIn(graph) : [],
         ignoredCount: ignoredItems.length,
+        outOfDate: outOfDate ?? undefined,
       }),
     );
   }
@@ -703,6 +707,12 @@ export default function App({
             : undefined
         }
       />
+
+      {outOfDate && (
+        <div role="status" className="shrink-0 border-b border-warning/40 bg-warning/10 px-4 py-2 text-xs text-fg">
+          {outOfDateNote(outOfDate)}
+        </div>
+      )}
 
       {/* With several matching profiles, the profile note below says why and offers the fix.
           A fallback signing in can fix gets the sign-in banner instead. */}

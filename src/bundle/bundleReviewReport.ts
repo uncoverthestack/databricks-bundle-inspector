@@ -3,7 +3,7 @@ import type { InspectorIssue } from "./issues.js";
 import { resolveExpressionForPreview, resolveVariableForTarget } from "./targetResolution.js";
 import { outsideReportVariables, type OutsideReportVariable } from "./reportVariableSources.js";
 import { reportLocation } from "./reportLocation.js";
-import { ignoredText, plural, REVIEW_REPORT_MAX_CHARACTERS, REVIEW_REPORT_TASK_LIMIT, startsText, type ReviewReportContext } from "./reviewReport.js";
+import { ignoredText, outOfDatePart, plural, REVIEW_REPORT_MAX_CHARACTERS, REVIEW_REPORT_TASK_LIMIT, startsText, type ReviewReportContext } from "./reviewReport.js";
 import { buildBundleOverview, CHECKED_RESOURCE_GROUPS, hasChecks, PARTLY_CHECKED_GROUPS } from "./bundleOverview.js";
 import { listed } from "./diff/words/changeWords.js";
 import { ignoredLine, REVIEW_SUMMARY_ISSUE_LIMIT } from "./bundleReviewSummary.js";
@@ -176,6 +176,7 @@ function bundleReview(format: "summary" | "report", ...[parsed, graph, issues, c
       const left = found.length - shown.reduce((sum, { more }) => sum + 1 + more, 0);
       return [
         "## Databricks Bundle Review", "",
+        ...outOfDatePart(context.outOfDate),
         `Bundle: ${inline(parsed.bundle.name ?? "Unknown bundle")}`,
         `Target: ${targetText}`,
         `Holds: ${[...holds, ...(variableNames.length ? [plural(variableNames.length, "variable")] : [])].join(", ") || "no resources"}`, "",
@@ -266,6 +267,7 @@ function bundleReview(format: "summary" | "report", ...[parsed, graph, issues, c
   const partly = [...groups.keys()].flatMap(group => PARTLY_CHECKED_GROUPS[group] ? [`${inline(group)} (${listed(PARTLY_CHECKED_GROUPS[group])})`] : []);
   const header = [
     `## Databricks Bundle Review: ${inline(parsed.bundle.name ?? "Unknown bundle")}`, "",
+    ...outOfDatePart(context.outOfDate),
     "| | |", "|---|---|",
     `| Bundle | ${inline(parsed.bundle.name)} |`,
     `| Target | ${targetText} |`,

@@ -71,6 +71,13 @@ describe("jobReviewReport", () => {
     expect(await report(bundle(SALES_JOB))).not.toContain("ignored");
   });
 
+  test("a report from a graph that is out of date says so first", async () => {
+    expect(await report(bundle(SALES_JOB), () => [], { ...context, outOfDate: "notLoaded" })).toMatch(
+      /^## .*\n\n\*\*Out of date:\*\* this bundle can't be loaded\. This is the last version that could be checked\.\n\n\| \| \|\n/,
+    );
+    expect(await report(bundle(SALES_JOB))).not.toContain("Out of date");
+  });
+
   test("long YAML metadata cannot exceed the report's hard character budget", async () => {
     const markdown = await report(bundle({ name: "name".repeat(20_000), tasks: [] }));
     expect(markdown.length).toBeLessThanOrEqual(REVIEW_REPORT_MAX_CHARACTERS);

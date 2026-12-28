@@ -1,4 +1,5 @@
 /** Last inspection supplied to the panel, distinct from a request that is still running. */
+import type { OutOfDateReason } from "../shared/outOfDate.js";
 import type { BundleData, SignInBanner } from "../shared/webviewMessages.js";
 
 export interface DisplayedInspection {
@@ -57,6 +58,18 @@ export class PanelInspectionState {
     const shown = this.shown;
     if (!shown || shown.data.bundleRoot !== bundleRoot) return false;
     this.shown = { ...shown, data: { ...shown.data, signIn } };
+    return true;
+  }
+
+  /**
+   * A newer check of the bundle on screen gave nothing to draw, so what is shown stays and is out
+   * of date. The next inspection that is published isn't.
+   * @returns False when another bundle is shown, or none.
+   */
+  markOutOfDate(bundleRoot: string, reason: OutOfDateReason): boolean {
+    const shown = this.shown;
+    if (!shown || shown.data.bundleRoot !== bundleRoot) return false;
+    this.shown = { ...shown, data: { ...shown.data, outOfDate: reason } };
     return true;
   }
 }

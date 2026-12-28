@@ -90,6 +90,12 @@ describe("a job's copied review (#1040)", () => {
     expect(summary()).not.toContain("ignored");
   });
 
+  test("a summary from a graph that is out of date says so first", () => {
+    const summary = (outOfDate?: "gone") => buildBundleReviewSummary({ targetLabel: "dev", headerPanelItems: { issues: [] }, outOfDate });
+    expect(summary("gone")).toMatch(/^## Databricks Bundle Review\n\n\*\*Out of date:\*\* its databricks\.yml was moved or deleted\. This is the last version that could be checked\.\n\nBundle: /);
+    expect(summary()).toMatch(/^## Databricks Bundle Review\n\nBundle: /);
+  });
+
   test("the summary lists at most REVIEW_SUMMARY_FLOW_LIMIT parameter flows, then how many more", () => {
     const flows: ParameterFlow[] = Array.from({ length: 2_400 }, (_, i) => ({
       name: `param_${i}`, taskName: "t", segments: [{ label: "JOB" }, { label: "NOTEBOOK" }],

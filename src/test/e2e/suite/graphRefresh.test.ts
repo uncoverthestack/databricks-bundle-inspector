@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { rename } from "node:fs/promises";
 import path from "node:path";
 import * as vscode from "vscode";
 import { connectBrowser, findFrame, panelSizer, STANDARD_PANEL, type Frame, type PanelSizer } from "./browser.js";
@@ -641,6 +642,47 @@ export function graphRefreshSuite() {
       } finally {
         browser.close();
         await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      }
+    });
+
+    it("says it is out of date while the bundle can't be loaded, or is gone", async function () {
+      const root = vscode.workspace.workspaceFolders![0]!.uri.fsPath;
+      const file = path.join(root, "alpha/databricks.yml");
+      const document = await vscode.workspace.openTextDocument(file);
+      const original = document.getText();
+      const save = async (text: string) => {
+        const edit = new vscode.WorkspaceEdit();
+        edit.replace(document.uri, new vscode.Range(0, 0, document.lineCount, 0), text);
+        await vscode.workspace.applyEdit(edit);
+        await document.save();
+      };
+      await vscode.window.showTextDocument(document);
+      await idle();
+      await vscode.commands.executeCommand("databricksBundleInspector.inspectBundle");
+      const browser = await connectBrowser(process.env.E2E_CDP_PORT!);
+      try {
+        const job = `document.querySelector('[data-overview-item="resources.jobs.alpha_first"]')`;
+        let graph: Frame | undefined;
+        await waitFor(async () => (graph = await findFrame(browser, `Boolean(${job})`)) !== undefined, "the overview");
+        /** The note above the graph, and whether the job from before is still drawn. */
+        const shown = async () => browser.callFunction(
+          `() => [[...document.querySelectorAll('[role="status"]')].map(note => note.innerText).filter(text => text.startsWith("Out of date")).join(), Boolean(${job})]`,
+          [], graph!.sessionId, graph!.contextId,
+        );
+        const says = (note: string) => waitFor(async () => { const [text, drawn] = await shown(); return drawn && (note === "" ? text === "" : text.startsWith(note)); }, note || "no note");
+        await says("");
+        await save(`${original}\nresources: [oops\n`);
+        await says("Out of date: this bundle can't be loaded.");
+        await save(original);
+        await says("");
+        await rename(file, `${file}.away`);
+        await says("Out of date: its databricks.yml was moved or deleted.");
+        await rename(`${file}.away`, file);
+        await says("");
+      } finally {
+        if (existsSync(`${file}.away`)) await rename(`${file}.away`, file);
+        if (document.getText() !== original) await save(original);
+        browser.close();
       }
     });
   });

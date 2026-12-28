@@ -1,3 +1,4 @@
+import { outOfDateLine, type OutOfDateReason } from "../shared/outOfDate.js";
 import { jobTriggerWords } from "./jobTrigger.js";
 import { escapeMarkdown, markdownCode, withoutDevUser } from "./markdownText.js";
 import type { BundleGraph, BundleGraphNode, JobTask, ParsedBundleConfig } from "./graph/bundleGraph.js";
@@ -32,7 +33,12 @@ export interface ReviewReportContext {
   checkedAt: Date;
   /** What `# dabi-ignore` comments hide (#760): only counted here. */
   ignored?: readonly InspectorIssue[];
+  /** The graph shows an earlier check than the last one. */
+  outOfDate?: OutOfDateReason;
 }
+
+/** What comes under a review's title when the graph it is from is out of date. */
+export const outOfDatePart = (reason: OutOfDateReason | undefined): string[] => (reason === undefined ? [] : [outOfDateLine(reason), ""]);
 
 /** ` 2 ignored by a comment.`, or nothing: a report never leaves findings out in silence. */
 export function ignoredText(count: number): string {
@@ -77,6 +83,7 @@ export function jobReviewReport(
   const header = [
     `## Databricks Bundle Review: ${inline(jobName)}`,
     "",
+    ...outOfDatePart(context.outOfDate),
     "| | |",
     "|---|---|",
     `| Bundle | ${cell(parsedBundle.bundle?.name ?? "Unknown bundle")} |`,
