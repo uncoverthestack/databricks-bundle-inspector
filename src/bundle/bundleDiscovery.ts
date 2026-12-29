@@ -35,6 +35,23 @@ export interface SelectBundleRootsOptions {
   includeSkipped?: boolean;
   /** Bundle files explicitly targeted by the caller; kept even under {@link SKIPPED_FOLDERS}. */
   explicitFilePaths?: readonly string[];
+  /**
+   * The folders that were searched. Only names below them are held against {@link SKIPPED_FOLDERS}:
+   * a project in `~/venv/shop` is not an installed one (#1353). Without them, the whole path is.
+   */
+  within?: readonly string[];
+}
+
+/** A folder's path from another it is in, `""` for that one itself. Nothing when it is not in there. */
+export function pathWithin(folder: string, inside: string): string | undefined {
+  const relative = path.relative(folder, inside);
+  return relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative) ? undefined : relative;
+}
+
+/** The part of a folder's path that was searched: from the closest of the searched folders it is in. */
+function searchedPart(dir: string, searched: readonly string[]): string {
+  const parts = searched.flatMap((folder) => pathWithin(folder, dir) ?? []);
+  return parts.length === 0 ? dir : parts.reduce((shortest, part) => (part.length < shortest.length ? part : shortest));
 }
 
 /**
@@ -55,7 +72,7 @@ export function selectBundleRoots(
 
   const addIfAllowed = (filePath: string, allowSkipped: boolean) => {
     const dir = path.dirname(filePath);
-    if (!allowSkipped && dir.split(/[\\/]+/).some((segment) => SKIPPED_FOLDERS.includes(segment))) return;
+    if (!allowSkipped && searchedPart(dir, options.within ?? []).split(/[\\/]+/).some((segment) => SKIPPED_FOLDERS.includes(segment))) return;
     roots.add(dir);
   };
 
