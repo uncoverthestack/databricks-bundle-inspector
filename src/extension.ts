@@ -597,7 +597,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
           ),
         ),
     );
-    const roots = withoutWorktreeCopies(selectBundleRoots(found.flat().map((uri) => uri.fsPath), Infinity), openFolders());
+    const roots = withoutWorktreeCopies(selectBundleRoots(found.flat().map((uri) => uri.fsPath), Infinity, { within: folders.map((folder) => folder.uri.fsPath) }), openFolders());
     // A folder closed while the search ran must not bring its bundles back.
     const stillOpen = new Set(openFolders());
     return session.takeFound(roots, folders.map((folder) => folder.uri.fsPath).filter((folder) => stillOpen.has(folder)));
@@ -683,7 +683,7 @@ export function activate(extensionContext: vscode.ExtensionContext) {
     newBundleWatcher,
     newBundleWatcher.onDidCreate((uri) => {
       if (uri.scheme !== "file" || !vscode.workspace.getWorkspaceFolder(uri)) return;
-      const [bundleRoot] = selectBundleRoots([uri.fsPath], Infinity);
+      const [bundleRoot] = selectBundleRoots([uri.fsPath], Infinity, { within: openFolders() });
       if (!bundleRoot || foundBundles.has(bundleRoot)) return;
       // `git worktree add` writes every bundle of the repository again.
       if (isWorktreeCopy(bundleRoot, [...foundBundles, ...session.notShown()], openFolders())) return;

@@ -140,6 +140,25 @@ describe("finding bundles (#348)", () => {
     expect(rel((found as { roots: string[] }).roots)).toEqual(["node_modules/pkg"]);
   });
 
+  test("a project below a folder named venv has all its bundles, wherever the command runs (#1353)", () => {
+    const shop = ["venv", "work", "shop"];
+    bundle(...shop, "databricks.yml");
+    bundle(...shop, "etl", "databricks.yml");
+    bundle(...shop, ".venv", "lib", "databricks.yml");
+    const at = (...parts: string[]) => path.join(dir, ...shop, ...parts);
+    const names = (paths: string[], cwd: string) => {
+      const found = discoverBundles(paths, cwd);
+      return found.ok ? found.roots.map((root) => path.relative(at(), root).split(path.sep).join("/") || ".") : found.message;
+    };
+    expect(names(["."], at())).toEqual([".", "etl"]);
+    expect(names([".."], at("etl"))).toEqual([".", "etl"]);
+    expect(names([at()], at("etl"))).toEqual([".", "etl"]);
+    expect(names([at()], path.join(dir, "jobs"))).toEqual([".", "etl"]);
+    expect(names(["."], path.join(dir, "venv", "work"))).toEqual([".", "etl"]);
+    // Asked for from outside, with `venv` in the path given: that folder only, as before (#608).
+    expect(names([path.join(...shop)], dir)).toEqual(["."]);
+  });
+
   test("paths in the report are relative, with / on every OS", () => {
     expect(displayPath(path.join(dir, "a", "b.yml"), dir)).toBe("a/b.yml");
     expect(displayPath(dir, dir)).toBe(".");

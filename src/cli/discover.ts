@@ -2,7 +2,7 @@
 
 import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
-import { hasBundleFile, selectBundleRoots, SKIPPED_FOLDERS, withoutWorktreeCopies } from "../bundle/bundleDiscovery.js";
+import { hasBundleFile, pathWithin, selectBundleRoots, SKIPPED_FOLDERS, withoutWorktreeCopies } from "../bundle/bundleDiscovery.js";
 
 const BUNDLE_FILE_NAMES = new Set(["databricks.yml", "databricks.yaml"]);
 
@@ -55,10 +55,11 @@ export function discoverBundles(paths: readonly string[], cwd: string): Discover
       return { ok: false, message: `Not a bundle file or a folder: ${given} (expected databricks.yml or databricks.yaml)` };
     }
   }
-  const roots = withoutWorktreeCopies(
-    selectBundleRoots(walkedFiles, Infinity, { explicitFilePaths: explicitFiles }),
-    paths.map((given) => path.resolve(cwd, given)),
-  );
+  const searched = paths.map((given) => path.resolve(cwd, given));
+  // What the names are held against starts where the command runs: `check node_modules/pkg` is about
+  // that package and not what is in it (#608), and a project below a `venv` is one like any other.
+  const within = [path.resolve(cwd), ...searched.filter((folder) => pathWithin(path.resolve(cwd), folder) === undefined)];
+  const roots = withoutWorktreeCopies(selectBundleRoots(walkedFiles, Infinity, { explicitFilePaths: explicitFiles, within }), searched);
   if (roots.length === 0) {
     return { ok: false, message: `No databricks.yml or databricks.yaml found under: ${paths.join(", ")}` };
   }

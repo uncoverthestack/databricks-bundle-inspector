@@ -59,6 +59,28 @@ describe("selectBundleRoots", () => {
     expect(selectBundleRoots(["/repo/databricks.yml"], 0)).toEqual([]);
   });
 
+  describe("names above the folder that was searched don't count (#1353)", () => {
+    const at = (...parts: string[]) => path.resolve("/work", ...parts);
+    const found = [at("venv", "shop", "databricks.yml"), at("venv", "shop", "etl", "databricks.yml"), at("venv", "shop", "node_modules", "pkg", "databricks.yml")];
+
+    test("a project below a folder named venv", () => {
+      expect(selectBundleRoots(found, Infinity, { within: [at("venv", "shop")] })).toEqual([at("venv", "shop"), at("venv", "shop", "etl")]);
+    });
+
+    test("a venv inside the searched folder still does", () => {
+      expect(selectBundleRoots(found, Infinity, { within: [at()] })).toEqual([]);
+    });
+
+    test("with folders inside each other, the closest one decides", () => {
+      expect(selectBundleRoots(found, Infinity, { within: [at(), at("venv", "shop", "etl")] })).toEqual([at("venv", "shop", "etl")]);
+    });
+
+    test("a bundle in none of them is judged by its whole path, as without them", () => {
+      expect(selectBundleRoots(found, Infinity, { within: [at("other"), at("venv", "shop-2")] })).toEqual([]);
+      expect(selectBundleRoots([at("app", "databricks.yml")], Infinity, { within: [at("other")] })).toEqual([at("app")]);
+    });
+  });
+
   test("keeps skipped-folder bundles only when explicitly opted in (#608)", () => {
     const paths = [
       "/repo/node_modules/pkg/databricks.yml",
