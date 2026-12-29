@@ -76,7 +76,7 @@ You don't need to run these locally unless one fails on your pull request.
 | **Databricks CLI compatibility** | The suites under "Through a real Databricks CLI" below, on Databricks CLI 0.299.2 and the latest | Every pull request, the merge queue, daily |
 | **Findings on real bundles** | The inspector before and after your change on about 870 real bundles | Pull requests that change the checks or the command-line tool |
 | **E2E** | Every VS Code end-to-end suite on Windows, Linux and macOS | The merge queue (Windows and Linux only for now) and releases (on a pull request only its summary job runs) |
-| **Databricks Runtime dates** | Runtime end-of-support dates against the Databricks docs | Pull requests that touch them, weekly |
+| **Databricks Runtime dates** | Runtime and serverless environment end-of-support dates against the Databricks docs | Pull requests that touch them, weekly |
 
 None of them signs in to a Databricks workspace.
 
@@ -294,7 +294,7 @@ Without a profile, these tests are skipped, not failed. They don't deploy anythi
 | `npm run test:notebook-rule:cli` | Which files the CLI treats as notebooks |
 | `npm run test:schema-coverage` | Every resource and task type in the CLI's schema is known to the inspector. For every setting in the schema, the bundle diff finds a change to it and applies a target's override as the CLI does |
 | `npm run test:recorded-fixtures:cli` | Recorded fixture output still matches the CLI |
-| `npm run test:runtime-dates` | Runtime dates against the docs (reads the network) |
+| `npm run test:runtime-dates` | Runtime and serverless environment dates against the docs (reads the network) |
 | `npm run check:pipeline-sql-reference` | Pipeline SQL reference list against the docs. `update:pipeline-sql-reference` rewrites it |
 | `npm run live-rules -- --profile <p> --probe <code>` | Deploys and runs a check's probe bundles. See the [probes README](../src/test/liveRules/README.md) |
 | `npm run test:variations -- --profile <p>` | Generated variations, run live before a release. See [Variations at release](#variations-at-release) |

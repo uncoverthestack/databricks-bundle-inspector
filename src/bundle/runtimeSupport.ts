@@ -1,8 +1,10 @@
-import { locator, type SourceFile } from "./jobStructure.js";
+import { environmentLocation, keyOf, locator, type SourceFile } from "./jobStructure.js";
+import { own } from "./ownKeys.js";
 import type { YamlLocation } from "./sourceLocations.js";
 
 /**
- * Clusters on a Databricks Runtime near or past its end of support (issue 485).
+ * Clusters on a Databricks Runtime, and jobs on a serverless environment version, near or past
+ * end of support (issues 485 and 1345).
  *
  * `bundle validate` and `bundle deploy` don't read `spark_version`. Past end of support a
  * cluster still starts (live, CLI v1.27.0, 2026-11-23: 12.2 LTS and 13.3 LTS job clusters ran),
@@ -12,6 +14,10 @@ import type { YamlLocation } from "./sourceLocations.js";
  *
  * The dates come from the Databricks docs, not from an API: `clusters/spark-versions` has no
  * dates, and a version it still lists may already be past end of support (13.3 LTS was).
+ *
+ * A serverless environment version goes the same way, in Databricks' words (docs, 2026-12-29):
+ * past end of support existing jobs "will continue to run", and Databricks can remove the version
+ * "at any time after support ends, without prior notice". Jobs on a removed version fail.
  */
 
 /** When the table below was read from the docs. */
@@ -70,6 +76,19 @@ export const RUNTIME_RELEASES: Readonly<Record<string, RuntimeRelease>> = {
   "10.5": { lts: false, endOfSupport: "2022-11-04" },
 };
 
+/** When the table below was read from the docs. */
+export const ENVIRONMENT_DATES_CHECKED = "2026-12-29";
+
+/** End of support, as YYYY-MM-DD, by serverless environment version. The docs page is in runtimeDocs.ts. */
+export const ENVIRONMENT_VERSIONS: Readonly<Record<string, string>> = {
+  "6": "2029-09-03",
+  "5": "2029-02-25",
+  "4": "2028-08-13",
+  "3": "2028-06-13",
+  "2": "2027-11-21",
+  "1": "2027-03-12",
+};
+
 /** A hint starts this many days before end of support: a month, so a far-off date is not shown. */
 export const HINT_DAYS_BEFORE = 30;
 
@@ -106,7 +125,7 @@ export type RuntimeSupport =
   | { state: "end_of_life"; version: string; date?: string }
   | { state: "past_end_of_support"; version: string; date: string }
   | { state: "ends_soon"; version: string; date: string }
-  | { state: "supported" | "unknown"; version: string };
+  | { state: "supported" | "unknown"; version: string; date?: string };
 
 /** Where a version stands on `today` (YYYY-MM-DD). A version not in the table is "unknown": never guessed. */
 export function runtimeSupport(version: string, today: string): RuntimeSupport {
@@ -114,10 +133,14 @@ export function runtimeSupport(version: string, today: string): RuntimeSupport {
   if (release?.endOfLife && release.endOfLife <= today) return { state: "end_of_life", version, date: release.endOfLife };
   if (!release && pastDocumentedEndOfLife(version)) return { state: "end_of_life", version };
   if (!release?.endOfSupport) return { state: release ? "supported" : "unknown", version };
-  if (release.endOfSupport <= today) return { state: "past_end_of_support", version, date: release.endOfSupport };
-  const daysLeft = (Date.parse(release.endOfSupport) - Date.parse(today)) / DAY;
-  if (daysLeft <= HINT_DAYS_BEFORE) return { state: "ends_soon", version, date: release.endOfSupport };
-  return { state: "supported", version };
+  return { state: standing(release.endOfSupport, today), version, date: release.endOfSupport };
+}
+
+/** Where a version with this end of support stands on `today`. The day itself counts as past. */
+function standing(endOfSupport: string, today: string): "past_end_of_support" | "ends_soon" | "supported" {
+  if (endOfSupport <= today) return "past_end_of_support";
+  const daysLeft = (Date.parse(endOfSupport) - Date.parse(today)) / DAY;
+  return daysLeft <= HINT_DAYS_BEFORE ? "ends_soon" : "supported";
 }
 
 /**
@@ -134,7 +157,7 @@ export interface RuntimeSupportFinding {
   /** `resources.clusters.x`, or `resources.jobs.x` with a task or job cluster. */
   resourceId: string;
   taskKey?: string;
-  /** The job cluster's key, or the task's, that tells two findings in a job apart. */
+  /** The job cluster's key, the task's, or the environment's, that tells two findings in a job apart. */
   subject: string;
   title: string;
   fixHint: string;
@@ -181,6 +204,27 @@ function wording(support: RuntimeSupport): Pick<RuntimeSupportFinding, "severity
   }
 }
 
+/** What to say about a job's serverless environment, or undefined for a version with time left or not in the table. */
+function environmentWording(key: string, version: string, today: string): Pick<RuntimeSupportFinding, "severity" | "title" | "fixHint"> | undefined {
+  const date = own(ENVIRONMENT_VERSIONS, version);
+  if (!date) return undefined;
+  const state = standing(date, today);
+  if (state === "supported") return undefined;
+  const [newest, newestDate] = Object.entries(ENVIRONMENT_VERSIONS).sort(([, a], [, b]) => (a < b ? 1 : -1))[0]!;
+  const moveTo = `Move to a newer environment_version and test the job, as its Python and packages change. The newest is ${newest}, supported until ${newestDate}.`;
+  return state === "past_end_of_support"
+    ? {
+        severity: "warning",
+        title: `Environment "${key}": serverless environment version ${version} may be past end of support. Databricks can remove it without notice.`,
+        fixHint: `${moveTo} Support ended on ${date}. Jobs on it still run until Databricks removes it, and then fail.`,
+      }
+    : {
+        severity: "info",
+        title: `Environment "${key}": serverless environment version ${version} is supported until ${date}.`,
+        fixHint: `${moveTo} After ${date} Databricks no longer fixes this one and can remove it.`,
+      };
+}
+
 /** Where a value is written: the picked target's override first, then the resource's own. */
 function firstLocation(
   files: SourceFile[],
@@ -209,6 +253,7 @@ function resourceRoot(doc: unknown, kind: string, key: string, target: string | 
  * Every `spark_version` in the bundle as the CLI resolved it: all-purpose clusters, job clusters,
  * and a task's own `new_cluster` (also a for-each task's inner task). Pipelines use `channel`,
  * not `spark_version`, and `existing_cluster_id` doesn't say its version, so neither is checked.
+ * Also the version of each job environment that a task uses.
  */
 export function findRuntimeSupportProblems(
   resources: Record<string, unknown>,
@@ -292,6 +337,27 @@ export function findRuntimeSupportProblems(
         { resourceId, taskKey, subject: `for_each:${taskKey}` },
         inList("tasks", "task_key", taskKey, ["for_each_task", "task", "new_cluster", "spark_version"]),
       );
+    }
+
+    const keyIn = (raw: unknown) => keyOf(raw, options.activeTarget, options);
+    const used = new Set(
+      list(record(job).tasks).flatMap((task) => [task, record(record(task).for_each_task).task].map((one) => keyIn(record(one).environment_key))),
+    );
+    const environments = list(record(job).environments);
+    const keys = environments.map((environment) => keyIn(record(environment).environment_key));
+    for (const [index, environment] of environments.entries()) {
+      const key = keys[index];
+      if (key === undefined || !used.has(key)) continue;
+      // The CLI doesn't merge a target's environment into the job's: both stay, under one key
+      // (v1.33.0). Which one the job runs on isn't known, so neither is judged.
+      if (keys.indexOf(key) !== keys.lastIndexOf(key)) continue;
+      const spec = record(record(environment).spec);
+      // `client` is the older name of `environment_version`.
+      const field = keyIn(spec.environment_version) ? "environment_version" : "client";
+      const words = environmentWording(key, keyIn(spec[field])?.trim() ?? "", today);
+      if (!words) continue;
+      const location = environmentLocation(files, locate, jobKey, key, ["spec", field], options);
+      findings.push({ resourceId, subject: `environment:${key}`, ...words, ...(location ? { location } : {}) });
     }
   }
   return findings;

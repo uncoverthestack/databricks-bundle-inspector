@@ -2,18 +2,25 @@ import { htmlText } from "../../../scripts/html-text.mjs";
 import type { RuntimeRelease } from "../../bundle/runtimeSupport.js";
 
 /**
- * Reads the Databricks Runtime versions and their dates from the two docs pages the shipped
- * table comes from (#485), so a weekly job can compare them. The pages leave out closing
+ * Reads the Databricks Runtime versions and the serverless environment versions, with their dates,
+ * from the docs pages the shipped tables come from (#485, #1345), so a weekly job can compare them. The pages leave out closing
  * `</tr>` and `</td>` tags, and print each table twice (wide and narrow screens).
  */
 
 export const RUNTIME_DOCS_PAGES = {
   supported: "https://docs.databricks.com/aws/en/release-notes/runtime/",
   endOfSupport: "https://docs.databricks.com/aws/en/release-notes/runtime/eos",
+  environmentVersions: "https://docs.databricks.com/aws/en/release-notes/serverless/environment-version/",
 } as const;
 
 /** The sentence the end-of-life rule in runtimeSupport.ts rests on. */
 export const END_OF_LIFE_SENTENCE = "Databricks Runtime 10.4 LTS and earlier have reached end-of-life";
+
+/** What the finding for an environment version past end of support rests on (#1345). */
+export const ENVIRONMENT_SENTENCES = [
+  "Existing jobs and notebooks running on the environment version will continue to run",
+  "Databricks reserves the right to completely remove an environment version at any time after support ends, without prior notice",
+] as const;
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
@@ -61,4 +68,12 @@ export function runtimeReleasesFromDocs(html: string): Record<string, RuntimeRel
     }
   }
   return releases;
+}
+
+/**
+ * The end-of-support date of each serverless environment version. Its table has the same two
+ * columns. One without a date reads as undefined, so it shows as a difference and isn't dropped.
+ */
+export function environmentVersionsFromDocs(html: string): Record<string, string | undefined> {
+  return Object.fromEntries(Object.entries(runtimeReleasesFromDocs(html)).map(([version, release]) => [version, release.endOfSupport]));
 }
