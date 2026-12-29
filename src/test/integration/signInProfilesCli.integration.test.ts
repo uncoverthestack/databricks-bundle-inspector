@@ -41,10 +41,13 @@ describe("sign-in profiles from the Databricks CLI (#1060)", () => {
 
   test("auth profiles lists profiles with a host, and never a secret", async () => {
     const result = await readProfileSections(cli, config);
+    // From v1.34.0 the CLI names the kind of sign-in of a profile that only has a token.
+    const token = "sections" in result ? result.sections.get("tokenprof") : undefined;
+    expect([undefined, "pat"]).toContain(token?.auth_type);
     expect(result).toEqual({
       sections: new Map([
         ["withhost", { host: "https://adb-111.example.invalid", auth_type: "databricks-cli" }],
-        ["tokenprof", { host: "https://adb-222.example.invalid" }],
+        ["tokenprof", { host: "https://adb-222.example.invalid", ...(token?.auth_type ? { auth_type: "pat" } : {}) }],
       ]),
     });
     expect(JSON.stringify([...("sections" in result ? result.sections : [])])).not.toContain(SECRET);

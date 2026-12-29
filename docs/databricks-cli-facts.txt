@@ -1,4 +1,4 @@
-# What the next deploy does, asked of Databricks CLI v1.33.0. Made by `npm run cli-facts:update`, not by hand.
+# What the next deploy does, asked of Databricks CLI v1.34.0. Made by `npm run cli-facts:update`, not by hand.
 # type: what happens to a resource that is no longer in the bundle.
 # setting: what happens when it is changed, added or removed and what is around it stays. One word when all three are the same.
 # block: what happens when all of it comes or goes, where that isn't what the settings in it do.
@@ -154,7 +154,7 @@ setting cluster_policies.permissions.[].service_principal_name | own request
 setting cluster_policies.permissions.[].user_name | own request
 setting cluster_policies.policy_family_definition_overrides | updates
 setting cluster_policies.policy_family_id | updates
-setting clusters.apply_policy_default_values | changed: updates, added: updates, removed: not tested
+setting clusters.apply_policy_default_values | updates
 setting clusters.autoscale.max_workers | updates
 setting clusters.autoscale.min_workers | updates
 setting clusters.autotermination_minutes | updates
@@ -233,7 +233,7 @@ setting clusters.libraries.[].requirements | updates
 setting clusters.libraries.[].whl | updates
 setting clusters.lifecycle.depends_on.[].resource | nothing
 setting clusters.lifecycle.prevent_destroy | nothing
-setting clusters.lifecycle.started | changed: not tested, added: updates, removed: updates
+setting clusters.lifecycle.started | updates
 setting clusters.node_type_id | updates
 setting clusters.num_workers | updates
 setting clusters.permissions.[].group_name | own request
@@ -860,6 +860,7 @@ setting jobs.tasks.[].clean_rooms_notebook_task.clean_room_name | updates
 setting jobs.tasks.[].clean_rooms_notebook_task.etag | updates
 setting jobs.tasks.[].clean_rooms_notebook_task.notebook_base_parameters.{k} | updates
 setting jobs.tasks.[].clean_rooms_notebook_task.notebook_name | updates
+setting jobs.tasks.[].compute.accelerator_pool_id | updates
 setting jobs.tasks.[].compute.hardware_accelerator | updates
 setting jobs.tasks.[].condition_task.left | updates
 setting jobs.tasks.[].condition_task.op | updates
@@ -954,6 +955,7 @@ setting jobs.tasks.[].for_each_task.task.clean_rooms_notebook_task.clean_room_na
 setting jobs.tasks.[].for_each_task.task.clean_rooms_notebook_task.etag | updates
 setting jobs.tasks.[].for_each_task.task.clean_rooms_notebook_task.notebook_base_parameters.{k} | updates
 setting jobs.tasks.[].for_each_task.task.clean_rooms_notebook_task.notebook_name | updates
+setting jobs.tasks.[].for_each_task.task.compute.accelerator_pool_id | updates
 setting jobs.tasks.[].for_each_task.task.compute.hardware_accelerator | updates
 setting jobs.tasks.[].for_each_task.task.condition_task.left | updates
 setting jobs.tasks.[].for_each_task.task.condition_task.op | updates
@@ -2294,7 +2296,7 @@ setting pipelines.lifecycle.prevent_destroy | nothing
 setting pipelines.name | updates
 setting pipelines.notifications.[].alerts.[] | updates
 setting pipelines.notifications.[].email_recipients.[] | updates
-setting pipelines.parameters.{k} | changed: updates, added: updates, removed: not tested
+setting pipelines.parameters.{k} | updates
 setting pipelines.parent_path | updates
 setting pipelines.permissions.[].group_name | own request
 setting pipelines.permissions.[].level | own request
@@ -2535,7 +2537,7 @@ setting sql_warehouses.enable_serverless_compute | updates
 setting sql_warehouses.instance_profile_arn | updates
 setting sql_warehouses.lifecycle.depends_on.[].resource | nothing
 setting sql_warehouses.lifecycle.prevent_destroy | nothing
-setting sql_warehouses.lifecycle.started | changed: not tested, added: updates, removed: updates
+setting sql_warehouses.lifecycle.started | updates
 setting sql_warehouses.max_dbu | updates
 setting sql_warehouses.max_num_clusters | updates
 setting sql_warehouses.min_num_clusters | updates
@@ -2577,7 +2579,7 @@ setting vector_search_endpoints.permissions.[].group_name | own request
 setting vector_search_endpoints.permissions.[].level | own request
 setting vector_search_endpoints.permissions.[].service_principal_name | own request
 setting vector_search_endpoints.permissions.[].user_name | own request
-setting vector_search_endpoints.target_qps | changed: updates, added: updates, removed: not tested
+setting vector_search_endpoints.target_qps | updates
 setting vector_search_endpoints.usage_policy_id | updates
 setting vector_search_indexes.delta_sync_index_spec.columns_to_index.[] | recreates
 setting vector_search_indexes.delta_sync_index_spec.columns_to_sync.[] | recreates
@@ -2620,8 +2622,8 @@ setting zero_ops_agents.description | updates
 setting zero_ops_agents.display_name | updates
 setting zero_ops_agents.lifecycle.depends_on.[].resource | nothing
 setting zero_ops_agents.lifecycle.prevent_destroy | nothing
-setting zero_ops_agents.notifications.[].event_type | added: updates, removed: not tested
-setting zero_ops_agents.notifications.[].receivers.[].destination_id | changed: updates, added: updates, removed: not tested
+setting zero_ops_agents.notifications.[].event_type | added: updates, removed: updates
+setting zero_ops_agents.notifications.[].receivers.[].destination_id | updates
 setting zero_ops_agents.pause_status | updates
 setting zero_ops_agents.permissions.[].group_name | own request
 setting zero_ops_agents.permissions.[].level | own request
