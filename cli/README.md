@@ -160,7 +160,7 @@ With `--target`, it checks the target as the Databricks CLI resolves it for a de
 npx @uncoverthestack/databricks-bundle-inspector check --target prod --profile PROD
 ```
 
-A target that can't be checked is never replaced by the preview: no sign-in, a profile for another workspace, or a workspace that doesn't answer within 60 seconds exits with `3`, and a target the bundle doesn't have exits with `2`. With a sign-in, `bundle validate` creates the target's empty files folder in the workspace if it is missing; nothing is uploaded.
+A target that can't be checked is never replaced by the preview: no sign-in, a profile for another workspace, a workspace that blocks the machine's IP address, or one that doesn't answer within 60 seconds exits with `3`, and a target the bundle doesn't have exits with `2`. With a sign-in, `bundle validate` creates the target's empty files folder in the workspace if it is missing; nothing is uploaded.
 
 ## Options
 

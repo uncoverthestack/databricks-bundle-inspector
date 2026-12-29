@@ -251,6 +251,7 @@ describe(`the command-line tool (${cli})`, () => {
         expect(code).toBe(3);
         expect(stdout).toBe("");
         expect(stderr).toContain(`Can't check target "dev"`);
+        expect(stderr).toContain("Sign in: databricks auth login. In CI, set DATABRICKS_HOST");
         expect(stderr).toContain("The Databricks CLI said:");
         expect(stderr).not.toContain("expected sequence");
       } finally {
