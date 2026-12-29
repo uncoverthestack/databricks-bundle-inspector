@@ -2,7 +2,7 @@ import { describe, test, expect, beforeAll, afterAll } from "@jest/globals";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { bundleSyncPathFolders, createSyncExclusion, createSyncFilter, inspectBundleSyncPaths, syncExcludeOrigins } from "../../../bundle/syncRules.js";
+import { bundleSyncPathFolders, bundleSyncRules, createSyncExclusion, createSyncFilter, inspectBundleSyncPaths, syncExcludeOrigins } from "../../../bundle/syncRules.js";
 import type { ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 
 let bundleRoot: string;
@@ -167,6 +167,36 @@ describe("the sync.exclude pattern behind an exclusion", () => {
       tmp: [{ written: "tmp", file: "databricks.yml", line: 9 }],
       "resources/!../src/keep.py": [{ written: "!../src/keep.py", file: "resources/sync.yml", line: 3 }],
     });
+  });
+});
+
+test("a pattern named like something every object has keeps its place, and names it (#1351)", () => {
+  const names = ["constructor", "toString", "__proto__"];
+  const origins = syncExcludeOrigins(bundleRoot, [{ file: path.join(bundleRoot, "databricks.yml"), doc: { sync: { exclude: names } } }], () => 4);
+  expect(Object.entries(origins)).toEqual(names.map((written) => [written, [{ written, file: "databricks.yml", line: 4 }]]));
+  expect(createSyncExclusion(bundleRoot, { exclude: names }, origins)(path.join(bundleRoot, "constructor"))).toEqual({
+    rule: "sync_exclude", pattern: "constructor", origin: { written: "constructor", file: "databricks.yml", line: 4 },
+  });
+});
+
+describe("bundleSyncRules: a sync section with a value of the wrong kind, read as the CLI reads it (#1351)", () => {
+  const rules = (sync: unknown, file = "databricks.yml") => bundleSyncRules(bundleRoot, { bundle: { name: "b" } }, [{ file: path.join(bundleRoot, file), doc: { sync } }]).sync;
+
+  test("text where a list is expected is left out, and the other lists still count", () => {
+    expect(rules({ exclude: "*.tmp", include: ["*.txt"] })).toEqual({ include: ["*.txt"], exclude: [] });
+    expect(rules({ include: "*.txt", exclude: ["*.tmp"] })).toEqual({ include: [], exclude: ["*.tmp"] });
+    expect(rules({ paths: "./src", exclude: ["*.tmp"] })).toEqual({ include: [], exclude: ["*.tmp"] });
+    expect(rules({ exclude: { a: "b" }, include: 3 })).toEqual({ include: [], exclude: [] });
+  });
+
+  test("an empty entry, a list and a map are left out; a number and true become text", () => {
+    expect(rules({ exclude: ["*.tmp", null, true, 3.5, ["a"], { a: "b" }, 2024] })).toEqual({ include: [], exclude: ["*.tmp", "true", "3.5", "2024"] });
+    expect(rules({ paths: [null, 2024] }).paths).toEqual([path.join(bundleRoot, "2024")]);
+  });
+
+  test("a correct section reads as before, from the folder of its file", () => {
+    expect(rules({ exclude: ["../src/*"], include: ["a/"], paths: [".."] }, path.join("resources", "sync.yml"))).toEqual({ include: ["resources/a"], exclude: ["src/*"], paths: [path.resolve(bundleRoot)] });
+    expect(rules(["*.tmp"])).toEqual({ include: [], exclude: [] });
   });
 });
 
