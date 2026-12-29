@@ -1,13 +1,13 @@
 import { htmlText } from "../../../scripts/html-text.mjs";
 import { describe, expect, test } from "@jest/globals";
-import { RUNTIME_DATES_CHECKED, RUNTIME_RELEASES } from "../../bundle/runtimeSupport.js";
-import { END_OF_LIFE_SENTENCE, RUNTIME_DOCS_PAGES, runtimeReleasesFromDocs } from "./runtimeDocs.js";
+import { ENVIRONMENT_DATES_CHECKED, ENVIRONMENT_VERSIONS, RUNTIME_DATES_CHECKED, RUNTIME_RELEASES } from "../../bundle/runtimeSupport.js";
+import { END_OF_LIFE_SENTENCE, ENVIRONMENT_SENTENCES, RUNTIME_DOCS_PAGES, environmentVersionsFromDocs, runtimeReleasesFromDocs } from "./runtimeDocs.js";
 
 /**
- * The weekly check behind `runtime_end_of_support` (#485): the versions and dates the
+ * The weekly check behind `runtime_end_of_support` (#485, #1345): the versions and dates the
  * extension ships are the ones on the Databricks docs pages today. A new version, a moved
  * date, or an end-of-life date being announced fails this, so the table is updated by hand
- * (with RUNTIME_DATES_CHECKED) instead of going stale. Reads the network: not part of the
+ * (with its date above it) instead of going stale. Reads the network: not part of the
  * unit tests. Run with `npm run test:runtime-dates`.
  */
 
@@ -34,5 +34,18 @@ describe(`Databricks Runtime dates (table checked ${RUNTIME_DATES_CHECKED})`, ()
   test("Databricks still says 10.4 LTS and earlier are past end of life", async () => {
     const text = htmlText(await page(RUNTIME_DOCS_PAGES.endOfSupport)).replace(/\s+/g, " ");
     expect(text).toContain(END_OF_LIFE_SENTENCE);
+  });
+});
+
+describe(`Serverless environment version dates (table checked ${ENVIRONMENT_DATES_CHECKED})`, () => {
+  test("the shipped table matches the docs page", async () => {
+    const docs = environmentVersionsFromDocs(await page(RUNTIME_DOCS_PAGES.environmentVersions));
+    expect(Object.keys(docs).length).toBeGreaterThanOrEqual(3);
+    expect(ENVIRONMENT_VERSIONS).toStrictEqual(docs);
+  });
+
+  test("Databricks still says what happens after end of support", async () => {
+    const text = htmlText(await page(RUNTIME_DOCS_PAGES.environmentVersions)).replace(/\s+/g, " ");
+    for (const sentence of ENVIRONMENT_SENTENCES) expect(text).toContain(sentence);
   });
 });

@@ -629,7 +629,7 @@ function environmentDependencyLocation(
  * Where a job's environment with this key is written: the job's own list first, else the
  * picked target's. Points at `field` in it when written there, else at its environment_key.
  */
-function environmentLocation(
+export function environmentLocation(
   files: SourceFile[],
   locate: Map<SourceFile, (path: (string | number)[]) => YamlLocation | undefined>,
   jobKey: string,

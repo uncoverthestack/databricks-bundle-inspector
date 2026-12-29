@@ -1,0 +1,3 @@
+Added
+
+- **Jobs on a serverless environment version near or past end of support** ([#1345](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/1345)). [`runtime_end_of_support`](https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/docs/checks.md#runtime_end_of_support) already did this for clusters. It now reads `environment_version` in a job's environments too: a note in the last 30 days, such as *serverless environment version 1 is supported until 2027-03-12*, and a warning once the date has passed, because Databricks can then remove the version without notice. The dates are compared with the Databricks docs every week.
