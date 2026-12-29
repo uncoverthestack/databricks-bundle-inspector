@@ -69,6 +69,7 @@ export async function startDeployedWorkspace(): Promise<DeployedWorkspace> {
   const files = new Map<string, Buffer>();
   const writes: { number: string; request: string }[] = [];
   let next = 100_000;
+  let installed: Body[] = [];
 
   const answer = (method: string, path: string, query: string, body: string): Body | undefined => {
     const number = `${path}?${query} ${body}`.match(/\d{6,}/g)?.find((found) => deployed.has(found));
@@ -90,6 +91,13 @@ export async function startDeployedWorkspace(): Promise<DeployedWorkspace> {
       const scopes = [...deployed].filter(([, { type }]) => type === "secret_scopes");
       return { scopes: scopes.map(([id, { settings }]) => ({ name: `u${id}`, backend_type: settings.scope_backend_type ?? "DATABRICKS", keyvault_metadata: settings.backend_azure_keyvault })) };
     }
+    // From v1.34.0 a deploy waits until a cluster it created is running, then for its libraries.
+    if (/\/clusters\/(create|get)$/.test(path)) return { cluster_id: "c1", state: "RUNNING" };
+    if (path.endsWith("/libraries/install")) {
+      installed = (JSON.parse(body) as { libraries: Body[] }).libraries;
+      return {};
+    }
+    if (path.endsWith("/libraries/cluster-status")) return { cluster_id: "c1", library_statuses: installed.map((library) => ({ library, status: "INSTALLED" })) };
     return { id: "id1", name: "n", state: "ACTIVE", done: true };
   };
 
