@@ -60,6 +60,8 @@ export interface CompareOptions {
   newCommit?: string;
   /** The `cliPath` setting. */
   cliPath?: string;
+  /** Told of the temporary folder the older version is put in. It is removed at the end; a program that can be stopped before that removes it itself. */
+  onTempFolder?: (folder: string) => void;
 }
 
 export interface Compared {
@@ -300,6 +302,7 @@ export async function compareToDraw(options: CompareOptions): Promise<Compared> 
   });
   const { newCommit, ...asked } = options;
   const temp = await mkdtemp(path.join(os.tmpdir(), "databricks-bundle-inspector-diff-"));
+  options.onTempFolder?.(temp);
   try {
     if (newCommit === undefined) return await compare(options, temp, (commit) => (oldCommit = commit));
     const { bundleRoot, folder, notWritten } = await commitFolder(options.bundleRoot, newCommit, temp);

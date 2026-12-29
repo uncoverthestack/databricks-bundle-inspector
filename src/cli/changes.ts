@@ -11,6 +11,7 @@ import { commitOf, lastCommit } from "../bundle/diff/gitVersions.js";
 import { SecretNames, secretTexts } from "../bundle/diff/secretNames.js";
 import type { BundleChanges, ChangesReport } from "../bundle/diff/words/changesMarkdown.js";
 import { displayPath } from "./discover.js";
+import { removeWhenStopped } from "./stopped.js";
 
 export type ChangesOutcome =
   /** `isBroken`: a bundle doesn't load as it is now, so there is no report on it. */
@@ -82,15 +83,16 @@ export async function changesIn(
 ): Promise<ChangesOutcome> {
   const compared = new Map<string, { result: Compared; start: Start }>();
   const waiting = [...roots];
+  const { remember, done } = removeWhenStopped();
   await Promise.all(
     Array.from({ length: Math.min(AT_ONCE, roots.length) }, async () => {
       for (let root = waiting.shift(); root !== undefined; root = waiting.shift()) {
         const start = await startOf(root, base, env);
         const { branch, commit } = start;
-        compared.set(root, { start, result: await compareToDraw({ bundleRoot: root, cliPath: databricksCli, ...(branch !== undefined ? { branch } : {}), ...(commit !== undefined ? { commit } : {}) }) });
+        compared.set(root, { start, result: await compareToDraw({ bundleRoot: root, cliPath: databricksCli, onTempFolder: remember, ...(branch !== undefined ? { branch } : {}), ...(commit !== undefined ? { commit } : {}) }) });
       }
     }),
-  );
+  ).finally(done);
 
   const bundles: BundleChanges[] = [];
   let cliVersion: string | undefined;
