@@ -37,7 +37,7 @@ bundles/etl (etl)
   error   bundles/etl/resources/nightly.job.yml:15:28  File not found: ./src/load.py  [missing_file]
   warning bundles/etl/src/report.py:9  Notebook reads widget "run_date", which this task may not pass.  [widget_not_set]
 
-1 error, 1 warning and 0 notes in 1 bundle
+1 error, 1 warning and 0 notes in 1 bundle (the structural preview)
 ```
 
 ## In GitHub Actions
@@ -52,7 +52,7 @@ jobs:
       - run: npx @uncoverthestack/databricks-bundle-inspector@<version> check --format github # an exact version, such as the one you tested
 ```
 
-`--format github` shows each finding as an annotation on its file and line, in the pull request's changed files where the line is part of the change, and the full report on the run's summary page. It also works from a step with a `working-directory`: the annotations name files from the top of the repository, as GitHub expects. Pin an exact version of the inspector, and actions to a commit, as above.
+`--format github` shows findings as annotations on their file and line, in the pull request's changed files where the line is part of the change, and the full report on the run's summary page. GitHub shows [at most 10 errors, 10 warnings and 10 notices of one step](https://github.com/actions/toolkit/blob/main/docs/problem-matchers.md#limitations) as annotations, so look at the summary page for all of them. It also works from a step with a `working-directory`: the annotations name files from the top of the repository, as GitHub expects. Pin an exact version of the inspector, and actions to a commit, as above.
 
 In other CI systems, install the Databricks CLI the way you do for `bundle deploy`, then run the same command with `--format text`, `markdown` or `json`.
 
