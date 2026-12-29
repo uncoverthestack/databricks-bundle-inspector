@@ -1,6 +1,6 @@
 /** The command-line tool's entry point (#348): arguments in, a report and an exit code out. */
 
-import { appendFileSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, appendFileSync, constants, existsSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { HELP, parseCliArgs, type ChangesOptions, type CheckOptions } from "./args.js";
 import { changesIn, summaryFile } from "./changes.js";
@@ -42,9 +42,19 @@ function outputProblem(output: string, cwd: string): string | undefined {
       return false;
     }
   };
+  const canWrite = (at: string): boolean => {
+    try {
+      accessSync(at, constants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const file = path.resolve(cwd, output);
   if (isFolder(file)) return `--output ${output} is a folder. Add a file name to it.`;
   if (!isFolder(path.dirname(file))) return `Can't write the report to ${output}: there is no folder ${path.dirname(output)}. Create it first.`;
+  if (existsSync(file)) return canWrite(file) ? undefined : `Can't write the report to ${output}: you don't have permission to change that file.`;
+  if (!canWrite(path.dirname(file))) return `Can't write the report to ${output}: you don't have permission to add a file to ${path.dirname(output)}.`;
   return undefined;
 }
 
