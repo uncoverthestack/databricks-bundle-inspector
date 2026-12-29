@@ -37,7 +37,7 @@ bundles/etl (etl)
   error   bundles/etl/resources/nightly.job.yml:15:28  File not found: ./src/load.py  [missing_file]
   warning bundles/etl/src/report.py:9  Notebook reads widget "run_date", which this task may not pass.  [widget_not_set]
 
-1 error, 1 warning and 0 notes in 1 bundle
+1 error, 1 warning and 0 notes in 1 bundle (the structural preview)
 ```
 
 ## In GitHub Actions
@@ -52,7 +52,7 @@ jobs:
       - run: npx @uncoverthestack/databricks-bundle-inspector@<version> check --format github # an exact version, such as the one you tested
 ```
 
-`--format github` shows each finding as an annotation on its file and line, in the pull request's changed files where the line is part of the change, and the full report on the run's summary page. It also works from a step with a `working-directory`: the annotations name files from the top of the repository, as GitHub expects. Pin an exact version of the inspector, and actions to a commit, as above.
+`--format github` shows findings as annotations on their file and line, in the pull request's changed files where the line is part of the change, and the full report on the run's summary page. GitHub shows [at most 10 errors, 10 warnings and 10 notices of one step](https://github.com/actions/toolkit/blob/main/docs/problem-matchers.md#limitations) as annotations, so look at the summary page for all of them. It also works from a step with a `working-directory`: the annotations name files from the top of the repository, as GitHub expects. Pin an exact version of the inspector, and actions to a commit, as above.
 
 In other CI systems, install the Databricks CLI the way you do for `bundle deploy`, then run the same command with `--format text`, `markdown` or `json`.
 
@@ -160,7 +160,7 @@ With `--target`, it checks the target as the Databricks CLI resolves it for a de
 npx @uncoverthestack/databricks-bundle-inspector check --target prod --profile PROD
 ```
 
-A target that can't be checked is never replaced by the preview: no sign-in, a profile for another workspace, or a workspace that doesn't answer within 60 seconds exits with `3`, and a target the bundle doesn't have exits with `2`. With a sign-in, `bundle validate` creates the target's empty files folder in the workspace if it is missing; nothing is uploaded.
+A target that can't be checked is never replaced by the preview: no sign-in, a profile for another workspace, a workspace that blocks the machine's IP address, or one that doesn't answer within 60 seconds exits with `3`, and a target the bundle doesn't have exits with `2`. With a sign-in, `bundle validate` creates the target's empty files folder in the workspace if it is missing; nothing is uploaded.
 
 ## Options
 
@@ -198,7 +198,7 @@ Put `# dabi-ignore` (`-- dabi-ignore` in SQL) on the line of a finding you accep
 | --- | --- |
 | `0` | `check`: nothing at or above `--fail-on`. `changes`: the report is written |
 | `1` | `check`: findings at or above `--fail-on`, including errors the Databricks CLI reports. `changes`: a bundle doesn't load, so its changes aren't known |
-| `2` | Wrong usage, no bundle found, an `--output` in a folder that doesn't exist, or a `--target` the bundle doesn't have |
+| `2` | Wrong usage, no bundle found, an `--output` that can't be written, or a `--target` the bundle doesn't have |
 | `3` | Setup problem: no Databricks CLI, one older than `v0.299.0` (`v1.26.0` for `changes`), no working sign-in for `--target`, or no commit to compare with |
 | `4` | The inspector itself failed |
 

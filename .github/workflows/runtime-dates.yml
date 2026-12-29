@@ -1,10 +1,10 @@
 name: Databricks Runtime dates
 
 # The runtime_end_of_support check (#485) ships a table of Databricks Runtime versions and
-# their end-of-support dates, taken from the docs. Each week this compares the table with
-# the docs pages, so a new version, a moved date or an end-of-life date being announced
-# becomes a failing check and an issue, not a stale finding. Also runs on pull requests
-# that change the table or how the pages are read.
+# their end-of-support dates, and one of serverless environment versions (#1345), both taken
+# from the docs. Each week this compares the tables with the docs pages, so a new version, a
+# moved date or an end-of-life date being announced becomes a failing check and an issue, not
+# a stale finding. Also runs on pull requests that change the tables or how the pages are read.
 
 on:
   schedule:
@@ -66,17 +66,17 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          title="Databricks Runtime dates changed in the docs"
+          title="Databricks Runtime or serverless environment dates changed in the docs"
           open=$(gh issue list --repo "$REPO" --state open --search "in:title \"$title\"" --json title --jq "[.[] | select(.title == \"$title\")] | length")
           if [ "$open" != "0" ]; then
             echo "An issue is already open."
             exit 0
           fi
-          body="The weekly check found that the Databricks Runtime versions or dates on the docs pages differ from the table the extension ships, or that the end-of-life sentence changed.
+          body="The weekly check found that the Databricks Runtime or serverless environment versions or dates on the docs pages differ from the tables the extension ships, or that a sentence a finding rests on changed. The run says which.
 
           Run: $RUN_URL
 
-          To fix: update RUNTIME_RELEASES and RUNTIME_DATES_CHECKED in src/bundle/runtimeSupport.ts from the two pages named in src/test/integration/runtimeDocs.ts, then run npm run test:runtime-dates.
+          To fix: in src/bundle/runtimeSupport.ts, update RUNTIME_RELEASES and RUNTIME_DATES_CHECKED, or ENVIRONMENT_VERSIONS and ENVIRONMENT_DATES_CHECKED, from the pages named in src/test/integration/runtimeDocs.ts. Then run npm run test:runtime-dates.
 
           cc @cornzyblack"
           gh issue create --repo "$REPO" --title "$title" --body "$body"

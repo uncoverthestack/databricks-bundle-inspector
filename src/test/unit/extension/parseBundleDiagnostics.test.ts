@@ -313,6 +313,22 @@ describe("parseBundleDiagnostics: CLI recommendations", () => {
   });
 });
 
+describe("a location at the end of the sentence (#1358)", () => {
+  const SENTENCE = "both 'environments' and 'targets' are specified; only 'targets' should be used";
+
+  it("environments and targets together: the place is read, and the path leaves the sentence", () => {
+    for (const file of ["/home/me/my shop/databricks.yml", "C:\\work\\shop\\databricks.yml"]) {
+      expect(parseBundleDiagnostics(`Error: ${SENTENCE}: ${file}:16:3\n\n`, PROBE)).toEqual([{ severity: "error", message: SENTENCE, path: file, line: 16, column: 3 }]);
+    }
+  });
+
+  it("any other sentence that ends like a location stays as it is", () => {
+    for (const message of ["cannot reach https://example.test:443:1", `${SENTENCE}: somewhere`, "a: b.yml:1:2"]) {
+      expect(parseBundleDiagnostics(`Error: ${message}\n`, PROBE)).toEqual([{ severity: "error", message }]);
+    }
+  });
+});
+
 describe("parseAvailableTargets", () => {
   it("extracts targets from the probe target error", () => {
     const stderr = `Error: ${PROBE}: no such target. Available targets: dev, prod`;

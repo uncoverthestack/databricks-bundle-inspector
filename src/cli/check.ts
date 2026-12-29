@@ -5,7 +5,7 @@
 
 import { homedir } from "node:os";
 import path from "node:path";
-import { firstLine, targetFallback } from "../bundle/fallbackReason.js";
+import { firstLine, targetFallback, type FallbackCode } from "../bundle/fallbackReason.js";
 import { cliDiagnosticsOf, inspectorFindings, inspectorFindingsAt, targetResolutionOf } from "../bundle/inspectBundle.js";
 import { issueDocsUrl } from "../bundle/issueDocs.js";
 import { issueFix } from "../bundle/issueMessage.js";
@@ -257,6 +257,19 @@ export function signInCommand(profile: string | undefined): string {
   return `databricks auth login --profile ${/^[\w.@-]+$/.test(profile) ? profile : `'${profile.replace(/'/g, `'\\''`)}'`}`;
 }
 
+/** What to do about a sign-in that is missing or no longer works. Nothing for any other reason. */
+function signInAdvice(code: FallbackCode, profile: string | undefined): string {
+  if (code === "login_rejected" || code === "login_expired") return `Sign in again: ${signInCommand(profile)}\n`;
+  if (code === "not_logged_in") return `Sign in: ${signInCommand(profile)}. In CI, set DATABRICKS_HOST and the variables for a token or OAuth.\n`;
+  return "";
+}
+
+/**
+ * Databricks' answer when a workspace's IP access list leaves this machine out: `Source IP address:
+ * 1.2.3.4 is blocked by Databricks IP ACL for workspace: 123`. Common in CI, where addresses change (#1354).
+ */
+const BLOCKED_ADDRESS_RE = /\bis blocked by Databricks IP ACL\b/;
+
 export function cliErrorLine(output: string): string {
   const lines = output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const error = lines.find((line) => /^error:/i.test(line));
@@ -328,15 +341,16 @@ export async function checkBundles(
         };
       }
       // A host that isn't a web address is a mistake in the bundle, shown with the others.
-      if (fallback.code !== "other" && fallback.code !== "invalid_host") {
+      const isBlocked = fallback.code === "other" && BLOCKED_ADDRESS_RE.test(fallback.message);
+      if (isBlocked || (fallback.code !== "other" && fallback.code !== "invalid_host")) {
         // Signing in, a profile, or the workspace not answering: nothing to do with the bundle.
         return {
           ok: false,
           kind: "setup",
           message:
-            `Can't check target "${target}" of bundle ${shown}: ${fallback.reason}.\n` +
-            (fallback.code === "login_rejected" ? `Sign in again: ${signInCommand(profile)}\n` : "") +
-            `The Databricks CLI said: ${cliErrorLine(fallback.message)}`,
+            `Can't check target "${target}" of bundle ${shown}: ${isBlocked ? "the workspace doesn't accept connections from this machine's IP address" : fallback.reason}.` +
+            // After a timeout the CLI said nothing: the message is the inspector's own.
+            (fallback.code === "timeout" ? "" : `\n${signInAdvice(fallback.code, profile)}The Databricks CLI said: ${cliErrorLine(fallback.message)}`),
         };
       }
       // The Databricks CLI rejects the bundle for this target: that is a finding.

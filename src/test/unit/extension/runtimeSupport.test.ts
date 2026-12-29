@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "@jest/globals";
 import { parse } from "yaml";
 import type { SourceFile } from "../../../bundle/jobStructure.js";
 import {
+  ENVIRONMENT_VERSIONS,
   RUNTIME_RELEASES,
   findRuntimeSupportProblems,
   newestLts,
@@ -148,6 +149,105 @@ targets:
   test("near miss (runtime_end_of_support): a bundle with no clusters, or only current ones, has no findings", () => {
     expect(findRuntimeSupportProblems({}, [], { today: TODAY })).toEqual([]);
     expect(findRuntimeSupportProblems({ clusters: { a: { spark_version: "17.3.x-scala2.13" } } }, [], { today: TODAY })).toEqual([]);
+  });
+});
+
+describe("a job's serverless environment version (issue 1345)", () => {
+  const yaml = `resources:
+  jobs:
+    nightly:
+      tasks:
+        - task_key: load
+          environment_key: default
+        - task_key: loop
+          for_each_task:
+            inputs: "[1]"
+            task:
+              task_key: inner
+              environment_key: looped
+        - task_key: from_variable
+          environment_key: varied
+        - task_key: fresh
+          environment_key: fresh
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "1"
+        - environment_key: looped
+          spec:
+            client: "2"
+        - environment_key: varied
+          spec:
+            environment_version: \${var.old}
+        - environment_key: fresh
+          spec:
+            environment_version: "6"
+        - environment_key: not_used
+          spec:
+            environment_version: "1"
+`;
+  const file = sourceFile("/b/databricks.yml", yaml);
+  const resources = (file.doc as { resources: Record<string, unknown> }).resources;
+  const shown = (today: string, from = resources, files = [file]) =>
+    findRuntimeSupportProblems(from, files, { today, resolve: (value) => (value === "${var.old}" ? "1" : undefined) }).map((f) => [
+      f.resourceId,
+      f.severity,
+      f.location?.line,
+      f.title,
+    ]);
+  const oneJob = (version: unknown, field = "environment_version") => ({
+    jobs: { j: { tasks: [{ task_key: "t", environment_key: "e" }], environments: [{ environment_key: "e", spec: { [field]: version } }] } },
+  });
+
+  test("a note in the last month, at the line that sets the version, also from a variable", () => {
+    const title = (key: string) => `Environment "${key}": serverless environment version 1 is supported until 2027-03-12.`;
+    expect(shown("2027-02-10")).toEqual([
+      ["resources.jobs.nightly", "info", 20, title("default")],
+      ["resources.jobs.nightly", "info", 26, title("varied")],
+    ]);
+    expect(shown("2027-02-09")).toEqual([]);
+  });
+
+  test("a warning from the day itself, also for the older field name client and a for-each task's inner task", () => {
+    expect(shown("2027-03-12").map(([, severity, line]) => [severity, line])).toEqual([["warning", 20], ["warning", 26]]);
+    expect(shown("2027-11-21")[1]).toEqual([
+      "resources.jobs.nightly",
+      "warning",
+      23,
+      'Environment "looped": serverless environment version 2 may be past end of support. Databricks can remove it without notice.',
+    ]);
+  });
+
+  test("the fix names the newest version, and what happens after the date", () => {
+    const fix = (today: string) => findRuntimeSupportProblems(oneJob("1"), [], { today })[0]!.fixHint;
+    expect(fix("2027-03-01")).toBe(
+      "Move to a newer environment_version and test the job, as its Python and packages change. The newest is 6, supported until 2029-09-03. After 2027-03-12 Databricks no longer fixes this one and can remove it.",
+    );
+    expect(fix("2027-04-01")).toContain("Support ended on 2027-03-12. Jobs on it still run until Databricks removes it, and then fail.");
+  });
+
+  test("near miss (runtime_end_of_support): a version with time left, one not in the table, and an environment no task uses", () => {
+    const day = "2027-04-01";
+    expect(shown(day).map(([, , line]) => line)).not.toContain(32);
+    for (const quiet of ["2", "3", "6", "7", "11", "1.5", "constructor", "", undefined]) expect(findRuntimeSupportProblems(oneJob(quiet), [], { today: day })).toEqual([]);
+    expect(findRuntimeSupportProblems(oneJob("workspace-base-environments/databricks_ai_v4", "base_environment"), [], { today: day })).toEqual([]);
+    expect(findRuntimeSupportProblems(oneJob("${var.unknown}"), [], { today: day, resolve: () => undefined })).toEqual([]);
+    for (const old of ["1", 1, " 1 "]) expect(findRuntimeSupportProblems(oneJob(old), [], { today: day })).toHaveLength(1);
+  });
+
+  test("near miss (runtime_end_of_support): environment_version counts when both names are set", () => {
+    const both = { jobs: { j: { tasks: [{ task_key: "t", environment_key: "e" }], environments: [{ environment_key: "e", spec: { environment_version: "6", client: "1" } }] } } };
+    expect(findRuntimeSupportProblems(both, [], { today: "2027-04-01" })).toEqual([]);
+  });
+
+  test("near miss (runtime_end_of_support): a key the target writes again is not judged, as the CLI keeps both", () => {
+    const [job] = Object.values(oneJob("1").jobs);
+    const twice = { jobs: { j: { ...job, environments: [...job!.environments, { environment_key: "e", spec: { environment_version: "6" } }] } } };
+    expect(findRuntimeSupportProblems(twice, [], { today: "2027-04-01" })).toEqual([]);
+  });
+
+  test("the table's dates are real dates", () => {
+    for (const [version, date] of Object.entries(ENVIRONMENT_VERSIONS)) expect({ version, ok: !Number.isNaN(Date.parse(date)) }).toEqual({ version, ok: true });
   });
 });
 

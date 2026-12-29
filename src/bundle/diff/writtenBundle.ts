@@ -61,6 +61,8 @@ function canBe(written: unknown, value: unknown): boolean {
   if (typeof written === "string" && typeof value === "string") {
     return written === value || value.endsWith(posix.normalize(written).replace(/^(?:\.\.\/)+/, ""));
   }
+  // An empty entry or a plain value, where the other version has settings: not the same one (#1352).
+  if (typeof value === "object" && value !== null) return false;
   return String(written) === String(value);
 }
 

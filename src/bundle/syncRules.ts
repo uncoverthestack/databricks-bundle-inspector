@@ -521,12 +521,22 @@ export function bundleSyncRules(bundleRoot: string, bundle: ParsedBundleConfig, 
     if (!settings) continue;
     found = true;
     const folder = toPosix(relative(bundleRoot, dirname(file)));
-    include.push(...(settings.include ?? []).map((rule) => goJoin(folder, rule)));
-    exclude.push(...(settings.exclude ?? []).map((rule) => goJoin(folder, rule)));
-    paths.push(...(settings.paths ?? []).map((entry) => resolve(dirname(file), entry)));
+    include.push(...listAsRead(settings.include).map((rule) => goJoin(folder, rule)));
+    exclude.push(...listAsRead(settings.exclude).map((rule) => goJoin(folder, rule)));
+    paths.push(...listAsRead(settings.paths).map((entry) => resolve(dirname(file), entry)));
   }
   const effectivePaths = paths.length ? paths : bundle.sync?.paths;
   return { sync: found ? { include, exclude, ...(effectivePaths ? { paths: effectivePaths } : {}) } : bundle.sync ?? {}, needsTarget };
+}
+
+/**
+ * A list of `sync` as the CLI reads it from YAML, which can hold any value: something that isn't a
+ * list is left out, so is an entry that is empty, a list or a map, and a number or `true` becomes
+ * text. The CLI warns about what it leaves out (`bundle validate -o json`, CLI v1.34.0, #1351).
+ */
+function listAsRead(written: unknown): string[] {
+  if (!Array.isArray(written)) return [];
+  return written.filter((entry) => ["string", "number", "boolean"].includes(typeof entry)).map(String);
 }
 
 /** Go's `path.Join` then `Clean`: no trailing slash, and "." for nothing. */
@@ -546,7 +556,8 @@ export function syncExcludeOrigins(
   lineOf: (file: string, path: string) => number | undefined,
   target?: string,
 ): Record<string, SyncPatternOrigin[]> {
-  const origins: Record<string, SyncPatternOrigin[]> = {};
+  // A pattern can be named like something every object has, such as `constructor`.
+  const origins = new Map<string, SyncPatternOrigin[]>();
   for (const { file, doc } of files) {
     const folder = toPosix(relative(bundleRoot, dirname(file)));
     const shown = toPosix(relative(bundleRoot, file));
@@ -562,9 +573,11 @@ export function syncExcludeOrigins(
         if (typeof written !== "string") return;
         const pattern = goJoin(folder, written);
         const line = lineOf(file, `${path}.exclude[${index}]`);
-        (origins[pattern] ??= []).push({ written, file: shown, ...(line !== undefined ? { line } : {}) });
+        const places = origins.get(pattern) ?? [];
+        places.push({ written, file: shown, ...(line !== undefined ? { line } : {}) });
+        origins.set(pattern, places);
       });
     }
   }
-  return origins;
+  return Object.fromEntries(origins);
 }

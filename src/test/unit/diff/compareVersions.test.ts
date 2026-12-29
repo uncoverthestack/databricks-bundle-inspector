@@ -69,6 +69,17 @@ describe("what counts as a change", () => {
     expect(compare(libraries(numpy), libraries(numpy, numpy)).changes).toHaveLength(1);
   });
 
+  test("a list entry that is empty now, as while it is typed, and one that is a plain value (#1352)", () => {
+    const waits = (list: string) => job(`tasks:\n  - task_key: load\n  - task_key: go\n    depends_on: ${list}`);
+    expect(lines(compare(waits("[{ task_key: load }]"), waits("[null]")).changes)).toEqual(['~ tasks.[go].depends_on: [{"task_key":"load"}] > [null]']);
+    expect(() => compare(waits("[null]"), waits("[{ task_key: load }]"))).not.toThrow();
+    const libraries = (list: string) => job(`tasks: [{ task_key: t, libraries: ${list} }]`);
+    for (const now of ["[null]", "[0]", "[a.whl]", "[[a.whl]]"]) {
+      expect(lines(compare(libraries("[{ whl: a.whl }]"), libraries(now)).changes).join("\n")).toContain('tasks.[t].libraries: [{"whl":"a.whl"}] > ');
+      expect(() => compare(libraries(now), libraries("[{ whl: a.whl }]"))).not.toThrow();
+    }
+  });
+
   test("a schedule replaced by a trigger is one removed and one added, without a warning", () => {
     const { changes } = compare(job("schedule: { quartz_cron_expression: 0 0 1 * * ?, timezone_id: UTC }"), job("trigger: { periodic: { interval: 1, unit: DAYS } }"));
     expect(changes.map(({ change, path: parts, warning }) => [change, parts, warning])).toEqual([["removed", ["schedule"], undefined], ["added", ["trigger"], undefined]]);
