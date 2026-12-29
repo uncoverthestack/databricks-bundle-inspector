@@ -13,7 +13,7 @@ import { checkNotebookPath, notebookHeaderRuleFor } from "../../bundle/notebookF
 /**
  * Runs the CLI's own notebook check on every job task of the notebook-paths fixture and
  * fails when the inspector, using the rule it picks for this CLI version, disagrees. The
- * rule changed in v1.24.0; if a later release changes it again, CLI latest fails here.
+ * rule changed in v1.24.0; if a later release changes it again, the daily run (CLI latest) fails here.
  *
  * The CLI only checks paths against a real target, and CI has no login, so validate runs
  * against a small fake workspace on 127.0.0.1 that answers the calls it makes. Each task

@@ -4,6 +4,10 @@ name: Databricks CLI compatibility
 # (graph, labels and diagnostics with file locations) and the bundle schema
 # coverage check. The daily run catches a new CLI release changing its output
 # or adding task/resource types, without waiting for a code change.
+#
+# Pull requests and the merge queue run the release that docs/databricks-cli-facts.txt was made
+# from ("CLI recorded"), so a release that came out today never fails somebody's pull request
+# (#1349). The daily run and a run by hand use the newest one ("CLI latest").
 
 on:
   schedule:
@@ -33,8 +37,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # "latest" is resolved at run time. 0.299.x is the oldest supported line.
-        cli: ["latest", "0.299.2"]
+        # "latest" and "recorded" become a version at run time. 0.299.x is the oldest supported line.
+        # "CLI recorded" and "CLI 0.299.2" are required checks: renaming one means changing the ruleset too.
+        cli: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && fromJSON('["recorded", "0.299.2"]') || fromJSON('["latest", "0.299.2"]') }}
 
     steps:
       - name: Checkout
@@ -60,11 +65,27 @@ jobs:
           CLI_VERSION: ${{ matrix.cli }}
         run: |
           set -euo pipefail
-          if [ "$CLI_VERSION" = "latest" ]; then
+          recorded="$(sed -nE '1s/.*Databricks CLI v([0-9]+\.[0-9]+\.[0-9]+)\..*/\1/p' docs/databricks-cli-facts.txt)"
+          if [ -z "$recorded" ]; then
+            echo "::error::The first line of docs/databricks-cli-facts.txt names no Databricks CLI version."
+            exit 1
+          fi
+          if [ "$CLI_VERSION" = "recorded" ]; then
+            CLI_VERSION="$recorded"
+            echo "::notice title=Databricks CLI v${CLI_VERSION}::The release docs/databricks-cli-facts.txt was made from. The daily run tests the newest one."
+          elif [ "$CLI_VERSION" = "latest" ]; then
             # Follow the web redirect: the GitHub API is blocked for the databricks org
             # by an IP allow list, but release pages and downloads are public.
             latest_url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/databricks/cli/releases/latest)"
             CLI_VERSION="${latest_url##*/v}"
+            if [ "$CLI_VERSION" = "$recorded" ]; then
+              about="Databricks CLI v${CLI_VERSION} is the newest release, and the one pull requests are tested on."
+            else
+              about="Databricks CLI v${CLI_VERSION} is the newest release. Pull requests are tested on v${recorded}, so a failure here most likely comes from the new release."
+            fi
+            echo "::notice title=Databricks CLI v${CLI_VERSION}::${about}"
+            # The report job checks out no code, so it reads this.
+            echo "$about" > "$RUNNER_TEMP/cli-version.txt"
           fi
           echo "Installing Databricks CLI ${CLI_VERSION}"
           archive="databricks_cli_${CLI_VERSION}_linux_amd64.tar.gz"
@@ -80,6 +101,14 @@ jobs:
 
       - name: Show CLI version
         run: databricks --version
+
+      - name: Keep the version for the issue
+        if: github.event_name == 'schedule' && matrix.cli == 'latest'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cli-version
+          path: ${{ runner.temp }}/cli-version.txt
+          retention-days: 30
 
       - name: Semantic fixtures
         run: npm run test:semantic:cli:matrix
@@ -97,43 +126,19 @@ jobs:
         run: npm run test:notebook-rule:cli
 
       # Fixtures unit tests read in place of the CLI must match what the CLI produces.
-      # Older CLIs may shape output differently, so only the latest is compared.
+      # Older CLIs may shape output differently, so the oldest supported one isn't compared.
       - name: Recorded fixtures match the CLI
-        if: matrix.cli == 'latest'
+        if: matrix.cli != '0.299.2'
         run: npm run test:recorded-fixtures:cli
 
       # What a deploy does with every setting, against a fake workspace on 127.0.0.1. The Bundle
       # Changes tab warns from these answers. When a new release differs, the daily run fails
-      # with the lines that changed: `npm run cli-facts:update` writes them. A new release differs
-      # for everyone at once, so a pull request asks the release the record was made from.
+      # with the lines that changed: `npm run cli-facts:update` writes them.
       # Runs when an earlier step failed too: a release with new types can fail those first (#1207).
-      - name: Install the Databricks CLI the record was made from
-        id: recorded
-        if: ${{ !cancelled() && steps.cli.outcome == 'success' && matrix.cli == 'latest' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
-        run: |
-          set -euo pipefail
-          version="$(sed -nE '1s/.*Databricks CLI v([0-9]+\.[0-9]+\.[0-9]+)\..*/\1/p' docs/databricks-cli-facts.txt)"
-          if [ -z "$version" ]; then
-            echo "The first line of docs/databricks-cli-facts.txt names no Databricks CLI version."
-            exit 1
-          fi
-          archive="databricks_cli_${version}_linux_amd64.tar.gz"
-          base="https://github.com/databricks/cli/releases/download/v${version}"
-          workdir="$RUNNER_TEMP/databricks-cli-recorded"
-          mkdir -p "$workdir"
-          cd "$workdir"
-          curl -fsSLO "$base/$archive"
-          curl -fsSLO "$base/databricks_cli_${version}_SHA256SUMS"
-          grep " ${archive}\$" "databricks_cli_${version}_SHA256SUMS" | sha256sum --check -
-          tar -xzf "$archive" databricks
-          echo "command=$workdir/databricks" >> "$GITHUB_OUTPUT"
-
       - name: What a deploy does with every setting
         id: facts
-        if: ${{ !cancelled() && steps.cli.outcome == 'success' && steps.recorded.outcome != 'failure' && matrix.cli == 'latest' }}
+        if: ${{ !cancelled() && steps.cli.outcome == 'success' && matrix.cli != '0.299.2' }}
         env:
-          # Empty in the daily run and by hand: the latest release, installed above.
-          SEMANTIC_CLI_COMMAND: ${{ steps.recorded.outputs.command }}
           CLI_FACTS_CHANGES: ${{ runner.temp }}/cli-facts-changes.txt
         run: npm run test:cli-facts
 
@@ -178,6 +183,10 @@ jobs:
           title="The daily run on the latest Databricks CLI failed"
           body="$RUNNER_TEMP/body.md"
           {
+            if gh run download "$RUN_ID" --repo "$REPO" --name cli-version --dir "$RUNNER_TEMP/version"; then
+              cat "$RUNNER_TEMP/version/cli-version.txt"
+              echo
+            fi
             echo "What failed, by Databricks CLI version:"
             echo
             gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --jq '.jobs[] | select(.conclusion == "failure") | "- \(.name): \([.steps[] | select(.conclusion == "failure") | .name] | join(", "))"'
