@@ -17,6 +17,8 @@ const LOCATION_RE = /^\s+in (.+):(\d+):(\d+)$/;
 const FAILED_LOAD_YAML_LOC_RE = /^failed to load (.+?): yaml \((.+?):(\d+):(\d+)\):/;
 const FAILED_LOAD_YAML_LINE_RE = /^failed to load (.+?): yaml: line (\d+):/;
 const FAILED_LOAD_YAML_UNMARSHAL_RE = /^failed to load (.+?): yaml: unmarshal errors:/;
+/** The one message that ends with its place, with no `in` line of its own (bundle/config/mutator/environments_compat.go, #1358). */
+const ENVIRONMENTS_AND_TARGETS_RE = /^(both 'environments' and 'targets' are specified; only 'targets' should be used): (.+):(\d+):(\d+)$/;
 const DETAIL_LINE_RE = /^\s+line (\d+):/;
 /** `define a single job in a file with the .job.yml extension.` (bundle/config/loader/process_include.go) */
 const SINGLE_RESOURCE_RE = /^define a single (.+) in a file with the \.(\w+)\.ya?ml extension\.$/;
@@ -127,7 +129,13 @@ export function parseBundleDiagnostics(
     const diagnostic: BundleDiagnostic = { severity, message };
 
     const yamlLocMatch = FAILED_LOAD_YAML_LOC_RE.exec(message);
-    if (yamlLocMatch?.[2] !== undefined) {
+    const bothMatch = ENVIRONMENTS_AND_TARGETS_RE.exec(message);
+    if (bothMatch?.[1] !== undefined && bothMatch[2] !== undefined) {
+      diagnostic.message = bothMatch[1];
+      diagnostic.path = bothMatch[2];
+      diagnostic.line = parseInt(bothMatch[3] ?? "0", 10);
+      diagnostic.column = parseInt(bothMatch[4] ?? "0", 10);
+    } else if (yamlLocMatch?.[2] !== undefined) {
       diagnostic.path = yamlLocMatch[2];
       diagnostic.line = parseInt(yamlLocMatch[3] ?? "0", 10);
       diagnostic.column = parseInt(yamlLocMatch[4] ?? "0", 10);
