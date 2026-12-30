@@ -19,9 +19,25 @@ describe("a schedule Databricks refuses (#1432)", () => {
     ["0 8 * * 0", "0 0 8 ? * SUN"],
     ["0 8 * * 7", "0 0 8 ? * SUN"],
     ["0 8 * 1-3 mon,Wed,FRI", "0 0 8 ? 1-3 MON,WED,FRI"],
+    ["0 8 * * 0-2", "0 0 8 ? * SUN-TUE"],
+    // Past the end of Quartz's week, which is Saturday (#1438).
+    ["0 8 * * 5-7", "0 0 8 ? * FRI,SAT,SUN"],
+    ["0 8 * * 6-7", "0 0 8 ? * SAT,SUN"],
+    ["0 8 * * fri-mon", "0 0 8 ? * FRI,SAT,SUN,MON"],
+    ["0 8 * * 1-3,6-7", "0 0 8 ? * MON-WED,SAT,SUN"],
+    // Every day: `SUN-SUN` is accepted too, and is only Sunday.
+    ["0 8 * * 0-7", "0 0 8 * * ?"],
+    ["0 8 * * 1-7", "0 0 8 * * ?"],
+    ["0 8 * * 0-6", "0 0 8 * * ?"],
+    // The highest step each part has.
+    ["*/59 * * * *", "0 */59 * * * ?"],
+    ["0 */23 * * *", "0 0 */23 * * ?"],
+    ["0 8 */31 */12 *", "0 0 8 */31 */12 ?"],
     ["0 0 8 * * *", "0 0 8 * * ?"],
     ["0 0 8 1 * *", "0 0 8 1 * ?"],
     ["0 0 8 * * MON", "0 0 8 ? * MON"],
+    ["0 0/15 8-17 * * mon-fri", "0 0/15 8-17 ? * MON-FRI"],
+    ["0 0 8 * * FRI-SUN", "0 0 8 ? * FRI,SAT,SUN"],
     ["0 0 8 ? * ?", "0 0 8 * * ?"],
     ["0 0 8 * * * 2027", "0 0 8 * * ? 2027"],
   ])("%s: write %s", (cron, suggestion) => {
@@ -41,6 +57,19 @@ describe("a schedule Databricks refuses (#1432)", () => {
     ["0 8 * * */2", "has 5 parts, not 6 or 7"],
     ["0 8 * * abc", "has 5 parts, not 6 or 7"],
     ["H 8 * * *", "has 5 parts, not 6 or 7"],
+    // Quartz reads 1-5 as Sunday to Thursday, and refuses 0 (#1438).
+    ["0 0 8 * * 1-5", 'has no "?" for the day of month or the day of week'],
+    ["0 0 8 * * 0", 'has no "?" for the day of month or the day of week'],
+    ["0 0 8 * * abc", 'has no "?" for the day of month or the day of week'],
+    // Refused with a "?" as well: Quartz doesn't have these numbers or steps.
+    ["*/60 * * * *", "has 5 parts, not 6 or 7"],
+    ["0 */24 * * *", "has 5 parts, not 6 or 7"],
+    ["0 24 * * *", "has 5 parts, not 6 or 7"],
+    ["60 8 * * *", "has 5 parts, not 6 or 7"],
+    ["0 8 0 * *", "has 5 parts, not 6 or 7"],
+    ["0 8 1 13 *", "has 5 parts, not 6 or 7"],
+    ["*/0 * * * *", "has 5 parts, not 6 or 7"],
+    ["0 0 24 * * *", 'has no "?" for the day of month or the day of week'],
   ])("%s: %s, with nothing suggested", (cron, what) => {
     expect(scheduleProblem(cron)).toEqual({ what });
   });
