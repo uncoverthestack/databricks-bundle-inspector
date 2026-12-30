@@ -16,7 +16,11 @@ const YAML_PATH_RE = /^\s+at (\S+)$/;
 const LOCATION_RE = /^\s+in (.+):(\d+):(\d+)$/;
 const FAILED_LOAD_YAML_LOC_RE = /^failed to load (.+?): yaml \((.+?):(\d+):(\d+)\):/;
 const FAILED_LOAD_YAML_LINE_RE = /^failed to load (.+?): yaml: line (\d+):/;
-const FAILED_LOAD_YAML_UNMARSHAL_RE = /^failed to load (.+?): yaml: unmarshal errors:/;
+/**
+ * A YAML error with no line of its own, such as `invalid leading UTF-8 octet` for a file saved as
+ * Windows-1252 (#1423), or `unmarshal errors:`, whose lines come below it.
+ */
+const FAILED_LOAD_YAML_RE = /^failed to load (.+?): yaml: /;
 /** The one message that ends with its place, with no `in` line of its own (bundle/config/mutator/environments_compat.go, #1358). */
 const ENVIRONMENTS_AND_TARGETS_RE = /^(both 'environments' and 'targets' are specified; only 'targets' should be used): (.+):(\d+):(\d+)$/;
 /** Where the CLI prints a diagnostic's config path or first place, after its whole text (libs/cmdio/render.go). */
@@ -185,10 +189,8 @@ export function parseBundleDiagnostics(
         diagnostic.path = yamlLineMatch[1];
         diagnostic.line = parseInt(yamlLineMatch[2] ?? "0", 10);
       } else {
-        const yamlUnmarshalMatch = FAILED_LOAD_YAML_UNMARSHAL_RE.exec(message);
-        if (yamlUnmarshalMatch?.[1] !== undefined) {
-          diagnostic.path = yamlUnmarshalMatch[1];
-        }
+        const yamlFile = FAILED_LOAD_YAML_RE.exec(message)?.[1];
+        if (yamlFile !== undefined) diagnostic.path = yamlFile;
       }
     }
 
