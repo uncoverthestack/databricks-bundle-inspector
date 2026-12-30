@@ -45,7 +45,7 @@ export function oncePerNotebookLine(issues: readonly InspectorIssue[]): ListedFi
       listed.push(issue);
       continue;
     }
-    const { taskId: _taskId, taskHint: _taskHint, taskName, tasks, ...first } = listed[at]!;
+    const { taskId: _taskId, taskName, tasks, ...first } = listed[at]!;
     const names = tasks ?? (taskName ? [taskName] : []);
     const all = issue.taskName ? [...names, issue.taskName] : names;
     // A pipeline has no task to name.

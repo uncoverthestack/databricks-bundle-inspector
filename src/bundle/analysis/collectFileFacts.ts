@@ -144,7 +144,7 @@ export async function collectFileFacts(
 
     const runsUnknown = widgetUsage?.hasUnresolvedRuns === true;
     const localImports = (referenceType === "notebook" || referenceType === "python_script") && !runsUnknown
-      ? await findLocalImports(resolvedPath, includedSecrets.map(({ file }) => file))
+      ? await findLocalImports(resolvedPath)
         .catch(() => { failed(resolvedPath, "imports"); return undefined; })
       : undefined;
 

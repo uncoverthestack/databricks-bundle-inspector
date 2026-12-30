@@ -18,6 +18,21 @@ The Databricks CLI never reads notebook or SQL code, and `bundle validate` and `
 | `validate` | the CLI's own validate stops, with a real target | Lower: shown before a target is picked |
 | `advice`, `coverage`, `cli` | nothing fails | Lowest, apart from security (for example a runtime past end of support) |
 
+## Keep it bounded
+
+The inspector is not a Python linter or parser. It answers questions about the bundle, and reads code only for what a bundle question needs, such as which file a notebook imports.
+
+Before you add or widen a check, ask: **can the answer come from a closed set, or from a plain yes or no?**
+
+| | Example | What to do |
+|---|---|---|
+| Bounded | Is this file deployed? Is this task key in the job? Is this value one Databricks accepts? | Check it |
+| No end in sight | Where else could this module come from? What does this code do? | Leave it out, or say what is known in a note |
+
+Two signs that a check has no end: it keeps a list that must grow to stay right, and each fix adds another special case. Stop there and go back to the bounded question. Imports of local files are the example ([#1435](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/1435)). "Is the file deployed?" is bounded. "Can the run get the module another way?" took lists of packages, cluster settings and harmless code, and was still wrong three times. Now the note gives the first answer and leaves the second to the reader.
+
+When a check does need a list, a missing entry must lead to silence or a note, never to a wrong warning.
+
 ## When a check misses or misfires
 
 The inspector warns about common mistakes. It does not judge whether code is valid. Ask in order:
