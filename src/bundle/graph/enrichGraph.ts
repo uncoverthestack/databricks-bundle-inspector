@@ -266,7 +266,7 @@ async function localImportsOf(pipeline: BundleGraphNode, sources: PipelineSource
   const root = typeof rootPath === "string" ? resolve(dirname(pipeline.sourceFile!), rootPath) : undefined;
   const found = await Promise.all(sources.files
     .filter((file) => [".py", ".ipynb"].includes(extname(file).toLowerCase()))
-    .map((file) => findLocalImports(file, [], root).catch(() => { failed(file); return undefined; })));
+    .map((file) => findLocalImports(file, root).catch(() => { failed(file); return undefined; })));
   return found.filter((imports) => imports !== undefined);
 }
 

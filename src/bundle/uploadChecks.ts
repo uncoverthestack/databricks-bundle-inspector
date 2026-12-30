@@ -59,19 +59,20 @@ function uncommittedNote(exclusion: Extract<SyncExclusion, { rule: "gitignore" }
   return exclusion.source ? " That file isn't committed, so a deploy from another computer may upload it." : "";
 }
 
-/** Which of the bundle's rules leaves a file out, as part of a sentence: `sync.exclude leaves "src/helpers.py" out of the deploy`. */
-export function leftOutWords(filePath: string, exclusion: SyncExclusion, bundleRoot: string): string {
+/** That a file isn't deployed, and why: `"src/helpers.py" isn't deployed: sync.exclude leaves it out`. */
+export function notDeployedWords(filePath: string, exclusion: SyncExclusion, bundleRoot: string): string {
+  const isNotDeployed = `"${filePath}" isn't deployed:`;
   switch (exclusion.rule) {
     case "gitignore":
-      return `${ignoreFileLabel(exclusion, bundleRoot)}${exclusion.source ? " on this computer" : ""} leaves "${filePath}" out of the deploy`;
+      return `${isNotDeployed} ${ignoreFileLabel(exclusion, bundleRoot)}${exclusion.source ? " on this computer" : ""} leaves it out`;
     case "sync_exclude":
-      return `sync.exclude leaves "${filePath}" out of the deploy`;
+      return `${isNotDeployed} sync.exclude leaves it out`;
     case "sync_paths":
-      return `sync.paths leaves "${filePath}" out of the deploy`;
+      return `${isNotDeployed} sync.paths leaves it out`;
     case "symlink":
-      return `the deploy leaves out "${filePath}", as it is ${exclusion.folder ? "in a folder that is a link" : "a link"}`;
+      return `${isNotDeployed} it is ${exclusion.folder ? "in a folder that is a link" : "a link"}`;
     default:
-      return `the deploy leaves out "${filePath}", as it is in .databricks or .git`;
+      return `${isNotDeployed} it is in .databricks or .git`;
   }
 }
 
