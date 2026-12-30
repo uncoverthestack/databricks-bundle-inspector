@@ -48,6 +48,36 @@ describe("what targets add to a job, with no target picked (#1291)", () => {
     ]);
   });
 
+  // Deployed and run twice with a mutator that adds a parameter, an environment and a task, and
+  // refused without it (CLI v1.34.0, serverless, 2026-12-30, #1385).
+  describe("a bundle whose Python mutators can change its jobs", () => {
+    const withMutators = (section: object) => (config: ParsedBundleConfig) => {
+      config.targets = { dev: {}, prod: {} } as unknown as NonNullable<ParsedBundleConfig["targets"]>;
+      Object.assign(config, section);
+    };
+    test.each([
+      ["python", { python: { mutators: ["mutators:add"] } }],
+      ["experimental.python", { experimental: { python: { mutators: ["mutators:add"] } } }],
+    ])("%s: one note per job in place of the names its YAML lacks, and a missing file stays", async (_where, section) => {
+      const data = recorded();
+      withMutators(section)(data);
+      for (const found of [await inspectorFindings({ ok: true, data }, ROOT), await inspectorFindingsAt({ ok: true, data }, ROOT, data, "dev")]) {
+        const about = found.issues.filter(({ taskId, resourceId }) => (taskId ?? resourceId ?? "").startsWith("resources.jobs.ok_supplied")).filter(({ kind }) => kind !== "unused_parameter");
+        expect(about.map(({ kind, severity }) => `${severity} ${kind}`).sort()).toEqual(["error missing_file", "info check_incomplete"]);
+        const note = about.find(({ kind }) => kind === "check_incomplete")!;
+        expect(note.title).toBe('Not checked: some names in job "ok_supplied" may come from this bundle\'s Python mutators, which the inspector doesn\'t run.');
+        expect(note.fixHint).toMatch(/^Make sure a mutator adds what the YAML doesn't have, used in (?:[\w./]+:\d+, )+[\w./]+:\d+\.$/);
+        expect(note.file && note.line).toBeTruthy();
+      }
+    });
+
+    test("near miss (check_incomplete): Python that only adds resources, or an empty list, changes nothing", async () => {
+      const without = await findings(withMutators({}));
+      expect(await findings(withMutators({ python: { resources: ["resources:load"], mutators: [] } }))).toEqual(without);
+      expect(without).toContain("ok_supplied.tasks.load unknown_job_parameter");
+    });
+  });
+
   test("every finding stays when the bundle's files can't be read again", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "dbi-supplied-"));
     try {
