@@ -973,14 +973,15 @@ const EXPRESSION_START_KEYWORDS = new Set([
 
 /** Words of the list above that are also ordinary column names: a value follows them only in a clause (`LOCATION :path`), never where an expression starts. */
 const KEYWORD_COLUMNS = new Set(["COMMENT", "DATE", "LOCATION", "OPTIONS", "TIMESTAMP", "TIMESTAMP_NTZ"]);
-/** What a column name can stand right after. `SET` isn't here: in `ALTER TABLE t SET LOCATION :path` the name is a parameter. */
+/** Words a column name was tested right after. `SET` isn't here: in `ALTER TABLE t SET LOCATION :path` the name is a parameter. */
 const BEFORE_COLUMN = new Set(["AND", "BY", "DISTINCT", "ELSE", "SELECT", "THEN", "WHEN", "WHERE"]);
 
 /**
  * Whether a keyword is a column here, so the `:` after it is a JSON path (#1382): any of them
- * after a dot (`e.location:city`), and the ones in {@link KEYWORD_COLUMNS} where an expression
- * starts (`SELECT location:city`). Checked on a serverless SQL warehouse, 2026-12-30: all 57
- * keywords after a dot, and those six in each of these places.
+ * after a dot (`e.location:city`), and the ones in {@link KEYWORD_COLUMNS} right after a word or
+ * sign on the lists here (`SELECT location:city`). Checked on a serverless SQL warehouse,
+ * 2026-12-30: all 57 keywords after a dot, and those six in each of these places. Other places,
+ * such as after `OR`, weren't tested, so a parameter is still read there.
  */
 function isKeywordColumn(tokens: readonly SqlToken[], index: number): boolean {
   const token = tokens[index];
