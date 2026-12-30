@@ -35,7 +35,7 @@ describe("unresolved variables outside tasks", () => {
       typo_in_default: lineOf("databricks.yml", "${var.typo_in_default}"),
       'typo_in_prod_tag (target "prod")': lineOf("databricks.yml", "${var.typo_in_prod_tag}"),
       'regins is given a value but isn\'t defined (targets "prod", "staging")': lineOf("databricks.yml", "[us-west-2]"),
-      'typo_in_anchor (targets "dev", "staging")': "databricks.yml:44",
+      'typo_in_anchor (targets "dev", "staging")': lineOf("databricks.yml", "${var.typo_in_anchor}"),
       'ownr (targets "dev", "staging")': lineOf(yml, "${var.ownr}"),
       'owner (its value uses typo_in_prod, which has no value) (target "prod")': lineOf(yml, "${var.owner}"),
       "passes_it_on (its value uses only_here, which has no value)": lineOf(yml, "${var.passes_it_on}"),

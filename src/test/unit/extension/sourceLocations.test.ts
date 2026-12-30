@@ -109,3 +109,45 @@ describe("parseYamlLocations follows << merge keys (#467)", () => {
   });
 });
 
+describe("parseYamlLocations follows aliases (#1422)", () => {
+  const FILE = "/bundle/databricks.yml";
+  const at = (yaml: string[], path: string) => parseYamlLocations(FILE, yaml.join("\n")).get(path)?.line;
+
+  test("what is in the map or list is on its line in the anchor, and the setting itself where the alias is", () => {
+    const yaml = [
+      "x-params: &params", //                               1
+      "  region: eu", //                                    2
+      "x-libs: &libs", //                                   3
+      "  - whl: ./dist/a.whl", //                           4
+      "x-tasks: &tasks", //                                 5
+      "  - task_key: t1", //                                6
+      "    libraries: *libs", //                            7
+      "    notebook_task:", //                              8
+      "      base_parameters: *params", //                  9
+      "resources:", //                                      10
+      "  jobs:", //                                         11
+      "    j:", //                                          12
+      "      tasks: *tasks", //                             13
+    ];
+    const task = "resources.jobs.j.tasks[0]";
+    expect(at(yaml, "resources.jobs.j.tasks")).toBe(13);
+    expect(at(yaml, `${task}.task_key`)).toBe(6);
+    expect(at(yaml, `${task}.libraries`)).toBe(7);
+    expect(at(yaml, `${task}.libraries[0].whl`)).toBe(4);
+    expect(at(yaml, `${task}.notebook_task.base_parameters.region`)).toBe(2);
+  });
+
+  test("an alias for one value stays where it is written, as before", () => {
+    expect(at(["x: &path ./a.py", "resources:", "  y: *path"], "resources.y")).toBe(3);
+  });
+
+  test("one that leads to itself, or nowhere, stops", () => {
+    expect(at(["a: &a", "  b: *a", "  c: 1"], "a.c")).toBe(3);
+    expect(() => parseYamlLocations(FILE, "resources:\n  x: *missing\n")).not.toThrow();
+  });
+
+  test("a few lines that stand for billions of values don't hang", () => {
+    const yaml = ["a0: &a0 [1, 1]", ...Array.from({ length: 30 }, (_, i) => `a${i + 1}: &a${i + 1} [*a${i}, *a${i}]`), "z: here"];
+    expect(at(yaml, "z")).toBe(32);
+  }, 5_000);
+});

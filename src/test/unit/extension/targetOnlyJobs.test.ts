@@ -72,9 +72,13 @@ describe("jobs only a target writes, with no target picked", () => {
     expect(lineOf(yaml, ["complex", "literal"])).toBe(5);
   });
 
-  test("when no target writes the job's key, the first target's line is used", () => {
+  test("when every target takes the job by alias, the line is where it is written (#1422)", () => {
     const yaml = "shared: &r\n  jobs:\n    nightly:\n      name: n\ntargets:\n  dev:\n    resources: *r\n";
-    expect(lineOf(yaml, ["dev"])).toBe(6);
+    expect(lineOf(yaml, ["dev"])).toBe(3);
+  });
+
+  test("when no line is known for the job's key, the first target's line is used", () => {
+    expect(lineOf("targets:\n  dev:\n    mode: development\n", ["dev"])).toBe(2);
   });
 
   test("three targets are listed in full", () => {
