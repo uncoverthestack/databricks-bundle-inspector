@@ -51,6 +51,7 @@ import { findUnresolvedSettingVariables, type UnresolvedSettingVariable } from "
 import { findUnfilledReferences, type UnfilledReference } from "../referenceBrackets.js";
 import { findMissingResourceReferences, type MissingResourceReference } from "../missingResources.js";
 import { findRejectedSettings, resourcesWithJudgedName, type RejectedSetting } from "../rejectedSettings.js";
+import { findScheduleProblems } from "../scheduleChecks.js";
 import { findLakebaseEndpointProblems, type LakebaseEndpointFinding } from "../lakebaseEndpointChecks.js";
 import { checkAlertEmptyResults, type AlertEmptyResultFinding } from "../alertEmptyResultChecks.js";
 import { checkedParts } from "../checkedParts.js";
@@ -1968,7 +1969,7 @@ async function buildBundleGraph(
     // The CLI's own output, before the paths are mapped back to local files.
     targetCheckFindings: findTargetCheckProblems(cliOutput, sourceFiles, options.cliVersion),
     resourceKeyFindings: findResourceKeyProblems(cliOutput, sourceFiles, options.cliVersion),
-    rejectedSettings: findRejectedSettings(cliOutput, sourceFiles, activeTarget),
+    rejectedSettings: [...findRejectedSettings(cliOutput, sourceFiles, activeTarget), ...findScheduleProblems(cliOutput, sourceFiles, activeTarget)],
     lakebaseEndpointFindings: findLakebaseEndpointProblems(cliOutput, sourceFiles, activeTarget),
     alertEmptyResultFindings: alertEmptyResults.findings,
     unresolvedSettingVariables: findUnresolvedSettingVariables(cliOutput, sourceFiles, activeTarget, options.cliVersion),

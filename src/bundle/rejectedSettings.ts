@@ -21,7 +21,7 @@ import { resolveExpressionForTarget } from "./targetResolution.js";
 export interface RejectedSetting {
   kind: Extract<InspectorIssueKind,
     "invalid_app_name" | "invalid_schema_name" | "invalid_volume_name" | "pipeline_schema_and_target" | "serverless_pipeline_clusters"
-    | "serverless_pipeline_edition">;
+    | "serverless_pipeline_edition" | "invalid_schedule">;
   /** `resources.<group>.<key>`. */
   resourceId: string;
   field: string;
