@@ -12,6 +12,7 @@
 import { statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { firstOtherCode } from "./code/codeBeforeImport.js";
 import { changesImportPath } from "./code/importPath.js";
 import { pythonFacts } from "./code/pythonFacts.js";
 import { sourceLineAt, viewsFor } from "./taskFileDetections.js";
@@ -22,6 +23,8 @@ export interface LocalImport {
   file: string;
   line: number;
   needs: LocalImportNeed[];
+  /** Code that ran before it may have brought the module: see codeBeforeImport.ts. */
+  afterOtherCode?: true;
 }
 
 /** A module's own file, or a package's folder, which is there when any file in it is. */
@@ -60,6 +63,7 @@ const PIP_LINE = /^\s*(?:# MAGIC\s+)?%\s*(?:uv\s+)?pip3?\s+install\s+(.*)$/gm;
 /** What a module may come from when its name isn't known. */
 export const SOMETHING_INSTALLED = "something the run installs";
 export const ANOTHER_PLACE = "another folder or file";
+export const CODE_BEFORE = "code that runs before the import";
 
 /**
  * A dependency in words: a package without its version, or a file without its folder. Anything
@@ -140,7 +144,8 @@ async function findModule(base: string, parts: readonly string[], names: readonl
 }
 
 /**
- * The local modules a notebook or Python file imports, at any depth. `undefined` when there are none.
+ * The local modules a notebook or Python file imports, at any depth, in the order Python loads
+ * them. `undefined` when there are none.
  *
  * @param alsoRuns Notebooks it loads with `%run`, which may change that too.
  * @param rootPath A pipeline's `root_path`, where its modules may be as well.
@@ -149,41 +154,63 @@ export async function findLocalImports(taskFile: string, alsoRuns: readonly stri
   const roots = [...new Set([path.dirname(path.resolve(taskFile)), ...(rootPath ? [path.resolve(rootPath)] : [])])];
   const imports: LocalImport[] = [];
   const otherSources: string[] = [];
-  for (const file of alsoRuns) otherSources.push(...sourcesIn(await readFile(file, "utf8")));
-  const seen = new Set([path.resolve(taskFile)]);
-  let level = [path.resolve(taskFile)];
-  while (level.length > 0) {
-    const next: string[] = [];
-    for (const file of level) {
-      const text = await readFile(file, "utf8");
-      const views = viewsFor(file, text);
-      otherSources.push(...sourcesIn(views.document), ...(views.runsOtherNotebooks && alsoRuns.length === 0 ? [ANOTHER_PLACE] : []));
-      for (const { module, names, start } of (await pythonFacts(views.python)).topImports ?? []) {
-        const dots = /^\.*/.exec(module)![0].length;
-        const parts = module.slice(dots).split(".").filter(Boolean);
-        // A relative import works only inside a package, so never in a folder Python looks in.
-        if (dots > 0 && roots.includes(path.dirname(file))) continue;
-        if (dots === 0 && STANDARD_LIBRARY.has(parts[0]!)) continue;
-        const bases = dots === 0 ? roots : [path.resolve(path.dirname(file), ...Array.from({ length: dots - 1 }, () => ".."))];
-        const places = await Promise.all(bases
-          .filter((base) => roots.some((root) => base === root || base.startsWith(root + path.sep)))
-          .map((base) => findModule(base, parts, names)));
-        const [local, another] = places.filter((place) => place !== undefined);
-        // Found in two folders: one may do when the other isn't uploaded.
-        if (!local || another) continue;
-        // A file with the notebook header can't be imported, uploaded or not.
-        const texts = await Promise.all(local.runs.map((run) => readFile(run, "utf8")));
-        if (texts.some((run) => /^\s*# Databricks notebook source/.test(run))) continue;
-        imports.push({ file, line: sourceLineAt(views, start), needs: local.needs });
-        for (const run of local.runs) {
-          if (seen.has(run)) continue;
-          seen.add(run);
-          next.push(run);
-        }
-        if (seen.size > MAX_MODULES) return undefined;
+  const main = path.resolve(taskFile);
+  const seen = new Set([main]);
+  /** Whether code that may bring a module has run by now. */
+  let otherCodeRan = false;
+
+  const isLocal = (module: string) => {
+    const top = module.split(".")[0]!;
+    return top === "" || (!STANDARD_LIBRARY.has(top) && roots.some((root) => isFile(path.join(root, `${top}.py`)) || isFolder(path.join(root, top))));
+  };
+  const otherCodeIn = (file: string, text: string) => {
+    const views = viewsFor(file, text);
+    return firstOtherCode(views.document, views.python, isLocal);
+  };
+
+  /** Reads one file as Python runs it, each module it loads at its import. `false` when there are too many. */
+  const visit = async (file: string): Promise<boolean> => {
+    const text = await readFile(file, "utf8");
+    const views = viewsFor(file, text);
+    otherSources.push(...sourcesIn(views.document), ...(views.runsOtherNotebooks && alsoRuns.length === 0 ? [ANOTHER_PLACE] : []));
+    let otherCode: Promise<number | undefined> | undefined;
+    for (const { module, names, start } of (await pythonFacts(views.python)).topImports ?? []) {
+      const dots = /^\.*/.exec(module)![0].length;
+      const parts = module.slice(dots).split(".").filter(Boolean);
+      // A relative import works only inside a package, so never in a folder Python looks in.
+      if (dots > 0 && roots.includes(path.dirname(file))) continue;
+      if (dots === 0 && STANDARD_LIBRARY.has(parts[0]!)) continue;
+      const bases = dots === 0 ? roots : [path.resolve(path.dirname(file), ...Array.from({ length: dots - 1 }, () => ".."))];
+      const places = await Promise.all(bases
+        .filter((base) => roots.some((root) => base === root || base.startsWith(root + path.sep)))
+        .map((base) => findModule(base, parts, names)));
+      const [local, another] = places.filter((place) => place !== undefined);
+      // Found in two folders: one may do when the other isn't uploaded.
+      if (another) otherCodeRan = true;
+      if (!local || another) continue;
+      // A file with the notebook header can't be imported, uploaded or not.
+      const texts = await Promise.all(local.runs.map((run) => readFile(run, "utf8")));
+      if (texts.some((run) => /^\s*# Databricks notebook source/.test(run))) continue;
+      otherCodeRan ||= ((await (otherCode ??= otherCodeIn(file, text))) ?? Infinity) < start;
+      imports.push({ file, line: sourceLineAt(views, start), needs: local.needs, ...(otherCodeRan ? { afterOtherCode: true as const } : {}) });
+      for (const run of local.runs) {
+        if (seen.has(run)) continue;
+        seen.add(run);
+        if (seen.size > MAX_MODULES || !(await visit(run))) return false;
       }
     }
-    level = next;
+    // All of a module runs before what follows its import.
+    if (file !== main) otherCodeRan ||= (await (otherCode ?? otherCodeIn(file, text))) !== undefined;
+    return true;
+  };
+
+  for (const file of alsoRuns) {
+    const text = await readFile(file, "utf8");
+    otherSources.push(...sourcesIn(text));
+    // The modules it loads aren't followed.
+    otherCodeRan ||= (await otherCodeIn(file, text)) !== undefined ||
+      ((await pythonFacts(viewsFor(file, text).python)).topImports ?? []).some(({ module }) => isLocal(module));
   }
+  if (!(await visit(main))) return undefined;
   return imports.length > 0 ? { imports, otherSources, modules: [...seen].slice(1) } : undefined;
 }
