@@ -121,6 +121,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "variable_in_auth_field",
   "variable_in_bundle_name",
   "bundle_reference_not_filled_in",
+  "resource_reference_not_found",
   "invalid_engine",
   "terraform_engine_removed",
   "terraform_setting_has_no_effect",

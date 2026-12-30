@@ -1421,6 +1421,8 @@ function buildInspectorIssuesIndexed(
   // With a target the CLI runs these checks itself and reports its own errors (#389).
   if (!targetName) issues.push(...targetCheckIssues(graph, bundleRoot));
 
+  issues.push(...missingResourceIssues(graph));
+
   addUnfilledReferences(issues, graph);
 
   // Names in findings come from the bundle: a hidden direction character must not make one
@@ -1431,6 +1433,28 @@ function buildInspectorIssuesIndexed(
     ...(issue.detail !== undefined ? { detail: withVisibleDirectionControls(issue.detail) } : {}),
     ...(issue.fixHint !== undefined ? { fixHint: withVisibleDirectionControls(issue.fixHint) } : {}),
   }));
+}
+
+/** References to a resource the bundle doesn't have (#1431). See missingResources.ts. */
+function missingResourceIssues(graph: BundleGraph): InspectorIssue[] {
+  return (graph.missingResourceReferences ?? []).map(({ reference, names, suggestion, yamlPath, resourceId, taskId, targets, location, fromVariable }) => {
+    const task = taskId !== undefined ? graph.nodes.find(({ id }) => id === taskId) : undefined;
+    const where = targets.length === 0 ? "this bundle doesn't have" : `that target${targets.length === 1 ? "" : "s"} ${targets.map((target) => `"${target}"`).join(" and ")} ${targets.length === 1 ? "doesn't" : "don't"} have`;
+    // A type that doesn't exist, such as `resources.pipeline`, can't be added.
+    const wrongType = suggestion !== undefined && !suggestion.startsWith(`\${${names.split(".", 2).join(".")}.`);
+    const inVariable = fromVariable ? " in the variable's value" : "";
+    return {
+      id: `missing-resource:${yamlPath}:${reference}`,
+      severity: "error",
+      kind: "resource_reference_not_found",
+      title: `${reference} names a resource ${where}, so deploy may fail.${suggestion ? ` Did you mean ${suggestion}?` : ""}`,
+      fixHint: `${wrongType ? `Change it to ${suggestion}${inVariable}.` : `${suggestion ? `Change it to ${suggestion}${inVariable} if you meant that one` : `Use a resource the bundle has${inVariable}`}, or add ${names} to the bundle.`} Deploy stops because it "is not defined in the bundle configuration".`,
+      ...(suggestion && !fromVariable ? { fix: replacementFix(reference, suggestion) } : {}),
+      ...(task ? { taskId: task.id, taskName: task.displayName } : { resourceId }),
+      yamlPath,
+      ...issueLocation(location.file, location.line, location.column),
+    };
+  });
 }
 
 /**

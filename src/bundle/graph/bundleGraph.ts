@@ -49,6 +49,7 @@ import type { NotebookHeaderRule } from "../notebookFiles.js";
 import { findTargetCheckProblems, type TargetCheckFinding } from "../targetChecks.js";
 import { findUnresolvedSettingVariables, type UnresolvedSettingVariable } from "../settingVariables.js";
 import { findUnfilledReferences, type UnfilledReference } from "../referenceBrackets.js";
+import { findMissingResourceReferences, type MissingResourceReference } from "../missingResources.js";
 import { findRejectedSettings, resourcesWithJudgedName, type RejectedSetting } from "../rejectedSettings.js";
 import { findLakebaseEndpointProblems, type LakebaseEndpointFinding } from "../lakebaseEndpointChecks.js";
 import { checkAlertEmptyResults, type AlertEmptyResultFinding } from "../alertEmptyResultChecks.js";
@@ -474,6 +475,8 @@ export interface BundleGraph {
   unresolvedSettingVariables?: UnresolvedSettingVariable[];
   /** Bundle values in brackets the CLI doesn't fill in, such as `{{var.region}}` (see referenceBrackets.ts). */
   unfilledReferences?: UnfilledReference[];
+  /** References to a resource the bundle doesn't have (see missingResources.ts). */
+  missingResourceReferences?: MissingResourceReference[];
   /** Jobs only a target writes, which the structural preview doesn't check: a note in the panel's Issues list only. */
   targetOnlyJobs?: TargetOnlyJob[];
   /** How many resources of any type only targets write, for the status bar's count (#1192). */
@@ -1970,6 +1973,7 @@ async function buildBundleGraph(
     alertEmptyResultFindings: alertEmptyResults.findings,
     unresolvedSettingVariables: findUnresolvedSettingVariables(cliOutput, sourceFiles, activeTarget, options.cliVersion),
     unfilledReferences: findUnfilledReferences(cliOutput, sourceFiles, activeTarget),
+    missingResourceReferences: findMissingResourceReferences(cliOutput, sourceFiles, activeTarget),
     targetOnlyJobs: findTargetOnlyJobs(cliOutput, sourceIndex.keyLocationMaps),
     ...(targetOnlyResources ? { targetOnlyResources } : {}),
   };
