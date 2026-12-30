@@ -94,7 +94,7 @@ It checks every bundle under the folder and exits with `1` when it finds errors.
 
 ## Supported resources
 
-[Jobs](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#jobs) and [pipelines](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#pipelines) have dedicated views and checks. [Secret scopes](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#secret_scopes) and [clusters](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#clusters) are used by some checks. Dashboards, alerts, apps, schemas, volumes and secrets have a setting or two checked, and other resource groups have no checks yet. See [Supported resources](docs/supported-resources.md) for the full list and limits.
+[Jobs](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#jobs) and [pipelines](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#pipelines) have dedicated views and checks. [Secret scopes](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#secret_scopes) and [clusters](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#clusters) are used by some checks. Dashboards, alerts, apps, schemas, volumes and secrets have a setting or two checked, and Lakebase projects have a view of their branches. Other resource groups have no checks yet. See [Supported resources](docs/supported-resources.md) for the full list and limits.
 
 ## Safety
 

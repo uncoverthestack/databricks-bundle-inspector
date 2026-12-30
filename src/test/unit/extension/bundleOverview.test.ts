@@ -20,6 +20,7 @@ import {
   type BundleOverview,
   type OverviewItem,
 } from "../../../bundle/bundleOverview.js";
+import { LAKEBASE_GROUPS_ON_A_BRANCH } from "../../../bundle/lakebaseBranches.js";
 import { itemNote, typeWords } from "../../../webview/lib/overviewView.js";
 
 const BUNDLE_YAML = `bundle:
@@ -731,14 +732,22 @@ describe("overview groups", () => {
     expect(unnamed).toEqual([]);
   });
 
+  /** The groups in the tables of docs/supported-resources.md between these headings. */
+  const documented = (from: string | undefined, to: string) => {
+    const doc = readFileSync(path.resolve(__dirname, "../../../../docs/supported-resources.md"), "utf8").replace(/\r\n/g, "\n");
+    const [start, end] = [from === undefined ? 0 : doc.indexOf(`\n${from}\n`), doc.indexOf(`\n${to}\n`)];
+    expect(Math.min(start, end)).toBeGreaterThanOrEqual(0);
+    return [...doc.slice(start, end).matchAll(/^\| \[?`([a-z_]+)`/gm)].map(([, group]) => group!).sort();
+  };
+
   test("the checked groups are the supported table of docs/supported-resources.md", () => {
-    const doc = readFileSync(path.resolve(__dirname, "../../../../docs/supported-resources.md"), "utf8");
-    const supported = doc
-      .slice(0, doc.indexOf("## Not supported yet"))
-      .split("\n")
-      .map((line) => /^\| \[?`([a-z_]+)`/.exec(line)?.[1])
-      .filter((group): group is string => group !== undefined);
-    expect([...CHECKED_RESOURCE_GROUPS].sort()).toEqual(supported.sort());
+    expect([...CHECKED_RESOURCE_GROUPS].sort()).toEqual(documented(undefined, "## Lakebase"));
+  });
+
+  test("a project and all its branches page shows are the Lakebase table (#1437)", () => {
+    const onPage = OVERVIEW_GROUPS.find(({ id }) => id === "lakebase")!.resourceGroups.filter((group) => group.startsWith("postgres_"));
+    expect(onPage.sort()).toEqual(documented("## Lakebase", "## Not supported yet"));
+    expect(onPage.filter((group) => group !== "postgres_projects" && group !== "postgres_branches")).toEqual([...LAKEBASE_GROUPS_ON_A_BRANCH].sort());
   });
 });
 
