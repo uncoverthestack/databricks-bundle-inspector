@@ -60,7 +60,7 @@ export interface PythonCallFact {
   viaDBUtils?: true;
   /**
    * A widget read guarded by a `try/except` fallback or `"<name>" in dbutils.widgets.getAll()`,
-   * or a `dbutils.notebook.run` guarded by a `try/except` fallback (#936).
+   * or a `dbutils.notebook.run` (#936) or `taskValues.get` (#1372) guarded by a `try/except` fallback.
    */
   guarded?: true;
   /**
@@ -454,25 +454,38 @@ function inFalseBranch(node: SyntaxNode): boolean {
  * the file doesn't bind the name itself.
  */
 const CATCHES_MISSING_WIDGET = new Set(["Exception", "BaseException", "Py4JJavaError", "Py4JError"]);
-const BUILTIN_EXCEPTIONS = new Set(["Exception", "BaseException"]);
+/**
+ * Exception names that catch a missing task value. On serverless job runs (CLI v1.34.0,
+ * 2026-12-30, #1372) `taskValues.get` raises `ValueError` for a key that was never set and for a
+ * task that isn't in the job.
+ */
+const CATCHES_MISSING_TASK_VALUE = new Set(["Exception", "BaseException", "ValueError"]);
+const BUILTIN_EXCEPTIONS = new Set(["Exception", "BaseException", "ValueError"]);
 
-/** Whether an `except` header catches a missing widget: bare, one name, or a tuple naming one. */
-function catchesMissingWidget(clause: SyntaxNode, block: SyntaxNode, bindings: ReadonlyMap<string, Binding[]>): boolean {
+/** What a guard must catch: the exceptions a read raises, and how this file binds its names. */
+interface Guard {
+  catching: ReadonlySet<string>;
+  bindings: ReadonlyMap<string, Binding[]>;
+  suppress: ReadonlySet<string>;
+}
+
+/** Whether an `except` header catches the read's exception: bare, one name, or a tuple naming one. */
+function headerCatches(clause: SyntaxNode, block: SyntaxNode, guard: Guard): boolean {
   const header = clause.text.slice(0, block.startIndex - clause.startIndex);
   const match = /^except\s*([\s\S]*?)\s*:\s*$/.exec(header);
   if (!match) return false;
   const caught = match[1]!.replace(/\s+as\s+\w+\s*$/, "").trim();
   if (caught === "") return true;
   const names = caught.replace(/^\(|\)$/g, "").split(",").map((name) => name.trim()).filter(Boolean);
-  return namesCatchMissingWidget(names, bindings);
+  return namesCatch(names, guard);
 }
 
-/** Whether any of these written exception names catches a missing widget. */
-function namesCatchMissingWidget(names: readonly string[], bindings: ReadonlyMap<string, Binding[]>): boolean {
+/** Whether any of these written exception names catches the read's exception. */
+function namesCatch(names: readonly string[], { catching, bindings }: Guard): boolean {
   return names.some((written) => {
     if (!/^[A-Za-z_][\w.]*$/.test(written)) return false;
     const name = written.split(".").at(-1)!;
-    if (!CATCHES_MISSING_WIDGET.has(name)) return false;
+    if (!catching.has(name)) return false;
     return !BUILTIN_EXCEPTIONS.has(written) || !bindings.has(written);
   });
 }
@@ -527,8 +540,9 @@ function suppressNames(root: SyntaxNode): Set<string> {
   return names;
 }
 
-/** A `with` whose items include `contextlib.suppress(...)` naming an exception that catches a missing widget. */
-function suppressesMissingWidget(statement: SyntaxNode, bindings: ReadonlyMap<string, Binding[]>, suppress: ReadonlySet<string>): boolean {
+/** A `with` whose items include `contextlib.suppress(...)` naming an exception that catches the read's. */
+function withSuppresses(statement: SyntaxNode, guard: Guard): boolean {
+  const { bindings, suppress } = guard;
   const items = namedChildren(statement).filter((c) => c.type === "with_clause").flatMap((clause) => namedChildren(clause));
   return items.some((item) => {
     let value = item.type === "with_item" ? child(item, "value") : null;
@@ -547,30 +561,29 @@ function suppressesMissingWidget(statement: SyntaxNode, bindings: ReadonlyMap<st
       .filter((c) => c.type !== "comment")
       .flatMap((arg) => (arg.type === "tuple" ? namedChildren(arg).filter((c) => c.type !== "comment") : [arg]));
     if (args.some((arg) => arg.type !== "identifier" && arg.type !== "attribute")) return false;
-    return namesCatchMissingWidget(args.map((arg) => arg.text.replace(/\s+/g, "")), bindings);
+    return namesCatch(args.map((arg) => arg.text.replace(/\s+/g, "")), guard);
   });
 }
 
 /**
- * Inside a `try` body with an `except` that catches a missing widget and doesn't always re-raise,
+ * Inside a `try` body with an `except` that catches what the read raises and doesn't always re-raise,
  * or inside a `with contextlib.suppress(...)` body that suppresses such an exception.
  */
 function inTryFallback(
   node: SyntaxNode,
-  bindings: ReadonlyMap<string, Binding[]>,
-  suppress: ReadonlySet<string>,
+  guard: Guard,
   root: SyntaxNode,
   seen: ReadonlySet<number> = new Set(),
 ): boolean {
   for (let part = node, parent = node.parent; parent; part = parent, parent = parent.parent) {
     if (parent.type === "function_definition") {
-      return everyCallGuarded(parent, bindings, suppress, root, seen);
+      return everyCallGuarded(parent, guard, root, seen);
     }
     if (parent.type === "class_definition" || parent.type === "lambda") {
       return false;
     }
-    if (parent.type === "with_statement" && child(parent, "body")?.id === part.id && suppress.size > 0 &&
-      suppressesMissingWidget(parent, bindings, suppress)) {
+    if (parent.type === "with_statement" && child(parent, "body")?.id === part.id && guard.suppress.size > 0 &&
+      withSuppresses(parent, guard)) {
       return true;
     }
     if (parent.type !== "try_statement") continue;
@@ -578,7 +591,7 @@ function inTryFallback(
     const hasFallback = namedChildren(parent).some((clause) => {
       if (clause.type !== "except_clause") return false;
       const block = namedChildren(clause).find((c) => c.type === "block");
-      return block !== undefined && catchesMissingWidget(clause, block, bindings) && !alwaysRaises(block);
+      return block !== undefined && headerCatches(clause, block, guard) && !alwaysRaises(block);
     });
     if (hasFallback) return true;
   }
@@ -625,8 +638,7 @@ function identifierUses(root: SyntaxNode): Map<string, SyntaxNode[]> {
  */
 function everyCallGuarded(
   definition: SyntaxNode,
-  bindings: ReadonlyMap<string, Binding[]>,
-  suppress: ReadonlySet<string>,
+  guard: Guard,
   root: SyntaxNode,
   seen: ReadonlySet<number>,
 ): boolean {
@@ -638,14 +650,14 @@ function everyCallGuarded(
   const nameNode = child(definition, "name");
   if (!nameNode) return false;
   const name = nameNode.text;
-  if ((bindings.get(name) ?? []).length !== 1) return false;
+  if ((guard.bindings.get(name) ?? []).length !== 1) return false;
   const uses = identifierUses(root).get(name)?.filter((use) => use.id !== nameNode.id) ?? [];
   if (uses.length === 0) return false;
   const next = new Set(seen).add(definition.id);
   return uses.every((use) => {
     const call = use.parent;
     if (call?.type !== "call" || child(call, "function")?.id !== use.id) return false;
-    return inTryFallback(call, bindings, suppress, root, next);
+    return inTryFallback(call, guard, root, next);
   });
 }
 
@@ -917,8 +929,11 @@ function readFacts(root: SyntaxNode): PythonFacts {
 
     const widgetName = isWidgetRead ? (argumentFact(args, "name", 0)?.value ?? null) : null;
     const isNotebookRun = fact.module === "notebook" && fact.method === "run";
-    const guarded = (isWidgetRead || isNotebookRun) &&
-      (inTryFallback(node, bindings, suppress, root) || (widgetName !== null && isGuardedByGetAll(node, widgetName)));
+    const isTaskValueRead = fact.module === "jobs.taskValues" && fact.method === "get";
+    const guarded = isTaskValueRead
+      ? inTryFallback(node, { catching: CATCHES_MISSING_TASK_VALUE, bindings, suppress }, root)
+      : (isWidgetRead || isNotebookRun) &&
+        (inTryFallback(node, { catching: CATCHES_MISSING_WIDGET, bindings, suppress }, root) || (widgetName !== null && isGuardedByGetAll(node, widgetName)));
     const literalMembershipOnly =
       fact.known && fact.module === "widgets" && fact.method === "getAll" && isLiteralMembershipOnly(node);
     calls.push({

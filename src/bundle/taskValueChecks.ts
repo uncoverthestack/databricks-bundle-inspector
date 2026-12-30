@@ -152,7 +152,10 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
       const reads: Array<{
         taskKey: string;
         key: string | null;
-        hasDefault?: boolean;
+        /** A missing key doesn't fail the run: the read has a default, or an `except` catches it. */
+        hasFallback?: boolean;
+        /** An `except` also catches a task that isn't in the job; a default isn't known to (#1372). */
+        guarded?: true;
         file?: string;
         line?: number;
         yamlPath?: string;
@@ -175,7 +178,8 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             taskKey: get.taskKey,
             key: get.key,
             line: get.line,
-            hasDefault: get.hasDefault,
+            hasFallback: get.hasDefault || get.guarded === true,
+            ...(get.guarded ? { guarded: true as const } : {}),
             ...(ref.resolvedPath ? { file: ref.resolvedPath } : {}),
           });
         }
@@ -202,10 +206,10 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         }
       }
 
-      // Each key is reported once: check reads without a default first, so a later
+      // Each key is reported once: check reads without a fallback first, so a later
       // read that can fail still gets its warning (#586). A read is used up only when it
       // gets a finding: a code read that some checks skip leaves the YAML read its own (#1069).
-      reads.sort((a, b) => Number(Boolean(a.hasDefault)) - Number(Boolean(b.hasDefault)));
+      reads.sort((a, b) => Number(Boolean(a.hasFallback)) - Number(Boolean(b.hasFallback)));
       const reportedIds = new Set<string>();
       let seen = issues.length;
       const reported = (id: string) => {
@@ -234,7 +238,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         // A task reading a value it sets itself: no wait needed, but the key must be set (#601).
         if (read.taskKey === readerKey) {
           const own = read.key ? keysSetBy(reader) : undefined;
-          if (own && read.key && !read.hasDefault && !own.keys.has(read.key)) {
+          if (own && read.key && !read.hasFallback && !own.keys.has(read.key)) {
             issues.push({ ...base, ...keyNotSet(own, read.taskKey, read.key, `This task reads its own value "${read.key}", which it may not set.`) });
           }
           continue;
@@ -263,7 +267,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
             continue;
           }
           const set = read.key ? keysSetBy(loopForInner, true) : undefined;
-          if (set && read.key && !read.hasDefault && !set.keys.has(read.key)) {
+          if (set && read.key && !read.hasFallback && !set.keys.has(read.key)) {
             issues.push({ ...base, ...keyNotSet(set, read.taskKey, read.key, `Task "${read.taskKey}" may not set value "${read.key}".`) });
             continue;
           }
@@ -281,7 +285,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         }
         const loopTask = tasks.get(read.taskKey);
         const inner = loopTask ? innerTaskKey(loopTask) : undefined;
-        if (inner && !read.hasDefault) {
+        if (inner && !read.hasFallback) {
           issues.push({
             ...base,
             kind: "task_value_key_not_set",
@@ -291,6 +295,7 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
           continue;
         }
         if (!tasks.has(read.taskKey)) {
+          if (read.guarded) continue;
           // Written in a field deploy checks, deploy fails: unknown_task_reference reports it
           // (#926), except an unquoted key with a hyphen, which that check leaves alone.
           if (!read.file && read.yamlPath && (read.quotedTask || !read.taskKey.includes("-")) && isReferenceFieldPath(read.yamlPath.replace(/^tasks\.[^.]+\./, ""))) continue;
@@ -358,7 +363,8 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
         }
         const set = read.key ? keysSetBy(tasks.get(read.taskKey)!) : undefined;
         // A read with a default gets that default when the key isn't set, and the run goes on (#586).
-        if (set && read.key && !read.hasDefault && !set.keys.has(read.key)) {
+        // So does one in a try whose except catches it (#1372).
+        if (set && read.key && !read.hasFallback && !set.keys.has(read.key)) {
           issues.push({ ...base, ...keyNotSet(set, read.taskKey, read.key, `Task "${read.taskKey}" may not set value "${read.key}".`) });
           continue;
         }

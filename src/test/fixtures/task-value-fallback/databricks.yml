@@ -1,0 +1,32 @@
+bundle:
+  name: task_value_fallback
+resources:
+  jobs:
+    waits:
+      name: waits
+      tasks:
+        - task_key: ingest
+          notebook_task:
+            notebook_path: ./src/ingest.py
+        - task_key: loop
+          for_each_task:
+            inputs: "[1]"
+            task:
+              task_key: inner
+              notebook_task:
+                notebook_path: ./src/ingest.py
+        - task_key: report
+          depends_on:
+            - task_key: ingest
+            - task_key: loop
+          notebook_task:
+            notebook_path: ./src/report.py
+    does_not_wait:
+      name: does_not_wait
+      tasks:
+        - task_key: ingest
+          notebook_task:
+            notebook_path: ./src/ingest.py
+        - task_key: report
+          notebook_task:
+            notebook_path: ./src/report.py
