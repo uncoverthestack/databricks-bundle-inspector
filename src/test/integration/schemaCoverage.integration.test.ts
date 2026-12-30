@@ -48,24 +48,28 @@ const KNOWN_RESOURCE_GAPS = [
 
 const execFileAsync = promisify(execFile);
 
+const LAKEBASE_HEADING = "## Lakebase";
 const NOT_SUPPORTED_HEADING = "## Not supported yet";
 
 /**
  * The resource groups named in the first cell of each table row in
- * docs/supported-resources.md, split into the supported table (before the
- * "Not supported yet" heading) and the not supported list (after it).
+ * docs/supported-resources.md, split into the supported table, the Lakebase
+ * table and the not supported list, by the headings of the last two.
  */
-function documentedResourceGroups(): { supported: string[]; notSupported: string[] } {
+function documentedResourceGroups(): { supported: string[]; lakebase: string[]; notSupported: string[] } {
   const doc = readFileSync(path.resolve(__dirname, "../../../docs/supported-resources.md"), "utf8");
-  const headingAt = doc.indexOf(NOT_SUPPORTED_HEADING);
-  if (headingAt === -1) throw new Error(`docs/supported-resources.md has no "${NOT_SUPPORTED_HEADING}" heading`);
+  const [lakebaseAt, headingAt] = [LAKEBASE_HEADING, NOT_SUPPORTED_HEADING].map((heading) => {
+    const at = doc.indexOf(`\n${heading}\n`);
+    if (at === -1) throw new Error(`docs/supported-resources.md has no "${heading}" heading`);
+    return at;
+  }) as [number, number];
   const groupsIn = (text: string) =>
     text
       .split("\n")
       .filter((line) => line.startsWith("| "))
       .map((line) => /^\| \[?`([a-z_]+)`/.exec(line)?.[1])
       .filter((group): group is string => group !== undefined);
-  return { supported: groupsIn(doc.slice(0, headingAt)), notSupported: groupsIn(doc.slice(headingAt)) };
+  return { supported: groupsIn(doc.slice(0, lakebaseAt)), lakebase: groupsIn(doc.slice(lakebaseAt, headingAt)), notSupported: groupsIn(doc.slice(headingAt)) };
 }
 
 async function schemaResourceGroups(): Promise<string[]> {
@@ -149,17 +153,18 @@ describe("bundle schema coverage", () => {
     expect(taskKeys.filter((key) => !recognised.has(key))).toEqual([]);
   });
 
-  test("no resource group is in both tables of docs/supported-resources.md", () => {
-    const { supported, notSupported } = documentedResourceGroups();
+  test("no resource group is in two tables of docs/supported-resources.md", () => {
+    const { supported, lakebase, notSupported } = documentedResourceGroups();
     expect(supported).toEqual(["jobs", "pipelines", "secret_scopes", "clusters", "dashboards", "alerts", "apps", "schemas", "volumes", "secrets"]);
     expect(notSupported.length).toBeGreaterThan(0);
-    expect(notSupported.filter((group) => supported.includes(group))).toEqual([]);
+    const all = [...supported, ...lakebase, ...notSupported];
+    expect(all.filter((group, index) => all.indexOf(group) !== index)).toEqual([]);
   });
 
   test("every resource group in the schema is in docs/supported-resources.md", async () => {
     const groups = await schemaResourceGroups();
-    const { supported, notSupported } = documentedResourceGroups();
-    const documented = new Set<string>([...supported, ...notSupported]);
+    const { supported, lakebase, notSupported } = documentedResourceGroups();
+    const documented = new Set<string>([...supported, ...lakebase, ...notSupported]);
 
     expect(groups.length).toBeGreaterThan(0);
     expect(groups.filter((group) => !documented.has(group))).toEqual([]);

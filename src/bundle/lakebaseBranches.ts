@@ -134,6 +134,9 @@ const ON_BRANCH: ReadonlyArray<{ group: string; field: string }> = [
   { group: "postgres_data_apis", field: "parent" },
 ];
 
+/** The same resource groups, by name: the test of docs/supported-resources.md reads them. */
+export const LAKEBASE_GROUPS_ON_A_BRANCH: readonly string[] = ON_BRANCH.map(({ group }) => group);
+
 const REFERENCE = /^\$\{resources\.([a-z_]+)\.([^.}]+)\.(?:id|name)\}/;
 
 /** The parts of a Lakebase path, each either a bundle resource key or the text as written. */
