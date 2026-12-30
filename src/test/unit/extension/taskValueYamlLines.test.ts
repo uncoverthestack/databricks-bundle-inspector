@@ -168,6 +168,38 @@ describe("task value reads written in YAML: where they are reported", () => {
     expect((await taskValueFindings(conditionJob(upstream, left))).filter((f) => f.startsWith("task_value_from_condition_task"))).toEqual([]);
   });
 
+  const RUN_JOB = "run_job_task: { job_id: 123 }";
+
+  test("a value read from a Run Job task is flagged where it is written (#1404)", async () => {
+    const yaml = conditionJob(RUN_JOB, "{{tasks.up.values.ready}}");
+    expect(await taskValueFindings(yaml)).toEqual(["task_value_from_run_job_task job.yml:12:19"]);
+    // Waiting for the task wouldn't help, so the missing depends_on isn't what is reported.
+    expect(await taskValueFindings(yaml.replace("          depends_on: [{task_key: up}]\n", ""))).toEqual(["task_value_from_run_job_task job.yml:11:19"]);
+    // A disabled task is reported as that.
+    expect(await taskValueFindings(yaml.replace(RUN_JOB, `${RUN_JOB}\n          disabled: true`))).toEqual(["task_value_from_disabled_task job.yml:13:19"]);
+  });
+
+  const readerJob = (upstream: string) => conditionJob(upstream, "x").replace(/ {10}condition_task:[\s\S]*$/, "          notebook_task: { notebook_path: ../src/reader.py }\n");
+  const fromCode = (upstream: string, read: string) =>
+    taskValueFindings(readerJob(upstream), false, (kind) => kind === "task_value_from_run_job_task", { "reader.py": `# Databricks notebook source\n${read}\n` });
+  const GET = 'dbutils.jobs.taskValues.get(taskKey="up", key="ready")';
+
+  test("so is a read in the task's code, at its line (#1404)", async () => {
+    expect(await fromCode(RUN_JOB, `rows = ${GET}`)).toEqual(["task_value_from_run_job_task reader.py:2:-"]);
+  });
+
+  test.each([
+    ["a read with a default", RUN_JOB, `rows = ${GET.replace(")", ", default=0)")}`],
+    ["a read an except catches", RUN_JOB, `try:\n    rows = ${GET}\nexcept ValueError:\n    rows = 0`],
+    ["a value of a notebook task", "notebook_task: { notebook_path: ../src/nb.py }", `rows = ${GET}`],
+  ])("near miss (task_value_from_run_job_task): %s in code", async (_case, upstream, read) => {
+    expect(await fromCode(upstream, read)).toEqual([]);
+  });
+
+  test("near miss (task_value_from_run_job_task): the Run Job task's result_state", async () => {
+    expect(await taskValueFindings(conditionJob(RUN_JOB, "{{tasks.up.result_state}}"))).toEqual([]);
+  });
+
   const HEADER = "# Databricks notebook source\n";
   const sets = (value: string) => `dbutils.jobs.taskValues.set(key="ready", value=${value})\n`;
   const notPrimitive = async (upstream: string, code: string, left = "{{tasks.up.values.ready}}") =>

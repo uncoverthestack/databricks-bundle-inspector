@@ -1,0 +1,41 @@
+{
+  "check": "task_value_from_run_job_task",
+  "issue": 1404,
+  "mistake": "A task reads a value that a job started by a Run Job task sets",
+  "happens": "\"was not found\"",
+  "note": "docs/checks.md#task_value_from_run_job_task: Databricks CLI v1.34.0, 2026-12-30, two runs per variant, serverless. working: a notebook task sets the value.",
+  "tested": {
+    "cli": "1.34.0",
+    "date": "2026-12-30",
+    "runs": 2
+  },
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "was not found"
+    },
+    "broken_code": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "No task values with key"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_code": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_code_default": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

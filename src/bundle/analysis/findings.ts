@@ -101,6 +101,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "task_value_not_upstream",
   "task_value_from_other_branch",
   "task_value_from_condition_task",
+  "task_value_from_run_job_task",
   "task_value_from_disabled_task",
   "task_value_key_not_set",
   "task_value_not_primitive",
