@@ -1103,6 +1103,7 @@ A cell starts with `%run` and has more text below it. Databricks reads the whole
 - **Example:** `# MAGIC %run ./helper`, then `x = 1` on the next line, with no `# COMMAND ----------` between them.
 - **Fix:** put the `%run` in a cell by itself.
 - **Text above `%run`, even a comment:** the cell runs, so it gets no error. Widgets that notebook creates are lost, though: reading one in a later cell fails with "No input widget named w is defined". That read gets [`widget_not_set`](#widget_not_set), unless the task or job passes the widget. Confirmed by the probe `run_text_above_loses_widgets`, same CLI and date, 2 runs each, and on classic compute (Databricks CLI v1.33.0, 2026-12-24, 2 runs). When the task's notebook is a `.py` file, only a `.py` helper was tested, so others are not reported.
+- **The notebook's saved environment (#1371):** Databricks saves it in a `.py` notebook as a `# /// script` block between the header and the first cell. It isn't part of that cell: a `%run` or `%sql` right below it works as it does without it, and code below that `%run` in the same cell fails (job runs on serverless, Databricks CLI v1.34.0, 2026-12-30, two runs each). Every check on notebook cells skips the block.
 - **Text above `%run` in a Jupyter notebook:** the notebook it names never runs, and the task goes on without an error (`run_text_above_loses_widgets`, Free Edition and a trial workspace, Databricks CLI v1.33.0, 2026-12-23). A widget read that relied on it gets `widget_not_set`. Variables and functions it would have defined are missing too, which isn't reported. A blank line above `%run` changes nothing.
 - **Limits:** Python notebooks only (`.py` and `.ipynb`). A line that starts with `$` is not reported, as `%run` takes `$name="value"`.
 
@@ -1113,7 +1114,7 @@ A notebook task runs on a SQL warehouse (`warehouse_id`), and its notebook has a
 - **Severity:** error.
 - **Example:** a `.py` notebook with Python code and `notebook_task.warehouse_id`. Validate and deploy pass; the run fails with `Unsupported cell during execution. SQL warehouses only support executing SQL cells.`
 - **Fix:** rewrite the cell in SQL, or remove `warehouse_id`.
-- **Checked:** serverless SQL warehouse, CLI v1.31.0, 2026-12-11, two runs each. These fail: Python code, a cell holding only a comment or a string, `%python`, `%sh`, `%pip` (as `Workload failed`), a `%run` of a Python notebook, and `.ipynb`. These run: SQL, empty cells, titled `%sql` and `%md` cells, and (CLI v1.30.0, 2026-12-08) a Python notebook whose cells are all `%sql` or `%md`.
+- **Checked:** serverless SQL warehouse, CLI v1.31.0, 2026-12-11, two runs each. These fail: Python code, a cell holding only a comment or a string, `%python`, `%sh`, `%pip` (as `Workload failed`), a `%run` of a Python notebook, and `.ipynb`. These run: SQL, empty cells, titled `%sql` and `%md` cells, and (CLI v1.30.0, 2026-12-08) a Python notebook whose cells are all `%sql` or `%md`. So does one with a saved environment above its first `%sql` cell (CLI v1.34.0, 2026-12-30, #1371).
 - **Limits:** one finding per task, on the first such cell. Scala and R cells are not checked, nor notebooks from Git.
 
 ### `pipeline_setting_not_set`

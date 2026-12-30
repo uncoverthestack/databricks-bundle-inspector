@@ -1,0 +1,17 @@
+bundle:
+  name: notebook_environment_block
+resources:
+  jobs:
+    serverless:
+      name: serverless
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ./src/main.py
+    warehouse:
+      name: warehouse
+      tasks:
+        - task_key: main
+          notebook_task:
+            notebook_path: ./src/main.py
+            warehouse_id: abc123
