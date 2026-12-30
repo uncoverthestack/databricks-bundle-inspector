@@ -71,6 +71,7 @@ export const CHECKS = {
   triggers_with_legacy_trigger: { family: "jobs", stops: "deploy" },
   continuous_trigger_combined: { family: "jobs", stops: "deploy" },
   too_many_triggers: { family: "jobs", stops: "deploy" },
+  trigger_time_too_short: { family: "jobs", stops: "deploy" },
   unknown_task_reference: { family: "jobs", stops: "deploy" },
   task_reference_needs_quotes: { family: "jobs", stops: "deploy" },
   reference_needs_backticks: { family: "jobs", stops: "silent" },

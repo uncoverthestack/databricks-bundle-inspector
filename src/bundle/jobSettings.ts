@@ -30,6 +30,13 @@ type Locate = Map<SourceFile, ReturnType<typeof locator>>;
 const TRIGGER_FIELDS = ["schedule", "trigger", "continuous"] as const;
 /** The most entries `triggers` can have: deploy fails with "A job cannot have more than 5 triggers." */
 const MAX_TRIGGERS = 5;
+/**
+ * The trigger types with wait times, and the shortest Databricks takes (#1402). 0 deploys, as no
+ * wait at all. `model` has the same fields, but is a private preview that couldn't be tested.
+ */
+const TIMED_TRIGGERS = ["file_arrival", "table_update"] as const;
+const TRIGGER_TIMES = ["min_time_between_triggers_seconds", "wait_after_last_change_seconds"] as const;
+const MIN_TRIGGER_SECONDS = 60;
 /** Deploy refuses any other character, letters outside A-Z included ("café" fails). */
 const TASK_KEY = /^[A-Za-z0-9_-]+$/;
 const PARAMETER_NAME = /^[A-Za-z0-9_.-]+$/;
@@ -96,6 +103,35 @@ function jobFieldLocation(
     }
   }
   return undefined;
+}
+
+/**
+ * Where a trigger's time is written: in `trigger`, or in the entry of `triggers` that has this
+ * value. A target's entries come after the job's own, so an entry's position isn't its place.
+ */
+function triggerTimeLocation(
+  files: SourceFile[],
+  locate: Locate,
+  jobKey: string,
+  field: "trigger" | "triggers",
+  setting: readonly [type: string, time: string],
+  seconds: string,
+  options: JobStructureOptions,
+): YamlLocation | undefined {
+  for (const target of options.activeTarget ? [options.activeTarget, undefined] : [undefined]) {
+    for (const file of files) {
+      const doc = record(file.doc);
+      const root = target ? record(record(doc.targets)[target]) : doc;
+      const written = record(record(record(root.resources).jobs)[jobKey])[field];
+      const index = list(written).findIndex((entry) =>
+        keyOf(record(record(entry)[setting[0]])[setting[1]], target ?? options.activeTarget, options) === seconds);
+      if (field === "triggers" && index === -1) continue;
+      const path = [...(target ? ["targets", target] : []), "resources", "jobs", jobKey, field, ...(field === "triggers" ? [index] : []), ...setting];
+      const location = locate.get(file)!(path, "key");
+      if (location) return location;
+    }
+  }
+  return jobFieldLocation(files, locate, jobKey, field, options)?.location;
 }
 
 /**
@@ -739,6 +775,26 @@ export function findJobSettingProblems(
       fixHint: "Give each its own entry in the triggers list (Beta) to keep them all, or keep one type inside trigger. Validate, deploy and manual runs can succeed while the others are silently dropped.",
       ...located(jobFieldLocation(files, locate, jobKey, "trigger", options)?.location),
     });}
+
+    for (const [field, entries] of [["trigger", [settings.trigger]], ["triggers", list(settings.triggers)]] as const) {
+      const reported = new Set<string>();
+      for (const [entry, type, time] of entries.flatMap((entry) => TIMED_TRIGGERS.flatMap((type) => TRIGGER_TIMES.map((time) => [entry, type, time] as const)))) {
+        const seconds = keyOf(record(record(entry)[type])[time], target, options);
+        // A whole number from the bundle: a value that isn't one is the CLI's to report.
+        if (seconds === undefined || !/^-?\d+$/.test(seconds) || Number(seconds) === 0 || Number(seconds) >= MIN_TRIGGER_SECONDS) continue;
+        const subject = `${field}.${type}.${time}:${seconds}`;
+        if (reported.has(subject)) continue;
+        reported.add(subject);
+        findings.push({
+          kind: "trigger_time_too_short",
+          jobKey,
+          subject,
+          title: `Set ${time} to ${MIN_TRIGGER_SECONDS} or more on job "${jobKey}": it is ${seconds}, so deploy may fail.`,
+          fixHint: `Use at least ${MIN_TRIGGER_SECONDS} seconds, or remove the line for no wait. Deploy fails with "it must be greater than 60 seconds", though 60 itself is accepted.`,
+          ...located(triggerTimeLocation(files, locate, jobKey, field, [type, time], seconds, options)),
+        });
+      }
+    }
 
     // The `triggers` list (beta, issue 261). Each rule passes validate and fails deploy with
     // the Jobs service's message, checked live on CLI v1.32.0. A list from a variable is not

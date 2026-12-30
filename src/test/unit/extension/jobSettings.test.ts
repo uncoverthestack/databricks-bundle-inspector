@@ -1639,6 +1639,58 @@ describe("the triggers list (#261)", () => {
   });
 });
 
+// Live on CLI v1.34.0, 2026-12-30, two deploys each: src/test/liveRules/probes/trigger_time_too_short (#1402).
+describe("trigger_time_too_short", () => {
+  const MIN = "min_time_between_triggers_seconds";
+  const WAIT = "wait_after_last_change_seconds";
+  const job = (lines: string[]) => `resources:\n  jobs:\n    j:\n${lines.map((l) => `      ${l}\n`).join("")}`;
+  const trigger = (type: string, time: string) => job(["trigger:", `  ${type}:`, `    ${time}`]);
+
+  test.each([
+    ["table_update", MIN, "30"],
+    ["table_update", MIN, "59"],
+    ["table_update", MIN, "-5"],
+    ["table_update", WAIT, "30"],
+    ["file_arrival", MIN, "30"],
+    ["file_arrival", WAIT, "30"],
+  ])("%s with %s: %s", (type, time, seconds) => {
+    const findings = check(trigger(type, `${time}: ${seconds}`));
+    expect(summary(findings)).toEqual([
+      `trigger_time_too_short @6: Set ${time} to 60 or more on job "j": it is ${seconds}, so deploy may fail.`,
+    ]);
+    expect(findings[0]!.fixHint).toContain("it must be greater than 60 seconds");
+  });
+
+  test("an entry of the triggers list, at its own line, also when the picked target adds it", () => {
+    const entry = (seconds: number) => `- table_update: { ${MIN}: ${seconds} }`;
+    expect(summary(check(job(["triggers:", `  ${entry(60)}`, `  ${entry(30)}`])))).toEqual([
+      `trigger_time_too_short @6: Set ${MIN} to 60 or more on job "j": it is 30, so deploy may fail.`,
+    ]);
+    const text = `${job(["triggers:", `  ${entry(60)}`])}targets:\n  prod:\n    resources:\n      jobs:\n        j:\n          triggers:\n            ${entry(30)}\n`;
+    const merged = { j: { triggers: [60, 30].map((seconds) => ({ table_update: { [MIN]: seconds } })) } };
+    expect(check(text, { activeTarget: "prod" }, merged)[0]?.location?.line).toBe(12);
+  });
+
+  test("a value from a variable, once it is known", () => {
+    const text = trigger("table_update", `${MIN}: \${var.gap}`);
+    expect(check(text)).toEqual([]);
+    expect(kinds(check(text, { resolve: () => "30" }))).toEqual(["trigger_time_too_short"]);
+    expect(check(text, { resolve: () => "60" })).toEqual([]);
+  });
+
+  test.each([
+    ["60, the shortest it takes", trigger("table_update", `${MIN}: 60`)],
+    ["0, which deploys as no wait", trigger("table_update", `${MIN}: 0`)],
+    ["0 for the other wait", trigger("table_update", `${WAIT}: 0`)],
+    ["a value that isn't a number, which the CLI reports", trigger("table_update", `${MIN}: soon`)],
+    ["nothing set", trigger("table_update", "table_names: [a.b.c]")],
+    ["a model trigger, a private preview", trigger("model", `${MIN}: 30`)],
+    ["a trigger from a variable", job(["trigger: ${var.trigger}"])],
+  ])("near miss (trigger_time_too_short): %s is not reported", (_case, text) => {
+    expect(check(text)).toEqual([]);
+  });
+});
+
 // Live on CLI v1.32.0, 2026-12-22: src/test/liveRules/probes holds each broken and working bundle.
 describe("Run Job settings Databricks refuses (#940, #942)", () => {
   const CHILD = "${resources.jobs.child.id}";

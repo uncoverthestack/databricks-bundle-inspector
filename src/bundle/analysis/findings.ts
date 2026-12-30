@@ -40,6 +40,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "triggers_with_legacy_trigger",
   "continuous_trigger_combined",
   "too_many_triggers",
+  "trigger_time_too_short",
   "unknown_task_reference",
   "task_reference_needs_quotes",
   "reference_needs_backticks",
