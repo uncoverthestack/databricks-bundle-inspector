@@ -23,7 +23,7 @@ UncoverTheStack ran these tests for [Databricks Bundle Inspector](../README.md),
 4. **The error has to be the expected one**, so a failure for another reason doesn't count.
 5. **Each bundle runs at least twice**, under a new name each time. A run that got no compute doesn't count, for or against.
 
-Some mistakes have more than one form, so there are 307 bundles with a mistake and 225 without. All of them are in this repository: the last column links to a pair.
+Some mistakes have more than one form, so there are 307 bundles with a mistake and 226 without. All of them are in this repository: the last column links to a pair.
 
 To run one on a test workspace of your own, which deploys it, runs it and removes it again:
 

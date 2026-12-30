@@ -1437,9 +1437,11 @@ A schedule isn't written the way Databricks takes it (#1432). Databricks uses Qu
 - **Severity:** error. `bundle validate` passes, also with a target; `bundle deploy` fails: "Invalid quartz_cron_expression".
 - **Example:** `quartz_cron_expression: "0 8 * * *"`, the usual cron for 08:00 every day. Databricks takes `0 0 8 * * ?`.
 - **The two rules:** 6 or 7 parts (seconds, minutes, hours, day of month, month, day of week, and a year or not), and `?` for exactly one of day of month and day of week. So `0 0 8 * * *` is refused too, and `0 0 8 1 * MON`.
-- **Fix:** the finding gives the same times as Databricks takes them when there is one way to write them, with a quick fix. Days of the week are given by name, as the usual cron counts Sunday as 0 and Quartz as 1.
+- **Fix:** the finding gives the same times as Databricks takes them when there is one way to write them, with a quick fix. Days of the week are given by name, as the usual cron counts Sunday as 0 and Quartz as 1: `1-5` becomes `MON-FRI`.
+- **Past the end of the week (#1438):** Quartz's week ends on Saturday, and its [documentation](https://www.quartz-scheduler.org/api/2.3.0/org/quartz/CronExpression.html) warns about ranges that go past the end. So `5-7` becomes the list `FRI,SAT,SUN`, and every day of the week, such as `0-7`, becomes `* * ?`.
+- **When nothing is suggested (#1438):** a day of month and a day of the week together, days as numbers in a schedule that has the seconds (`0 0 8 * * 1-5` may mean Monday to Friday, and Quartz reads it as Sunday to Thursday), and a number or step Quartz doesn't have, such as hour `24` or `*/60` minutes.
 - **Checked settings:** a job's `schedule`, each `schedule` in its `triggers` list, and an alert's `schedule`.
-- **Checked:** Databricks CLI v1.34.0, serverless, 2026-12-30, two deploys of each form. The 5-part form also on v1.17.0 and v0.299.0. The forms the fix suggests deploy.
+- **Checked:** Databricks CLI v1.34.0, serverless, 2026-12-30, two deploys of each form. The 5-part form also on v1.17.0 and v0.299.0. The forms the fix suggests deploy. Databricks also refused hour `24`, minute `60`, day `0` and `32`, month `13`, and the steps `*/60`, `*/24`, `*/32` and `*/13` (Jobs API, serverless, 2026-12-30).
 - **Limits:** nothing else in the expression is checked, such as a day of the week `0`, which Databricks refuses as well. A schedule with a variable whose value isn't known isn't judged, nor one in a `.dbalert.json` file or on a quality monitor.
 
 ### `read_write_endpoint_exists`

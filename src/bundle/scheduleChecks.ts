@@ -17,31 +17,50 @@ import type { ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { joinPath, type Path } from "./settingVariables.js";
 import { resolveExpressionForTarget } from "./targetResolution.js";
 
-const WEEKDAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
+const WEEKDAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 /** The parts both kinds of cron write the same way: `*`, `5`, `1-5`, `1,15` and `*` with a step. */
 const SAME_IN_BOTH = /^(?:\*(?:\/\d+)?|\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*)$/;
+/** The lowest and highest number in the seconds, minutes, hours, day of month and month. A step is never higher either. */
+const LIMITS = [[0, 59], [0, 59], [0, 23], [1, 31], [1, 12]] as const;
 
-/** Days of the week by name: the usual cron counts them from Sunday as 0, and Quartz from 1. */
-function weekdayNames(days: string): string | undefined {
-  if (!/^(?:[0-7]|[a-z]{3})(?:[-,](?:[0-7]|[a-z]{3}))*$/i.test(days)) return undefined;
-  const named = days.replace(/[0-7]/g, (day) => WEEKDAYS[Number(day)]!).toUpperCase();
-  return named.split(/[-,]/).every((day) => WEEKDAYS.includes(day)) ? named : undefined;
+/** Whether Quartz has every number in these parts, given in its order: there is no hour 24, and no step of 60 minutes. */
+const hasOnlyRealTimes = (parts: string[]) =>
+  LIMITS.every(([lowest, highest], index) =>
+    [...parts[index]!.matchAll(/(\/?)(\d+)/g)].every(([, step, number]) => Number(number) >= (step ? 1 : lowest) && Number(number) <= highest));
+
+/**
+ * Days of the week by name, or `*` for all of them. Numbers are read as the usual cron does, from
+ * Sunday as 0, or 7: Quartz counts from 1. Quartz's week ends on Saturday, and its documentation
+ * warns about ranges that go past the end, so those become a list: `5-7` is `FRI,SAT,SUN`.
+ */
+function weekdayNames(written: string): string | undefined {
+  const all = new Set<string>();
+  const items: string[] = [];
+  for (const item of written.toUpperCase().split(",")) {
+    const ends = item.split("-").map((day) => (/^[0-7]$/.test(day) ? Number(day) : WEEKDAYS.indexOf(day)));
+    const [from, to = from] = ends as [number, number?];
+    if (ends.length > 2 || ends.includes(-1)) return undefined;
+    const days = Array.from({ length: (to < from ? to + 7 : to) - from + 1 }, (_, index) => WEEKDAYS[(from + index) % 7]!);
+    days.forEach((day) => all.add(day));
+    const isInOrder = days.length > 1 && !days.slice(1).includes("SUN");
+    items.push(isInOrder ? `${days[0]}-${days.at(-1)}` : days.join(","));
+  }
+  return all.size === WEEKDAYS.length ? "*" : items.join(",");
 }
 
-/** The same times as Databricks takes them, when there is one way to write it. */
+/** The same times as Databricks takes them, when there is one way to write them. */
 function corrected(parts: string[]): string | undefined {
-  if (parts.length === 5) {
-    const [minute, hour, day, month, weekday] = parts as [string, string, string, string, string];
-    if (![minute, hour, day, month].every((part) => SAME_IN_BOTH.test(part))) return undefined;
-    if (weekday === "*") return `0 ${minute} ${hour} ${day} ${month} ?`;
-    const names = day === "*" ? weekdayNames(weekday) : undefined;
-    return names && `0 ${minute} ${hour} ? ${month} ${names}`;
-  }
-  const [day, weekday] = [parts[3], parts[5]];
-  const withDays = (newDay: string, newWeekday: string) => parts.map((part, index) => (index === 3 ? newDay : index === 5 ? newWeekday : part)).join(" ");
+  const isUsualCron = parts.length === 5;
+  const quartz = isUsualCron ? ["0", ...parts] : parts;
+  const [day, weekday] = [quartz[3]!, quartz[5]!];
+  if (!hasOnlyRealTimes(quartz) || (isUsualCron && !parts.slice(0, 4).every((part) => SAME_IN_BOTH.test(part)))) return undefined;
+  const withDays = (newDay: string, newWeekday: string) => quartz.map((part, index) => (index === 3 ? newDay : index === 5 ? newWeekday : part)).join(" ");
   if (day === "?" && weekday === "?") return withDays("*", "?");
-  if (weekday === "*") return withDays(day!, "?");
-  return day === "*" ? withDays("?", weekday!) : undefined;
+  if (weekday === "*") return withDays(day, "?");
+  // With the seconds there, a day's number may be counted as Quartz does or as other tools do.
+  if (day !== "*" || (!isUsualCron && /\d/.test(weekday))) return undefined;
+  const days = weekdayNames(weekday);
+  return days && (days === "*" ? withDays("*", "?") : withDays("?", days));
 }
 
 /** What is wrong with a schedule, or nothing when these two rules hold. */
@@ -123,7 +142,7 @@ export function findScheduleProblems(cliOutput: unknown, files: SourceFile[], ac
           title: `Schedule "${cron}" of ${what} "${key}" ${problem.what}${where}, so deploy may fail.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
           fixHint: suggestion
             ? `Write "${suggestion}" for the same times. Databricks uses Quartz cron: seconds first, and "?" for the day of month or the day of week. Deploy fails with "Invalid quartz_cron_expression".`
-            : `Write it as Quartz cron, such as "0 0 8 * * ?" for 08:00 every day: seconds first, and "?" for the day of month or the day of week, exactly one of them. Deploy fails with "Invalid quartz_cron_expression".`,
+            : `Write it as Quartz cron, such as "0 0 8 * * ?" for 08:00 every day: seconds first, and "?" for the day of month or the day of week, exactly one of them. Give days of the week by name, such as MON-FRI: Quartz counts Sunday as 1. Deploy fails with "Invalid quartz_cron_expression".`,
           ...(suggestion && written === cron ? { rename: { from: written, to: suggestion } } : {}),
           ...(location ? { location } : {}),
         });

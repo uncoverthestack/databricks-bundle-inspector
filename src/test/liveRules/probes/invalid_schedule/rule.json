@@ -50,6 +50,11 @@
       "deploy": "pass",
       "run": "pass"
     },
+    "working_weekday_list": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
     "working_in_triggers": {
       "validate": "pass",
       "deploy": "pass",
