@@ -16,6 +16,20 @@ describe("parseBundleDiagnostics", () => {
     expect(parseBundleDiagnostics(stderr, PROBE)).toEqual([]);
   });
 
+  // cmd/root/stale_version.go, CLI v1.20.0 and later (#1383). With an install command, or the docs.
+  it.each(["To upgrade, run: brew upgrade databricks", "See https://docs.databricks.com/dev-tools/cli/install.html to upgrade."])(
+    "leaves out the CLI's note about its own age, and keeps what comes after it: %s", (advice) => {
+      const note = `Warning: this version of the Databricks CLI was built on 2026-06-24 and is more than 6 months old. We strongly recommend updating to the latest version.\n${advice}\n`;
+      expect(parseBundleDiagnostics(note, PROBE)).toEqual([]);
+      expect(parseBundleDiagnostics(`${note}\nWarning: unknown field: includ\n  in databricks.yml:4:1`, PROBE)).toEqual([
+        { severity: "warning", message: "unknown field: includ", path: "databricks.yml", line: 4, column: 1 },
+      ]);
+    });
+
+  it("near miss (cli_diagnostic): keeps other warnings that name the CLI", () => {
+    expect(parseBundleDiagnostics("Warning: this version of the Databricks CLI can't read the field", PROBE)).toHaveLength(1);
+  });
+
   it("parses a warning with location", () => {
     const stderr = `Warning: unknown field: includ\n  in databricks.yml:4:1`;
     expect(parseBundleDiagnostics(stderr, PROBE)).toEqual([
