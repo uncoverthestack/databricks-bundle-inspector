@@ -4,13 +4,13 @@
 
 [Back to the README](../README.md)
 
-`databricks bundle validate` can pass a bundle that then fails, or quietly does something else. This page lists **147 mistakes we made on purpose**, then deployed or ran on a real Databricks workspace to see what happens. **127 of them get past `validate`.**
+`databricks bundle validate` can pass a bundle that then fails, or quietly does something else. This page lists **148 mistakes we made on purpose**, then deployed or ran on a real Databricks workspace to see what happens. **128 of them get past `validate`.**
 
 | What happens | Mistakes |
 | --- | --- |
 | [Nothing fails, but it does something else](#nothing-fails-but-it-does-something-else-19) | 19 |
 | [The deploy works, then the run fails](#the-run-fails-54) | 54 |
-| [The deploy fails](#the-deploy-fails-54) | 54 |
+| [The deploy fails](#the-deploy-fails-55) | 55 |
 | [`validate` stops it](#validate-stops-it-20) | 20 |
 
 UncoverTheStack ran these tests for [Databricks Bundle Inspector](../README.md), which warns about nearly all of them before you deploy ([the exceptions](#what-this-doesnt-show)). It is an independent project, not made by Databricks.
@@ -23,7 +23,7 @@ UncoverTheStack ran these tests for [Databricks Bundle Inspector](../README.md),
 4. **The error has to be the expected one**, so a failure for another reason doesn't count.
 5. **Each bundle runs at least twice**, under a new name each time. A run that got no compute doesn't count, for or against.
 
-Some mistakes have more than one form, so there are 279 bundles with a mistake and 202 without. All of them are in this repository: the last column links to a pair.
+Some mistakes have more than one form, so there are 280 bundles with a mistake and 203 without. All of them are in this repository: the last column links to a pair.
 
 To run one on a test workspace of your own, which deploys it, runs it and removes it again:
 
@@ -35,8 +35,8 @@ npm run live-rules -- --profile <profile> --probe duplicate_task_key
 
 - **Your bundle.** These are small bundles with one mistake each, not large projects.
 - **Every kind of compute.** Most ran on serverless compute, few on classic. The records don't compare clouds or regions.
-- **Today's behaviour.** Databricks changes. All rows were tested on Databricks CLI v1.33.0, on the dates shown. Each week `validate` is repeated for all of them with the newest version, but not the deploy or the run.
-- **That the inspector finds them all.** It says it can't check 2 of them: [A `%run` path leaves the bundle's folder, to a notebook the bundle doesn't deploy](checks.md#run_target_not_found); [A helper creates a notebook's widgets, and the notebook reads one the helper never creates](checks.md#widget_not_set). It misses 1 more of the 279 bundles, another form of a mistake it does find. It finds 3 only once you pick a target: [A task's `environment_key` is misspelled, and the job's environments come from a variable](checks.md#unknown_environment_key); [A target gives a task a `notebook_task` when it already has a `spark_python_task`](checks.md#multiple_task_types); [A variable has no default and no value](checks.md#unresolved_variable).
+- **Today's behaviour.** Databricks changes. 147 rows were tested on Databricks CLI v1.33.0, the other 1 on another version, on the dates shown. Each week `validate` is repeated for all of them with the newest version, but not the deploy or the run.
+- **That the inspector finds them all.** It says it can't check 2 of them: [A `%run` path leaves the bundle's folder, to a notebook the bundle doesn't deploy](checks.md#run_target_not_found); [A helper creates a notebook's widgets, and the notebook reads one the helper never creates](checks.md#widget_not_set). It misses 1 more of the 280 bundles, another form of a mistake it does find. It finds 3 only once you pick a target: [A task's `environment_key` is misspelled, and the job's environments come from a variable](checks.md#unknown_environment_key); [A target gives a task a `notebook_task` when it already has a `spark_python_task`](checks.md#multiple_task_types); [A variable has no default and no value](checks.md#unresolved_variable).
 - **That `validate` was silent.** Getting past it means it reported no error. It prints a warning for a few of these.
 
 **Is a row wrong, or does your workspace do something else?** [Open an issue](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/new) with your Databricks CLI version. We will test it again and correct the row.
@@ -128,7 +128,7 @@ The bundle deploys. The job, pipeline or script fails once it runs.
 | [A notebook that runs on a SQL warehouse has a Python cell](checks.md#warehouse_notebook_not_sql) | SQL warehouses "only support executing SQL cells" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/warehouse_notebook_not_sql/broken), [working](../src/test/liveRules/probes/warehouse_notebook_not_sql/working) |
 | [A pipeline's Python code reads a setting its `configuration` doesn't have](checks.md#pipeline_setting_not_set) | The update fails. In SQL the setting becomes empty text instead | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/pipeline_setting_not_set/broken), [working](../src/test/liveRules/probes/pipeline_setting_not_set/working) |
 
-## The deploy fails (54)
+## The deploy fails (55)
 
 `validate` passes, then Databricks or the Databricks CLI refuses the bundle.
 
@@ -164,6 +164,7 @@ The bundle deploys. The job, pipeline or script fails once it runs.
 | [A task reads an AI Function task's output table without waiting for it](checks.md#task_reference_not_upstream) | The other task "must be a dependency of task" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/task_reference_not_upstream_ai_function/broken), [working](../src/test/liveRules/probes/task_reference_not_upstream_ai_function/working) |
 | [A task that isn't in a loop reads `{{input}}`](checks.md#input_outside_for_each) | "only allowed in nested task of a For each task" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/input_outside_for_each/broken), [working](../src/test/liveRules/probes/input_outside_for_each/working) |
 | [A loop's inner task is an if/else condition](checks.md#condition_task_in_for_each) | "cannot be an If/else condition task" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/condition_task_in_for_each/broken), [working](../src/test/liveRules/probes/condition_task_in_for_each/working) |
+| [A loop's inner task is another loop](checks.md#for_each_task_in_for_each) | "cannot be another For each task" | v1.34.0<br>2026-12-30 | [broken](../src/test/liveRules/probes/for_each_task_in_for_each/broken), [working](../src/test/liveRules/probes/for_each_task_in_for_each/working) |
 | [A Run Job task's `job_id` refers to a misspelled job](checks.md#run_job_unknown_job) | The reference "is not defined in the bundle configuration" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/run_job_unknown_job/broken), [working](../src/test/liveRules/probes/run_job_unknown_job/working) |
 | [A greater than condition compares `1,000`](checks.md#condition_operand_not_number) | "is not a valid number" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/condition_operand_not_number/broken), [working](../src/test/liveRules/probes/condition_operand_not_number/working) |
 | [An if/else condition has `op: EQUALS` instead of `EQUAL_TO`](checks.md#condition_op_invalid) | Refused, naming `condition_task.op` | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/condition_op_invalid/broken), [working](../src/test/liveRules/probes/condition_op_invalid/working) |

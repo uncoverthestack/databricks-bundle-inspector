@@ -1242,6 +1242,18 @@ export function findJobSettingProblems(
           ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["for_each_task", "task", "condition_task"], options)),
         });
       }
+      // Nor can another for-each task (#1401).
+      if (isMap(inner.for_each_task)) {
+        findings.push({
+          kind: "for_each_task_in_for_each",
+          jobKey,
+          taskKey: graphKey,
+          subject: innerKey ?? taskKey,
+          title: `Move the for-each task "${innerKey ?? taskKey}" out of the for-each task: deploy may fail.`,
+          fixHint: `Use one loop with an item for every combination, such as {"country": "uk", "day": "mon"}. Deploy fails with "A task nested in a For each task cannot be another For each task."`,
+          ...located(taskFieldLocation(files, locate, jobKey, taskKey, ["for_each_task", "task", "for_each_task"], options)),
+        });
+      }
       // A for-each's inner task runs after what the loop runs after.
       const upstream = dependenciesKnown ? upstreamTasks(taskKey, keyed, options) : undefined;
       for (const { prefix, fields, runJob, name: inTask } of checked) {

@@ -57,6 +57,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "input_outside_for_each",
   "input_key_not_in_loop_items",
   "condition_task_in_for_each",
+  "for_each_task_in_for_each",
   "run_job_unknown_job",
   "condition_operand_not_number",
   "condition_default_not_number",

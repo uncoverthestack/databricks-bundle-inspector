@@ -1327,6 +1327,42 @@ describe("task_reference_not_upstream, input_outside_for_each and condition_task
   });
 });
 
+// Live, CLI v1.34.0, 2026-12-30: src/test/liveRules/probes/for_each_task_in_for_each (#1401).
+describe("for_each_task_in_for_each", () => {
+  const NOTEBOOK = "notebook_task: { notebook_path: ./nb.py }";
+  const INNER = `for_each_task: { inputs: "[1]", task: { task_key: load, ${NOTEBOOK} } }`;
+  const job = (key: string, inner: string, inputs = "[1]") =>
+    `resources:\n  jobs:\n    j:\n      tasks:\n        - task_key: ${key}\n          for_each_task:\n            inputs: '${inputs}'\n            task:\n              task_key: each_day\n              ${inner}\n`;
+
+  test("a loop whose inner task is a loop, at the inner loop", () => {
+    const findings = check(job("each_country", INNER));
+    expect(summary(findings)).toEqual([
+      'for_each_task_in_for_each @10: Move the for-each task "each_day" out of the for-each task: deploy may fail.',
+    ]);
+    expect(findings[0]).toMatchObject({ taskKey: "each_country" });
+    expect(findings[0]!.fixHint).toContain("A task nested in a For each task cannot be another For each task.");
+  });
+
+  test("an inner loop that only the picked target adds is at the target's line", () => {
+    const base = job("each_country", NOTEBOOK);
+    const text = `${base}targets:\n  prod:\n    resources:\n      jobs:\n        j:\n          tasks:\n            - task_key: each_country\n              for_each_task:\n                task:\n                  ${INNER}\n`;
+    const merged = (parse(job("each_country", INNER)) as any).resources.jobs;
+    expect(check(text)).toEqual([]);
+    expect(summary(check(text, { activeTarget: "prod" }, merged))).toEqual([
+      'for_each_task_in_for_each @20: Move the for-each task "each_day" out of the for-each task: deploy may fail.',
+    ]);
+  });
+
+  test.each([
+    ["one loop over pairs", job("pairs", NOTEBOOK, '[{"country": "uk", "day": "mon"}]')],
+    ["a loop that runs a job, which can hold a loop of its own", job("each_country", "run_job_task: { job_id: 1 }")],
+    ["two loops after each other", `${job("first", NOTEBOOK)}        - task_key: second\n          depends_on: [{ task_key: first }]\n          ${INNER}\n`],
+    ["an empty for_each_task", job("each_country", `for_each_task:\n              ${NOTEBOOK}`)],
+  ])("near miss (for_each_task_in_for_each): %s is not reported", (_case, text) => {
+    expect(check(text)).toEqual([]);
+  });
+});
+
 // Live, CLI v1.31.0, 2026-12-11, twice each (#938).
 describe("run_job_unknown_job", () => {
   const job = (id: string) => `resources:\n  jobs:\n    j:\n      tasks:\n        - task_key: call\n          run_job_task: { job_id: "${id}" }\n    child:\n      name: c\n`;
