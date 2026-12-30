@@ -88,6 +88,7 @@ export const CHECKS = {
   input_outside_for_each: { family: "jobs", stops: "deploy" },
   input_key_not_in_loop_items: { family: "jobs", stops: "run" },
   condition_task_in_for_each: { family: "jobs", stops: "deploy" },
+  for_each_task_in_for_each: { family: "jobs", stops: "deploy" },
   run_job_unknown_job: { family: "jobs", stops: "deploy" },
   condition_operand_not_number: { family: "jobs", stops: "deploy" },
   condition_default_not_number: { family: "jobs", stops: "run" },

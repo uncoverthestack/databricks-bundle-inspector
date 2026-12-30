@@ -1,0 +1,21 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: each_country
+          for_each_task:
+            inputs: '["uk", "de"]'
+            task:
+              task_key: each_day
+              for_each_task:
+                inputs: '["mon", "tue"]'
+                task:
+                  task_key: load
+                  notebook_task: { notebook_path: ./nb.py }
