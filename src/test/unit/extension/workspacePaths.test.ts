@@ -396,6 +396,41 @@ describe("localizeBundleRootPaths", () => {
     ]);
   });
 
+  // With one missing file, the paths written in these ways were left counted from the bundle
+  // folder, so the files looked missing too (CLI v1.34.0, 2026-12-30).
+  describe("ways of writing a path or a key (#1379)", () => {
+    const VARIABLES = { variables: { dirs: { value: { nb: "../src", list: ["../src"] } }, name: { value: "load" }, year: { value: 2024 } } };
+    const written = (task: unknown) => writtenInResources(job([task]));
+    const back = (reported: unknown, sources: SourceDocument[]) =>
+      (localizeBundleRootPaths(rootOutput({ ...job([reported]), ...VARIABLES }), sources, dirOf, bundleRoot) as any).resources.jobs.j.tasks[0];
+
+    test.each(["${var.dirs.nb}/nb.py", "${var.dirs.list[0]}/nb.py"])("%s, a field of a variable", (path) => {
+      expect(back(notebookTask("load", "src/nb.py"), written(notebookTask("load", path))).notebook_task.notebook_path).toBe("../src/nb.py");
+    });
+
+    test("a task_key and an environment_key written with a variable", () => {
+      const task = back({ ...notebookTask("load", "src/nb.py"), libraries: [{ whl: "dist/a.whl" }] }, written({ ...notebookTask("${var.name}", "../src/nb.py"), libraries: [{ whl: "../dist/a.whl" }] }));
+      expect(task).toMatchObject({ notebook_task: { notebook_path: "../src/nb.py" }, libraries: [{ whl: "../dist/a.whl" }] });
+      const withEnvironment = (key: string, project: string) => ({ resources: { jobs: { j: { tasks: [], environments: [{ environment_key: key, spec: { project_environment: project } }] } } } });
+      const result = localizeBundleRootPaths(rootOutput({ ...withEnvironment("load", "src/pyproject.toml"), ...VARIABLES }), writtenInResources(withEnvironment("${var.name}", "../src/pyproject.toml")), dirOf, bundleRoot) as any;
+      expect(result.resources.jobs.j.environments[0].spec.project_environment).toBe("../src/pyproject.toml");
+    });
+
+    test("a target that changes the inner task of a for-each loop and leaves its task_key out", () => {
+      const loop = (inner: unknown) => ({ task_key: "loop", for_each_task: { task: inner } });
+      const sources: SourceDocument[] = [
+        ...written(loop(notebookTask("inner", "../src/nb.py"))),
+        { file: path.join(bundleRoot, "targets", "dev.yml"), doc: { targets: { dev: job([loop({ notebook_task: { notebook_path: "../src/two.py" } })]) } } },
+      ];
+      expect(back(loop(notebookTask("inner", "src/two.py")), sources).for_each_task.task.notebook_task.notebook_path).toBe("../src/two.py");
+    });
+
+    test("near miss (missing_file): a path the variable doesn't lead to stays as the CLI gave it", () => {
+      expect(back(notebookTask("load", "src/gone.py"), written(notebookTask("load", "${var.dirs.nb}/nb.py"))).notebook_task.notebook_path).toBe("src/gone.py");
+      expect(back(notebookTask("load", "src/nb.py"), written(notebookTask("load", "${var.dirs.other}/nb.py"))).notebook_task.notebook_path).toBe("src/nb.py");
+    });
+  });
+
   test("leaves the output alone when it is already as written, as in the structural preview", () => {
     const reported = rootOutput(job([notebookTask("nb", "../src/nb.py")]));
     expect(localizeBundleRootPaths(reported, writtenInResources(job([notebookTask("nb", "../src/nb.py")])), dirOf, bundleRoot)).toBe(reported);
