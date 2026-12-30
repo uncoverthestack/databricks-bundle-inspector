@@ -100,7 +100,8 @@ const MAX_PIECES = 2_000;
 const isFile = (file: string) => { try { return statSync(file).isFile(); } catch { return false; } };
 const isFolder = (folder: string) => { try { return statSync(folder).isDirectory(); } catch { return false; } };
 
-function isInstalled(module: string): boolean {
+/** Python's own module, or a package Databricks compute has. */
+export function isInstalled(module: string): boolean {
   const [top = "", next] = module.split(".");
   if (top === "databricks") return next === undefined || DATABRICKS_PACKAGES.has(next);
   return STANDARD_LIBRARY.has(top) || INSTALLED_PACKAGES.has(top) || top === "dbutils";

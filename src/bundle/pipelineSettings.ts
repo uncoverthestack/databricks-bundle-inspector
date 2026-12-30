@@ -16,6 +16,7 @@ import type { BundleGraph, BundleGraphNode, ParsedBundleConfig } from "./graph/b
 import { issueLocation } from "./issueParts.js";
 import { suggestName } from "./nameSuggestion.js";
 import { hasOwnKey } from "./ownKeys.js";
+import { isInstalled } from "./pipelinePython.js";
 import { sourceLineAt, viewsFor } from "./taskFileDetections.js";
 
 export interface PipelineSettingRead {
@@ -41,6 +42,8 @@ interface SourceSettings {
   imports: readonly string[];
   /** Something here may set any name. */
   setsUnknown: boolean;
+  /** The Spark session goes to other code, which may set any name when it isn't in the bundle. */
+  handsSpark: boolean;
 }
 
 /** `${name}` as a setting's name: not `${1}` in a regular expression, `${env:HOME}` or a padded `${ name }`, which weren't tested. */
@@ -87,7 +90,7 @@ async function settingsIn(file: string): Promise<SourceSettings> {
     else sqlSets.push({ name, offset: token.start });
   });
 
-  return { reads, sets: python.sparkConf?.sets ?? [], sqlSets, imports: python.imports ?? [], setsUnknown };
+  return { reads, sets: python.sparkConf?.sets ?? [], sqlSets, imports: python.imports ?? [], setsUnknown, handsSpark: python.sparkConf?.handsSpark === true };
 }
 
 function isFile(file: string): boolean {
@@ -110,6 +113,16 @@ function moduleFiles(from: string, module: string, roots: readonly string[]): st
   }));
 }
 
+/** Python's modules that load others by a name built at run time. */
+const LOADS_BY_NAME = /^(?:importlib|runpy)\b/;
+
+/** Whether a file imports a package that neither the bundle nor Databricks compute has: what it does isn't known. */
+function importsFromOutside(file: string, imports: readonly string[], roots: readonly string[]): boolean {
+  const top = (module: string) => module.split(".")[0]!;
+  return imports.some((module) => !module.startsWith(".") && (LOADS_BY_NAME.test(module) || (!isInstalled(module) &&
+    !imports.some((other) => top(other) === top(module) && moduleFiles(file, other, roots).length > 0))));
+}
+
 /** Enough for any real pipeline; past it, what the modules set isn't known. */
 const MAX_MODULES = 200;
 
@@ -128,6 +141,8 @@ export async function pipelineSettingUse(files: readonly string[], roots: readon
   if (sources.length < files.length || sources.every((source) => source.reads.length === 0) || sources.some((source) => source.setsUnknown)) return undefined;
 
   const sets = new Set(sources.flatMap((source) => source.sets));
+  let handsSpark = sources.some((source) => source.handsSpark);
+  let hasOutside = sources.some(({ file, imports }) => importsFromOutside(file, imports, roots));
   const seen = new Set(files);
   const modules: string[] = [];
   let level = sources.map(({ file, imports }) => ({ file, imports }));
@@ -142,11 +157,16 @@ export async function pipelineSettingUse(files: readonly string[], roots: readon
         const module = await read(found);
         if (!module || module.setsUnknown) return { reads: [], modules };
         for (const name of module.sets) sets.add(name);
+        handsSpark ||= module.handsSpark;
+        hasOutside ||= importsFromOutside(found, module.imports, roots);
         next.push({ file: found, imports: module.imports });
       }
     }
     level = next;
   }
+  // `configure(spark)` with a package from outside the bundle: it may set any name (#1395). Which
+  // code gets the session isn't followed, as it may be passed on under another name.
+  if (handsSpark && hasOutside) return modules.length > 0 ? { reads: [], modules } : undefined;
 
   const reads = sources.flatMap((source) => source.reads.flatMap(({ offset, ...read }): PipelineSettingRead[] => {
     if (sets.has(read.name)) return [];

@@ -191,6 +191,47 @@ describe("the settings a pipeline's sources read and set", () => {
     expect(await left({ "a.py": READ, "b.py": code })).toBeUndefined();
   });
 
+  // A package the bundle doesn't have may set any name with the session it gets (#1395).
+  test.each([
+    ["a function", "from mylib import configure\nconfigure(spark)"],
+    ["a function, by keyword", "import mylib\nmylib.setup(session=spark)"],
+    ["a class", "import mylib as m\nm.Settings(spark).apply()"],
+    ["a function in a package of Databricks Labs", "from databricks.labs.dqx.engine import DQEngine\nDQEngine(spark)"],
+    ["its own session", "from pyspark.sql import SparkSession\nimport mylib\nmylib.setup(SparkSession.getActiveSession())"],
+    ["another name for the session", "import mylib\ns = session = spark\nmylib.setup(s)"],
+    ["an attribute with the session", "import mylib\nclass A:\n    def __init__(self):\n        self.session = spark\n    def go(self):\n        mylib.setup(self.session)"],
+    ["the session in a list", "import mylib\nmylib.setup([spark])"],
+    ["a function that returns the session", "import mylib\ndef get():\n    return spark\nmylib.setup(get())"],
+    ["the session as an attribute", "import mylib\nmylib.session = spark"],
+    ["an object it made", "import mylib\nloader = mylib.Loader()\nloader.run(spark)"],
+    ["a class in the file that builds on one of its own", "from mylib import Base\nclass A(Base):\n    pass\nA(spark)"],
+    ["a module loaded by name", 'import importlib\nimportlib.import_module("mylib").setup(spark)'],
+  ])("near miss (pipeline_setting_not_set): %s from outside the bundle gets the session", async (_, code) => {
+    expect(await left({ "a.py": `${code}\n${READ}` })).toBeUndefined();
+    expect(await left({ "a.py": READ, "b.py": code })).toBeUndefined();
+    expect(await left({ "a.sql": "SELECT '${a}'", "b.py": code })).toBeUndefined();
+  });
+
+  test("near miss (pipeline_setting_not_set): a module of the bundle gets the session, and imports a package from outside", async () => {
+    const helpers = (text: string) => ({ "helpers.py": `${text}\ndef go(s):\n    mylib.setup(s)` });
+    const code = `from helpers import go\ngo(spark)\n${READ}`;
+    expect(await left({ "a.py": code }, helpers("import mylib"))).toBeUndefined();
+    // The same names, all in the bundle: nothing else can set one.
+    expect(await left({ "a.py": code }, { ...helpers("import mylib"), "mylib.py": "def setup(s):\n    print(s)" })).toEqual(["a"]);
+  });
+
+  test.each([
+    ["the package doesn't get the session", "import mylib\nmylib.setup()\nx = spark.table('t')"],
+    ["PySpark and Delta get it", "import mylib\nfrom delta.tables import DeltaTable\nDeltaTable.forName(spark, 'x')"],
+    ["it is only looked at", "import mylib\nprint(spark)\nif spark is None:\n    pass\nassert isinstance(spark, object)"],
+    ["it is a parameter's name", "import mylib\ndef f(spark, x: int = 1):\n    return spark.table('t')\nf(spark=1)"],
+    ["it only gets another name", "import mylib\nfrom pyspark.sql import SparkSession\ns = SparkSession.builder.getOrCreate()\ns.table('t')"],
+    ["only code in the bundle gets it", "def f(s):\n    return s.table('t')\nf(spark)"],
+    ["only packages Databricks compute has are there", "import dlt, json, pandas as pd\nfrom databricks.sdk import WorkspaceClient\ndef f(s):\n    return s.table('t')\nf(spark)"],
+  ])("a name is still judged when %s", async (_, code) => {
+    expect(await left({ "a.py": `${code}\n${READ}` })).toEqual(["a"]);
+  });
+
   test("a name set in a module is left out, at any depth, also through a relative import", async () => {
     const modules = { "src/lib/__init__.py": "from .one import go", "src/lib/one.py": "from . import two", "src/lib/two.py": 'def go(spark):\n    spark.conf.set("a", 1)' };
     expect(await left({ "p/a.py": `import lib\n${READ}` }, modules)).toBeUndefined();

@@ -24,6 +24,8 @@ export interface SparkConfFacts {
   sets: string[];
   /** A name set here is only known at run time, so any name may be set. */
   setsUnknown?: true;
+  /** The Spark session itself goes to other code, such as `configure(spark)`: see {@link handsSpark}. */
+  handsSpark?: true;
 }
 
 /** How a name gets its value, as pythonFacts.ts collects it. */
@@ -79,8 +81,126 @@ export function namesSetInSql(text: string): { names: string[]; unknown: boolean
   return { names: [...text.matchAll(SQL_SET)].map((match) => match[1]!), unknown: SQL_SET_UNKNOWN.test(text) };
 }
 
-/** `undefined` when the file neither reads nor sets one. */
-export function sparkConfOf(root: SyntaxNode, { literalOf, bindings }: SparkConfTools): SparkConfFacts | undefined {
+/** The module each imported name comes from: `delta.tables` for `DeltaTable`. */
+function importedFrom(root: SyntaxNode): Map<string, string> {
+  const modules = new Map<string, string>();
+  for (const node of root.descendantsOfType(["import_statement", "import_from_statement"])) {
+    if (!node) continue;
+    const from = compact(field(node, "module_name"));
+    for (const name of node.childrenForFieldName("name")) {
+      if (!name) continue;
+      const written = compact(name.type === "aliased_import" ? field(name, "name") : name);
+      const local = name.type === "aliased_import" ? compact(field(name, "alias")) : written.split(".")[0]!;
+      modules.set(local, from || written);
+    }
+  }
+  return modules;
+}
+
+/** Python's own functions that only look at what they are given. */
+const ONLY_LOOKS = new Set(["print", "isinstance", "issubclass", "type", "id", "str", "repr", "bool", "hasattr", "callable"]);
+/** Parts that pass a value on to what they are in: `[spark]`, `session or spark`, `spark=spark`. */
+const PASSES_ON = new Set([
+  "parenthesized_expression", "conditional_expression", "boolean_operator", "list", "tuple", "set", "dictionary", "pair",
+  "expression_list", "list_splat", "dictionary_splat", "keyword_argument", "named_expression",
+]);
+/** Places that use a value or give it a name, and hand it to nothing. */
+const KEEPS = new Set([
+  "module", "block", "expression_statement", "if_statement", "elif_clause", "while_statement", "assert_statement", "comparison_operator",
+  "not_operator", "parameters", "lambda_parameters", "typed_parameter", "dotted_name", "aliased_import", "import_statement", "import_from_statement",
+  "global_statement", "nonlocal_statement", "delete_statement", "type", "pattern_list", "tuple_pattern", "as_pattern_target",
+]);
+/** `SparkSession.getActiveSession()` and the other ways to get one. */
+const GETS_SESSION = new Set(["getActiveSession", "active", "getOrCreate", "create", "newSession"]);
+
+/**
+ * Whether the file gives the Spark session to code that may set any name with it. What that code
+ * does isn't followed: anything but Python's own functions, PySpark and Delta counts, and so does
+ * a use that isn't listed here.
+ */
+function handsSpark(root: SyntaxNode, bindings: SparkConfTools["bindings"]): boolean {
+  // Most files only have `spark.table(...)` and the like: skip the walk.
+  if (!/\bspark\b(?!\s*\.)|\.\s*spark\b|\b(?:Spark|Databricks)Session\b/.test(root.text)) return false;
+  const modules = importedFrom(root);
+  const onlyUses = (callee: SyntaxNode | null): boolean => {
+    const name = /^\w+/.exec(callee?.text ?? "")?.[0] ?? "";
+    const given = bindings.get(name) ?? [];
+    if (given.length === 0) return callee?.type === "identifier" && ONLY_LOOKS.has(name);
+    return given.length === 1 && /^(?:pyspark|delta)\b/.test(modules.get(name) ?? "");
+  };
+
+  /** Names the session goes by, also as an attribute: `self.spark`. */
+  const names = new Set(["spark"]);
+  /** Every name in the file, and every call that gets a session. */
+  const uses = root.descendantsOfType(["identifier", "call"]).flatMap((node) => {
+    if (!node) return [];
+    if (node.type === "call") {
+      const callee = field(node, "function");
+      const gets = callee?.type === "attribute" && GETS_SESSION.has(field(callee, "attribute")?.text ?? "") && /\b(?:Spark|Databricks)Session\b/.test(callee.text);
+      return gets ? [{ node, name: "spark" }] : [];
+    }
+    return [{ node, name: node.text }];
+  });
+  /** The whole of `self.spark` for its last part; nothing for the name in `f(spark=x)`. */
+  const sessionAt = (node: SyntaxNode): SyntaxNode | undefined => {
+    const parent = node.parent;
+    if (parent?.type === "attribute" && field(parent, "attribute")?.id === node.id) return parent;
+    return parent?.type === "keyword_argument" && field(parent, "name")?.id === node.id ? undefined : node;
+  };
+
+  /** Whether one use hands the session on. A new name for it is added to `names`. */
+  const isHanded = (session: SyntaxNode): boolean => {
+    for (let node = session, parent = node.parent; parent; node = parent, parent = parent.parent) {
+      if (parent.type === "named_expression") names.add(field(parent, "name")?.text ?? "");
+      if (PASSES_ON.has(parent.type)) continue;
+      if (KEEPS.has(parent.type)) return false;
+      const is = (name: string) => field(parent!, name)?.id === node.id;
+      switch (parent.type) {
+        case "attribute": return !is("object");
+        case "call": return !is("function");
+        case "argument_list": return !onlyUses(parent.parent && field(parent.parent, "function"));
+        case "function_definition":
+        case "class_definition": return !is("name");
+        case "for_statement": return !is("left");
+        case "assignment": {
+          if (!is("right")) return false;
+          const target = field(parent, "left");
+          // `mylib.session = spark` gives it to that module.
+          if (target?.type !== "identifier" && modules.has(/^\w+/.exec(target?.text ?? "")?.[0] ?? "")) return true;
+          const name = target?.type === "attribute" ? field(target, "attribute")?.text : /^\w+$/.exec(target?.text ?? "")?.[0];
+          if (!name) return true;
+          names.add(name);
+          // `s = session = spark` gives it two names.
+          if (parent.parent?.type === "assignment") continue;
+          return false;
+        }
+        case "default_parameter":
+        case "typed_default_parameter":
+          if (is("value")) names.add(field(parent, "name")?.text ?? "");
+          return false;
+        default: return true;
+      }
+    }
+    return false;
+  };
+
+  for (let known = 0; known < names.size;) {
+    known = names.size;
+    if (uses.some(({ node, name }) => {
+      const session = names.has(name) ? sessionAt(node) : undefined;
+      return session !== undefined && isHanded(session);
+    })) return true;
+  }
+  return false;
+}
+
+/** `undefined` when the file neither reads nor sets one, nor hands the session on. */
+export function sparkConfOf(root: SyntaxNode, tools: SparkConfTools): SparkConfFacts | undefined {
+  const own = settingsOf(root, tools);
+  return handsSpark(root, tools.bindings) ? { reads: [], sets: [], ...own, handsSpark: true } : own;
+}
+
+function settingsOf(root: SyntaxNode, { literalOf, bindings }: SparkConfTools): SparkConfFacts | undefined {
   // Most files have none: skip the walk.
   const text = root.text;
   if (!/\bconf\b|\bsetConf\b|\bbuilder\b/.test(text) && !(/\.\s*sql\s*\(/.test(text) && /\bSET\b/i.test(text))) return undefined;
