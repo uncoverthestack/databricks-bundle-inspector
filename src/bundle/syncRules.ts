@@ -81,7 +81,8 @@ export type SyncExclusion =
   /**
    * Not under any `sync.paths` entry, and no `sync.include` brings it in: deploy uploads only
    * those folders (live, CLI v1.30.0, 2 runs: validate and deploy pass, the run fails with
-   * "Unable to access the notebook"). `paths` are from the bundle root, with `/`.
+   * "Unable to access the notebook"). `paths` are from the bundle root, with `/`; none for an
+   * empty `sync.paths: []`, which uploads nothing at all (#1405).
    */
   | { rule: "sync_paths"; paths: string[]; origin?: { file: string; line?: number } }
   | { rule: "always" };
@@ -260,6 +261,7 @@ export function inspectBundleSyncPaths(
  * is inside the bundle root and none is the root itself; otherwise `undefined`. Only from the
  * files: with a target, validate prints the paths from the sync root, so `["bundle", "common"]`
  * may be the bundle folder and `../common`, not two of its folders.
+ * An empty list is no folder at all: nothing is uploaded (#1405).
  */
 export function bundleSyncPathFolders(
   bundleRoot: string,
@@ -303,7 +305,9 @@ function readSyncPaths(
   // bundle root (live, CLI v1.30.0: [".", "../shared"] printed as ["bundle", "shared"]).
   if (!sourceDefinesPaths && !target) collectRawSyncPaths(parsedBundle.sync?.paths, root, entries);
 
-  if (entries.length === 0) return {};
+  // `sync.paths: []` uploads nothing (live, CLI v1.34.0, 2026-12-30, two runs; the same upload list
+  // from every CLI from v0.299.0 to v1.17.0). A blank `sync.paths:` is not a list, and counts as not set.
+  if (entries.length === 0) return sourceDefinesPaths ? { folders: [] } : {};
 
   const resolvedEntries: Array<{ dir: string; entry: string }> = [];
   for (const { dir, entry } of entries) {
@@ -394,7 +398,7 @@ export function createSyncExclusion(
   origins?: Readonly<Record<string, readonly SyncPatternOrigin[]>>,
   options: SyncExclusionOptions = {},
 ): (absolutePath: string, folder?: boolean) => SyncExclusion | undefined {
-  const pathFolders = options.syncPathFolders?.length ? options.syncPathFolders : undefined;
+  const pathFolders = options.syncPathFolders;
   const pathsRule: SyncExclusion | undefined = pathFolders
     ? {
         rule: "sync_paths",

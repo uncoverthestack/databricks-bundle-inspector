@@ -281,6 +281,39 @@ describe("sync.paths coverage limitations (#639)", () => {
     ]);
   });
 
+  test.each([
+    ["no target picked", undefined],
+    ["a target picked", "dev"],
+  ])("near miss (excluded_from_sync): an empty sync.paths deploys nothing but what sync.include names (#1405), %s", async (_when, target) => {
+    // Live, CLI v1.34.0, 2 runs each: with `[]` the run fails with "Unable to access the notebook";
+    // a blank `paths:`, `[src]`, and `[]` with the file in sync.include run.
+    const found = async (sync: Record<string, unknown>) => {
+      writeBundleFiles({
+        "databricks.yml": stringify({ bundle: { name: "empty" }, sync, targets: { dev: {} } }),
+        "src/nb.py": "# Databricks notebook source\nprint(1)\n",
+        "sql/mv.sql": "CREATE MATERIALIZED VIEW mv AS SELECT 1;\n",
+      });
+      const config: ParsedBundleConfig = {
+        bundle: { name: "empty", ...(target ? { target } : {}) },
+        ...(sync.include ? { sync: { include: sync.include as string[] } } : {}),
+        resources: {
+          jobs: { j: { name: "j", tasks: [{ task_key: "t", notebook_task: { notebook_path: "./src/nb.py" } }] } },
+          pipelines: { p: { name: "p", libraries: [{ glob: { include: "./sql/**" } }] } },
+        },
+      };
+      const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, root));
+      return buildInspectorIssues(graph, config, [], root, target).filter((i) => i.kind === "excluded_from_sync").map((i) => [i.title, i.fixHint]);
+    };
+    const fix = "Remove sync.paths in databricks.yml (line 4) to deploy the whole bundle folder, or list the folders to deploy. An empty list deploys no files, except those in sync.include.";
+    expect(await found({ paths: [] })).toEqual([
+      ['Remove the empty sync.paths: it stops every file from being deployed, so "./src/nb.py" may be missing at run time.', fix],
+      ['Remove the empty sync.paths: it stops every file in "./sql/**" from being deployed, so the pipeline may find no source files at run time.', fix],
+    ]);
+    expect(await found({ paths: null })).toEqual([]);
+    expect(await found({ paths: ["src", "sql"] })).toEqual([]);
+    expect(await found({ paths: [], include: ["src/*.py", "sql/*"] })).toEqual([]);
+  });
+
   test("sync.paths [src]: a pipeline folder outside it has no deployed source files", async () => {
     writeBundleFiles({
       "databricks.yml": stringify({ bundle: { name: "subset_pipe" }, sync: { paths: ["src"] } }),

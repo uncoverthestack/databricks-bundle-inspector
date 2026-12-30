@@ -102,6 +102,13 @@ export function syncExclusionIssue(
       fixHint: `Add the file to sync.include in databricks.yml, or remove the rule that matches it from ${gitignore}.${uncommittedNote(exclusion)}`,
     };
   }
+  if (exclusion.rule === "sync_paths" && exclusion.paths.length === 0) {
+    return {
+      kind: "excluded_from_sync",
+      title: `Remove the empty sync.paths: it stops every file from being deployed, so "${filePath}" may be missing at run time.`,
+      fixHint: `Remove sync.paths${syncPathsPlace(exclusion)} to deploy the whole bundle folder, or list the folders to deploy. An empty list deploys no files, except those in sync.include.`,
+    };
+  }
   if (exclusion.rule === "sync_paths") {
     return {
       kind: "excluded_from_sync",
@@ -222,6 +229,13 @@ function globExclusionIssue(
       kind: "excluded_from_sync",
       title: `Add "${include}" to sync.include: ${where} stops every file in "${written}" from being deployed, ${missing}.`,
       fixHint: `Add the files to sync.include in databricks.yml, or remove the rule that matches them from ${gitignore}.${uncommittedNote(exclusion)}`,
+    };
+  }
+  if (exclusion.rule === "sync_paths" && exclusion.paths.length === 0) {
+    return {
+      kind: "excluded_from_sync",
+      title: `Remove the empty sync.paths: it stops every file in "${written}" from being deployed, ${missing}.`,
+      fixHint: `Remove sync.paths${syncPathsPlace(exclusion)} to deploy the whole bundle folder, or list the folders to deploy. An empty list deploys no files, except those in sync.include.`,
     };
   }
   if (exclusion.rule === "sync_paths") {

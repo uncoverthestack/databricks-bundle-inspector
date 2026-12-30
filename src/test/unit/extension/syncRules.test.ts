@@ -269,6 +269,22 @@ describe("inspectBundleSyncPaths (#639)", () => {
     expect(folders(["src", null, ["x"], { y: 1 }])).toEqual([path.join(bundleRoot, "src")]);
   });
 
+  // Upload lists of 26 CLI versions, v0.299.0 to v1.34.0, and job runs on v1.34.0, 2026-12-30 (#1405).
+  test("an empty sync.paths uploads no folder; one that isn't set, or is blank, uploads the bundle", () => {
+    const base: ParsedBundleConfig = { bundle: { name: "b" } };
+    const folders = (sync: unknown, target?: { sync: unknown }) =>
+      bundleSyncPathFolders(bundleRoot, base, [doc("databricks.yml", { sync, ...(target ? { targets: { dev: target } } : {}) })], target ? "dev" : undefined);
+    expect(folders({ paths: [] })).toEqual([]);
+    expect(folders({ paths: [null] })).toEqual([]);
+    expect(folders({ paths: [] }, { sync: { paths: [] } })).toEqual([]);
+    expect(folders({ paths: null })).toBeUndefined();
+    expect(folders({ exclude: [] })).toBeUndefined();
+    // A target's list is added to the bundle's.
+    expect(folders({ paths: [] }, { sync: { paths: ["src"] } })).toEqual([path.join(bundleRoot, "src")]);
+    // validate's own printed config isn't what the author wrote.
+    expect(bundleSyncPathFolders(bundleRoot, { ...base, sync: { paths: [] } }, [])).toBeUndefined();
+  });
+
   test("resolves sync.paths relative to included YAML files such as resources/sync.yml", () => {
     const previewConfig: ParsedBundleConfig = { bundle: { name: "b" }, sync: { paths: [".."] } };
     expect(
