@@ -10,11 +10,9 @@ Find Databricks bundle problems before you deploy, including ones `databricks bu
 
 *`validate` passes this file. The deploy then fails.*
 
-A free extension for VS Code, Cursor and Windsurf, and a [command for CI](#in-a-terminal-or-ci). It checks your Declarative Automation Bundle (formerly Databricks Asset Bundle) when you open it, and again each time you save. These checks need no login.
+A free, independent extension for VS Code, Cursor and Windsurf, not affiliated with Databricks, and a [command for CI](#in-a-terminal-or-ci). It checks your Declarative Automation Bundle (formerly Databricks Asset Bundle) when you open it, and again each time you save. These checks need no login.
 
 **Install:** [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=UncoverTheStack.databricks-bundle-inspector) · [Open VSX](https://open-vsx.org/extension/UncoverTheStack/databricks-bundle-inspector) for Cursor and Windsurf
-
-An independent open source project. Not affiliated with, endorsed by, or sponsored by Databricks. Databricks is a trademark of Databricks, Inc.
 
 **See it first:** [1-minute video](https://github.com/user-attachments/assets/1b79c3ab-05d5-419d-b700-f2c7c73320ae) · [example bundles to try it on](https://github.com/uncoverthestack/bundle-inspector-playground), also in your browser
 
@@ -124,6 +122,8 @@ Latest release: [0.14.0](https://github.com/uncoverthestack/databricks-bundle-in
 
 Active development. Feedback, bug reports, and feature requests are welcome on the [issue tracker](https://github.com/uncoverthestack/databricks-bundle-inspector/issues). Pull requests from outside the project are not accepted; see [Contributing](CONTRIBUTING.md).
 
-## License
+## License and trademarks
 
 Apache-2.0. See [LICENSE](./LICENSE).
+
+Databricks Bundle Inspector is an independent open source project from UncoverTheStack. Not affiliated with, endorsed by, or sponsored by Databricks. Databricks is a trademark of Databricks, Inc.
