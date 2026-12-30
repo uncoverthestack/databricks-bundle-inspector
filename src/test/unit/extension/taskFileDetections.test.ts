@@ -786,14 +786,50 @@ describe("widgets — SQL", () => {
     expect(await names("SELECT e.location:city, e.date:day, c.s.t.from:x, e.order :y, e.limit:z, e.`x`.set:w FROM events e")).toEqual([]);
   });
 
+  // The same warehouse and date, two runs each (#1399).
+  test.each([
+    ["after any word or sign in a query", [
+      "SELECT a = 2 OR X:city = 'b', NOT X:city = 'b', b LIKE X:city, b BETWEEN X:city AND X:city, CASE X:city WHEN 'b' THEN 1 END FROM t;",
+      "SELECT b || X:city, 'a' < X:city, 'a' <> X:city, b IN (X:city), 1 + X:city FROM t JOIN u ON X:city = k;",
+      "SELECT max(a), X FROM t GROUP BY X HAVING X:city = 'b' QUALIFY X:city = 'b'",
+    ]],
+    ["in other statements", [
+      "DELETE FROM t WHERE a = 1 OR X:city = 'b';",
+      "UPDATE t SET a = 1 WHERE a = 1 OR X:city = 'b';",
+      "MERGE INTO t USING u ON X:city = 'b' WHEN MATCHED THEN DELETE;",
+      "INSERT INTO t SELECT 1 WHERE a = 1 OR X:city = 'b'",
+    ]],
+    ["in the query of a definition", [
+      "CREATE TABLE a COMMENT 'x' AS SELECT 1 FROM t WHERE a = 1 OR X:city = 'b';",
+      "CREATE VIEW b (c COMMENT 'x') AS (SELECT 1 FROM t WHERE a = 1 OR X:city = 'b');",
+      "ALTER VIEW b AS SELECT 1 FROM t WHERE a = 1 OR X:city = 'b'",
+    ]],
+    ["in a definition, where a value starts", [
+      "CREATE TABLE a (X STRING, c STRING GENERATED ALWAYS AS (X:city));",
+      "CREATE FUNCTION f(X STRING) RETURNS STRING RETURN X:city",
+    ]],
+    ["after replace(), and in a block", ["BEGIN SELECT replace(b, 'o', 'a') = 'x' OR X:city = 'b' FROM t; END"]],
+    ["below a definition without a semicolon", ["CREATE TABLE a (b INT)", "DELETE FROM t WHERE a = 1 OR X:city = 'b'"]],
+  ])("near miss (sql_parameter_not_set): a JSON field of a column named like a keyword, %s", async (_, lines) => {
+    for (const word of ["comment", "date", "location", "options", "timestamp", "timestamp_ntz"]) {
+      const file = await sql("wgt-sql-keyword-anywhere", lines.join("\n").replace(/\bX\b/g, word));
+      expect((await detectWidgetsInFile(file)).map((read) => read.name)).toEqual([]);
+    }
+  });
+
   test("the same words in a clause are still followed by a parameter", async () => {
     const names = async (text: string) => (await detectWidgetsInFile(await sql("wgt-sql-keyword-clause", text))).map((r) => r.name);
     expect(await names([
       "CREATE TABLE a (x INT, y ARRAY<INT> COMMENT :column_text) USING delta LOCATION :path;",
       "CREATE TABLE b (x INT) COMMENT:table_text;",
       "ALTER TABLE a SET LOCATION :new_path;",
+      "REPLACE TABLE c COMMENT :replaced AS SELECT 1;",
+      "CREATE VIEW d (x COMMENT :view_column) COMMENT :view_text AS WITH c AS (SELECT 1) SELECT * FROM c;",
+      "ALTER TABLE a ALTER COLUMN x COMMENT :changed;",
+      "BEGIN CREATE TABLE e COMMENT :in_block AS SELECT 1; END;",
+      "CREATE FUNCTION f(x STRING) RETURNS STRING RETURN :returned;",
       "SELECT CASE WHEN :flag THEN :yes ELSE :no END, 1 IN(:one) FROM t WHERE x LIKE:pattern LIMIT:rows",
-    ].join("\n"))).toEqual(["column_text", "path", "table_text", "new_path", "flag", "yes", "no", "one", "pattern", "rows"]);
+    ].join("\n"))).toEqual(["column_text", "path", "table_text", "new_path", "replaced", "view_column", "view_text", "changed", "in_block", "returned", "flag", "yes", "no", "one", "pattern", "rows"]);
   });
 
   test("finds legacy ${name} references, also inside strings", async () => {
