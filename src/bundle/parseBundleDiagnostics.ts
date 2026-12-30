@@ -24,6 +24,11 @@ const DETAIL_LINE_RE = /^\s+line (\d+):/;
 const SINGLE_RESOURCE_RE = /^define a single (.+) in a file with the \.(\w+)\.ya?ml extension\.$/;
 const RESOURCE_LIST_HEADER = "The following resources are defined or configured in this file:";
 const RESOURCE_LIST_LINE_RE = /^\s+- .+ \((\w*)\)$/;
+/**
+ * The CLI's note about its own age, printed as a warning by every command once the build is six
+ * months old (cmd/root/stale_version.go, CLI v1.20.0 and later). It isn't about the bundle (#1383).
+ */
+const OLD_CLI_RE = /^this version of the Databricks CLI was built on \S+ and is more than \d+ months old\b/;
 const AVAILABLE_TARGETS_RE = /Available targets:\s*(.+)$/i;
 
 export function parseAvailableTargets(stderr: string): string[] {
@@ -125,6 +130,7 @@ export function parseBundleDiagnostics(
     if (severity === "error" && message.includes(`${probeTarget}: no such target`)) {
       continue;
     }
+    if (severity === "warning" && OLD_CLI_RE.test(message)) continue;
 
     const diagnostic: BundleDiagnostic = { severity, message };
 
