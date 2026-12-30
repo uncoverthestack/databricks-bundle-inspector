@@ -206,7 +206,15 @@ export function ignoreFileLabel(
 
 export type UploadSyncLimitation =
   | "outside_bundle_root"
-  | "unresolved_paths";
+  | "unresolved_paths"
+  /** `sync.include` or `sync.exclude` uses a variable that isn't filled in: the text isn't the pattern (#1380). */
+  | "unresolved_include"
+  | "unresolved_exclude";
+
+/** The list of `sync` a limitation is about. */
+export function syncListOf(limitation?: UploadSyncLimitation): "paths" | "include" | "exclude" {
+  return limitation === "unresolved_include" ? "include" : limitation === "unresolved_exclude" ? "exclude" : "paths";
+}
 
 function hasUnescapedTemplate(value: string): boolean {
   return /(?:^|[^$])\$\{/.test(value);
@@ -319,11 +327,12 @@ function readSyncPaths(
   return { folders: [...new Set(paths)] };
 }
 
-/** Source file and line of the effective `sync.paths` definition, when present in `sourceDocuments`. */
+/** Source file and line of the effective `sync.paths` definition, or another `sync` list, when present in `sourceDocuments`. */
 export function findSyncPathsLocation(
   sourceDocuments: readonly SourceDocument[],
   lineOf: (file: string, path: string) => number | undefined,
   activeTarget?: string | null,
+  list: keyof Sync = "paths",
 ): { file: string; line?: number } | undefined {
   const target =
     typeof activeTarget === "string" && activeTarget !== "" && activeTarget !== "__bundle_inspector_probe__"
@@ -331,18 +340,18 @@ export function findSyncPathsLocation(
       : undefined;
   if (target) {
     for (const { file, doc } of sourceDocuments) {
-      const targets = (doc as { targets?: Record<string, { sync?: { paths?: unknown } } | null> } | null)?.targets;
-      const rawPaths = targets && Object.hasOwn(targets, target) ? targets[target]?.sync?.paths : undefined;
-      if (rawPaths !== undefined && rawPaths !== null) {
-        const line = lineOf(file, `targets.${target}.sync.paths`);
+      const targets = (doc as { targets?: Record<string, { sync?: Sync } | null> } | null)?.targets;
+      const written = targets && Object.hasOwn(targets, target) ? targets[target]?.sync?.[list] : undefined;
+      if (written !== undefined && written !== null) {
+        const line = lineOf(file, `targets.${target}.sync.${list}`);
         return { file, ...(line !== undefined ? { line } : {}) };
       }
     }
   }
   for (const { file, doc } of sourceDocuments) {
-    const rawPaths = (doc as { sync?: { paths?: unknown } } | null)?.sync?.paths;
-    if (rawPaths !== undefined && rawPaths !== null) {
-      const line = lineOf(file, "sync.paths");
+    const written = (doc as { sync?: Sync } | null)?.sync?.[list];
+    if (written !== undefined && written !== null) {
+      const line = lineOf(file, `sync.${list}`);
       return { file, ...(line !== undefined ? { line } : {}) };
     }
   }
@@ -518,7 +527,14 @@ export function createSyncExclusion(
  * (CLI v1.30.0, 2026-12-06: the file wasn't uploaded and the run failed). The preview output
  * leaves the rules as written, so they are rewritten here; a picked target's are already.
  */
-export function bundleSyncRules(bundleRoot: string, bundle: ParsedBundleConfig, files: readonly SourceDocument[]): { sync: Sync; needsTarget: boolean } {
+export function bundleSyncRules(bundleRoot: string, bundle: ParsedBundleConfig, files: readonly SourceDocument[]): { sync: Sync; needsTarget: boolean; limitation?: UploadSyncLimitation } {
+  const rules = readSyncRules(bundleRoot, bundle, files);
+  // With a target the CLI fills them in. Without one, no value is certain: a target or the environment can change it.
+  const unresolved = (["include", "exclude"] as const).find((list) => listAsRead(rules.sync[list]).some(hasUnescapedTemplate));
+  return unresolved ? { ...rules, limitation: `unresolved_${unresolved}` } : rules;
+}
+
+function readSyncRules(bundleRoot: string, bundle: ParsedBundleConfig, files: readonly SourceDocument[]): { sync: Sync; needsTarget: boolean } {
   const target = bundle.bundle?.target;
   const selected = target !== undefined && target !== "__bundle_inspector_probe__";
   const needsTarget = !selected && Object.values(bundle.targets ?? {}).some((settings) => settings?.sync !== undefined);

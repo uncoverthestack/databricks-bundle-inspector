@@ -20,9 +20,9 @@ export function uploadRules(bundleRoot: string, { config, written }: BundleVersi
       return isRecord(settings) ? [{ file, doc: settings }] : [];
     });
     const { targets: _targets, ...bundle } = config;
-    const { sync } = bundleSyncRules(bundleRoot, bundle, [...documents, ...inTarget]);
+    const { sync, limitation } = bundleSyncRules(bundleRoot, bundle, [...documents, ...inTarget]);
     const folders = bundleSyncPathFolders(bundleRoot, config, documents, target ?? null);
-    if (inspectBundleSyncPaths(bundleRoot, config, documents, target ?? null) || (folders === undefined && !syncsFromBundleRoot(bundleRoot, sync))) return () => undefined;
+    if (limitation || inspectBundleSyncPaths(bundleRoot, config, documents, target ?? null) || (folders === undefined && !syncsFromBundleRoot(bundleRoot, sync))) return () => undefined;
     const exclusionOf = createSyncExclusion(bundleRoot, sync, undefined, folders ? { syncPathFolders: folders } : {});
     return (file) => {
       const exclusion = file.startsWith("../") ? undefined : exclusionOf(path.join(bundleRoot, ...file.split("/")));

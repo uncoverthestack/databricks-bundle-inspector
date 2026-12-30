@@ -205,6 +205,39 @@ describe("sync.paths coverage limitations (#639)", () => {
     expect(issues.filter((i) => i.kind === "check_incomplete")).toHaveLength(1);
   });
 
+  describe("a variable in sync.include or sync.exclude (#1380)", () => {
+    const withSync = async (sync: Record<string, string[]>, { written = sync, target }: { written?: Record<string, string[]>; target?: string } = {}) => {
+      writeBundleFiles({
+        "databricks.yml": stringify({ bundle: { name: "sync_lists" }, sync: written, variables: { gen: { default: "generated" } } }),
+        ".gitignore": "generated/\n",
+        "generated/task.py": "print(1)\n",
+      });
+      const config: ParsedBundleConfig = {
+        bundle: { name: "sync_lists", ...(target ? { target } : {}) },
+        sync,
+        variables: { gen: { default: "generated" } },
+        resources: { jobs: { j: { name: "j", tasks: [{ task_key: "t", spark_python_task: { python_file: "./generated/task.py" } }] } } },
+      };
+      const graph = await extractBundleGraph(config, root, target ? { target } : {});
+      return buildInspectorIssues(graph, config, [], root, target)
+        .filter(({ kind }) => kind === "check_incomplete" || kind === "excluded_from_sync")
+        .map(({ kind, yamlPath, title }) => (kind === "check_incomplete" ? `${yamlPath}: ${title}` : kind));
+    };
+    const note = (list: string) => `sync.${list}: Not checked: upload and sync rules aren't checked because sync.${list} uses a variable.`;
+
+    test.each(["include", "exclude"])("sync.%s gets a note in place of upload warnings", async (list) => {
+      expect(await withSync({ [list]: ["${var.gen}/**"] })).toEqual([note(list)]);
+      expect(await withSync({ [list]: ["src/**", "x_${bundle.target}/**"] })).toEqual([note(list)]);
+    });
+
+    test("near miss (check_incomplete): a plain folder, escaped text, or a picked target is checked", async () => {
+      expect(await withSync({ include: ["generated/**"] })).toEqual([]);
+      expect(await withSync({ include: ["$${var.gen}/**"] })).toEqual(["excluded_from_sync"]);
+      expect(await withSync({ include: ["generated/**"] }, { written: { include: ["${var.gen}/**"] }, target: "dev" })).toEqual([]);
+      expect(await withSync({ include: ["other/**"] }, { written: { include: ["${var.gen}/**"] }, target: "dev" })).toEqual(["excluded_from_sync"]);
+    });
+  });
+
   test("sync.paths [src]: a file outside it isn't deployed unless sync.include brings it in", async () => {
     // Live, CLI v1.30.0, 2 runs: validate and deploy pass; the task outside sync.paths failed with
     // "Unable to access the notebook"; the one inside it and the one in sync.include ran.

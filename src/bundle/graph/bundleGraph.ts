@@ -64,6 +64,7 @@ import {
   syncExcludeOrigins,
   syncsFromBundleRoot,
   type SyncPatternOrigin,
+  syncListOf,
   type UploadSyncLimitation,
 } from "../syncRules.js";
 import { resourcePathField } from "../resourcePathChecks.js";
@@ -1835,7 +1836,8 @@ async function buildBundleGraph(
     activeTarget ? (value) => resolveExpressionForTarget(value, parsedBundle, activeTarget).value : undefined,
   ) : [];
   const uploadRules = bundleSyncRules(bundleRoot ?? "", parsedBundle, sourceIndex.sourceDocuments);
-  const uploadSyncLimitation = inspectBundleSyncPaths(bundleRoot ?? "", parsedBundle, sourceIndex.sourceDocuments, activeTarget);
+  const uploadSyncLimitation =
+    inspectBundleSyncPaths(bundleRoot ?? "", parsedBundle, sourceIndex.sourceDocuments, activeTarget) ?? uploadRules.limitation;
   // What sync.paths uploads when it is part of the bundle root: files elsewhere aren't deployed.
   const syncPathFolders = uploadSyncLimitation
     ? undefined : bundleSyncPathFolders(bundleRoot ?? "", parsedBundle, sourceIndex.sourceDocuments, activeTarget);
@@ -1847,6 +1849,7 @@ async function buildBundleGraph(
           sourceIndex.keyLocationMaps.get(file)?.get(yamlPath)?.line ??
           sourceIndex.yamlLocationMaps.get(file)?.get(yamlPath)?.line,
         activeTarget,
+        syncListOf(uploadSyncLimitation),
       )
     : undefined;
   const canCheckUploads = !uploadRules.needsTarget && !uploadSyncLimitation &&
