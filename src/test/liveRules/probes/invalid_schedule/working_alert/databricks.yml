@@ -1,0 +1,25 @@
+bundle:
+  name: __NAME__
+variables:
+  warehouse:
+    lookup:
+      warehouse: Serverless Starter Warehouse
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  alerts:
+    low:
+      display_name: __NAME__
+      warehouse_id: ${var.warehouse}
+      query_text: SELECT 1 AS x
+      evaluation: { source: { name: x }, comparison_operator: GREATER_THAN, threshold: { value: { double_value: 5 } } }
+      schedule: { quartz_cron_schedule: "0 0 8 * * ?", timezone_id: UTC, pause_status: PAUSED }
+  jobs:
+    probe:
+      name: __NAME__
+      timeout_seconds: 900
+      tasks:
+        - task_key: load
+          notebook_task: { notebook_path: ./load.py }

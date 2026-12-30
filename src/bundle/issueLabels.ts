@@ -94,6 +94,7 @@ const KIND_LABELS: Record<string, string> = {
   alert_empty_result_unknown: "Alert empty result",
   serverless_pipeline_clusters: "Serverless pipeline",
   serverless_pipeline_edition: "Serverless pipeline",
+  invalid_schedule: "Schedule",
   wheel_artifact_without_build: "Wheel artifact build",
 };
 
@@ -106,6 +107,7 @@ const GROUP_NAMES: Record<string, string> = {
   alert_empty_result_unknown: "Alerts With an UNKNOWN Empty Result",
   serverless_pipeline_clusters: "Serverless Pipelines With Clusters",
   serverless_pipeline_edition: "Serverless Pipelines With an Edition",
+  invalid_schedule: "Schedules Databricks Refuses",
   wheel_artifact_without_build: "Wheel Artifacts Missing a Build Command",
   file_scan_failed: "Source Checks That Failed",
   inspector_check_failed: "Inspector Checks That Failed",

@@ -1,0 +1,18 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      timeout_seconds: 900
+      schedule:
+        quartz_cron_expression: "0 8 * * *"
+        timezone_id: UTC
+        pause_status: PAUSED
+      tasks:
+        - task_key: load
+          notebook_task: { notebook_path: ./load.py }

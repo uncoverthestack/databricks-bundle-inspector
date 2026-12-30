@@ -1,0 +1,64 @@
+{
+  "check": "invalid_schedule",
+  "issue": 1432,
+  "mistake": "A schedule has 5 parts, such as `0 8 * * *`",
+  "happens": "\"Invalid quartz_cron_expression\"",
+  "note": "docs/checks.md#invalid_schedule: confirmed by the probe, Databricks CLI v1.34.0, serverless workspace, 2026-12-30, 2 runs per variant.",
+  "tested": {
+    "cli": "1.34.0",
+    "date": "2026-12-30",
+    "runs": 2
+  },
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid quartz_cron_expression"
+    },
+    "broken_no_question_mark": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid quartz_cron_expression"
+    },
+    "broken_both_days": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid quartz_cron_expression"
+    },
+    "broken_two_question_marks": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid quartz_cron_expression"
+    },
+    "broken_in_triggers": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid quartz_cron_expression"
+    },
+    "broken_alert": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Invalid quartz_cron_expression"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_year_and_weekdays": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_in_triggers": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_alert": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}
