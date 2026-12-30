@@ -5,6 +5,7 @@ import { CLI_NOTEBOOK_EXTENSIONS } from "./notebookFiles.js";
 import { isLocalDependency, requirementsFile } from "./localLibraries.js";
 import { BUNDLE_PROBE_TARGET } from "./validateBundle.js";
 import { own } from "./ownKeys.js";
+import { splitVariableReference, valueAtPath } from "./targetResolution.js";
 
 /**
  * When the Databricks CLI fully resolves a real target, it rewrites local paths to where
@@ -25,7 +26,7 @@ type PathKind = "notebook" | "file" | "directory" | "glob";
 
 /** A path field the inspector reads, found by what it belongs to rather than by its text. */
 interface PathSlot {
-  /** `jobs.<key>.<task_key>[.<inner task_key>].<field>` or `pipelines.<key>.<index>.<field>`. */
+  /** `jobs.<key>.<task_key>[.for_each_task].<field>` or `pipelines.<key>.<index>.<field>`. */
   id: string;
   holder: Record<string, unknown>;
   key: string;
@@ -34,7 +35,7 @@ interface PathSlot {
 
 /** A task library's local file (`whl`, `jar` or `egg`) or a local environment dependency, found by its task or environment. */
 interface LibrarySlot {
-  /** `jobs.<key>.<task_key>[.<inner task_key>]`, or `jobs.<key>.environments:<environment_key>`. */
+  /** `jobs.<key>.<task_key>[.for_each_task]`, or `jobs.<key>.environments:<environment_key>`. */
   task: string;
   holder: Record<string, unknown>;
   key: string;
@@ -42,13 +43,23 @@ interface LibrarySlot {
 
 const LIBRARY_KEYS = ["whl", "jar", "egg"];
 
+/** A key as the CLI has it: in a file it can be written with a variable, such as `task_key: ${var.name}`. */
+type KeyOf = (written: string) => string;
+const asWritten: KeyOf = (key) => key;
+
+/**
+ * A for-each loop has one inner task, so it is found through its loop: a target that only changes
+ * the inner task's path can leave its `task_key` out (#1379).
+ */
+const INNER_TASK = "for_each_task";
+
 /** The library files of every task under one `resources` mapping, written or resolved. */
-function librarySlotsIn(resources: unknown): LibrarySlot[] {
+function librarySlotsIn(resources: unknown, keyOf: KeyOf = asWritten): LibrarySlot[] {
   const slots: LibrarySlot[] = [];
-  const task = (prefix: string, value: unknown) => {
+  const task = (prefix: string, value: unknown, isInner = false) => {
     const t = record(value);
-    if (!t || typeof t.task_key !== "string") return;
-    const id = `${prefix}.${t.task_key}`;
+    if (!t || (!isInner && typeof t.task_key !== "string")) return;
+    const id = `${prefix}.${isInner ? INNER_TASK : keyOf(t.task_key as string)}`;
     if (Array.isArray(t.libraries)) {
       for (const library of t.libraries) {
         const holder = record(library);
@@ -57,7 +68,7 @@ function librarySlotsIn(resources: unknown): LibrarySlot[] {
         }
       }
     }
-    task(id, record(t.for_each_task)?.task);
+    task(id, record(t.for_each_task)?.task, true);
   };
   for (const [key, job] of Object.entries(record(record(resources)?.jobs) ?? {})) {
     const tasks = record(job)?.tasks;
@@ -71,7 +82,7 @@ function librarySlotsIn(resources: unknown): LibrarySlot[] {
       if (!Array.isArray(dependencies) || typeof env?.environment_key !== "string") continue;
       dependencies.forEach((dependency, index) => {
         if (typeof dependency === "string" && isLocalDependency(dependency)) {
-          slots.push({ task: `jobs.${key}.environments:${env.environment_key}`, holder: dependencies as unknown as Record<string, unknown>, key: String(index) });
+          slots.push({ task: `jobs.${key}.environments:${keyOf(env.environment_key as string)}`, holder: dependencies as unknown as Record<string, unknown>, key: String(index) });
         }
       });
     }
@@ -110,22 +121,22 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 /** The path fields under one `resources` mapping, written or resolved. */
-function slotsIn(resources: unknown, libraryOffset: (pipeline: string) => number = () => 0): PathSlot[] {
+function slotsIn(resources: unknown, keyOf: KeyOf = asWritten, libraryOffset: (pipeline: string) => number = () => 0): PathSlot[] {
   const slots: PathSlot[] = [];
   const add = (id: string, holder: unknown, key: string, kind: PathKind) => {
     const h = record(holder);
     if (h && typeof h[key] === "string") slots.push({ id, holder: h, key, kind });
   };
-  const task = (prefix: string, value: unknown) => {
+  const task = (prefix: string, value: unknown, isInner = false) => {
     const t = record(value);
-    if (!t || typeof t.task_key !== "string") return;
-    const id = `${prefix}.${t.task_key}`;
+    if (!t || (!isInner && typeof t.task_key !== "string")) return;
+    const id = `${prefix}.${isInner ? INNER_TASK : keyOf(t.task_key as string)}`;
     add(`${id}.notebook`, t.notebook_task, "notebook_path", "notebook");
     add(`${id}.python_file`, t.spark_python_task, "python_file", "file");
     add(`${id}.sql_file`, record(t.sql_task)?.file, "path", "file");
     add(`${id}.dbt_project`, t.dbt_task, "project_directory", "directory");
     add(`${id}.alert_file`, t.alert_task, "workspace_path", "file");
-    task(id, record(t.for_each_task)?.task);
+    task(id, record(t.for_each_task)?.task, true);
   };
   const r = record(resources) ?? {};
   for (const [key, job] of Object.entries(record(r.jobs) ?? {})) {
@@ -137,7 +148,7 @@ function slotsIn(resources: unknown, libraryOffset: (pipeline: string) => number
       for (const environment of environments) {
         const e = record(environment);
         if (typeof e?.environment_key !== "string") continue;
-        add(`jobs.${key}.environments.${e.environment_key}.project`, e.spec, "project_environment", "file");
+        add(`jobs.${key}.environments.${keyOf(e.environment_key)}.project`, e.spec, "project_environment", "file");
       }
     }
   }
@@ -162,7 +173,7 @@ function slotsIn(resources: unknown, libraryOffset: (pipeline: string) => number
  * The CLI adds a target's pipeline libraries after the pipeline's own (#777), so a target's
  * library is counted on from the number the pipeline itself lists.
  */
-function writtenSlots(sources: SourceDocument[], target: unknown): Array<{ file: string; anchor: PathSlot }> {
+function writtenSlots(sources: SourceDocument[], target: unknown, keyOf: KeyOf): Array<{ file: string; anchor: PathSlot }> {
   const ownLibraries = new Map<string, number>();
   for (const { doc } of sources) {
     for (const [key, pipeline] of Object.entries(record(record(record(doc)?.resources)?.pipelines) ?? {})) {
@@ -173,23 +184,24 @@ function writtenSlots(sources: SourceDocument[], target: unknown): Array<{ file:
   return sources.flatMap(({ file, doc }) => {
     const d = record(doc);
     return [
-      ...slotsIn(d?.resources),
+      ...slotsIn(d?.resources, keyOf),
       ...(typeof target === "string"
-        ? slotsIn(record(record(record(d?.targets)?.[target]))?.resources, (key) => ownLibraries.get(key) ?? 0)
+        ? slotsIn(record(record(record(d?.targets)?.[target]))?.resources, keyOf, (key) => ownLibraries.get(key) ?? 0)
         : []),
     ].map((anchor) => ({ file, anchor }));
   });
 }
 
 /**
- * A written path with `${var.<name>}` and `${bundle.<field>}` (such as `${bundle.target}`) filled
- * in from the CLI output, which has their final values. Undefined if anything is left
- * unresolved, such as `${workspace.file_path}`.
+ * A written path with `${var.<name>}`, a field of one (`${var.dirs.notebooks}`, #1379) and
+ * `${bundle.<field>}` (such as `${bundle.target}`) filled in from the CLI output, which has their
+ * final values. Undefined if anything is left unresolved, such as `${workspace.file_path}`.
  */
 export function substituted(value: string, output: Record<string, unknown> | undefined): string | undefined {
-  const filled = value.replace(/\$\{(var|bundle)\.([A-Za-z0-9_-]+)\}/g, (match, scope: string, name: string) => {
-    const resolved =
-      scope === "var" ? record(own(record(output?.variables), name))?.value : own(record(output?.bundle), name);
+  const filled = value.replace(/\$\{(var|bundle)\.([^${}]+)\}/g, (match, scope: string, reference: string) => {
+    const { name, path: field } = splitVariableReference(reference);
+    const from = scope === "var" ? record(own(record(output?.variables), name))?.value : own(record(output?.bundle), name);
+    const resolved = valueAtPath(from, field).value;
     return typeof resolved === "string" ? resolved : match;
   });
   return filled.includes("${") ? undefined : filled;
@@ -285,10 +297,11 @@ export function localizeWorkspacePaths(
 
   // Anchors: each field as written, in the resource itself or in the selected target.
   const target = record(output?.bundle)?.target;
+  const keyOf: KeyOf = (key) => substituted(key, output) ?? key;
   const roots = new Set<string>();
   /** The file each anchored path was written as, which beats guessing a notebook's extension. */
   const writtenFiles = new Map<string, Set<string>>();
-  for (const { file, anchor } of writtenSlots(sources, target)) {
+  for (const { file, anchor } of writtenSlots(sources, target, keyOf)) {
     const slot = rewritten.get(anchor.id);
     const value = slot && substituted(anchor.holder[anchor.key] as string, output);
     if (!slot || !value || value.startsWith("/Workspace/")) continue;
@@ -367,8 +380,9 @@ export function localizeBundleRootPaths(
   const copy = structuredClone(config);
   const slots = new Map(slotsIn(record(copy)?.resources).map((slot) => [slot.id, slot]));
   const target = record(output?.bundle)?.target;
+  const keyOf: KeyOf = (key) => substituted(key, output) ?? key;
   let mapped = false;
-  for (const { file, anchor } of writtenSlots(sources, target)) {
+  for (const { file, anchor } of writtenSlots(sources, target, keyOf)) {
     const slot = slots.get(anchor.id);
     const value = slot && substituted(anchor.holder[anchor.key] as string, output);
     const reported = slot?.holder[slot.key] as string | undefined;
@@ -392,8 +406,8 @@ export function localizeBundleRootPaths(
   for (const { file, doc } of sources) {
     const d = record(doc);
     const written = [
-      ...librarySlotsIn(d?.resources),
-      ...(typeof target === "string" ? librarySlotsIn(record(record(record(d?.targets)?.[target]))?.resources) : []),
+      ...librarySlotsIn(d?.resources, keyOf),
+      ...(typeof target === "string" ? librarySlotsIn(record(record(record(d?.targets)?.[target]))?.resources, keyOf) : []),
     ];
     for (const anchor of written) {
       const value = substituted(anchor.holder[anchor.key] as string, output);
