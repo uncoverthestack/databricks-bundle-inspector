@@ -102,8 +102,8 @@ export async function applyIgnoreComments(issues: readonly InspectorIssue[], con
 /**
  * The files a comment can be called unused in: those whose every finding shows in this check.
  *
- * Only the structural preview, and only when no target brings its own resources or sync rules: a
- * comment may be there for a warning that only one target has. A task's file counts when nothing
+ * Only the structural preview, and only when no target brings its own resources or sync rules, which
+ * often have the warning a comment is there for. A task's file counts when nothing
  * about the tasks that run it was left unchecked, and so does the YAML a job is written in. Never
  * a file outside the bundle, which another bundle may use.
  */
@@ -168,8 +168,11 @@ function targetsSection(text: string): { from: number; to: number } | undefined 
 }
 
 /**
- * A warning for each comment that hides nothing. Not on a line with a finding of any kind, even
+ * A note for each comment that hides nothing. Not on a line with a finding of any kind, even
  * one a comment can't hide, nor on one that uses a variable: its value may come from a target.
+ *
+ * Never a warning (#1445): a target can change what a line gets in more ways than can be listed,
+ * such as development mode, a preset or a variable used elsewhere, so it may need the comment.
  */
 function unusedCommentIssues(file: string, { text, comments }: ReadFile, issues: readonly InspectorIssue[]): InspectorIssue[] {
   const withFinding = new Set(issues.filter((issue) => issue.file && path.resolve(issue.file) === file).map((issue) => issue.line));
@@ -184,10 +187,10 @@ function unusedCommentIssues(file: string, { text, comments }: ReadFile, issues:
     })
     .map(({ line, column, endColumn }) => ({
       id: `unused-ignore-comment:${file}:${line}`,
-      severity: "warning",
+      severity: "info",
       kind: "unused_ignore_comment",
-      title: "Nothing to ignore here. This comment may no longer be needed.",
-      fixHint: "Remove it, or move it to the line with the warning or the line right above that one.",
+      title: "Nothing to ignore here. A target may still need this comment.",
+      fixHint: "Pick each target and check again. If the line has no warning on any of them, remove the comment, or move it to the line with the warning or the line right above that one.",
       file,
       line,
       ...(column !== undefined ? { column } : {}),

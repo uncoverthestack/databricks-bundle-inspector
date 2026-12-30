@@ -213,7 +213,7 @@ The light bulb writes it for you: **Ignore warnings on this line**. `# bundle-in
 - **Ignored is still counted:** **Ignored** in the graph lists them, the sidebar says `none found, 2 ignored`, and the command-line tool ends with `2 ignored`.
 - **What it can't hide:** the Databricks CLI's own messages (`cli_diagnostic`), a file or check that couldn't be read (`file_scan_failed`, `inspector_check_failed`), what is listed under **Not checked**, and findings about no line in particular.
 - **`%run` lines:** a comment above `%run` in its cell changes what the notebook does, so one there isn't used.
-- **When it hides nothing** you get a warning, [`unused_ignore_comment`](checks.md#unused_ignore_comment), so old comments don't pile up.
+- **When it hides nothing** and no target is picked, you get a note, [`unused_ignore_comment`](checks.md#unused_ignore_comment), so old comments don't pile up. A target may still need the comment, so check with each one before you remove it.
 
 ## Targets
 

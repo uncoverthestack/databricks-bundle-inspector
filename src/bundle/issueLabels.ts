@@ -32,7 +32,7 @@ const KIND_LABELS: Record<string, string> = {
   condition_operand_missing: "Missing operand",
   condition_default_not_number: "Default not a number",
   git_source_not_recommended: "Git source warning",
-  unused_ignore_comment: "Ignore comment not needed",
+  unused_ignore_comment: "Ignore comment hides nothing",
   secret_scope_name_mismatch: "Secret scope name",
   not_a_notebook: "Not a notebook",
   file_is_a_notebook: "File is a notebook",
