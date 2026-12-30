@@ -1,7 +1,7 @@
 import { rootIncludedFiles } from "./includeFiles.js";
 import { GENERIC_FIX_HINT, issueMessage } from "./issueMessage.js";
 import type { CodeLanguage } from "./code/notebookViews.js";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { withVisibleDirectionControls } from "./visibleText.js";
 import path from "node:path";
 import type { BundleDiagnostic } from "./parseBundleDiagnostics.js";
@@ -48,7 +48,7 @@ import { alertColumnIssues, continuousPipelineTaskIssues, pipelineSelectionIssue
 import { passedParameterIssues } from "./passedParameterChecks.js";
 import { alertEmptyResultIssues } from "./alertEmptyResultChecks.js";
 import { alertFileNote } from "./alertFileNote.js";
-import { resourcePathIssues } from "./resourcePathChecks.js";
+import { resourcePath, resourcePathIssues } from "./resourcePathChecks.js";
 import { rejectedResourceKey } from "./resourceKeys.js";
 import { lakebaseEndpointIssues } from "./lakebaseEndpointChecks.js";
 import { schemaRenameIssues, schemasRenamedBySomeTarget, schemasRenamedByTarget } from "./schemaRenameChecks.js";
@@ -719,8 +719,34 @@ export function issueHighlight(issue: Pick<InspectorIssue, "column" | "endColumn
   return { start, end };
 }
 
-/** The CLI's "notebook/file/directory <path> not found" (bundle/config/mutator/translate_paths.go). */
-const CLI_NOT_FOUND_RE = /^(?:notebook|file|directory) (.+) not found$/;
+/**
+ * What the CLI says about a path it stops at, with the path in the first group: relative to the
+ * bundle, or absolute (bundle/config/mutator/translate_paths*.go, configure_dashboards_serialized_dashboard.go
+ * and load_dbalert_files.go, read on v1.34.0). The parser keeps the first line of each (#1420).
+ */
+const CLI_PATH_MISTAKES = [
+  /^(?:notebook|file|directory) (.+) not found$/,
+  /^notebook "(.+)" not found\. (?:Did you mean |Local notebook references )/,
+  // A dbt project's or an app's folder. Go on Windows names the call it made.
+  /^(?:stat|CreateFile|GetFileAttributesEx) (.+): (?:no such file or directory|The system cannot find the (?:file|path) specified\.)$/,
+  /^failed to read serialized dashboard from file_path (.+?): open /,
+  /^failed to read \.dbalert\.json file (.+?): open /,
+  /^path (.+) is not contained in sync root path$/,
+  /^expected a (?:notebook|file) for ".+" but got a (?:notebook|file): file at (.+) is (?:not )?a notebook$/,
+  /^unable to determine if (.+) is (?:not )?a notebook: read .+: is a directory$/,
+];
+
+/** The local files a CLI message may be about: its path as printed, and counted from the bundle folder. */
+function cliPathMistake(message: string, bundleRoot: string): string[] {
+  const named = CLI_PATH_MISTAKES.map((pattern) => pattern.exec(message)?.[1]).find((match) => match !== undefined);
+  if (named === undefined) return [];
+  const local = path.resolve(bundleRoot, named);
+  if (!path.isAbsolute(named)) return [path.posix.normalize(named), local];
+  // The CLI prints the folder a link leads to, such as /private/tmp for /tmp.
+  let root = bundleRoot;
+  try { root = realpathSync(bundleRoot); } catch { /* Compared as printed. */ }
+  return [local, path.resolve(bundleRoot, path.relative(root, named))];
+}
 
 function validationDiagnosticIssue(
   issue: ValidationIssue,
@@ -895,8 +921,8 @@ function buildInspectorIssuesIndexed(
     (graph.syncPathFolders !== undefined ||
       (syncsFromBundleRoot(bundleRoot, effectiveSync) &&
         (graph.effectiveSync?.paths?.length ? true : syncsFromBundleRoot(bundleRoot, parsedBundle.sync))));
-  // The paths missing_file reports, as written and resolved, to drop the CLI's own line for them.
-  const missingFileKeys = new Set<string>();
+  // The paths a finding below is about, as written and resolved, to drop the CLI's own line for them.
+  const ownPathMistakes = new Set<string>();
   /** The variables an unresolved_variable finding names, so the CLI's own line for one isn't listed too. */
   const unresolvedVariables = new Set<string>();
   const syncExclusionOf = syncRulesApply
@@ -970,8 +996,8 @@ function buildInspectorIssuesIndexed(
       ref: Pick<FileReference, "path" | "resolvedPath" | "sourceFile" | "sourceLine" | "sourceColumn" | "yamlPath">,
       expected: ExpectedFile | undefined,
     ) => {
-      missingFileKeys.add(path.posix.normalize(ref.path.replaceAll("\\", "/")));
-      if (ref.resolvedPath) missingFileKeys.add(path.resolve(ref.resolvedPath));
+      ownPathMistakes.add(path.posix.normalize(ref.path.replaceAll("\\", "/")));
+      if (ref.resolvedPath) ownPathMistakes.add(path.resolve(ref.resolvedPath));
       issues.push({
         id: `missing-file:${task.id}:${ref.yamlPath}:${ref.path}`,
         severity: "error",
@@ -1088,6 +1114,7 @@ function buildInspectorIssuesIndexed(
 
       // The CLI does not check task paths in a job with a git_source.
       if (ref.notebookProblem && !parentJobHasGitSource(graph, task)) {
+        if (ref.resolvedPath) ownPathMistakes.add(path.resolve(ref.resolvedPath));
         issues.push({
           id: `notebook-path:${task.id}:${ref.yamlPath}:${ref.path}`,
           severity: "error",
@@ -1213,6 +1240,7 @@ function buildInspectorIssuesIndexed(
         });
       }
       if (ref.checked && ref.notebookProblem) {
+        if (ref.resolvedPath) ownPathMistakes.add(path.resolve(ref.resolvedPath));
         issues.push({
           id: `notebook-path:${pipeline.id}:${ref.yamlPath}`,
           severity: "error",
@@ -1256,7 +1284,7 @@ function buildInspectorIssuesIndexed(
       if (ref.kind === "glob" && pipeline.scanFailures?.some((failure) =>
         failure.directory && failure.file === ref.resolvedPath)) continue;
       // The CLI's own "notebook <path> not found" for this file is then left out (#777).
-      if (ref.kind !== "glob" && ref.resolvedPath) missingFileKeys.add(path.resolve(ref.resolvedPath));
+      if (ref.kind !== "glob" && ref.resolvedPath) ownPathMistakes.add(path.resolve(ref.resolvedPath));
       issues.push({
         id: `missing-pipeline-source:${pipeline.id}:${ref.yamlPath}`,
         severity: "error",
@@ -1295,20 +1323,21 @@ function buildInspectorIssuesIndexed(
   const writtenBundle = targetName ? preview : parsedBundle;
   const emptyNameIssues = writtenBundle ? emptyBundleNameInRootPathIssues(writtenBundle, bundleRoot, targetName ?? undefined) : [];
 
+  const resourcePaths = resourcePathIssues(graph);
+  for (const { resourceId } of resourcePaths) {
+    const node = resourceId === undefined ? undefined : nodeWithId(graph, resourceId);
+    const local = node && resourcePath(node)?.resolvedPath;
+    if (local) ownPathMistakes.add(local);
+  }
+
   for (const [issueIndex, issue] of validationIssues.entries()) {
     for (const [diagnosticIndex, diagnostic] of (
       issue.diagnostics ?? []
     ).entries()) {
       if (issue.code === "AUTH_NOT_CONFIGURED" && isAuthDiagnostic(diagnostic)) continue;
-      // With a real target the CLI says "notebook <path> not found" (translate_paths.go), the
-      // same file a missing_file finding already names, with its line and fix (#777).
-      const notFound = CLI_NOT_FOUND_RE.exec(diagnostic.message ?? "");
-      if (
-        notFound &&
-        (missingFileKeys.has(path.posix.normalize(notFound[1]!)) || missingFileKeys.has(path.resolve(bundleRoot, notFound[1]!)))
-      ) {
-        continue;
-      }
+      // With a real target the CLI stops at the first wrong path. The finding for the same file
+      // already says so, with its line and fix (#777, #1420).
+      if (cliPathMistake(diagnostic.message ?? "", bundleRoot).some((file) => ownPathMistakes.has(file))) continue;
       // From CLI v1.33.0 it names a key resource_key_has_dot already names, with a new name for it (#577).
       const rejectedKey = rejectedResourceKey(diagnostic.message ?? "");
       if (rejectedKey !== undefined && graph.resourceKeyFindings?.some((finding) => finding.key === rejectedKey)) continue;
@@ -1353,7 +1382,7 @@ function buildInspectorIssuesIndexed(
   issues.push(...alertColumnIssues(graph));
   issues.push(...alertEmptyResultIssues(graph.alertEmptyResultFindings ?? []));
   issues.push(...lakebaseEndpointIssues(graph.lakebaseEndpointFindings ?? []));
-  issues.push(...resourcePathIssues(graph));
+  issues.push(...resourcePaths);
   issues.push(...passedParameterIssues(graph, parsedBundle));
   issues.push(...taskValueIssues(graph));
   issues.push(...includeIssues(parsedBundle, bundleRoot));
