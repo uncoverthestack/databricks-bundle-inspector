@@ -768,7 +768,32 @@ describe("widgets — SQL", () => {
       "CREATE TABLE a (p STRUCT<id:INT, date:STRING, timestamp:TIMESTAMP, from:STRING>);",
       "SELECT CAST(x AS struct <order:BIGINT, items:ARRAY<STRUCT<default:INT>>, m:MAP<STRING, STRUCT<`a b`:INT, to:INT>>>)",
     ].join("\n"))).toEqual([]);
-    expect(await names("wgt-sql-type-beside", "SELECT CAST(:a AS STRUCT<date:STRING>), DATE :b, x < :c, map < :d WHERE e = :e")).toEqual(["a", "b", "c", "d", "e"]);
+    expect(await names("wgt-sql-type-beside", "SELECT CAST(:a AS STRUCT<date:STRING>), b + :b, x < :c, map < :d WHERE e = :e")).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  // On a serverless SQL warehouse, 2026-12-30 (#1382): with a column of that name, each of these
+  // read the JSON field, and each statement in the next test stopped on a parameter with no value.
+  test("near miss (sql_parameter_not_set): a JSON field of a column named like a keyword", async () => {
+    const names = async (text: string) => (await detectWidgetsInFile(await sql("wgt-sql-keyword-column", text))).map((r) => r.name);
+    for (const word of ["comment", "date", "location", "options", "timestamp", "timestamp_ntz"]) {
+      const json = `${word}:city::string`;
+      expect(await names([
+        `SELECT ${json}, a, ${json} FROM t WHERE ${json} = 'oslo' AND ${json} = 'oslo' OR 'oslo' = ${json};`,
+        `SELECT DISTINCT ${json}, upper(${json}), CASE WHEN ${json} = 'a' THEN ${json} ELSE ${json} END FROM t;`,
+        `SELECT max(a) FROM t GROUP BY ${json};`,
+      ].join("\n"))).toEqual([]);
+    }
+    expect(await names("SELECT e.location:city, e.date:day, c.s.t.from:x, e.order :y, e.limit:z, e.`x`.set:w FROM events e")).toEqual([]);
+  });
+
+  test("the same words in a clause are still followed by a parameter", async () => {
+    const names = async (text: string) => (await detectWidgetsInFile(await sql("wgt-sql-keyword-clause", text))).map((r) => r.name);
+    expect(await names([
+      "CREATE TABLE a (x INT, y ARRAY<INT> COMMENT :column_text) USING delta LOCATION :path;",
+      "CREATE TABLE b (x INT) COMMENT:table_text;",
+      "ALTER TABLE a SET LOCATION :new_path;",
+      "SELECT CASE WHEN :flag THEN :yes ELSE :no END, 1 IN(:one) FROM t WHERE x LIKE:pattern LIMIT:rows",
+    ].join("\n"))).toEqual(["column_text", "path", "table_text", "new_path", "flag", "yes", "no", "one", "pattern", "rows"]);
   });
 
   test("finds legacy ${name} references, also inside strings", async () => {
