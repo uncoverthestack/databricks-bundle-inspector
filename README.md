@@ -74,7 +74,7 @@ No bundle at hand? [Open the example bundles](https://github.com/uncoverthestack
 | A task reads a value from a task it doesn't wait for | The run may fail |
 | Code names a secret scope by its key in the bundle | The run fails: the scope doesn't exist |
 
-All of these pass `databricks bundle validate`. We made 153 mistakes on purpose and tested them on a real Databricks workspace: 133 got past `validate` without an error. [What each one does](docs/tested-rules.md)
+All of these pass `databricks bundle validate`. We made 154 mistakes on purpose and tested them on a real Databricks workspace: 134 got past `validate` without an error. [What each one does](docs/tested-rules.md)
 
 It also finds mistakes `validate` stops, such as missing notebooks and undeclared variables, before you pick a target or sign in.
 

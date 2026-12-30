@@ -1,0 +1,22 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  volumes:
+    landing:
+      name: __NAME__
+      catalog_name: workspace
+      schema_name: default
+  jobs:
+    probe:
+      name: __NAME__
+      timeout_seconds: 900
+      tasks:
+        - task_key: show
+          notebook_task:
+            notebook_path: ./show.py
+            base_parameters:
+              volume: "${resources.volumes.landin.name}"

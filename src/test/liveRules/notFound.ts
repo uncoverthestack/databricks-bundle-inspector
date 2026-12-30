@@ -7,6 +7,7 @@ export const NOT_FOUND: Record<"preview" | "target", Record<string, string>> = {
   preview: {
     "environments_from_variable/broken": "says it isn't checked: the environments are in a variable",
     "multiple_task_types/broken": "the second type is only in the target",
+    "resource_reference_not_found/broken_from_variable": "the reference is in a variable's value: checked once a target is picked",
     "run_target_outside_bundle/broken": "says it isn't followed: the notebook is outside the bundle, and one that ran looks the same",
     "run_text_above_loses_widgets/broken_ipynb_variable": "a Python variable, not a widget: the inspector doesn't check those",
     "unresolved_variable/broken": "a variable without a value: one can be given when deploying",

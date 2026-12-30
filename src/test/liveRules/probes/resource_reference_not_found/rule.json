@@ -1,0 +1,39 @@
+{
+  "check": "resource_reference_not_found",
+  "issue": 1431,
+  "mistake": "A setting refers to a resource the bundle doesn't have, such as `${resources.volumes.landin.name}`",
+  "happens": "\"which is not defined in the bundle configuration\"",
+  "note": "docs/checks.md#resource_reference_not_found: confirmed by the probe, Databricks CLI v1.34.0, serverless workspace, 2026-12-30, 2 runs per variant. working also has an unused variable with the same mistake and an escaped $${...}: both deploy.",
+  "tested": {
+    "cli": "1.34.0",
+    "date": "2026-12-30",
+    "runs": 2
+  },
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "is not defined in the bundle configuration"
+    },
+    "broken_type": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "is not defined in the bundle configuration"
+    },
+    "broken_other_target": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "is not defined in the bundle configuration"
+    },
+    "broken_from_variable": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "is not defined in the bundle configuration"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}
