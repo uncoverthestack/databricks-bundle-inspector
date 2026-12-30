@@ -8,6 +8,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import ignore from "ignore";
 import { cliGitignore, type CliGitignore } from "./cliGitignore.js";
 import type { Sync } from "./graph/bundleGraph.js";
+import { own } from "./ownKeys.js";
 
 /**
  * Whether `bundle deploy` would upload a local file, following the CLI's sync rules
@@ -327,35 +328,36 @@ function readSyncPaths(
   return { folders: [...new Set(paths)] };
 }
 
-/** Source file and line of the effective `sync.paths` definition, or another `sync` list, when present in `sourceDocuments`. */
+/**
+ * Source file and line of the effective `sync.paths` definition, or of the `sync` list a limitation
+ * is about. Several files can have that list: the one that uses the variable is meant, if one does.
+ */
 export function findSyncPathsLocation(
   sourceDocuments: readonly SourceDocument[],
   lineOf: (file: string, path: string) => number | undefined,
   activeTarget?: string | null,
-  list: keyof Sync = "paths",
+  limitation?: UploadSyncLimitation,
 ): { file: string; line?: number } | undefined {
+  const list = syncListOf(limitation);
   const target =
     typeof activeTarget === "string" && activeTarget !== "" && activeTarget !== "__bundle_inspector_probe__"
       ? activeTarget
       : undefined;
-  if (target) {
-    for (const { file, doc } of sourceDocuments) {
-      const targets = (doc as { targets?: Record<string, { sync?: Sync } | null> } | null)?.targets;
-      const written = targets && Object.hasOwn(targets, target) ? targets[target]?.sync?.[list] : undefined;
-      if (written !== undefined && written !== null) {
-        const line = lineOf(file, `targets.${target}.sync.${list}`);
-        return { file, ...(line !== undefined ? { line } : {}) };
-      }
-    }
-  }
-  for (const { file, doc } of sourceDocuments) {
-    const written = (doc as { sync?: Sync } | null)?.sync?.[list];
-    if (written !== undefined && written !== null) {
-      const line = lineOf(file, `sync.${list}`);
-      return { file, ...(line !== undefined ? { line } : {}) };
-    }
-  }
-  return undefined;
+  type Settings = { sync?: Sync } | null | undefined;
+  const written = (settingsOf: (doc: unknown) => Settings, prefix: string) =>
+    sourceDocuments.flatMap(({ file, doc }) => {
+      const entries: unknown = settingsOf(doc)?.sync?.[list];
+      return entries === undefined || entries === null ? [] : [{ file, entries, path: `${prefix}sync.${list}` }];
+    });
+  const places = [
+    ...(target ? written((doc) => own((doc as { targets?: Record<string, Settings> } | null)?.targets, target), `targets.${target}.`) : []),
+    ...written((doc) => doc as Settings, ""),
+  ];
+  const usesVariable = ({ entries }: { entries: unknown }) => listAsRead(entries).some(hasUnescapedTemplate);
+  const place = (limitation?.startsWith("unresolved_") ? places.find(usesVariable) : undefined) ?? places[0];
+  if (!place) return undefined;
+  const line = lineOf(place.file, place.path);
+  return { file: place.file, ...(line !== undefined ? { line } : {}) };
 }
 
 /**

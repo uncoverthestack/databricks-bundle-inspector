@@ -64,7 +64,6 @@ import {
   syncExcludeOrigins,
   syncsFromBundleRoot,
   type SyncPatternOrigin,
-  syncListOf,
   type UploadSyncLimitation,
 } from "../syncRules.js";
 import { resourcePathField } from "../resourcePathChecks.js";
@@ -1849,7 +1848,7 @@ async function buildBundleGraph(
           sourceIndex.keyLocationMaps.get(file)?.get(yamlPath)?.line ??
           sourceIndex.yamlLocationMaps.get(file)?.get(yamlPath)?.line,
         activeTarget,
-        syncListOf(uploadSyncLimitation),
+        uploadSyncLimitation,
       )
     : undefined;
   const canCheckUploads = !uploadRules.needsTarget && !uploadSyncLimitation &&

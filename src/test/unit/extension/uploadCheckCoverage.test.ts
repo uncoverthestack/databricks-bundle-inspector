@@ -230,6 +230,17 @@ describe("sync.paths coverage limitations (#639)", () => {
       expect(await withSync({ [list]: ["src/**", "x_${bundle.target}/**"] })).toEqual([note(list)]);
     });
 
+    test.each(["include", "exclude", "paths"])("the note is on the file whose sync.%s has the variable, not on the first file with that list", async (list) => {
+      const files = { "databricks.yml": "src", "resources/a.yml": "lib", "resources/b.yml": "${var.gen}", "resources/c.yml": "x" };
+      writeBundleFiles(Object.fromEntries(Object.entries(files).map(([file, folder]) => [
+        file, `${file === "databricks.yml" ? "bundle: { name: b }\ninclude: [resources/*.yml]\n" : ""}sync:\n  ${list}: ["${folder}"]\n`,
+      ])));
+      const config: ParsedBundleConfig = { bundle: { name: "b" }, include: ["resources/a.yml", "resources/b.yml", "resources/c.yml"], sync: { [list]: Object.values(files) } };
+      const graph = await extractBundleGraph(config, root);
+      expect(graph.uploadSyncLimitation).toBe(`unresolved_${list}`);
+      expect(graph.uploadSyncLocation).toEqual({ file: path.join(root, "resources", "b.yml"), line: 2 });
+    });
+
     test("near miss (check_incomplete): a plain folder, escaped text, or a picked target is checked", async () => {
       expect(await withSync({ include: ["generated/**"] })).toEqual([]);
       expect(await withSync({ include: ["$${var.gen}/**"] })).toEqual(["excluded_from_sync"]);
