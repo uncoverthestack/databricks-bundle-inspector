@@ -111,6 +111,23 @@ function magicLanguage(magic: string): CellLanguage {
   return MAGIC_LANGUAGE[magic.toLowerCase()] ?? "other";
 }
 
+/**
+ * For a cell that starts with `%pip`: tells its command lines (`%pip`, `!`, and what follows a
+ * line ending in `\\`) from the Python below them, which runs. Checked as job runs: a `.py`
+ * notebook, with and without `# MAGIC` on the Python, and an `.ipynb` (CLI v1.34.0, serverless,
+ * 2026-12-30, two runs each, #1381).
+ */
+function pipCommandLines(): (text: string) => boolean {
+  let goesOn = false;
+  return (text) => {
+    const isCommand = goesOn || /^\s*[%!]/.test(text);
+    goesOn = isCommand && /\\\s*$/.test(text);
+    return isCommand;
+  };
+}
+
+const isPip = (magic: string | undefined): boolean => magic?.toLowerCase() === "pip";
+
 function buildViews(lines: Line[], runs: NotebookRun[]): NotebookViews {
   const view = (language: CodeLanguage) =>
     lines
@@ -161,6 +178,8 @@ function sourceNotebookLines(
   // A cell opened by a magic line has `MAGIC` on every line, even `%python` in a
   // Python notebook, which Databricks runs as Python (job run, CLI v1.28.0, #588).
   let magicCell = false;
+  // Set in a `%pip` cell of a Python notebook.
+  let isPipCommand: ((text: string) => boolean) | undefined;
   // What the cell holds so far, for a %run that shares it with other text (#935).
   let runStartingCell: NotebookRun | undefined;
 
@@ -185,6 +204,7 @@ function sourceNotebookLines(
       cellLanguage = language;
       atCellStart = true;
       magicCell = false;
+      isPipCommand = undefined;
       runStartingCell = undefined;
       continue;
     }
@@ -193,7 +213,7 @@ function sourceNotebookLines(
     // cell runs, and so does one further down a Python cell. Further down a %md cell it
     // is text, and further down a SQL cell it is a syntax error, so neither is a run.
     const startsCell = atCellStart && text.trim() !== "";
-    if (magic?.[1]?.toLowerCase() === "run" && (startsCell || cellLanguage === "python")) {
+    if (magic?.[1]?.toLowerCase() === "run" && (startsCell || (cellLanguage === "python" && !isPipCommand))) {
       const run = parseRun(text, lines.length + 1);
       if (run) {
         runs.push(run);
@@ -208,12 +228,21 @@ function sourceNotebookLines(
       if (magic) {
         cellLanguage = magicLanguage(magic[1]!);
         magicCell = true;
+        if (comment === "#" && isPip(magic[1])) {
+          cellLanguage = "python";
+          isPipCommand = pipCommandLines();
+          isPipCommand(text.replace(magicPrefix, ""));
+        }
         const what = refusedMagic(magic[1]!, text.slice(magic.index + magic[0].length));
         if (what) nonSqlCell ??= { what, line: lines.length + 1 };
         // The magic line itself (`%sql`) is not code.
         lines.push({ text, language: "other", markupLength: 0 });
         continue;
       }
+    }
+    if (isPipCommand?.(text.replace(magicPrefix, ""))) {
+      lines.push({ text, language: "other", markupLength: 0 });
+      continue;
     }
     const prefix = magicCell ? magicPrefix.exec(text) : null;
     const markupLength = prefix ? prefix[0].length : 0;
@@ -371,8 +400,13 @@ function jupyterLines(raw: string): NotebookViews {
       const below = cellLines.findIndex((text, index) => index > first && failsBelowRun(text));
       if (run && below !== -1 && notebookLanguage === "python") run.textBelow = lines.length + 1 + below;
     }
-    const language: CellLanguage = !isCode || startsWithRun ? "other" : magic ? magicLanguage(magic[1]!) : notebookLanguage;
+    const isPipCommand = notebookLanguage === "python" && isPip(magic?.[1]) ? pipCommandLines() : undefined;
+    const language: CellLanguage = !isCode || startsWithRun ? "other" : isPipCommand ? "python" : magic ? magicLanguage(magic[1]!) : notebookLanguage;
     cellLines.forEach((text, index) => {
+      if (isPipCommand?.(text) && index > 0) {
+        lines.push({ text, language: "other", markupLength: 0 });
+        return;
+      }
       if (language === "python" && isRun(text)) {
         const run = parseRun(text, lines.length + 1);
         if (run) runs.push({ ...run, textAbove: true, neverRuns: true });
