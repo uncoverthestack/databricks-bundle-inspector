@@ -366,6 +366,10 @@ export function localizeWorkspacePaths(
  * written in the YAML, read from its own file, name the same file. So the file never
  * changes, only the folder its path is counted from. Anything else stays as the CLI gave it.
  *
+ * An unresolved variable stops the CLI before it rewrites any path, so each one is still as
+ * written, counted from its own file. {@link dirOf} knows no file for a resource that only a
+ * target has, so its paths are mapped from the file that writes them too (#1415).
+ *
  * @param sources The bundle's YAML files as written.
  * @param dirOf The folder of the YAML file that defines a resource.
  * @param bundleRoot The folder of `databricks.yml`.
@@ -386,12 +390,13 @@ export function localizeBundleRootPaths(
     const slot = slots.get(anchor.id);
     const value = slot && substituted(anchor.holder[anchor.key] as string, output);
     const reported = slot?.holder[slot.key] as string | undefined;
-    if (!slot || !value || !reported || reported === value) continue;
+    if (!slot || !value || !reported) continue;
     if (path.isAbsolute(reported) || path.isAbsolute(value) || reported.includes("${")) continue;
     const local = path.resolve(path.dirname(file), value);
-    if (path.resolve(bundleRoot, reported) !== local) continue;
     const [group, key] = slot.id.split(".");
-    const relative = path.relative(dirOf(group!, key!), local).split(path.sep).join("/") || ".";
+    const folder = dirOf(group!, key!);
+    if (reported === value ? path.resolve(folder, reported) === local : path.resolve(bundleRoot, reported) !== local) continue;
+    const relative = path.relative(folder, local).split(path.sep).join("/") || ".";
     slot.holder[slot.key] = relative.startsWith(".") ? relative : `./${relative}`;
     mapped = true;
   }
@@ -403,6 +408,8 @@ export function localizeBundleRootPaths(
   // written from the bundle root into a right one when the same task also names that file.
   if (typeof target !== "string" || target === BUNDLE_PROBE_TARGET) return mapped ? copy : config;
   const writtenLibraries = new Map<string, Set<string>>();
+  /** The file each library names, by its task and the path as written. */
+  const libraryAsWritten = new Map<string, string>();
   for (const { file, doc } of sources) {
     const d = record(doc);
     const written = [
@@ -413,17 +420,21 @@ export function localizeBundleRootPaths(
       const value = substituted(anchor.holder[anchor.key] as string, output);
       if (!value || path.isAbsolute(value)) continue;
       const files = writtenLibraries.get(anchor.task) ?? new Set<string>();
-      files.add(path.resolve(path.dirname(file), value));
+      const local = path.resolve(path.dirname(file), value);
+      files.add(local);
       writtenLibraries.set(anchor.task, files);
+      libraryAsWritten.set(`${anchor.task}\0${value}`, local);
     }
   }
   for (const slot of librarySlotsIn(record(copy)?.resources)) {
     const reported = slot.holder[slot.key] as string;
     if (path.isAbsolute(reported) || reported.includes("${")) continue;
-    const local = path.resolve(bundleRoot, reported);
-    if (!writtenLibraries.get(slot.task)?.has(local)) continue;
+    const fromRoot = path.resolve(bundleRoot, reported);
+    const local = writtenLibraries.get(slot.task)?.has(fromRoot) ? fromRoot : libraryAsWritten.get(`${slot.task}\0${reported}`);
     const [, key] = slot.task.split(".");
-    const relative = path.relative(dirOf("jobs", key!), local).split(path.sep).join("/") || ".";
+    const folder = dirOf("jobs", key!);
+    if (local === undefined || path.resolve(folder, reported) === local) continue;
+    const relative = path.relative(folder, local).split(path.sep).join("/") || ".";
     const value = relative.startsWith(".") ? relative : `./${relative}`;
     if (value === reported) continue;
     slot.holder[slot.key] = value;

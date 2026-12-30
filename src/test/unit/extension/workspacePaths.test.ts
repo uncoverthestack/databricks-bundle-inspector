@@ -431,6 +431,49 @@ describe("localizeBundleRootPaths", () => {
     });
   });
 
+  // An undefined variable stops the CLI before it rewrites a path, so its output has them as
+  // written. A job or pipeline only a target has was then counted from the bundle folder, so
+  // every file of it looked missing (CLI v1.34.0, 2026-12-30).
+  describe("a job or pipeline that only a target has, when the CLI stopped early (#1415)", () => {
+    // The folder the inspector counts from: the bundle's own, as no file has it under `resources`.
+    const noFile = () => bundleRoot;
+    const targetFile = () => path.join(resourcesDir, "jobs", "load.yml");
+    const only = (nb: string) => ({
+      resources: {
+        jobs: {
+          j: {
+            tasks: [
+              { ...notebookTask("nb", `../../src/${nb}`), libraries: [{ whl: "../../dist/a.whl" }] },
+              { task_key: "loop", for_each_task: { task: notebookTask("inner", "../../src/nb.py") } },
+            ],
+            environments: [{ environment_key: "d", spec: { dependencies: ["../../dist/b.whl", "six"] } }],
+          },
+        },
+        pipelines: { p: { libraries: [{ file: { path: "../../src/pl.py" } }, { glob: { include: "../../src/g/**" } }] } },
+      },
+    });
+    const sources = (nb: string): SourceDocument[] => [{ file: targetFile(), doc: { targets: { dev: only(nb) } } }];
+    const back = (nb: string, files = sources(nb), folder: () => string = noFile) =>
+      (localizeBundleRootPaths(rootOutput(only(nb)), files, folder, bundleRoot) as any).resources;
+
+    test("counts every path from the file that writes it", () => {
+      const { jobs, pipelines } = back("nb.py");
+      expect(jobs.j.tasks[0]).toMatchObject({ notebook_task: { notebook_path: "./src/nb.py" }, libraries: [{ whl: "./dist/a.whl" }] });
+      expect(jobs.j.tasks[1].for_each_task.task.notebook_task.notebook_path).toBe("./src/nb.py");
+      expect(jobs.j.environments[0].spec.dependencies).toEqual(["./dist/b.whl", "six"]);
+      expect(pipelines.p.libraries).toEqual([{ file: { path: "./src/pl.py" } }, { glob: { include: "./src/g/**" } }]);
+    });
+
+    test("near miss (missing_file): a file that isn't there still leads to where the YAML says it is", () => {
+      expect(back("gone.py").jobs.j.tasks[0].notebook_task.notebook_path).toBe("./src/gone.py");
+    });
+
+    test("a job with a file of its own, and another target's paths, stay as they are", () => {
+      expect(back("nb.py", [{ file: targetFile(), doc: only("nb.py") }], () => path.dirname(targetFile()))).toEqual(only("nb.py").resources);
+      expect(back("nb.py", [{ file: targetFile(), doc: { targets: { prod: only("nb.py") } } }])).toEqual(only("nb.py").resources);
+    });
+  });
+
   test("leaves the output alone when it is already as written, as in the structural preview", () => {
     const reported = rootOutput(job([notebookTask("nb", "../src/nb.py")]));
     expect(localizeBundleRootPaths(reported, writtenInResources(job([notebookTask("nb", "../src/nb.py")])), dirOf, bundleRoot)).toBe(reported);
