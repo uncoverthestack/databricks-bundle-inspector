@@ -23,6 +23,14 @@ describe("a target that can't be checked (#1354)", () => {
     });
   });
 
+  test("a sign-in that doesn't work is a setup problem too, with what the Databricks CLI said (#1377)", async () => {
+    expect(await stoppedWith("Error: failed during request visitor: github-oidc auth: missing ActionsIDTokenRequestURL. Config: host=https://h.example.invalid")).toEqual({
+      ok: false,
+      kind: "setup",
+      message: 'Can\'t check target "dev" of bundle shop: the "github-oidc" sign-in didn\'t work.\nThe Databricks CLI said: failed during request visitor: github-oidc auth: missing ActionsIDTokenRequestURL. Config: host=https://h.example.invalid',
+    });
+  });
+
   test("any other refusal the bundle can cause is still a finding", async () => {
     const outcome = await stoppedWith("Error: User t@example.com can't write to /Workspace/Shared (403 PERMISSION_DENIED)");
     expect(outcome).toMatchObject({ ok: true, report: { bundles: [{ validated: false, findings: [{ code: "cli_diagnostic", severity: "error" }] }] } });
