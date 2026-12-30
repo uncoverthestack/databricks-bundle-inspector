@@ -187,6 +187,71 @@ describe("the local modules a task's file imports", () => {
     expect(await elsewhere(main, files)).toEqual(expected);
   });
 
+  /** Which imports come after code that may have brought the module, by file and line. */
+  const after = async (...from: Parameters<typeof importsOf>) => (await importsOf(...from))?.imports.map((each) => `${path.basename(each.file)}:${each.line}${each.afterOtherCode ? " after" : ""}`);
+
+  // There are more ways to bring a module than can be listed, so any code that isn't known to be harmless counts (#1397).
+  test.each([
+    ["writes the file", "open('a.py', 'w').write('X = 1')"],
+    ["runs a program", "import subprocess\nsubprocess.run(['uv', 'pip', 'sync', 'r.txt'])"],
+    ["copies files", "dbutils.fs.cp('/Volumes/m/a.py', 'file:/tmp/a.py')"],
+    ["runs a notebook", "dbutils.notebook.run('./setup', 60)"],
+    ["calls a package", "from acme import setup\nsetup()"],
+    ["calls its own function", "def go():\n    pass\ngo()"],
+    ["makes an object of its own class", "class A:\n    pass\nA()"],
+    ["calls something it was given", "import json\njson = other\njson.load(1)"],
+    ["uses a decorator of its own", "def d(f):\n    return f\n@d\ndef g():\n    pass"],
+    ["changes something outside the file", "import acme\nacme.path[:0] = ['x']"],
+    ["has a call in a branch", "if x:\n    go()"],
+    ["has a call as a default", "def f(x=go()):\n    pass"],
+    ["has a call in text", 'x = f"{go()}"'],
+    ["does something with a new session", "from pyspark.sql import SparkSession\nSparkSession.builder.appName('x').getOrCreate().addFile('a.py')"],
+    ["loads a module of the bundle in a try", "try:\n    import setup\nexcept ImportError:\n    pass"],
+    ["doesn't parse", "x = = 1"],
+    ["has a %sh cell", "# MAGIC %sh cp /Volumes/m/a.py ."],
+    ["has a %%writefile cell", "# MAGIC %%writefile a.py\n# MAGIC X = 1"],
+    ["has a %conda cell", "# MAGIC %conda install a"],
+    ["has a line for the shell", "!cp /Volumes/m/a.py ."],
+  ])("near miss (excluded_from_sync): code before the import %s", async (_, code) => {
+    const files = { "a.py": "", "setup.py": "" };
+    expect((await after(`${code}\nimport a`, files))?.at(-1)).toMatch(/^main\.py:\d+ after$/);
+    // The same code below the import comes too late.
+    if (!code.includes("= =")) expect((await after(`import a\n${code}`, files))?.[0]).toBe("main.py:1");
+  });
+
+  test.each([
+    ["imports", "from __future__ import annotations\nimport os, sys\nimport pandas as pd\nfrom acme import x"],
+    ["values and text", '"Text."\nX = 1\nY: int = [X, {"a": -X}]\nZ, W = str(X), f"{X}"\nX += 1'],
+    ["functions and classes", "import acme\ndef f(x=1):\n    acme.go()\nclass A(acme.B):\n    y = 1\n    @property\n    def z(self):\n        return open('a')\ng = lambda: acme.go()"],
+    ["the usual set-up", "import logging, os, warnings\nfrom dataclasses import dataclass\nlogging.basicConfig(level=logging.INFO)\nlogger = logging.getLogger(__name__)\nwarnings.filterwarnings('ignore')\nenv = os.environ.get('ENV', 'dev')\n@dataclass\nclass A:\n    x: int"],
+    ["widgets and Spark settings", "dbutils.widgets.text('a', 'b')\na = dbutils.widgets.get('a')\nspark.conf.set('spark.sql.shuffle.partitions', 8)"],
+    ["a session", "from pyspark.sql import SparkSession, functions as F\nspark = SparkSession.builder.appName('x').config('a', 'b').getOrCreate()\nc = F.col('a')"],
+    ["a pipeline's table", "from pyspark import pipelines as dp\n@dp.table(name='x')\ndef t():\n    return spark.range(1)"],
+    ["text cells and display magics", "# Databricks notebook source\n# MAGIC %md\n# MAGIC Text\n# COMMAND ----------\n# MAGIC %load_ext autoreload\n# MAGIC %autoreload 2\n# COMMAND ----------"],
+  ])("code before the import that brings nothing: %s", async (_, code) => {
+    expect((await after(`${code}\nimport a`, { "a.py": "" }))?.at(-1)).toMatch(/^main\.py:\d+$/);
+  });
+
+  test("code runs in the order Python loads the files", async () => {
+    // b.py runs all of its code before main.py goes on, and its own import comes after the call above it.
+    expect(await after("import a\nimport b\nimport c", { "a.py": "", "b.py": "go()\nimport d", "c.py": "", "d.py": "" }))
+      .toEqual(["main.py:1", "main.py:2", "b.py:2 after", "main.py:3 after"]);
+    expect(await after("import a\ngo()\nimport b", { "a.py": "import c", "b.py": "import d", "c.py": "", "d.py": "" }))
+      .toEqual(["main.py:1", "a.py:1", "main.py:3 after", "b.py:1 after"]);
+  });
+
+  test("a notebook it loads with %run counts as code before the import when it does more than set values", async () => {
+    expect(await after("# MAGIC %run ./setup\nimport a", { "a.py": "", "setup.py": "x = 1" }, ["setup.py"])).toEqual(["main.py:2"]);
+    expect(await after("# MAGIC %run ./setup\nimport a", { "a.py": "", "setup.py": "go()" }, ["setup.py"])).toEqual(["main.py:2 after"]);
+    expect(await after("# MAGIC %run ./setup\nimport a", { "a.py": "", "b.py": "", "setup.py": "import b" }, ["setup.py"])).toEqual(["main.py:2 after"]);
+  });
+
+  test("a long chain on a session builder is read quickly", async () => {
+    const chain = `SparkSession.builder${".config('a', 'b')".repeat(200)}`;
+    expect(await after(`${chain}.getOrCreate()\nimport a`, { "a.py": "" })).toEqual(["main.py:2"]);
+    expect(await after(`${chain}.other()\nimport a`, { "a.py": "" })).toEqual(["main.py:2 after"]);
+  });
+
   test("not because of the word install, or a pip that installs nothing", async () => {
     expect(await elsewhere("import a\nprint('pip', a)\n# then\nsteps = ['install']\n# MAGIC %pip list", { "a.py": "" })).toEqual([]);
   });
@@ -241,6 +306,11 @@ describe("what a task's compute may have a module from", () => {
     ["a package", { environment: { dependencies: ["pandas"] } }, ["pandas"]],
     ["a wheel", { environment: { dependencies: ["./dist/a.whl"] } }, ["a.whl"]],
     ["a wheel library", { libraries: [{ whl: "./dist/a.whl" }] }, ["a.whl"]],
+    ["an environment that installs nothing", { environment: { environment_version: "4", dependencies: [] } }, []],
+    ["an environment with a setting that isn't known", { environment: { something_new: "x" } }, [INSTALLED]],
+    ["an environment from a variable", { environment: "${var.environment}" }, [INSTALLED]],
+    ["its own names and query settings", { configuration: { region: "eu", "spark.sql.ansi.enabled": "true" } }, []],
+    ["Spark settings that may add files", { configuration: { "spark.submit.pyFiles": "/Volumes/a.zip" } }, [INSTALLED]],
   ])("a pipeline with %s", (_, pipeline, expected) => {
     expect(pipelineOtherSources(pipeline)).toEqual(expected);
   });
@@ -270,6 +340,11 @@ describe("what a task's compute may have a module from", () => {
     ["a job cluster that isn't there", { job_cluster_key: "other" }, [CLUSTER]],
     ["its own cluster with a policy", { new_cluster: { policy_id: "x" } }, [CLUSTER]],
     ["an existing cluster", { existing_cluster_id: "x" }, [CLUSTER]],
+    ["a cluster with the usual settings", { new_cluster: { spark_version: "x", num_workers: 0, custom_tags: { a: "b" }, spark_env_vars: {}, policy_id: null, spark_conf: { "spark.master": "local[*]", "spark.databricks.cluster.profile": "singleNode", "spark.databricks.delta.preview.enabled": "true", "spark.sql.ansi.enabled": "true" } } }, []],
+    ["a cluster with environment variables", { new_cluster: { spark_env_vars: { PYTHONPATH: "/Volumes/a" } } }, [CLUSTER]],
+    ["a cluster whose Spark settings may add files", { new_cluster: { spark_conf: { "spark.submit.pyFiles": "/Volumes/a.zip" } } }, [CLUSTER]],
+    ["a cluster with a setting that isn't known", { new_cluster: { something_new: "x" } }, [CLUSTER]],
+    ["a cluster from a variable", { new_cluster: "${var.cluster}" }, [CLUSTER]],
     ["a package from PyPI", { libraries: [{ pypi: { package: "my-lib==1" } }, { jar: "/Volumes/a.jar" }] }, ["my-lib"]],
     ["a wheel", { libraries: [{ whl: "./dist/*.whl" }] }, [INSTALLED]],
     ["a requirements file", { libraries: [{ requirements: "/Workspace/r.txt" }] }, ["r.txt"]],
