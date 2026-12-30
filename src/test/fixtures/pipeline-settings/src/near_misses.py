@@ -24,6 +24,10 @@ def not_called():
     return spark.conf.get("not_called")
 
 
+def helper():
+    return spark.conf.get("in_a_helper")
+
+
 @dlt.table
 def t():
-    return spark.range(1)
+    return spark.range(1).where(helper() == "x")

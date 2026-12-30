@@ -32,7 +32,7 @@ describe("a setting the pipeline's code reads and the bundle doesn't set", () =>
       'bundle_variable bundle_variable.sql:2 "var.catalog" may not be set. Pipeline "bundle_variable" doesn\'t have it under configuration, so ${var.catalog} may be read as empty text.',
       'jupyter reader.ipynb:18 "landing_path" may not be set. Pipeline "jupyter" doesn\'t have it under configuration, so the run may fail.',
       'letter_case region_only.sql:2 "region" may not be set. Pipeline "letter_case" has "Region" under configuration, and letter case counts, so ${region} may be read as empty text.',
-      'orders orders.py:7 "source_table" may not be set. Pipeline "orders" doesn\'t have it under configuration, so the run may fail.',
+      'orders orders.py:8 "source_table" may not be set. Pipeline "orders" doesn\'t have it under configuration, so the run may fail.',
       'orders regions.sql:3 "region" may not be set. Pipeline "orders" doesn\'t have it under configuration, so ${region} may be read as empty text.',
       'set_statement set_above.sql:4 "start_date" may not be set. SET in this file may not fill ${start_date} in a serverless pipeline, so it may be read as empty text.',
     ]);
@@ -50,7 +50,7 @@ describe("a setting the pipeline's code reads and the bundle doesn't set", () =>
       'Add catalog: ${var.catalog} under configuration in pipeline "bundle_variable", then read ${catalog} here. Bundle variables are only filled in YAML files.');
   });
 
-  test("near miss (pipeline_setting_not_set): a set name, a default, a handled read, a branch, a comment, a name Databricks sets and code that never runs get no warning", async () => {
+  test("near miss (pipeline_setting_not_set): a set name, a default, a handled read, a branch, a comment, a name Databricks sets, a helper function and code that never runs get no warning", async () => {
     const warned = keysOf((await inspect()).issues);
     for (const quiet of ["all_set", "near_misses"]) expect(warned).not.toContain(quiet);
   });
@@ -141,7 +141,6 @@ describe("the settings a pipeline's sources read and set", () => {
     ["in a view function with an alias", table(`return spark.table(${READ})`, "@pl.temporary_view()", "import pyspark.pipelines as pl")],
     ["in a table with expectations", table(`return spark.table(${READ})`, '@dlt.table(name="x")\n@dlt.expect("ok", "id > 0")', "import dlt")],
     ["in a decorator's argument", table("return spark.range(1)", `@dp.table(name=${READ})`)],
-    ["in a function a table calls", `def f():\n    return ${READ}\n${table("return f()")}`],
     ["with an imported session", `from databricks.sdk.runtime import spark\n${READ}`],
     ["with its own session", `from pyspark.sql import SparkSession\nspark = SparkSession.builder.getOrCreate()\n${READ}`],
   ])("a Python read %s counts", async (_, code) => {
@@ -161,10 +160,12 @@ describe("the settings a pipeline's sources read and set", () => {
     ["in a lambda", `f = lambda: ${READ}`],
     ["in a list comprehension", `x = [${READ} for y in z]`],
     ["in a class", `class A:\n    def f(self):\n        return ${READ}`],
+    // Which functions call each other isn't followed (#1446), though this one fails the run (live).
+    ["in a function a table calls", `def f():\n    return ${READ}\n${table("return f()")}`],
+    ["in a function called at the top", `def f():\n    return ${READ}\nf()`],
     ["in a function nobody calls", `def f():\n    return ${READ}`],
-    ["in a function called in a try", `def f():\n    return ${READ}\ntry:\n    f()\nexcept Exception:\n    pass`],
-    ["in functions that only call each other", `def f():\n    g()\n    return ${READ}\ndef g():\n    f()`],
-    ["in a function defined twice", `def f():\n    return 1\ndef f():\n    return ${READ}\nf()`],
+    ["in a table made by a function", `from pyspark import pipelines as dp\ndef make():\n    @dp.table\n    def t():\n        return ${READ}\nmake()`],
+    ["in a function inside a table's", table(`def f():\n        return ${READ}\n    return f()`)],
     ["under another decorator", table(`return ${READ}`, "@dp.table\n@retry")],
     ["in an event hook", table(`return ${READ}`, "@dp.on_event_hook")],
     ["in a table decorator from elsewhere", table(`return ${READ}`, "@mylib.table", "import mylib")],
@@ -178,6 +179,9 @@ describe("the settings a pipeline's sources read and set", () => {
     ["spark.conf.set", 'spark.conf.set("a", 1)'],
     ["spark.conf.set in a branch", 'if x:\n    spark.conf.set(key="a", value=1)'],
     ["a name for spark.conf", 'c = spark.conf\nc.set("a", 1)'],
+    ["a name for spark.conf, whatever is done with it", "c = spark.conf"],
+    ["spark.conf in a list", "for c in [spark.conf]:\n    c.set(k, 1)"],
+    ["a class's own session", "class A:\n    def go(self):\n        self.conf = self.spark.conf"],
     ["a session builder", 'SparkSession.builder.config("a", 1).getOrCreate()'],
     ["SET in spark.sql", 'spark.sql("SET a = 1")'],
     ["a loop over names", "for k, v in d.items():\n    spark.conf.set(k, v)"],
@@ -191,43 +195,29 @@ describe("the settings a pipeline's sources read and set", () => {
     expect(await left({ "a.py": READ, "b.py": code })).toBeUndefined();
   });
 
-  // A package the bundle doesn't have may set any name with the session it gets (#1395).
+  // A package the bundle doesn't have may set any name (#1395). What it is given isn't followed.
   test.each([
-    ["a function", "from mylib import configure\nconfigure(spark)"],
-    ["a function, by keyword", "import mylib\nmylib.setup(session=spark)"],
-    ["a class", "import mylib as m\nm.Settings(spark).apply()"],
-    ["a function in a package of Databricks Labs", "from databricks.labs.dqx.engine import DQEngine\nDQEngine(spark)"],
-    ["its own session", "from pyspark.sql import SparkSession\nimport mylib\nmylib.setup(SparkSession.getActiveSession())"],
-    ["another name for the session", "import mylib\ns = session = spark\nmylib.setup(s)"],
-    ["an attribute with the session", "import mylib\nclass A:\n    def __init__(self):\n        self.session = spark\n    def go(self):\n        mylib.setup(self.session)"],
-    ["the session in a list", "import mylib\nmylib.setup([spark])"],
-    ["a function that returns the session", "import mylib\ndef get():\n    return spark\nmylib.setup(get())"],
-    ["the session as an attribute", "import mylib\nmylib.session = spark"],
-    ["an object it made", "import mylib\nloader = mylib.Loader()\nloader.run(spark)"],
-    ["a class in the file that builds on one of its own", "from mylib import Base\nclass A(Base):\n    pass\nA(spark)"],
+    ["a package", "from mylib import configure\nconfigure(spark)"],
+    ["a package that isn't given the session", "import mylib\nmylib.setup()"],
+    ["a package of Databricks Labs", "from databricks.labs.dqx.engine import DQEngine\nDQEngine(spark)"],
     ["a module loaded by name", 'import importlib\nimportlib.import_module("mylib").setup(spark)'],
-  ])("near miss (pipeline_setting_not_set): %s from outside the bundle gets the session", async (_, code) => {
+  ])("near miss (pipeline_setting_not_set): %s from outside the bundle is imported", async (_, code) => {
     expect(await left({ "a.py": `${code}\n${READ}` })).toBeUndefined();
     expect(await left({ "a.py": READ, "b.py": code })).toBeUndefined();
     expect(await left({ "a.sql": "SELECT '${a}'", "b.py": code })).toBeUndefined();
   });
 
-  test("near miss (pipeline_setting_not_set): a module of the bundle gets the session, and imports a package from outside", async () => {
-    const helpers = (text: string) => ({ "helpers.py": `${text}\ndef go(s):\n    mylib.setup(s)` });
+  test("near miss (pipeline_setting_not_set): a module of the bundle imports a package from outside", async () => {
+    const helpers = { "helpers.py": "import mylib\ndef go(s):\n    mylib.setup(s)" };
     const code = `from helpers import go\ngo(spark)\n${READ}`;
-    expect(await left({ "a.py": code }, helpers("import mylib"))).toBeUndefined();
+    expect(await left({ "a.py": code }, helpers)).toBeUndefined();
     // The same names, all in the bundle: nothing else can set one.
-    expect(await left({ "a.py": code }, { ...helpers("import mylib"), "mylib.py": "def setup(s):\n    print(s)" })).toEqual(["a"]);
+    expect(await left({ "a.py": code }, { ...helpers, "mylib.py": "def setup(s):\n    print(s)" })).toEqual(["a"]);
   });
 
   test.each([
-    ["the package doesn't get the session", "import mylib\nmylib.setup()\nx = spark.table('t')"],
-    ["PySpark and Delta get it", "import mylib\nfrom delta.tables import DeltaTable\nDeltaTable.forName(spark, 'x')"],
-    ["it is only looked at", "import mylib\nprint(spark)\nif spark is None:\n    pass\nassert isinstance(spark, object)"],
-    ["it is a parameter's name", "import mylib\ndef f(spark, x: int = 1):\n    return spark.table('t')\nf(spark=1)"],
-    ["it only gets another name", "import mylib\nfrom pyspark.sql import SparkSession\ns = SparkSession.builder.getOrCreate()\ns.table('t')"],
-    ["only code in the bundle gets it", "def f(s):\n    return s.table('t')\nf(spark)"],
-    ["only packages Databricks compute has are there", "import dlt, json, pandas as pd\nfrom databricks.sdk import WorkspaceClient\ndef f(s):\n    return s.table('t')\nf(spark)"],
+    ["only code in the bundle gets the session", "def f(s):\n    return s.table('t')\nf(spark)"],
+    ["only packages Databricks compute has are there", "import dlt, json, pandas as pd\nfrom databricks.sdk import WorkspaceClient\nfrom delta.tables import DeltaTable\nDeltaTable.forName(spark, 'x')"],
   ])("a name is still judged when %s", async (_, code) => {
     expect(await left({ "a.py": `${code}\n${READ}` })).toEqual(["a"]);
   });
