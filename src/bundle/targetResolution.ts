@@ -1,5 +1,6 @@
 import type { ParsedBundleConfig, Variable } from "./graph/bundleGraph.js";
 import { hasOwnKey, own } from "./ownKeys.js";
+import { ONE_VARIABLE, VARIABLE_NAME } from "./variablePattern.js";
 
 export type ResolutionSource =
   | "cli_resolved"
@@ -149,6 +150,16 @@ export function resolveVariableForTarget(
   visited: ReadonlySet<string> = new Set(),
 ): VariableResolution {
   const expression = `\${var.${variableName}}`;
+  if (variableName.includes("${")) {
+    // `catalog_${bundle.target}`: the name itself is filled in first. With no target it may not be
+    // known, or be another one than any target uses, so a missing variable is only sure with one.
+    const filled = resolveExpressionForTarget(variableName, parsedBundle, targetName, visited).value;
+    const outer = filled.includes("${") ? undefined : resolveVariableForTarget(parsedBundle, filled, targetName, visited);
+    if (!outer || (!targetName && outer.status === "unresolved")) {
+      return { name: variableName, expression, value: undefined, source: "no_default", status: "unset" };
+    }
+    return { ...outer, name: variableName, expression };
+  }
   const { name, path } = splitVariableReference(variableName);
   const visitKey = path.length === 0 ? name : `${name}\u0000${path.map(String).join("\u0000")}`;
   if (visited.has(visitKey) || visited.has(variableName)) {
@@ -263,7 +274,7 @@ function resolveExpressionWithDetails(
   let unresolvedCause: UnresolvedCause | undefined;
 
   const resolved = value.replace(
-    /\$\{(bundle\.name|bundle\.target|var\.([^}]+))\}/g,
+    new RegExp(String.raw`\$\{(bundle\.name|bundle\.target|var\.(${VARIABLE_NAME}))\}`, "g"),
     (match, token, variableName, offset: number) => {
       // `$${...}` is an escaped literal in the CLI (v1.15.0+); preserve it verbatim.
       if (offset > 0 && value[offset - 1] === "$") {
@@ -349,7 +360,7 @@ export function resolveExpressionForPreview(
 ): string {
   if (targetName) return resolveExpressionForTarget(value, parsedBundle, targetName).value;
   const targets = Object.keys(parsedBundle?.targets ?? {});
-  return value.replace(/\$\{(?:bundle\.name|bundle\.target|var\.[^}]+)\}/g, (match: string, offset: number) => {
+  return value.replace(new RegExp(String.raw`\$\{(?:bundle\.name|bundle\.target|var\.${VARIABLE_NAME})\}`, "g"), (match: string, offset: number) => {
     if (offset > 0 && value[offset - 1] === "$") return match;
     const preview = resolveExpressionForTarget(match, parsedBundle, null).value;
     if (preview === match || !match.startsWith("${var.") || targets.length === 0) return preview;
@@ -357,11 +368,18 @@ export function resolveExpressionForPreview(
   });
 }
 
-/** Whether every declared target replaces the root value of this variable. */
+/**
+ * Whether every declared target replaces the root value of this variable. For a name that holds
+ * another reference (`runtime_${var.tier}`), also whether every target comes to another name.
+ */
 export function defaultUnusedByTargets(bundle: ParsedBundleConfig | null | undefined, reference: string): boolean {
-  const { name } = splitVariableReference(reference);
-  const targets = Object.values(bundle?.targets ?? {});
-  return targets.length > 0 && targets.every((target) => hasOwnKey(target?.variables, name));
+  const nameIn = (target: string | null) => (reference.includes("${") ? resolveExpressionForTarget(reference, bundle, target).value : reference);
+  const byDefault = nameIn(null);
+  const targets = Object.entries(bundle?.targets ?? {});
+  return targets.length > 0 && targets.every(([target, settings]) => {
+    const name = nameIn(target);
+    return name !== byDefault || hasOwnKey(settings?.variables, splitVariableReference(name).name);
+  });
 }
 
 export function isVariableResolvedForTarget(
@@ -396,7 +414,7 @@ export function unresolvedVariableForTarget(
 export function resolveParameterContainers(bundle: ParsedBundleConfig): ParsedBundleConfig {
   const target = bundle.bundle?.target === "__bundle_inspector_probe__" ? undefined : bundle.bundle?.target;
   const container = (value: unknown): unknown => {
-    if (typeof value !== "string" || !/^\$\{var\.[^}]+\}$/.test(value)) return value;
+    if (typeof value !== "string" || !ONE_VARIABLE.test(value)) return value;
     const reference = value.slice(6, -1);
     if (!target && defaultUnusedByTargets(bundle, reference)) return value;
     const resolution = resolveVariableForTarget(bundle, reference, target);

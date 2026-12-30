@@ -971,6 +971,27 @@ const EXPRESSION_START_KEYWORDS = new Set([
   "USING", "VALUES", "VAR", "VARIABLE", "WHEN", "WHERE", "WITH",
 ]);
 
+/** Words of the list above that are also ordinary column names: a value follows them only in a clause (`LOCATION :path`), never where an expression starts. */
+const KEYWORD_COLUMNS = new Set(["COMMENT", "DATE", "LOCATION", "OPTIONS", "TIMESTAMP", "TIMESTAMP_NTZ"]);
+/** Words a column name was tested right after. `SET` isn't here: in `ALTER TABLE t SET LOCATION :path` the name is a parameter. */
+const BEFORE_COLUMN = new Set(["AND", "BY", "DISTINCT", "ELSE", "SELECT", "THEN", "WHEN", "WHERE"]);
+
+/**
+ * Whether a keyword is a column here, so the `:` after it is a JSON path (#1382): any of them
+ * after a dot (`e.location:city`), and the ones in {@link KEYWORD_COLUMNS} right after a word or
+ * sign on the lists here (`SELECT location:city`). Checked on a serverless SQL warehouse,
+ * 2026-12-30: all 57 keywords after a dot, and those six in each of these places. Other places,
+ * such as after `OR`, weren't tested, so a parameter is still read there.
+ */
+function isKeywordColumn(tokens: readonly SqlToken[], index: number): boolean {
+  const token = tokens[index];
+  const before = tokens[index - 1];
+  if (token?.kind !== "word" || !before) return false;
+  if (before.kind === "op" && before.value === ".") return true;
+  if (!KEYWORD_COLUMNS.has(token.value.toUpperCase())) return false;
+  return before.kind === "op" ? ["(", ",", "="].includes(before.value) : before.kind === "word" && BEFORE_COLUMN.has(before.value.toUpperCase());
+}
+
 /** Whether a token ends an expression, so a `:` after it is a JSON path (`details :a.b`). */
 function endsExpression(token: SqlToken): boolean {
   if (token.kind === "word") return !EXPRESSION_START_KEYWORDS.has(token.value.toUpperCase());
@@ -1030,7 +1051,7 @@ function scanSqlWidgets(
       const beforeName = tokens[i - 2];
       const isTypeField = openTypes > 0 && previous?.kind === "word" && beforeName?.kind === "op" && (beforeName.value === "<" || beforeName.value === ",");
       const isJsonPath =
-        (previous !== undefined && endsExpression(previous) && !versionAsOf) ||
+        (previous !== undefined && (endsExpression(previous) || isKeywordColumn(tokens, i - 1)) && !versionAsOf) ||
         (afterName?.kind === "op" && (afterName.value === "." || afterName.value === "[") && afterName.start === next?.end);
       if (!isJsonPath && !isTypeField && next?.kind === "word" && next.start === token.end && WIDGET_NAME.test(next.value)) {
         pushRead(reads, token.start, { name: next.value, method: "sqlParameterMarker" });

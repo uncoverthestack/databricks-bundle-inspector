@@ -8,6 +8,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import ignore from "ignore";
 import { cliGitignore, type CliGitignore } from "./cliGitignore.js";
 import type { Sync } from "./graph/bundleGraph.js";
+import { own } from "./ownKeys.js";
 
 /**
  * Whether `bundle deploy` would upload a local file, following the CLI's sync rules
@@ -206,7 +207,15 @@ export function ignoreFileLabel(
 
 export type UploadSyncLimitation =
   | "outside_bundle_root"
-  | "unresolved_paths";
+  | "unresolved_paths"
+  /** `sync.include` or `sync.exclude` uses a variable that isn't filled in: the text isn't the pattern (#1380). */
+  | "unresolved_include"
+  | "unresolved_exclude";
+
+/** The list of `sync` a limitation is about. */
+export function syncListOf(limitation?: UploadSyncLimitation): "paths" | "include" | "exclude" {
+  return limitation === "unresolved_include" ? "include" : limitation === "unresolved_exclude" ? "exclude" : "paths";
+}
 
 function hasUnescapedTemplate(value: string): boolean {
   return /(?:^|[^$])\$\{/.test(value);
@@ -317,34 +326,36 @@ function readSyncPaths(
   return { folders: [...new Set(paths)] };
 }
 
-/** Source file and line of the effective `sync.paths` definition, when present in `sourceDocuments`. */
+/**
+ * Source file and line of the effective `sync.paths` definition, or of the `sync` list a limitation
+ * is about. Several files can have that list: the one that uses the variable is meant, if one does.
+ */
 export function findSyncPathsLocation(
   sourceDocuments: readonly SourceDocument[],
   lineOf: (file: string, path: string) => number | undefined,
   activeTarget?: string | null,
+  limitation?: UploadSyncLimitation,
 ): { file: string; line?: number } | undefined {
+  const list = syncListOf(limitation);
   const target =
     typeof activeTarget === "string" && activeTarget !== "" && activeTarget !== "__bundle_inspector_probe__"
       ? activeTarget
       : undefined;
-  if (target) {
-    for (const { file, doc } of sourceDocuments) {
-      const targets = (doc as { targets?: Record<string, { sync?: { paths?: unknown } } | null> } | null)?.targets;
-      const rawPaths = targets && Object.hasOwn(targets, target) ? targets[target]?.sync?.paths : undefined;
-      if (rawPaths !== undefined && rawPaths !== null) {
-        const line = lineOf(file, `targets.${target}.sync.paths`);
-        return { file, ...(line !== undefined ? { line } : {}) };
-      }
-    }
-  }
-  for (const { file, doc } of sourceDocuments) {
-    const rawPaths = (doc as { sync?: { paths?: unknown } } | null)?.sync?.paths;
-    if (rawPaths !== undefined && rawPaths !== null) {
-      const line = lineOf(file, "sync.paths");
-      return { file, ...(line !== undefined ? { line } : {}) };
-    }
-  }
-  return undefined;
+  type Settings = { sync?: Sync } | null | undefined;
+  const written = (settingsOf: (doc: unknown) => Settings, prefix: string) =>
+    sourceDocuments.flatMap(({ file, doc }) => {
+      const entries: unknown = settingsOf(doc)?.sync?.[list];
+      return entries === undefined || entries === null ? [] : [{ file, entries, path: `${prefix}sync.${list}` }];
+    });
+  const places = [
+    ...(target ? written((doc) => own((doc as { targets?: Record<string, Settings> } | null)?.targets, target), `targets.${target}.`) : []),
+    ...written((doc) => doc as Settings, ""),
+  ];
+  const usesVariable = ({ entries }: { entries: unknown }) => listAsRead(entries).some(hasUnescapedTemplate);
+  const place = (limitation?.startsWith("unresolved_") ? places.find(usesVariable) : undefined) ?? places[0];
+  if (!place) return undefined;
+  const line = lineOf(place.file, place.path);
+  return { file: place.file, ...(line !== undefined ? { line } : {}) };
 }
 
 /**
@@ -516,7 +527,14 @@ export function createSyncExclusion(
  * (CLI v1.30.0, 2026-12-06: the file wasn't uploaded and the run failed). The preview output
  * leaves the rules as written, so they are rewritten here; a picked target's are already.
  */
-export function bundleSyncRules(bundleRoot: string, bundle: ParsedBundleConfig, files: readonly SourceDocument[]): { sync: Sync; needsTarget: boolean } {
+export function bundleSyncRules(bundleRoot: string, bundle: ParsedBundleConfig, files: readonly SourceDocument[]): { sync: Sync; needsTarget: boolean; limitation?: UploadSyncLimitation } {
+  const rules = readSyncRules(bundleRoot, bundle, files);
+  // With a target the CLI fills them in. Without one, no value is certain: a target or the environment can change it.
+  const unresolved = (["include", "exclude"] as const).find((list) => listAsRead(rules.sync[list]).some(hasUnescapedTemplate));
+  return unresolved ? { ...rules, limitation: `unresolved_${unresolved}` } : rules;
+}
+
+function readSyncRules(bundleRoot: string, bundle: ParsedBundleConfig, files: readonly SourceDocument[]): { sync: Sync; needsTarget: boolean } {
   const target = bundle.bundle?.target;
   const selected = target !== undefined && target !== "__bundle_inspector_probe__";
   const needsTarget = !selected && Object.values(bundle.targets ?? {}).some((settings) => settings?.sync !== undefined);
