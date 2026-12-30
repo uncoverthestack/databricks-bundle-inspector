@@ -192,6 +192,22 @@ describe("parseBundleDiagnostics", () => {
     ]);
   });
 
+  // Printed by CLI v1.34.0 for a file saved as Windows-1252, and one with a control character (#1423).
+  it.each(["invalid leading UTF-8 octet (value: 252)", "control characters are not allowed (value: 11)"])(
+    "keeps the file of a yaml error that has no line: %s",
+    (problem) => {
+      for (const file of ["/tmp/bundle/resources/job.yml", "C:\\Users\\dev\\bundle\\resources\\job.yml"]) {
+        const message = `failed to load ${file}: yaml: ${problem}`;
+        expect(parseBundleDiagnostics(`Error: ${message}\n`, PROBE)).toEqual([{ severity: "error", message, path: file }]);
+      }
+    },
+  );
+
+  it("near miss: a file that didn't load for another reason than its yaml gets no place", () => {
+    const message = "failed to load credentials: token expired";
+    expect(parseBundleDiagnostics(`Error: ${message}`, PROBE)).toEqual([{ severity: "error", message }]);
+  });
+
   it("preserves Windows drive letters in failed to load yaml errors", () => {
     const stderr = [
       "Error: failed to load C:\\Users\\dev\\bundle\\databricks.yml: yaml: line 12: mapping values are not allowed in this context",
