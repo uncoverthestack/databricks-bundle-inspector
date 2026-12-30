@@ -13,6 +13,7 @@
  * - Jupyter notebooks: the document is the cells' sources joined by line breaks, as
  *   before. Only code cells are code; a first line of `%sql`, `%python` and so on sets
  *   the cell's language. The notebook's own language comes from its metadata.
+ * - Code on the same line as `%sql` or `%python` is part of its cell, in both kinds.
  * - Any other file is one cell in the file's language.
  */
 import { emptyRecord } from "../ownKeys.js";
@@ -51,6 +52,21 @@ function refusedMagic(magic: string, rest: string): NonSqlCell["what"] | undefin
   const name = magic.toLowerCase();
   if (name === "sh" || name === "pip") return `%${name}`;
   return magicLanguage(name) === "python" && rest.trim() !== "" ? "Python" : undefined;
+}
+
+/**
+ * Code on the same line as its `%sql` or `%python`, `%sql SELECT :env`, which runs with the rest of
+ * the cell. Checked as job runs of `.py`, `.sql` and `.ipynb` notebooks (CLI v1.34.0, serverless,
+ * 2026-12-30, two runs each, #1406). `%sql(SELECT 1)`, with no space, fails there.
+ * Python that starts a block (`try:`) stays unread: the lines below it would look less indented
+ * than it, so its parts couldn't be told apart.
+ */
+function codeAfterMagic(text: string, magicEnd: number): Line | undefined {
+  const language = magicLanguage(/%(\w+)$/.exec(text.slice(0, magicEnd))?.[1] ?? "");
+  const rest = text.slice(magicEnd);
+  if (language === "other" || !/^\s+\S/.test(rest)) return undefined;
+  if (language === "python" && /^\s*(?:@|(?:async|class|def|for|if|match|try|while|with)\b)/.test(rest)) return undefined;
+  return { text, language, markupLength: magicEnd };
 }
 
 export interface NotebookRun {
@@ -236,8 +252,8 @@ function sourceNotebookLines(
         }
         const what = refusedMagic(magic[1]!, text.slice(magic.index + magic[0].length));
         if (what) nonSqlCell ??= { what, line: lines.length + 1 };
-        // The magic line itself (`%sql`) is not code.
-        lines.push({ text, language: "other", markupLength: 0 });
+        // The magic itself (`%sql`) is not code.
+        lines.push(codeAfterMagic(text, magic.index + magic[0].length) ?? { text, language: "other", markupLength: 0 });
         continue;
       }
     }
@@ -418,7 +434,8 @@ function jupyterLines(raw: string): NotebookViews {
         ? refusedMagic(magic[1]!, text.slice(magic.index + magic[0].length))
         : language === "python" && text.trim() !== "" ? "Python" : undefined;
       if (what) nonSqlCell ??= { what, line: lines.length + 1 };
-      lines.push({ text, language: magic && index === 0 ? "other" : language, markupLength: 0 });
+      if (magic && index === 0) lines.push(codeAfterMagic(text, magic[0].length) ?? { text, language: "other", markupLength: 0 });
+      else lines.push({ text, language, markupLength: 0 });
     });
   }
   return { ...buildViews(lines, runs), ...(nonSqlCell ? { nonSqlCell } : {}), sourceLines, sourceSpans, cellStarts };
