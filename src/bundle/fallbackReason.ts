@@ -39,7 +39,7 @@ const MAX_REASON_LENGTH = 100;
 export function targetFallback(error: { error: string; errorCode?: string; details?: string }): TargetFallback {
   // A timeout's details are Node's "Command failed: ..." text, which says nothing useful.
   const whole = error.errorCode === "VALIDATION_TIMEOUT" ? error.error : error.details ?? error.error;
-  // The CLI repeats the line of the sign-in file it couldn't read: that file is never shown.
+  // What follows says no more than the reason does.
   const message = whole.replace(/(\bcannot parse config file\b).*(?:\n(?=\.))?/, "$1");
   return { message, ...shortReason(error.errorCode, message) };
 }
@@ -145,14 +145,15 @@ function loginReason(message: string): Reason | undefined {
 }
 
 /**
- * A sign-in that is set up wrongly on this machine, so the CLI stopped before it asked the
- * workspace anything: nothing the bundle can fix (#1377). The CLI starts these in one of two ways:
+ * A sign-in the CLI couldn't use, so it never got to the bundle: nothing the bundle can fix
+ * (#1377). The CLI starts these in one of two ways:
  *
  * - `cannot resolve bundle auth configuration: ...` when its settings can't be read or combined
  *   (bundle/bundle.go);
  * - `failed during request visitor: <method> auth: ...` when the sign-in method that was picked
- *   lacks something, such as `github-oidc auth: missing ActionsIDTokenRequestURL` in a GitHub
- *   workflow without `id-token: write`.
+ *   didn't work. Often it lacks something, such as `github-oidc auth: missing ActionsIDTokenRequestURL`
+ *   in a GitHub workflow without `id-token: write`. It can also be set up, and refused: the reason
+ *   only says that it didn't work, and the CLI's own message says why.
  *
  * Checked with `bundle validate -t`, 14 sign-in methods and 4 broken set-ups, on CLI v0.299.0 and
  * v1.34.0, 2026-12-30. A host that isn't a web address comes first: that one is in the bundle.
@@ -165,7 +166,7 @@ function setupReason(message: string): Reason | undefined {
   const unknown = /\bauth type "([\w-]+)" not found/.exec(message)?.[1];
   if (unknown) return { reason: `the Databricks CLI has no sign-in method named "${unknown}"`, code };
   const method = /failed during request visitor: ([\w-]+) auth: /.exec(message)?.[1];
-  if (method && method !== "default") return { reason: `the "${method}" sign-in isn't set up on this machine`, code };
+  if (method && method !== "default") return { reason: `the "${method}" sign-in didn't work`, code };
   if (method || /cannot resolve bundle auth configuration: /.test(message)) return { reason: "your Databricks sign-in couldn't be used", code };
   return undefined;
 }

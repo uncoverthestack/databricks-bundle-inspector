@@ -124,12 +124,13 @@ describe("targetFallback: the short reason in the graph's note", () => {
     expect(targetFallback(error).reason).toBe(reason);
   });
 
-  // Word for word from CLI v0.299.0 and v1.34.0 with a clean bundle, 2026-12-30 (#1377).
+  // Word for word from CLI v0.299.0 and v1.34.0 with a clean bundle, 2026-12-30 (#1377), with made-up addresses.
   const CONFIG = " Config: host=https://h.example.invalid, token=***. Env: DATABRICKS_HOST";
   test.each([
-    ["github-oidc in a workflow without id-token", `error: failed during request visitor: github-oidc auth: missing ActionsIDTokenRequestURL.${CONFIG}`, 'the "github-oidc" sign-in isn\'t set up on this machine'],
-    ["a picked method with nothing set", `error: failed during request visitor: oauth-m2m auth: not configured.${CONFIG}`, 'the "oauth-m2m" sign-in isn\'t set up on this machine'],
-    ["a token method without a token", `error: failed during request visitor: pat auth: token is required.${CONFIG}`, 'the "pat" sign-in isn\'t set up on this machine'],
+    ["github-oidc in a workflow without id-token", `error: failed during request visitor: github-oidc auth: missing ActionsIDTokenRequestURL.${CONFIG}`, 'the "github-oidc" sign-in didn\'t work'],
+    ["a picked method with nothing set", `error: failed during request visitor: oauth-m2m auth: not configured.${CONFIG}`, 'the "oauth-m2m" sign-in didn\'t work'],
+    ["a token method without a token", `error: failed during request visitor: pat auth: token is required.${CONFIG}`, 'the "pat" sign-in didn\'t work'],
+    ["a method that is set up and was refused", `error: failed during request visitor: github-oidc auth: failed to request ID token from https://id.example.invalid: {"error":"invalid_client"}.${CONFIG}`, 'the "github-oidc" sign-in didn\'t work'],
     ["an unknown method", `error: failed during request visitor: default auth: auth type "bogus" not found, please check https://docs.databricks.com/en/dev-tools/auth.html for a list of supported auth types.${CONFIG}`, 'the Databricks CLI has no sign-in method named "bogus"'],
     ["two methods at once", `error: cannot resolve bundle auth configuration: validate: more than one authorization method configured: oauth and pat.${CONFIG}`, "more than one way to sign in is set up (oauth and pat)"],
     ["a sign-in file that can't be read", `error: cannot resolve bundle auth configuration: resolve: cannot parse config file: unclosed section: [A\n.${CONFIG}`, "the Databricks CLI can't read its sign-in file"],
@@ -138,8 +139,8 @@ describe("targetFallback: the short reason in the graph's note", () => {
     expect(targetFallback({ error: "Failed to validate Databricks bundle.", errorCode: "VALIDATION_FAILED", details })).toMatchObject({ reason, code: "login_other" });
   });
 
-  test("a line of the sign-in file is never repeated", () => {
-    const { message } = targetFallback({ error: "", details: "error: cannot resolve bundle auth configuration: resolve: cannot parse config file: key-value delimiter not found: a-line-of-the-file\n. Config: host=https://h.example.invalid" });
+  test("a sign-in file that can't be read: the message stops at that", () => {
+    const { message } = targetFallback({ error: "", details: "error: cannot resolve bundle auth configuration: resolve: cannot parse config file: key-value delimiter not found: x\n. Config: host=https://h.example.invalid" });
     expect(message).toBe("error: cannot resolve bundle auth configuration: resolve: cannot parse config file. Config: host=https://h.example.invalid");
   });
 
