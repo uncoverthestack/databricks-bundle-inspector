@@ -7,6 +7,7 @@
  * Databricks only fills during a run is never guessed.
  */
 import type { JobParameterReference, TaskParameterReference, VariableReference } from "./resources/task.js";
+import { variablePattern } from "./variablePattern.js";
 
 export type ParameterValue =
   /** `""` is a known value. */
@@ -37,7 +38,7 @@ export interface EffectiveParameter {
 
 /** What a value written in the resolved bundle is: a variable left in it is the first thing unknown. */
 export function classifyValue(text: string): ParameterValue {
-  for (const match of text.matchAll(/\$\{var\.([^}]+)\}/g)) {
+  for (const match of text.matchAll(variablePattern())) {
     if (match.index > 0 && text[match.index - 1] === "$") continue;
     return { state: "unresolved", written: text, reason: "variable", variable: match[1]! };
   }

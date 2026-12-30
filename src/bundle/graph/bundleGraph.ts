@@ -73,6 +73,7 @@ import {
   matchSecretScope,
   type BundleSecretScope,
 } from "../resources/secretScope.js";
+import { ONE_VARIABLE, variablePattern } from "../variablePattern.js";
 
 export type { BundleEdge, EdgeKind };
 
@@ -543,7 +544,7 @@ function resourceNodeType(resourceGroup: string): BundleNodeType {
 }
 
 function normalizeReference(value: string): string {
-  const variableReference = value.match(/^\$\{var\.([^}]+)\}$/);
+  const variableReference = value.match(ONE_VARIABLE);
   if (variableReference?.[1]) {
     return variableReference[1];
   }
@@ -551,7 +552,7 @@ function normalizeReference(value: string): string {
 }
 
 function computeReference(value: string): Partial<GraphCompute> {
-  const variableReference = value.match(/^\$\{var\.([^}]+)\}$/);
+  const variableReference = value.match(ONE_VARIABLE);
   if (variableReference?.[1]) {
     return { expression: value, variableName: variableReference[1] };
   }
@@ -1817,7 +1818,7 @@ async function buildBundleGraph(
     ...(toRecord(parsedBundle).presets ? { presets: toRecord(toRecord(parsedBundle).presets) } : {}),
     ...(typeof toRecord(toRecord(parsedBundle).bundle).mode === "string" ? { bundleMode: toRecord(toRecord(parsedBundle).bundle).mode as string } : {}),
     resolve: (value: string, target: string | undefined) =>
-      setOutsideFiles(value) || (!target && hasUnescapedVar(value, /\$\{var\.([^}]+)\}/g, (match) => defaultUnusedByTargets(parsedBundle, match[1]!)))
+      setOutsideFiles(value) || (!target && hasUnescapedVar(value, variablePattern(), (match) => defaultUnusedByTargets(parsedBundle, match[1]!)))
         ? undefined : resolveExpressionForTarget(value, parsedBundle, target).value,
   };
   // An artifact's relative paths are read from the folder of the YAML file defining it.
