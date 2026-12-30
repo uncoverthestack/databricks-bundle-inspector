@@ -261,6 +261,14 @@ describe("inspectBundleSyncPaths (#639)", () => {
     expect(bundleSyncPathFolders(bundleRoot, { bundle: { name: "b" }, sync: { paths: ["bundle", "common"] } }, [])).toBeUndefined();
   });
 
+  // `bundle sync --dry-run` and `bundle validate -o json`, CLI v1.34.0, 2026-12-30 (#1384).
+  test("a number or true in sync.paths is a folder's name, and what isn't one is left out", () => {
+    const base: ParsedBundleConfig = { bundle: { name: "b" } };
+    const folders = (paths: unknown) => bundleSyncPathFolders(bundleRoot, base, [doc("databricks.yml", { sync: { paths } })]);
+    expect(folders(["src", 2024, true, 1.5])).toEqual(["src", "2024", "true", "1.5"].map((name) => path.join(bundleRoot, name)));
+    expect(folders(["src", null, ["x"], { y: 1 }])).toEqual([path.join(bundleRoot, "src")]);
+  });
+
   test("resolves sync.paths relative to included YAML files such as resources/sync.yml", () => {
     const previewConfig: ParsedBundleConfig = { bundle: { name: "b" }, sync: { paths: [".."] } };
     expect(
