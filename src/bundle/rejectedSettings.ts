@@ -1,9 +1,9 @@
 /**
  * Settings Databricks rejects when `bundle deploy` creates the resource, though `bundle validate`
  * passes (#238): app, schema and volume names it doesn't accept, a pipeline with both `schema`
- * and `target`, and a serverless pipeline with `clusters`. Each is decided by the bundle's own
- * files, and each was deployed broken and working (live, serverless, CLI v1.33.0, 2026-12-24,
- * 2 runs per case).
+ * and `target`, and a serverless pipeline with `clusters` or a lower `edition` (#1416). Each is
+ * decided by the bundle's own files, and each was deployed broken and working (live, serverless,
+ * CLI v1.33.0, 2026-12-24, the edition on v1.34.0, 2026-12-30, 2 runs per case).
  *
  * With no target picked, each target's own settings and variables are worked out, and the finding
  * names the targets it holds for. A value the files don't settle is not judged.
@@ -20,7 +20,8 @@ import { resolveExpressionForTarget } from "./targetResolution.js";
 
 export interface RejectedSetting {
   kind: Extract<InspectorIssueKind,
-    "invalid_app_name" | "invalid_schema_name" | "invalid_volume_name" | "pipeline_schema_and_target" | "serverless_pipeline_clusters">;
+    "invalid_app_name" | "invalid_schema_name" | "invalid_volume_name" | "pipeline_schema_and_target" | "serverless_pipeline_clusters"
+    | "serverless_pipeline_edition">;
   /** `resources.<group>.<key>`. */
   resourceId: string;
   field: string;
@@ -251,21 +252,33 @@ export function findRejectedSettings(cliOutput: unknown, files: SourceFile[], ac
 
   // A value from a variable nothing fills may be empty, which is the same as not set.
   const isSet = (value: unknown) => typeof value === "string" && value !== "" && !value.includes("${var.");
+  const isServerless = (at: Deployed) => [true, "true"].includes(at.value("serverless") as boolean | string);
   for (const { key, deployed } of resourcesOf("pipelines")) {
     report("pipeline_schema_and_target", "pipelines", key, "target", deployed, (at) =>
       isSet(at.value("schema")) && isSet(at.value("target"))
         ? { subject: "Pipeline", name: key, what: "sets both schema and target", rule: "Keep schema and remove target, which is the older name for the same setting." }
         : undefined);
     report("serverless_pipeline_clusters", "pipelines", key, "clusters", deployed, (at) => {
-      const serverless = at.value("serverless");
       // The CLI adds a target's clusters to the pipeline's own.
       const clusters = [entry(at.own, "clusters"), entry(at.override, "clusters")].some((list) => Array.isArray(list) && list.length > 0);
-      return clusters && (serverless === true || serverless === "true")
+      return clusters && isServerless(at)
         ? {
             subject: "Pipeline",
             name: key,
             what: "is serverless and also sets clusters",
             rule: "Remove clusters: Databricks manages a serverless pipeline's compute. To use your own clusters, remove serverless: true.",
+          }
+        : undefined;
+    });
+    report("serverless_pipeline_edition", "pipelines", key, "edition", deployed, (at) => {
+      const edition = at.value("edition");
+      // CORE, PRO and ADVANCED are all there is, in capitals or not.
+      return typeof edition === "string" && /^(core|pro)$/i.test(edition) && isServerless(at)
+        ? {
+            subject: "Pipeline",
+            name: key,
+            what: `is serverless and sets edition ${edition}`,
+            rule: "Remove edition, or set it to ADVANCED: a serverless pipeline takes no other. To keep this edition, remove serverless: true.",
           }
         : undefined;
     });

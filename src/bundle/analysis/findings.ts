@@ -132,6 +132,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "invalid_volume_name",
   "pipeline_schema_and_target",
   "serverless_pipeline_clusters",
+  "serverless_pipeline_edition",
   "read_write_endpoint_exists",
   "alert_empty_result_unknown",
   "secret_value_not_variable",
