@@ -33,6 +33,8 @@ Two signs that a check has no end: it keeps a list that must grow to stay right,
 
 When a check does need a list, a missing entry must lead to silence or a note, never to a wrong warning.
 
+**Don't follow Python to a value.** A check reads what is written out, such as `spark.conf.get("region")`. When the name is in a variable, or the answer depends on what a function does or who calls it, the check says nothing or gives a note ([#1446](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/1446)). The Data flow page does follow a pipeline's code as far as it can, but it is a view and never gives a warning. A few older checks still follow a little, such as a widget value stored in a variable. Don't add to them.
+
 ## When a check misses or misfires
 
 The inspector warns about common mistakes. It does not judge whether code is valid. Ask in order:
