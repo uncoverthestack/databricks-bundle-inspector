@@ -1132,9 +1132,9 @@ A pipeline's code reads a setting that its `configuration` doesn't have.
 - **Checked:** by deploying and running serverless pipelines, Databricks CLI v1.32.0 on 2026-12-22 and v1.33.0 on 2026-12-24, at least two runs per case, each with a working control.
 - **Not reported in Python:** a read with a default, in a `try`, a branch, a loop or a `with`, or in a function that nothing in the file calls. A name built at run time.
 - **Not reported in either language:** names Databricks sets itself, such as `pipelines.id` and anything under `spark.`. A name that any source of the pipeline, or a local module it imports, sets with `spark.conf.set`.
-- **Not judged at all:** a pipeline with its own `clusters`, whose `spark_conf` may set names. One with a source the inspector can't read, such as a workspace path. One whose code sets a name built at run time. One whose `configuration` isn't fully written in the files.
+- **Not judged at all:** a pipeline with its own `clusters`, whose `spark_conf` may set names. One with a source the inspector can't read, such as a workspace path. One whose code sets a name built at run time. One whose `configuration` isn't fully written in the files. One whose code hands `spark` to something, such as `configure(spark)`, and imports a package that neither the bundle nor Databricks compute has, as that package may set any name (#1395). Which code gets it isn't followed. Handing it to PySpark or Delta, as in `DeltaTable.forName(spark, name)`, doesn't count.
 - **Targets:** with no target picked, a name that any target sets counts as set. Pick a target to check that one.
-- **Limits:** `${name}` inside `spark.sql("...")` isn't read. A setting made by an installed library isn't seen. Classic compute wasn't tested.
+- **Limits:** `${name}` inside `spark.sql("...")` isn't read. A setting that an installed package makes without being handed `spark` isn't seen. Classic compute wasn't tested.
 
 ## Bundle configuration
 
