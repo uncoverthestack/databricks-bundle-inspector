@@ -2341,7 +2341,8 @@ export async function detectWidgetUsageInFile(
 export interface TaskValueUsage {
   /** `collection`: the value is a dictionary or list written in the call (#922). */
   sets: Array<{ key: string | null; line: number; collection?: "dictionary" | "list" }>;
-  gets: Array<{ taskKey: string | null; key: string | null; hasDefault: boolean; line: number }>;
+  /** `guarded`: in a `try` whose `except` catches a missing value or task, so the run goes on (#1372). */
+  gets: Array<{ taskKey: string | null; key: string | null; hasDefault: boolean; line: number; guarded?: true }>;
   /** A `%run`, which can set task values in a notebook the scan doesn't cover. */
   runsOtherNotebooks: boolean;
   /** A helper receiving dbutils may set keys the scanner cannot see. */
@@ -2408,9 +2409,10 @@ export async function detectTaskValuesInFile(
   const calls = facts
     ? facts.calls
         .filter((call) => call.module === "jobs.taskValues" && !call.inFalseBranch && (call.method === "set" || call.method === "get"))
-        .map((call) => ({ method: call.method, offset: call.start, knownReceiver: call.known, collection: argumentFact(call.args, "value", 1)?.collection, arg: (keyword: string, position: number) => argumentFact(call.args, keyword, position) }))
+        .map((call) => ({ method: call.method, offset: call.start, knownReceiver: call.known, guarded: call.guarded, collection: argumentFact(call.args, "value", 1)?.collection, arg: (keyword: string, position: number) => argumentFact(call.args, keyword, position) }))
     : taskValueCalls(tokenizePython(views.python)).map((call) => ({
         ...call,
+        guarded: undefined,
         collection: undefined,
         arg: (keyword: string, position: number) => tokenArgument(argument(call.args, keyword, position)),
       }));
@@ -2430,6 +2432,7 @@ export async function detectTaskValuesInFile(
         // still raises (tested on job runs, #586). `debugValue` only applies outside a job.
         hasDefault: fallback !== undefined && !fallback.isNone,
         line,
+        ...(call.guarded ? { guarded: true as const } : {}),
       });
     }
   }

@@ -1,0 +1,66 @@
+{
+  "bundle": {
+    "name": "task_value_fallback"
+  },
+  "resources": {
+    "jobs": {
+      "does_not_wait": {
+        "name": "does_not_wait",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/ingest.py"
+            },
+            "task_key": "ingest"
+          },
+          {
+            "notebook_task": {
+              "notebook_path": "./src/report.py"
+            },
+            "task_key": "report"
+          }
+        ]
+      },
+      "waits": {
+        "name": "waits",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/ingest.py"
+            },
+            "task_key": "ingest"
+          },
+          {
+            "for_each_task": {
+              "inputs": "[1]",
+              "task": {
+                "notebook_task": {
+                  "notebook_path": "./src/ingest.py"
+                },
+                "task_key": "inner"
+              }
+            },
+            "task_key": "loop"
+          },
+          {
+            "depends_on": [
+              {
+                "task_key": "ingest"
+              },
+              {
+                "task_key": "loop"
+              }
+            ],
+            "notebook_task": {
+              "notebook_path": "./src/report.py"
+            },
+            "task_key": "report"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "default": {}
+  }
+}
