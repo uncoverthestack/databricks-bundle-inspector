@@ -79,6 +79,10 @@ describe("widget reads before the widget is created (#807)", () => {
     test.each([
       ["a helper", HELPER, "setup()"],
       ["a helper that calls another", `${HELPER}def all():\n    setup()\n`, "all()"],
+      // What a helper does isn't followed (#1447).
+      ["a helper that creates none", `${CREATE}\ndef log(x):\n    print(x)\n`, 'log("a")'],
+      ["a method that creates none", `${CREATE}\nclass Log:\n    def write(self):\n        print(1)\nlog = Log()\n`, "log.write()"],
+      ["a helper that reads a widget and calls another", `${HELPER}def load():\n    setup()\n    return ${READ}\n`, "load()"],
       ["a method", `class Setup:\n    def make(self):\n        ${CREATE}\nwidgets = Setup()\n`, "widgets.make()"],
       ["an imported helper", `from helpers import setup\n${CREATE}`, "setup()"],
       ["a helper of an imported module", `import helpers\n${CREATE}`, "helpers.setup()"],
@@ -87,18 +91,30 @@ describe("widget reads before the widget is created (#807)", () => {
       ["a query over several lines", CREATE, `spark.sql(f'''\n  create  widget text region default "{x}"''')`],
       ["a query in a variable", `${CREATE}\nq = "${SQL}"`, "spark.sql(q)"],
       ["a query set at run time", CREATE, "spark.sql(query)"],
+      ["a query in a variable that creates none", `${CREATE}\nq = "SELECT 1"`, "spark.sql(q)"],
     ])("near miss (widget_not_set): %s may create it again", async (_what, before, between) => {
       expect(await facts(before, between)).toEqual({ removed: false, hasDefault: true });
     });
 
     test.each([
       ["nothing", CREATE, ""],
-      ["a helper that creates none", `${CREATE}\ndef log(x):\n    print(x)\n`, 'log("a")'],
+      ["a helper that only reads widgets", `${CREATE}\ndef other():\n    return int(dbutils.widgets.get("other"))\n`, "other()"],
       ["a helper nobody calls", HELPER, "print(1)"],
       ["another query", CREATE, 'df = spark.sql(f"SELECT * FROM {table}")'],
       ["functions of Spark and Python", `import os\nfrom pyspark.sql.functions import col\n${CREATE}`, 'df.filter(col("a") > int(os.getenv("n"))).show()'],
     ])("reported with %s in between", async (_what, before, between) => {
       expect(await facts(before, between)).toEqual({ removed: true, hasDefault: false });
+    });
+
+    // The call that runs the read is not one in between (live, reported since 0.11.0).
+    test.each([
+      ["a read in a helper", `def load():\n    return ${READ}\n`, true],
+      ["a read in a helper that turns it into a number", `def load():\n    return int(${READ})\n`, true],
+      ["near miss (widget_not_set): a read in a helper that calls something else first", `def load():\n    setup()\n    return ${READ}\n`, false],
+      ["near miss (widget_not_set): a read in a helper that creates it first", `def load():\n    ${CREATE}\n    return ${READ}\n`, false],
+    ])("%s called after the removal", async (_what, helper, isReported) => {
+      const { defaults } = await usage(`${CREATE}\n${helper}${REMOVE}\nprint(load())`);
+      expect(defaults.includes("region")).toBe(!isReported);
     });
 
     test("reported when the call comes before the removal, or after the read", async () => {

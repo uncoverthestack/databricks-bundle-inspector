@@ -81,8 +81,10 @@ export interface PythonFacts {
    */
   passesWidgets: boolean;
   /**
-   * Offsets of calls that may create widgets out of sight, in a file that removes some: a helper
-   * that creates one or that this file only imports, and `spark.sql("CREATE WIDGET ...")`.
+   * Offsets of calls that may create widgets out of sight, in a file that removes some: any
+   * function the file defines or imports, a query that creates one, and a query that isn't written
+   * out in the call. What a function does or a variable holds isn't followed (#1447). The one
+   * function left out is one that only reads widgets, as the read to judge is in it.
    */
   mayCreateWidgets?: number[];
   /** dbutils or its task-values API handed to code this file cannot inspect. */
@@ -290,7 +292,6 @@ function stringValue(node: SyntaxNode): string | null {
 }
 
 const WIDGET_REMOVALS = new Set(["remove", "removeAll"]);
-const WIDGET_CREATES = new Set(["text", "dropdown", "combobox", "multiselect"]);
 
 /** Functions every notebook has that create no widget. Any other name the file doesn't define can come from a `%run`. */
 const HARMLESS_FUNCTIONS = new Set(
@@ -300,24 +301,30 @@ len list map max min next object open ord pow print range repr reversed round se
 /** Modules that know nothing of widgets. A helper of one's own is in any other. */
 const HARMLESS_MODULES = new Set("collections datetime decimal delta functools itertools json logging math numpy os pandas pathlib pyspark random re requests string sys time typing uuid".split(" "));
 
-/** Whether a query may create a widget: it says so, or its first words are only known at run time. */
-function queryMayCreateWidget(query: SyntaxNode | null, bindings: ReadonlyMap<string, Binding[]>, depth = 0): boolean {
-  if (!query) return false;
-  if (query.type === "identifier") {
-    const [binding, ...others] = bindings.get(query.text) ?? [];
-    return binding?.how !== "assign" || others.length > 0 || depth > 5 || queryMayCreateWidget(binding.value, bindings, depth + 1);
-  }
-  return /\bcreate\s+(?:widget\b|["'{])/i.test(query.text) || !/^\(*\s*[a-z]*(?:"{3}|'{3}|"|')\s*[^\s{"']/i.test(query.text);
-}
+/** Whether a query may create a widget: it says so, or its first words aren't written out. */
+const queryMayCreateWidget = (query: SyntaxNode | null): boolean =>
+  query !== null && (/\bcreate\s+(?:widget\b|["'{])/i.test(query.text) || !/^\(*\s*[a-z]*(?:"{3}|'{3}|"|')\s*[^\s{"']/i.test(query.text));
 
 /** See {@link PythonFacts.mayCreateWidgets}. */
 function widgetCreatingCalls(root: SyntaxNode, bindings: ReadonlyMap<string, Binding[]>, resolve: (node: SyntaxNode) => Value): number[] {
-  const callsIn = (node: SyntaxNode) => node.descendantsOfType("call").filter((call): call is SyntaxNode => call !== null && !inFalseBranch(call));
+  /** The functions, methods and classes of the file itself: calling one may do anything. */
   const definitions = new Map<string, SyntaxNode[]>();
   for (const node of root.descendantsOfType(["function_definition", "class_definition"])) {
     const name = node && child(node, "name")?.text;
     if (name) definitions.set(name, [...(definitions.get(name) ?? []), node]);
   }
+  const isPythonsOwn = (name: string) => !bindings.has(name) && HARMLESS_FUNCTIONS.has(name);
+  /** A function that reads a widget and calls nothing else but Python's own functions. */
+  const onlyReadsWidgets = (name: string): boolean => {
+    const [definition, ...others] = definitions.get(name) ?? [];
+    if (definition?.type !== "function_definition" || others.length > 0) return false;
+    const callees = definition.descendantsOfType("call").map((call) => call && child(call, "function"));
+    const isRead = (callee: SyntaxNode | null) => {
+      const value = callee && resolve(callee);
+      return value?.kind === "method" && value.module === "widgets" && WIDGET_READS.has(value.method);
+    };
+    return callees.some(isRead) && callees.every((callee) => isRead(callee) || (callee?.type === "identifier" && isPythonsOwn(callee.text)));
+  };
   const harmlessImports = new Set<string>();
   for (const node of root.descendantsOfType(["import_from_statement", "import_statement"])) {
     if (!node) continue;
@@ -329,33 +336,20 @@ function widgetCreatingCalls(root: SyntaxNode, bindings: ReadonlyMap<string, Bin
       harmlessImports.add(name.type === "aliased_import" ? (child(name, "alias")?.text ?? "") : from === undefined ? imported.split(".")[0]! : imported);
     }
   }
-  const known = new Map<string, boolean>();
-  const definitionMayCreate = (name: string): boolean => {
-    const answer = known.get(name);
-    if (answer !== undefined) return answer;
-    // Until it is known, for one that calls itself.
-    known.set(name, false);
-    const creates = definitions.get(name)!.some((definition) => callsIn(definition).some((call) => mayCreate(call)));
-    known.set(name, creates);
-    return creates;
-  };
   const mayCreate = (call: SyntaxNode): boolean => {
     const callee = child(call, "function");
     if (!callee) return false;
     const value = resolve(callee);
-    if (value.kind === "method") return value.module === "widgets" && WIDGET_CREATES.has(value.method);
     if (value.kind !== "unknown") return false;
     if (callee.type === "identifier") {
-      if (definitions.has(callee.text)) return definitionMayCreate(callee.text);
-      return !harmlessImports.has(callee.text) && (bindings.has(callee.text) || !HARMLESS_FUNCTIONS.has(callee.text));
+      return !harmlessImports.has(callee.text) && !isPythonsOwn(callee.text) && !onlyReadsWidgets(callee.text);
     }
     if (callee.type !== "attribute") return true;
     const method = child(callee, "attribute")?.text ?? "";
     const args = child(call, "arguments");
     const given = args ? namedChildren(args).filter(({ type }) => type !== "comment").map((arg) => (arg.type === "keyword_argument" ? child(arg, "value") : arg)) : [];
-    if (method === "sql") return queryMayCreateWidget(given[0] ?? null, bindings);
-    if (given.some((arg) => arg && resolve(arg).kind !== "unknown")) return true;
-    if (definitions.has(method) && definitionMayCreate(method)) return true;
+    if (method === "sql") return queryMayCreateWidget(given[0] ?? null);
+    if (definitions.has(method) || given.some((arg) => arg && resolve(arg).kind !== "unknown")) return true;
     // `helpers.setup()`, on a module the file imports.
     const owner = callee.text.split(".")[0]!;
     return importedModules.has(owner) && !harmlessImports.has(owner);
@@ -365,12 +359,11 @@ function widgetCreatingCalls(root: SyntaxNode, bindings: ReadonlyMap<string, Bin
       node ? node.childrenForFieldName("name").flatMap((name) => (name ? [name.type === "aliased_import" ? (child(name, "alias")?.text ?? "") : name.text.split(".")[0]!] : [])) : [],
     ),
   );
-  return callsIn(root).filter((call) => {
+  return root.descendantsOfType("call").filter((call): call is SyntaxNode => {
+    if (!call || inFalseBranch(call)) return false;
     // What a function does happens where it is called.
     for (let scope = call.parent; scope; scope = scope.parent) if (scope.type === "function_definition") return false;
-    const value = resolve(child(call, "function") ?? call);
-    // One written out is a call the file shows, with its name.
-    return value.kind !== "method" && mayCreate(call);
+    return mayCreate(call);
   }).map(({ startIndex }) => startIndex);
 }
 const WIDGET_READS = new Set(["get", "getArgument"]);
