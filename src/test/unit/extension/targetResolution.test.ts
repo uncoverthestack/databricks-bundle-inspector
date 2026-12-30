@@ -1,5 +1,6 @@
 import { describe, expect, test } from "@jest/globals";
 import {
+  defaultUnusedByTargets,
   isVariableResolvedForTarget,
   resolveExpressionForPreview,
   resolveExpressionForTarget,
@@ -378,6 +379,18 @@ describe("a reference inside a variable's name (#1378)", () => {
     expect(resolveVariableForTarget(b, name, undefined)).toMatchObject({ name, status: "unset" });
     expect(isVariableResolvedForTarget(b, name)).toBe(true);
     expect(resolveExpressionForPreview(`\${var.${name}}`, b)).toBe(`\${var.${name}}`);
+  });
+
+  test("its default is unused when every target comes to another name, or replaces the variable it comes to", () => {
+    const targets = (dev: Record<string, string>, prod: Record<string, string>): ParsedBundleConfig =>
+      ({ ...b, targets: { dev: { variables: dev }, prod: { variables: prod } } });
+    const unused = (bundle: ParsedBundleConfig) => defaultUnusedByTargets(bundle, "bucket_${var.region}");
+    expect(unused(targets({ region: "eu" }, { region: "us" }))).toBe(true);
+    expect(unused(targets({ region: "eu" }, { bucket_none: "x" }))).toBe(true);
+    // One target keeps the default, or writes the same value.
+    expect(unused(targets({ region: "eu" }, {}))).toBe(false);
+    expect(unused(targets({ region: "eu" }, { region: "none" }))).toBe(false);
+    expect(unused({ ...b, targets: {} })).toBe(false);
   });
 
   test("one that is missing in the target is still found, by the name it comes to", () => {

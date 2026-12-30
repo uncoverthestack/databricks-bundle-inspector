@@ -368,11 +368,18 @@ export function resolveExpressionForPreview(
   });
 }
 
-/** Whether every declared target replaces the root value of this variable. */
+/**
+ * Whether every declared target replaces the root value of this variable. For a name that holds
+ * another reference (`runtime_${var.tier}`), also whether every target comes to another name.
+ */
 export function defaultUnusedByTargets(bundle: ParsedBundleConfig | null | undefined, reference: string): boolean {
-  const { name } = splitVariableReference(reference);
-  const targets = Object.values(bundle?.targets ?? {});
-  return targets.length > 0 && targets.every((target) => hasOwnKey(target?.variables, name));
+  const nameIn = (target: string | null) => (reference.includes("${") ? resolveExpressionForTarget(reference, bundle, target).value : reference);
+  const byDefault = nameIn(null);
+  const targets = Object.entries(bundle?.targets ?? {});
+  return targets.length > 0 && targets.every(([target, settings]) => {
+    const name = nameIn(target);
+    return name !== byDefault || hasOwnKey(settings?.variables, splitVariableReference(name).name);
+  });
 }
 
 export function isVariableResolvedForTarget(
