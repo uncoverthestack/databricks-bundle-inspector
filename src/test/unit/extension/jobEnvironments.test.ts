@@ -199,6 +199,39 @@ ${task}`;
     });
   });
 
+  describe("an environment whose spec is a variable (#1370)", () => {
+    const withSpec = (spec: string) => `
+resources:
+  jobs:
+    j:
+      environments:
+        - environment_key: default
+          spec: ${spec}
+      tasks:
+        - task_key: script
+          environment_key: default
+`;
+
+    test("near miss (environment_version_missing): its version isn't known, so a note says so and no error is given", () => {
+      const findings = check(withSpec("${var.env_spec}"));
+      expect(summary(findings)).toEqual(['environments_not_checked @7: Not checked: environment "default"\'s spec uses a variable, so its version isn\'t known yet.']);
+      expect(findings[0]).toMatchObject({ jobKey: "j" });
+    });
+
+    test("the job's tasks are still checked against its environment keys", () => {
+      const findings = check(withSpec("${var.env_spec}").replace("          environment_key: default\n", "          environment_key: defualt\n"));
+      expect(findings.map((f) => f.kind)).toEqual(["environments_not_checked", "unknown_environment_key"]);
+    });
+
+    test("no note with a target picked", () => {
+      expect(check(withSpec("${var.env_spec}"), { activeTarget: "dev" })).toEqual([]);
+    });
+
+    test.each(["just text", "{ dependencies: [\"${var.package}\"] }"])("a spec with no version is still an error: %s", (spec) => {
+      expect(check(withSpec(spec)).map((f) => f.kind)).toEqual(["environment_version_missing"]);
+    });
+  });
+
   test("a task key resolved from a variable is compared as its value", () => {
     const text = job("        - task_key: s\n          environment_key: ${var.env}\n");
     const findings = check(text, { resolve: (value) => (value === "${var.env}" ? "default" : undefined) });

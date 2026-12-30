@@ -723,11 +723,27 @@ export function findEnvironmentProblems(
   for (const [jobKey, job] of Object.entries(jobs)) {
     const environments = list(record(job).environments).map((environment) => ({
       key: keyOf(record(environment).environment_key, target, options),
+      written: record(environment).spec,
       spec: record(record(environment).spec),
     }));
 
-    for (const { key, spec } of environments) {
+    for (const { key, written, spec } of environments) {
       if (key === undefined) continue;
+      // `spec: ${var.env_spec}`: the structural preview keeps a complex variable as text, so its
+      // version isn't known here (#1370). With a target, the CLI has filled the variable in.
+      if (typeof written === "string" && written.includes("${")) {
+        if (target === undefined) {
+          findings.push({
+            kind: "environments_not_checked",
+            jobKey,
+            subject: `${key}:spec`,
+            title: `Not checked: environment "${key}"'s spec uses a variable, so its version isn't known yet.`,
+            fixHint: "The structural preview leaves this variable unresolved, so the check that the environment has a version doesn't run on it.",
+            ...located(environmentLocation(files, locate, jobKey, key, ["spec"], options)),
+          });
+        }
+        continue;
+      }
       const conflicts = ["environment_version", "client", "base_environment", "image_uri", "dependencies", "java_dependencies"]
         .filter((field) => isSet(spec[field]) || (Array.isArray(spec[field]) && spec[field].length > 0));
       if (isSet(spec.project_environment) && conflicts.length > 0) {

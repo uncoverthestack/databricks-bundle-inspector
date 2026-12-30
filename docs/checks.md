@@ -271,7 +271,7 @@ A job environment (`environments[].spec`) sets none of `environment_version`, `c
 - **Severity:** error.
 - **Example:** `environments: [{environment_key: e, spec: {dependencies: [simplejson]}}]`. Deploy fails with `Either base environment, version, or project_environment must be provided for environment 'e'`, after the bundle's files are uploaded.
 - **Fix:** set `environment_version` (for example `"5"`), `base_environment` or `project_environment` in the spec.
-- **Limits:** checks the job as the CLI resolved it, so a target's settings count. A value from a variable counts as set. Tested 2026-11-12 on Databricks CLI v1.26.0: `client` (the older field) deploys and runs. A CLI older than v1.20.0 doesn't know `project_environment` and drops it with an "unknown field" warning; the environment is then not reported here, since the YAML does set a version.
+- **Limits:** checks the job as the CLI resolved it, so a target's settings count. A value from a variable counts as set. When the whole `spec` is a variable (`spec: ${var.env_spec}`) and no target is picked, its version isn't known, and `environments_not_checked` says so (#1370). Tested 2026-11-12 on Databricks CLI v1.26.0: `client` (the older field) deploys and runs. A CLI older than v1.20.0 doesn't know `project_environment` and drops it with an "unknown field" warning; the environment is then not reported here, since the YAML does set a version.
 
 ### `unknown_environment_key`
 
@@ -286,10 +286,12 @@ A task's `environment_key` names an environment the job doesn't have.
 
 A job's `environments` list is a variable, such as `environments: ${var.envs}`, or one of its environment keys is, and no target is picked. The structural preview keeps the variable as text, so it doesn't know the job's environments, and `unknown_environment_key` didn't run on its tasks. This note says so, so that "not checked" never looks like "no problems".
 
+An environment whose `spec` is a variable, such as `spec: ${var.env_spec}`, gets a note of its own: whether it has a version isn't known, so `environment_version_missing` didn't run on it (#1370). A job like this, with the version in the variable, deployed and ran twice (Databricks CLI v1.34.0, serverless, 2026-12-30).
+
 - **Severity:** note. Listed under **Not checked** in the graph, the sidebar and the status bar, apart from problems; it is not in VS Code's Problems panel.
 - **Example:** `Not checked: job "nightly"'s environments use a variable, so they aren't known yet. Pick a target in the graph to check it.` The command-line tool says "Use --target to check it." instead.
 - **Fix:** pick a target in the graph. The Databricks CLI then fills in the variable and each task's `environment_key` is checked. Nothing needs to change in the bundle. Checked live on Databricks CLI v1.28.0: with a target, a misspelled key is found; a job like this with the right keys deploys and runs.
-- **Limits:** only for a job where a task or a for-each task's inner task sets `environment_key`. A list that is still a variable with a target picked gets no note.
+- **Limits:** the note about the list is only for a job where a task or a for-each task's inner task sets `environment_key`. A list or `spec` that is still a variable with a target picked gets no note.
 
 ### `project_environment_version_missing`
 
