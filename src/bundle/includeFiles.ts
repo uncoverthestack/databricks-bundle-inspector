@@ -155,11 +155,18 @@ const DATABRICKS_RESOURCE_GROUPS = new Set([
   "zero_ops_agents",
 ]);
 
-/** Only the root file's includes load config; nested include fields can leak into CLI JSON. */
+/** The CLI's names for the root file, which `include` never loads a second time (process_root_includes.go). */
+const ROOT_FILE_NAMES = new Set(["databricks.yml", "databricks.yaml", "bundle.yml", "bundle.yaml"]);
+
+/**
+ * Only the root file's includes load config; nested include fields can leak into CLI JSON. The root
+ * file itself is left out, as `include: "*.yml"` matches it too (#1421).
+ */
 export function rootIncludedFiles(bundleRoot: string, fallback: readonly string[] = []): string[] {
   const root = readIncludeEntries(bundleRoot);
   if (!root.file) return [...fallback];
-  return [...new Set(root.entries.flatMap(({ entry }) => globSync(bundleRoot, entry) ?? []))];
+  const files = new Set(root.entries.flatMap(({ entry }) => globSync(bundleRoot, entry) ?? []));
+  return [...files].filter((file) => !ROOT_FILE_NAMES.has(posix.normalize(file)));
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
