@@ -16,7 +16,7 @@ import { FILE_EXTENSIONS, type RunTarget, type TaskValueUsage } from "./taskFile
 import { splitVariableReference, unresolvedVariableForTarget } from "./targetResolution.js";
 import { rejectedVariable, suggestReference, type UnresolvedSettingVariable } from "./settingVariables.js";
 import { notebookHeaderFor, NOTEBOOK_MARKER_RULE_CLI_VERSION, type NotebookHeaderRule, type NotebookPathProblem } from "./notebookFiles.js";
-import { createSyncExclusion, ignoreFileLabel, syncsFromBundleRoot, type SyncExclusion, type UploadSyncLimitation } from "./syncRules.js";
+import { createSyncExclusion, ignoreFileLabel, syncListOf, syncsFromBundleRoot, type SyncExclusion, type UploadSyncLimitation } from "./syncRules.js";
 import { globSync, hasGlobCharacters } from "./goGlob.js";
 import { importUploadIssues, otherSources, pipelineOtherSources } from "./importUploadChecks.js";
 import { mayBeBuilt, requirementsFile, wheelBuildHint } from "./localLibraries.js";
@@ -1497,6 +1497,14 @@ function syncPathsIncompleteIssue(
       fixHint:
         "Pick a target or resolve the variable in sync.paths so the inspector knows which root deploy uploads from.",
     },
+    unresolved_include: {
+      title: "Not checked: upload and sync rules aren't checked because sync.include uses a variable.",
+      fixHint: "Pick a target so the inspector knows which files deploy uploads.",
+    },
+    unresolved_exclude: {
+      title: "Not checked: upload and sync rules aren't checked because sync.exclude uses a variable.",
+      fixHint: "Pick a target so the inspector knows which files deploy uploads.",
+    },
   };
   const bundleEntryFile = location?.file ? undefined : readIncludeEntries(bundleRoot).file;
   const file = location?.file ?? (bundleEntryFile ? path.join(bundleRoot, bundleEntryFile) : undefined);
@@ -1505,7 +1513,7 @@ function syncPathsIncompleteIssue(
     severity: "info",
     kind: "check_incomplete",
     ...copy[limitation],
-    yamlPath: "sync.paths",
+    yamlPath: `sync.${syncListOf(limitation)}`,
     ...issueLocation(file, location?.line),
   };
 }
