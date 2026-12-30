@@ -1,0 +1,17 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      trigger:
+        table_update:
+          table_names: [samples.nyctaxi.trips]
+          wait_after_last_change_seconds: 30
+      tasks:
+        - task_key: t
+          notebook_task: { notebook_path: ./nb.py }

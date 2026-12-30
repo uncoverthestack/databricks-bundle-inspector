@@ -331,6 +331,18 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
           });
           continue;
         }
+        // Nor does a Run Job task: values its job sets stay in that job (#1404). A read in the YAML
+        // fails with "was not found"; one in code raises a ValueError, unless it has a default or an
+        // `except` (live, CLI v1.34.0, serverless, 2026-12-30, two runs each).
+        if (isMapValue(tasks.get(read.taskKey)?.data?.run_job_task) && !read.hasFallback) {
+          issues.push({
+            ...base,
+            kind: "task_value_from_run_job_task",
+            title: `Task value ${valueName} is read from Run Job task "${read.taskKey}", which sets no values.`,
+            fixHint: `Save the value to a table or file in the job that "${read.taskKey}" runs, and read it from there. Values set inside that job stay in it, so this task fails when the job runs.`,
+          });
+          continue;
+        }
         // The producer runs only on one outcome of a condition, and this task only on the other
         // (#924, live CLI v1.30.0): when this task runs, the value was never set.
         if (read.yamlPath && !read.file) {

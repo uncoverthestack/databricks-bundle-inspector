@@ -1,6 +1,6 @@
 import { describe, expect, test } from "@jest/globals";
 import { parse } from "yaml";
-import { findDependencyProblems, findDuplicateKeys, findTaskKeyCaseMismatches } from "../../../bundle/jobStructure.js";
+import { findDependencyProblems, findDuplicateEnvironmentKeys, findDuplicateKeys, findTaskKeyCaseMismatches } from "../../../bundle/jobStructure.js";
 import { parseYamlLocations } from "../../../bundle/sourceLocations.js";
 
 const task = (key: string, ...upstream: string[]) => ({
@@ -248,5 +248,57 @@ describe("task_key_case_mismatch", () => {
 
   test("a target for a job the bundle doesn't define stays quiet", () => {
     expect(findTaskKeyCaseMismatches(files(bundle("Load").replace("    j:", "    other:")))).toEqual([]);
+  });
+});
+
+// Live on CLI v1.34.0, 2026-12-30, two deploys each: src/test/liveRules/probes/duplicate_environment_key (#1403).
+describe("duplicate_environment_key", () => {
+  const files = (...texts: string[]) =>
+    texts.map((text, i) => ({ file: `/b/f${i}.yml`, doc: parse(text), text, locations: parseYamlLocations(`/b/f${i}.yml`, text) }));
+  const list = (indent: string, keys: string[]) => keys.map((key) => `${indent}- environment_key: ${key}`);
+  const own = (...keys: string[]) => ["resources:", "  jobs:", "    j:", "      environments:", ...list("        ", keys)].join("\n");
+  const inTargets = (targets: Record<string, string[]>) =>
+    ["targets:", ...Object.entries(targets).flatMap(([name, keys]) => [`  ${name}:`, "    resources:", "      jobs:", "        j:", "          environments:", ...list("            ", keys)])].join("\n");
+  const shown = (texts: string[], options = {}) =>
+    findDuplicateEnvironmentKeys(files(...texts), options).map(({ title, location }) => `${location?.file}:${location?.line} ${title}`);
+
+  test("a target that writes the job's environment again, before a target is picked", () => {
+    const texts = [`${own("default")}\n${inTargets({ dev: ["other"], prod: ["default"] })}`];
+    expect(shown(texts)).toEqual(['/b/f0.yml:18 Target "prod" lists environment "default" again: job "j" would have it twice, so deploy may fail.']);
+    const [finding] = findDuplicateEnvironmentKeys(files(...texts));
+    expect(finding).toMatchObject({ kind: "duplicate_environment_key", jobKey: "j" });
+    expect(finding!.fixHint).toContain("The first is on line 5.");
+    expect(finding!.fixHint).toContain("Duplicate job environment keys: default found");
+  });
+
+  test("with a target picked, only that target counts", () => {
+    const texts = [`${own("default")}\n${inTargets({ dev: ["other"], prod: ["default"] })}`];
+    expect(shown(texts, { activeTarget: "dev" })).toEqual([]);
+    expect(shown(texts, { activeTarget: "prod" })).toHaveLength(1);
+  });
+
+  test("the job and the target in different files: the fix names the other file", () => {
+    const [finding] = findDuplicateEnvironmentKeys(files(own("default"), inTargets({ prod: ["default"] })));
+    expect(finding!.location).toMatchObject({ file: "/b/f1.yml", line: 7 });
+    expect(finding!.fixHint).toContain("The first is on line 5 of f0.yml.");
+  });
+
+  test("a key twice in one list, once however often it is there", () => {
+    expect(shown([own("default", "other", "default", "default")])).toEqual(['/b/f0.yml:7 Job "j" lists environment "default" twice, so deploy may fail.']);
+    expect(shown([inTargets({ prod: ["a", "a"] })])).toEqual(['/b/f0.yml:8 In target "prod", job "j" lists environment "a" twice, so deploy may fail.']);
+  });
+
+  test("keys are compared as each target fills in their variables", () => {
+    const texts = [`${own("default")}\n${inTargets({ dev: ["${var.key}"], prod: ["${var.key}"] })}`];
+    expect(shown(texts, { resolve: (_value: string, target?: string) => (target === "prod" ? "default" : "other") })).toEqual([
+      '/b/f0.yml:18 Target "prod" lists environment "default" again: job "j" would have it twice, so deploy may fail.',
+    ]);
+  });
+
+  test("near miss (duplicate_environment_key): other keys, letter case, two targets, two jobs and an unknown key stay quiet", () => {
+    expect(shown([`${own("default")}\n${inTargets({ prod: ["other", "Default", "${var.key}"] })}`])).toEqual([]);
+    expect(shown([inTargets({ dev: ["default"], prod: ["default"] })])).toEqual([]);
+    expect(shown([`${own("default")}\n    k:\n      environments:\n        - environment_key: default`])).toEqual([]);
+    expect(shown(["resources: { jobs: { j: { environments: '${var.envs}' } } }"])).toEqual([]);
   });
 });

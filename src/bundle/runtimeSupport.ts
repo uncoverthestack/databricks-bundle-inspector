@@ -399,8 +399,7 @@ export function findRuntimeSupportProblems(
     for (const [index, environment] of environments.entries()) {
       const key = keys[index];
       if (key === undefined || !used.has(key)) continue;
-      // The CLI doesn't merge a target's environment into the job's: both stay, under one key
-      // (v1.33.0). Which one the job runs on isn't known, so neither is judged.
+      // Written twice, deploy refuses the job (`duplicate_environment_key`), so neither is judged.
       if (keys.indexOf(key) !== keys.lastIndexOf(key)) continue;
       const spec = record(record(environment).spec);
       // `client` is the older name of `environment_version`.

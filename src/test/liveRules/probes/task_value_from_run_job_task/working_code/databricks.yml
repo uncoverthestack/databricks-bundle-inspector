@@ -1,0 +1,21 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: load
+          notebook_task: { notebook_path: ./set.py }
+        - task_key: report
+          depends_on: [{ task_key: load }]
+          notebook_task: { notebook_path: ./read.py }
+    child:
+      name: __NAME__-child
+      tasks:
+        - task_key: set
+          notebook_task: { notebook_path: ./set.py }

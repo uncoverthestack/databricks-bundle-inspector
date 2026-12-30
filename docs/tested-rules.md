@@ -4,13 +4,13 @@
 
 [Back to the README](../README.md)
 
-`databricks bundle validate` can pass a bundle that then fails, or quietly does something else. This page lists **148 mistakes we made on purpose**, then deployed or ran on a real Databricks workspace to see what happens. **128 of them get past `validate`.**
+`databricks bundle validate` can pass a bundle that then fails, or quietly does something else. This page lists **152 mistakes we made on purpose**, then deployed or ran on a real Databricks workspace to see what happens. **132 of them get past `validate`.**
 
 | What happens | Mistakes |
 | --- | --- |
 | [Nothing fails, but it does something else](#nothing-fails-but-it-does-something-else-19) | 19 |
-| [The deploy works, then the run fails](#the-run-fails-54) | 54 |
-| [The deploy fails](#the-deploy-fails-55) | 55 |
+| [The deploy works, then the run fails](#the-run-fails-56) | 56 |
+| [The deploy fails](#the-deploy-fails-57) | 57 |
 | [`validate` stops it](#validate-stops-it-20) | 20 |
 
 UncoverTheStack ran these tests for [Databricks Bundle Inspector](../README.md), which warns about nearly all of them before you deploy ([the exceptions](#what-this-doesnt-show)). It is an independent project, not made by Databricks.
@@ -23,7 +23,7 @@ UncoverTheStack ran these tests for [Databricks Bundle Inspector](../README.md),
 4. **The error has to be the expected one**, so a failure for another reason doesn't count.
 5. **Each bundle runs at least twice**, under a new name each time. A run that got no compute doesn't count, for or against.
 
-Some mistakes have more than one form, so there are 280 bundles with a mistake and 203 without. All of them are in this repository: the last column links to a pair.
+Some mistakes have more than one form, so there are 293 bundles with a mistake and 218 without. All of them are in this repository: the last column links to a pair.
 
 To run one on a test workspace of your own, which deploys it, runs it and removes it again:
 
@@ -35,8 +35,8 @@ npm run live-rules -- --profile <profile> --probe duplicate_task_key
 
 - **Your bundle.** These are small bundles with one mistake each, not large projects.
 - **Every kind of compute.** Most ran on serverless compute, few on classic. The records don't compare clouds or regions.
-- **Today's behaviour.** Databricks changes. 147 rows were tested on Databricks CLI v1.33.0, the other 1 on another version, on the dates shown. Each week `validate` is repeated for all of them with the newest version, but not the deploy or the run.
-- **That the inspector finds them all.** It says it can't check 2 of them: [A `%run` path leaves the bundle's folder, to a notebook the bundle doesn't deploy](checks.md#run_target_not_found); [A helper creates a notebook's widgets, and the notebook reads one the helper never creates](checks.md#widget_not_set). It misses 1 more of the 280 bundles, another form of a mistake it does find. It finds 3 only once you pick a target: [A task's `environment_key` is misspelled, and the job's environments come from a variable](checks.md#unknown_environment_key); [A target gives a task a `notebook_task` when it already has a `spark_python_task`](checks.md#multiple_task_types); [A variable has no default and no value](checks.md#unresolved_variable).
+- **Today's behaviour.** Databricks changes. 147 rows were tested on Databricks CLI v1.33.0, the other 5 on another version, on the dates shown. Each week `validate` is repeated for all of them with the newest version, but not the deploy or the run.
+- **That the inspector finds them all.** It says it can't check 2 of them: [A `%run` path leaves the bundle's folder, to a notebook the bundle doesn't deploy](checks.md#run_target_not_found); [A helper creates a notebook's widgets, and the notebook reads one the helper never creates](checks.md#widget_not_set). It misses 1 more of the 293 bundles, another form of a mistake it does find. It finds 3 only once you pick a target: [A task's `environment_key` is misspelled, and the job's environments come from a variable](checks.md#unknown_environment_key); [A target gives a task a `notebook_task` when it already has a `spark_python_task`](checks.md#multiple_task_types); [A variable has no default and no value](checks.md#unresolved_variable).
 - **That `validate` was silent.** Getting past it means it reported no error. It prints a warning for a few of these.
 
 **Is a row wrong, or does your workspace do something else?** [Open an issue](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/new) with your Databricks CLI version. We will test it again and correct the row.
@@ -67,7 +67,7 @@ The bundle deploys without an error. To make the mistake visible, some of these 
 | [`bundle.name` uses `${...}`](checks.md#variable_in_bundle_name) | `validate` only warns. When the name changes, the bundle is deployed again beside the first one | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/variable_in_bundle_name/broken), [working](../src/test/liveRules/probes/variable_in_bundle_name/working) |
 | [A task writes a bundle variable as `{{var.region}}`, `${{ var.region }}` or `${ var.region }` instead of `${var.region}`](checks.md#bundle_reference_not_filled_in) | The notebook gets that text, not the variable's value | v1.33.0<br>2026-12-27 | [broken](../src/test/liveRules/probes/bundle_reference_not_filled_in/broken), [working](../src/test/liveRules/probes/bundle_reference_not_filled_in/working) |
 
-## The run fails (54)
+## The run fails (56)
 
 The bundle deploys. The job, pipeline or script fails once it runs.
 
@@ -75,6 +75,7 @@ The bundle deploys. The job, pipeline or script fails once it runs.
 | --- | --- | --- | --- |
 | [A pipeline's `folder/**` pattern also takes in a `.gitkeep` file](checks.md#unsupported_pipeline_file) | The update fails: `UNSUPPORTED_LIBRARY_FILE_TYPE` | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/unsupported_pipeline_file/broken), [working](../src/test/liveRules/probes/unsupported_pipeline_file/working) |
 | [A notebook file starts with an invisible byte order mark](checks.md#notebook_byte_order_mark) | The run fails | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/notebook_byte_order_mark/broken), [working](../src/test/liveRules/probes/notebook_byte_order_mark/working) |
+| [`sync.paths` is an empty list](checks.md#excluded_from_sync) | No file is uploaded: "Unable to access the notebook" | v1.34.0<br>2026-12-30 | [broken](../src/test/liveRules/probes/empty_sync_paths/broken), [working](../src/test/liveRules/probes/empty_sync_paths/working) |
 | [`.gitignore` has `src/*`, then `!src/nb.py` to keep a notebook](checks.md#excluded_from_sync) | The notebook isn't uploaded: "Unable to access the notebook" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/gitignore_directory_negation/broken), [working](../src/test/liveRules/probes/gitignore_directory_negation/working) |
 | [`.gitignore` has `config/local`, and a job's notebook is in `jobs/config/local`](checks.md#excluded_from_sync) | The notebook isn't uploaded: "Unable to access the notebook" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/gitignore_middle_slash/broken), [working](../src/test/liveRules/probes/gitignore_middle_slash/working) |
 | [A notebook installs from a `requirements.txt` that `.gitignore` skips](checks.md#excluded_from_sync) | "Could not open requirements file" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/gitignored_requirements/broken), [working](../src/test/liveRules/probes/gitignored_requirements/working) |
@@ -114,6 +115,7 @@ The bundle deploys. The job, pipeline or script fails once it runs.
 | [A task reads a value from a task it doesn't wait for](checks.md#task_value_not_upstream) | "No task values with key". On serverless an automatic retry can hide it | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/task_value_not_upstream/broken), [working](../src/test/liveRules/probes/task_value_not_upstream/working) |
 | [A task on one branch of a condition reads a value set on the other branch](checks.md#task_value_from_other_branch) | The value "was not found" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/task_value_from_other_branch/broken), [working](../src/test/liveRules/probes/task_value_from_other_branch/working) |
 | [A task reads a task value from an if/else condition, which sets none](checks.md#task_value_from_condition_task) | The value "was not found" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/task_value_from_condition_task/broken), [working](../src/test/liveRules/probes/task_value_from_condition_task/working) |
+| [A task reads a value that a job started by a Run Job task sets](checks.md#task_value_from_run_job_task) | "was not found" | v1.34.0<br>2026-12-30 | [broken](../src/test/liveRules/probes/task_value_from_run_job_task/broken), [working](../src/test/liveRules/probes/task_value_from_run_job_task/working) |
 | [A task that runs whatever happens before it reads a value from a disabled task](checks.md#task_value_from_disabled_task) | The value "was not found" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/task_value_from_disabled_task/broken), [working](../src/test/liveRules/probes/task_value_from_disabled_task/working) |
 | [A condition reads a task value that the other task never sets](checks.md#task_value_key_not_set) | The condition fails: the task value was not found | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/quoted_task_value_key/broken), [working](../src/test/liveRules/probes/quoted_task_value_key/working) |
 | [After a loop, code reads a task value by the loop's key instead of its inner task's key](checks.md#task_value_key_not_set) | "No task values with key" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/task_value_for_each_loop_key/broken), [working](../src/test/liveRules/probes/task_value_for_each_loop_key/working) |
@@ -128,7 +130,7 @@ The bundle deploys. The job, pipeline or script fails once it runs.
 | [A notebook that runs on a SQL warehouse has a Python cell](checks.md#warehouse_notebook_not_sql) | SQL warehouses "only support executing SQL cells" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/warehouse_notebook_not_sql/broken), [working](../src/test/liveRules/probes/warehouse_notebook_not_sql/working) |
 | [A pipeline's Python code reads a setting its `configuration` doesn't have](checks.md#pipeline_setting_not_set) | The update fails. In SQL the setting becomes empty text instead | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/pipeline_setting_not_set/broken), [working](../src/test/liveRules/probes/pipeline_setting_not_set/working) |
 
-## The deploy fails (55)
+## The deploy fails (57)
 
 `validate` passes, then Databricks or the Databricks CLI refuses the bundle.
 
@@ -140,11 +142,13 @@ The bundle deploys. The job, pipeline or script fails once it runs.
 | [Two tasks wait for each other](checks.md#task_dependency_loop) | "circular dependencies are not allowed" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/task_dependency_loop/broken), [working](../src/test/liveRules/probes/task_dependency_loop/working) |
 | [A job environment lists `dependencies` and no version](checks.md#environment_version_missing) | "Either base environment, version, or project_environment must be provided" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/environment_version_missing/broken), [working](../src/test/liveRules/probes/environment_version_missing/working) |
 | [A task's `environment_key` is misspelled, and the job's environments come from a variable](checks.md#unknown_environment_key) | "Job environment 'defualt' used by task t is not defined" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/environments_from_variable/broken), [working](../src/test/liveRules/probes/environments_from_variable/working) |
+| [A target lists a job's `environment_key` again, to change it](checks.md#duplicate_environment_key) | "Duplicate job environment keys" | v1.34.0<br>2026-12-30 | [broken](../src/test/liveRules/probes/duplicate_environment_key/broken), [working](../src/test/liveRules/probes/duplicate_environment_key/working) |
 | [A job environment has both `project_environment` and `environment_version`](checks.md#project_environment_conflict) | "cannot be combined with environment version" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/project_environment_conflict/broken), [working](../src/test/liveRules/probes/project_environment_conflict/working) |
 | [A job has both a `schedule` and a `trigger`](checks.md#multiple_job_triggers) | "Invalid trigger settings" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/multiple_job_triggers/broken), [working](../src/test/liveRules/probes/multiple_job_triggers/working) |
 | [A job has a `triggers` list and a `schedule`](checks.md#triggers_with_legacy_trigger) | "The 'triggers' field cannot be set together with any of 'schedule', 'trigger', or 'continuous'" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/triggers_with_legacy_trigger/broken), [working](../src/test/liveRules/probes/triggers_with_legacy_trigger/working) |
 | [A `triggers` list has a `continuous` entry and another entry](checks.md#continuous_trigger_combined) | "A continuous trigger cannot be combined with any other trigger" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/continuous_trigger_combined/broken), [working](../src/test/liveRules/probes/continuous_trigger_combined/working) |
 | [A `triggers` list has 6 entries](checks.md#too_many_triggers) | "more than 5 triggers" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/too_many_triggers/broken), [working](../src/test/liveRules/probes/too_many_triggers/working) |
+| [A trigger waits less than 60 seconds between runs](checks.md#trigger_time_too_short) | "it must be greater than 60 seconds" | v1.34.0<br>2026-12-30 | [broken](../src/test/liveRules/probes/trigger_time_too_short/broken), [working](../src/test/liveRules/probes/trigger_time_too_short/working) |
 | [An AI Function task reads the output table of a misspelled task](checks.md#unknown_task_reference) | "Task 'clasify' does not exist" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/unknown_task_ai_function/broken), [working](../src/test/liveRules/probes/unknown_task_ai_function/working) |
 | [A condition reads the `error_code` of a misspelled task](checks.md#unknown_task_reference) | "Task 'injest' does not exist" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/unknown_task_error_code/broken), [working](../src/test/liveRules/probes/unknown_task_error_code/working) |
 | [A condition reads the `result_state` of a misspelled task](checks.md#unknown_task_reference) | "Task 'injest' does not exist" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/unknown_task_result_state/broken), [working](../src/test/liveRules/probes/unknown_task_result_state/working) |

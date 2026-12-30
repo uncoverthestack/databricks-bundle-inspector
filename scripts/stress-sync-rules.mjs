@@ -38,9 +38,15 @@ const cases = [
   { name: "exclude-all-but-another-folder", file: "other/nb.py", exclude: ["*", "!src/**", "!databricks.yml"] },
   { name: "include-folder-files-at-any-depth", source: "gitignore", file: "src/generated/nb.py", patterns: "generated/\n", include: ["generated/*"] },
   { name: "include-another-folder", source: "gitignore", file: "src/generated/nb.py", patterns: "generated/\n", include: ["other/*"] },
+  // sync.paths: an empty list uploads nothing, a blank one is as if it weren't there (#1405).
+  { name: "paths-empty", paths: "[]" },
+  { name: "paths-only-an-empty-entry", paths: "[null]" },
+  { name: "paths-blank", paths: "" },
+  { name: "paths-empty-text", paths: '[""]' },
+  { name: "paths-empty-with-include", paths: "[]", include: [notebook, "databricks.yml"] },
 ];
 
-function makeBundle({ name, source, include, exclude, file = notebook, patterns, ignoreName = `${name}.ignore` }) {
+function makeBundle({ name, source, include, exclude, paths, file = notebook, patterns, ignoreName = `${name}.ignore` }) {
   const notebook = file;
   const dir = path.join(scratch, name);
   mkdirSync(dir);
@@ -56,8 +62,8 @@ function makeBundle({ name, source, include, exclude, file = notebook, patterns,
   if (source === "info-exclude") writeFileSync(path.join(dir, ".git", "info", "exclude"), notebook + "\n");
   // `true` is the notebook's own path.
   const list = (patterns) => JSON.stringify(patterns === true ? [notebook] : patterns);
-  const sync = include || exclude
-    ? `sync:\n${include ? `  include: ${list(include)}\n` : ""}${exclude ? `  exclude: ${list(exclude)}\n` : ""}`
+  const sync = include || exclude || paths !== undefined
+    ? `sync:\n${paths === undefined ? "" : `  paths: ${paths}\n`}${include ? `  include: ${list(include)}\n` : ""}${exclude ? `  exclude: ${list(exclude)}\n` : ""}`
     : "";
   writeFileSync(path.join(dir, "databricks.yml"), `bundle:
   name: dbi_sync_probe
@@ -112,10 +118,12 @@ try {
     const options = { cwd: dir, env, timeout: 30_000 };
     const dryRun = await run("databricks", ["bundle", "sync", "--dry-run", "-t", "probe", "-p", "sync-probe"], options);
     const uploads = /\bAction: PUT:\s*(.*)/.exec(dryRun.stdout)?.[1];
-    if (uploads === undefined || !uploads.split(",").map((file) => file.trim()).includes("databricks.yml")) {
+    // With an empty sync.paths, no list at all is the answer.
+    const nothing = test.paths !== undefined && uploads === undefined && /\bInitial Sync Complete\b/i.test(dryRun.stdout);
+    if (!nothing && (uploads === undefined || !uploads.split(",").map((file) => file.trim()).includes("databricks.yml"))) {
       throw new Error(`${test.name}: the CLI dry run did not return the expected upload list`);
     }
-    const uploaded = uploads.split(",").map((file) => file.trim()).includes(test.file ?? notebook);
+    const uploaded = !nothing && uploads.split(",").map((file) => file.trim()).includes(test.file ?? notebook);
     const result = await run(process.execPath, [cli, "check", dir, "--format", "json", "--fail-on", "never"], options);
     const [bundle] = JSON.parse(result.stdout).bundles;
     if (!bundle?.validated) throw new Error(`${test.name}: inspector could not validate the bundle`);
