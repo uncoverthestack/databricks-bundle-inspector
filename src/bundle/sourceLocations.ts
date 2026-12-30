@@ -1,5 +1,5 @@
 import { isAlias, isMap, isSeq, LineCounter, parseDocument } from "yaml";
-import type { Document, Node, YAMLMap } from "yaml";
+import type { Document, Node, YAMLMap, YAMLSeq } from "yaml";
 
 export interface YamlLocation {
   file: string;
@@ -53,9 +53,14 @@ function mergedMaps(value: unknown, document: Document): YAMLMap[] {
 /** What following `<<` merge keys needs, shared by the whole walk. */
 interface WalkContext {
   document: Document;
-  /** Maps being merged right now, so a merge that leads back to itself stops. */
-  merging: Set<YAMLMap>;
+  /** Maps and lists being followed right now, so one that leads back to itself stops. */
+  following: Set<YAMLMap | YAMLSeq>;
+  /** How many more aliases to follow: a few lines of aliases inside aliases can stand for millions of values. */
+  aliasesLeft: number;
 }
+
+/** Far above what a bundle uses, and still walked in well under a second. */
+const MAX_ALIASES = 10_000;
 
 /**
  * Walks a map's keys under `currentPath`. Keys a `<<` merge key brings in go first, each
@@ -76,10 +81,10 @@ function walkMapEntries(
     for (const item of map.items) {
       if (scalarValue(item.key) !== "<<") continue;
       for (const merged of mergedMaps(item.value, context.document)) {
-        if (context.merging.has(merged)) continue;
-        context.merging.add(merged);
+        if (context.following.has(merged)) continue;
+        context.following.add(merged);
         walkMapEntries(merged, currentPath, filePath, lineCounter, locations, keyLocations, context);
-        context.merging.delete(merged);
+        context.following.delete(merged);
       }
     }
   }
@@ -107,6 +112,19 @@ function walkYamlNode(
   const location = getLocation(filePath, lineCounter, node);
   if (location) {
     locations.set(currentPath, location);
+  }
+
+  // `libraries: *libs`: the value itself is where the alias is, and what is in it is where the
+  // anchor writes it, as for a merge key (#1422).
+  if (isAlias(node)) {
+    const target = context && context.aliasesLeft > 0 ? node.resolve(context.document) : undefined;
+    if (!context || (!isMap(target) && !isSeq(target)) || context.following.has(target)) return;
+    context.aliasesLeft -= 1;
+    context.following.add(target);
+    walkYamlNode(target, currentPath, filePath, lineCounter, locations, keyLocations, context);
+    context.following.delete(target);
+    if (location) locations.set(currentPath, location);
+    return;
   }
 
   if (isMap(node)) {
@@ -147,7 +165,7 @@ export function parseYamlLocations(
 
   if (!root || !isMap(root)) return locations;
 
-  const context: WalkContext = { document, merging: new Set() };
+  const context: WalkContext = { document, following: new Set(), aliasesLeft: MAX_ALIASES };
   for (const item of root.items) {
     const keyValue = scalarValue(item.key);
     if (!keyValue) continue;
