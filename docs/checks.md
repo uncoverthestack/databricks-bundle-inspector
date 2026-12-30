@@ -1457,7 +1457,7 @@ The inspector failed while building the bundle's findings. A failed check does n
 Checks on code (secrets, widgets, task values) read **Python and SQL**:
 
 - `.py` and `.sql` files, Jupyter notebooks (`.ipynb`), and Databricks source-format notebooks.
-- `%python` and `%sql` cells inside a notebook of the other language, each read in its own language.
+- `%python` and `%sql` cells inside a notebook of the other language, each read in its own language. Code on the same line, `%sql SELECT :env`, is read too, as Databricks runs it (#1406; checked with job runs of `.py`, `.sql` and `.ipynb` notebooks, Databricks CLI v1.34.0, serverless, 2026-12-30, two runs each). Python that starts a block there, such as `%python try:`, is not.
 - `dbutils` wherever it can be traced: `dbutils` itself (also as `self.dbutils`), a variable assigned from it, `DBUtils(spark)` or `get_dbutils(spark)`, imports under another name, and the Databricks SDK (`WorkspaceClient().dbutils`, `w.secrets.get_secret(...)`). Variables holding part of it are followed too, in the order the file assigns them: `w = dbutils.widgets`, `tv = dbutils.jobs.taskValues`, and a single method such as `read = dbutils.widgets.get`, then `read("run_date")`. A call on something that can't be traced, such as a function parameter named `d`, isn't counted; a widget read there makes the inspector say it couldn't check that notebook.
 - Python is read with a full Python parser ([tree-sitter](https://tree-sitter.github.io/)), so strings, comments, f-strings and calls over several lines are read as Python reads them. A file with a syntax error is still read; calls in the broken part may be missed.
 
