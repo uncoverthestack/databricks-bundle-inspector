@@ -1519,12 +1519,13 @@ A task's `source` doesn't fit its job's `git_source`, so `bundle validate` passe
 
 ### `unused_ignore_comment`
 
-A `# dabi-ignore` or `# bundle-inspector-ignore` comment hides nothing: the line it covers has no warning. See [Ignoring a warning](usage.md#ignoring-a-warning).
+A `# dabi-ignore` or `# bundle-inspector-ignore` comment hides nothing: with no target picked, the line it covers has no warning. A target may still need the comment. See [Ignoring a warning](usage.md#ignoring-a-warning).
 
-- **Severity:** warning. Nothing fails.
+- **Severity:** note. Nothing fails.
 - **Example:** `# dabi-ignore` above `notebook_path: ../src/etl.py`, after `src/etl.py` was added.
-- **Fix:** remove the comment, or move it to the line with the warning or the line right above that one.
-- **Limits:** only said when every warning the line could have was looked for. Not with a target picked, in a bundle where a target sets its own `resources`, `sync` or `artifacts`, under `targets:`, on a line that uses a variable, in a file no task runs or one outside the bundle folder, or when part of a task that uses the file is under **Not checked**. Another target may be why the comment is there.
+- **Fix:** pick each target and check again. If the line has no warning on any of them, remove the comment, or move it to the line with the warning or the line right above that one.
+- **Why a note:** a target can change what a line gets in many ways, such as development mode, a preset or a variable (#1445). Only checking with that target shows it.
+- **Limits:** not said with a target picked, in a bundle where a target sets its own `resources`, `sync` or `artifacts`, under `targets:`, on a line that uses a variable, in a file no task runs or one outside the bundle folder, or when part of a task that uses the file is under **Not checked**.
 
 ### `inspector_check_failed`
 

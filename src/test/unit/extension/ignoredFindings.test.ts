@@ -113,6 +113,19 @@ describe("comments and findings in files written for the test", () => {
     expect((await apply(second, findings)).ignored).toHaveLength(1);
   });
 
+  // Development mode in one target, a preset or a variable can take away the warning that another
+  // target still has (#1445): what a target needs can't be listed, so it is never a warning.
+  test("near miss (unused_ignore_comment): it is a note that says a target may still need the comment, and nothing stops on it", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "dabi-ignore-"));
+    try {
+      writeFileSync(path.join(root, "databricks.yml"), "# dabi-ignore\na: 1\n");
+      const { issues } = await applyIgnoreComments([], { bundleRoot: root, graph: { nodes: [], edges: [] }, bundle: { targets: { dev: { mode: "development" }, prod: {} } } });
+      expect(issues).toMatchObject([{ kind: "unused_ignore_comment", severity: "info", title: "Nothing to ignore here. A target may still need this comment." }]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("a comment that hides nothing is said, in the bundle's YAML and in a task's file", async () => {
     expect(await apply({ "databricks.yml": "# dabi-ignore\na: 1\n" }, [])).toEqual(UNUSED);
     expect(await apply({ "databricks.yml": "a: 1\n", "a.py": "# dabi-ignore\nx = 1\n" }, [], { taskFile: "a.py" })).toEqual(UNUSED);
