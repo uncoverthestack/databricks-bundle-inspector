@@ -31,6 +31,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "duplicate_job_parameter",
   "environment_version_missing",
   "unknown_environment_key",
+  "duplicate_environment_key",
   "environments_not_checked",
   "project_environment_version_missing",
   "project_environment_version_unsupported",

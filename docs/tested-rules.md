@@ -4,13 +4,13 @@
 
 [Back to the README](../README.md)
 
-`databricks bundle validate` can pass a bundle that then fails, or quietly does something else. This page lists **149 mistakes we made on purpose**, then deployed or ran on a real Databricks workspace to see what happens. **129 of them get past `validate`.**
+`databricks bundle validate` can pass a bundle that then fails, or quietly does something else. This page lists **150 mistakes we made on purpose**, then deployed or ran on a real Databricks workspace to see what happens. **130 of them get past `validate`.**
 
 | What happens | Mistakes |
 | --- | --- |
 | [Nothing fails, but it does something else](#nothing-fails-but-it-does-something-else-19) | 19 |
 | [The deploy works, then the run fails](#the-run-fails-54) | 54 |
-| [The deploy fails](#the-deploy-fails-56) | 56 |
+| [The deploy fails](#the-deploy-fails-57) | 57 |
 | [`validate` stops it](#validate-stops-it-20) | 20 |
 
 UncoverTheStack ran these tests for [Databricks Bundle Inspector](../README.md), which warns about nearly all of them before you deploy ([the exceptions](#what-this-doesnt-show)). It is an independent project, not made by Databricks.
@@ -23,7 +23,7 @@ UncoverTheStack ran these tests for [Databricks Bundle Inspector](../README.md),
 4. **The error has to be the expected one**, so a failure for another reason doesn't count.
 5. **Each bundle runs at least twice**, under a new name each time. A run that got no compute doesn't count, for or against.
 
-Some mistakes have more than one form, so there are 287 bundles with a mistake and 210 without. All of them are in this repository: the last column links to a pair.
+Some mistakes have more than one form, so there are 290 bundles with a mistake and 212 without. All of them are in this repository: the last column links to a pair.
 
 To run one on a test workspace of your own, which deploys it, runs it and removes it again:
 
@@ -35,8 +35,8 @@ npm run live-rules -- --profile <profile> --probe duplicate_task_key
 
 - **Your bundle.** These are small bundles with one mistake each, not large projects.
 - **Every kind of compute.** Most ran on serverless compute, few on classic. The records don't compare clouds or regions.
-- **Today's behaviour.** Databricks changes. 147 rows were tested on Databricks CLI v1.33.0, the other 2 on another version, on the dates shown. Each week `validate` is repeated for all of them with the newest version, but not the deploy or the run.
-- **That the inspector finds them all.** It says it can't check 2 of them: [A `%run` path leaves the bundle's folder, to a notebook the bundle doesn't deploy](checks.md#run_target_not_found); [A helper creates a notebook's widgets, and the notebook reads one the helper never creates](checks.md#widget_not_set). It misses 1 more of the 287 bundles, another form of a mistake it does find. It finds 3 only once you pick a target: [A task's `environment_key` is misspelled, and the job's environments come from a variable](checks.md#unknown_environment_key); [A target gives a task a `notebook_task` when it already has a `spark_python_task`](checks.md#multiple_task_types); [A variable has no default and no value](checks.md#unresolved_variable).
+- **Today's behaviour.** Databricks changes. 147 rows were tested on Databricks CLI v1.33.0, the other 3 on another version, on the dates shown. Each week `validate` is repeated for all of them with the newest version, but not the deploy or the run.
+- **That the inspector finds them all.** It says it can't check 2 of them: [A `%run` path leaves the bundle's folder, to a notebook the bundle doesn't deploy](checks.md#run_target_not_found); [A helper creates a notebook's widgets, and the notebook reads one the helper never creates](checks.md#widget_not_set). It misses 1 more of the 290 bundles, another form of a mistake it does find. It finds 3 only once you pick a target: [A task's `environment_key` is misspelled, and the job's environments come from a variable](checks.md#unknown_environment_key); [A target gives a task a `notebook_task` when it already has a `spark_python_task`](checks.md#multiple_task_types); [A variable has no default and no value](checks.md#unresolved_variable).
 - **That `validate` was silent.** Getting past it means it reported no error. It prints a warning for a few of these.
 
 **Is a row wrong, or does your workspace do something else?** [Open an issue](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/new) with your Databricks CLI version. We will test it again and correct the row.
@@ -128,7 +128,7 @@ The bundle deploys. The job, pipeline or script fails once it runs.
 | [A notebook that runs on a SQL warehouse has a Python cell](checks.md#warehouse_notebook_not_sql) | SQL warehouses "only support executing SQL cells" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/warehouse_notebook_not_sql/broken), [working](../src/test/liveRules/probes/warehouse_notebook_not_sql/working) |
 | [A pipeline's Python code reads a setting its `configuration` doesn't have](checks.md#pipeline_setting_not_set) | The update fails. In SQL the setting becomes empty text instead | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/pipeline_setting_not_set/broken), [working](../src/test/liveRules/probes/pipeline_setting_not_set/working) |
 
-## The deploy fails (56)
+## The deploy fails (57)
 
 `validate` passes, then Databricks or the Databricks CLI refuses the bundle.
 
@@ -140,6 +140,7 @@ The bundle deploys. The job, pipeline or script fails once it runs.
 | [Two tasks wait for each other](checks.md#task_dependency_loop) | "circular dependencies are not allowed" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/task_dependency_loop/broken), [working](../src/test/liveRules/probes/task_dependency_loop/working) |
 | [A job environment lists `dependencies` and no version](checks.md#environment_version_missing) | "Either base environment, version, or project_environment must be provided" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/environment_version_missing/broken), [working](../src/test/liveRules/probes/environment_version_missing/working) |
 | [A task's `environment_key` is misspelled, and the job's environments come from a variable](checks.md#unknown_environment_key) | "Job environment 'defualt' used by task t is not defined" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/environments_from_variable/broken), [working](../src/test/liveRules/probes/environments_from_variable/working) |
+| [A target lists a job's `environment_key` again, to change it](checks.md#duplicate_environment_key) | "Duplicate job environment keys" | v1.34.0<br>2026-12-30 | [broken](../src/test/liveRules/probes/duplicate_environment_key/broken), [working](../src/test/liveRules/probes/duplicate_environment_key/working) |
 | [A job environment has both `project_environment` and `environment_version`](checks.md#project_environment_conflict) | "cannot be combined with environment version" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/project_environment_conflict/broken), [working](../src/test/liveRules/probes/project_environment_conflict/working) |
 | [A job has both a `schedule` and a `trigger`](checks.md#multiple_job_triggers) | "Invalid trigger settings" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/multiple_job_triggers/broken), [working](../src/test/liveRules/probes/multiple_job_triggers/working) |
 | [A job has a `triggers` list and a `schedule`](checks.md#triggers_with_legacy_trigger) | "The 'triggers' field cannot be set together with any of 'schedule', 'trigger', or 'continuous'" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/triggers_with_legacy_trigger/broken), [working](../src/test/liveRules/probes/triggers_with_legacy_trigger/working) |

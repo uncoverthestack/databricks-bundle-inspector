@@ -18,6 +18,7 @@ export interface JobStructureFinding {
     | "duplicate_job_parameter"
     | "environment_version_missing"
     | "unknown_environment_key"
+    | "duplicate_environment_key"
     | "environments_not_checked"
     | "project_environment_version_missing"
     | "project_environment_version_unsupported"
@@ -489,6 +490,66 @@ export function findDuplicateKeys(files: SourceFile[], options: JobStructureOpti
                   ...located(locate([...path, position, keyField])),
                 },
           );
+        });
+      }
+    }
+  }
+  return findings;
+}
+
+/**
+ * An `environment_key` a job has twice: in one list, or in the job's list and again in a target's.
+ * The CLI merges a target's tasks and job clusters into the job's by key, but adds its environments
+ * after the job's, so both stay and deploy refuses the job (live, CLI v1.34.0, 2026-12-30, #1403).
+ * Read from the files as written, so every target is checked before one is picked.
+ */
+export function findDuplicateEnvironmentKeys(files: SourceFile[], options: JobStructureOptions = {}): JobStructureFinding[] {
+  interface Written { key: string; at: YamlLocation | undefined }
+  const byJob = new Map<string, Map<string | undefined, Written[]>>();
+  for (const file of files) {
+    const locate = locator(file);
+    for (const { jobKey, items, path, target } of jobLists(file.doc, "environments")) {
+      if (target !== undefined && options.activeTarget !== undefined && target !== options.activeTarget) continue;
+      const lists = byJob.get(jobKey) ?? new Map<string | undefined, Written[]>();
+      byJob.set(jobKey, lists);
+      const written = lists.get(target) ?? [];
+      lists.set(target, written);
+      items.forEach((item, position) => {
+        const key = keyOf(record(item).environment_key, target ?? options.activeTarget, options);
+        if (key) written.push({ key, at: locate([...path, position, "environment_key"]) });
+      });
+    }
+  }
+  const findings: JobStructureFinding[] = [];
+  for (const [jobKey, lists] of byJob) {
+    const own = lists.get(undefined) ?? [];
+    for (const [target, written] of lists) {
+      const seen = new Map((target === undefined ? [] : own).map((environment) => [environment.key, { ...environment, fromJob: true }]));
+      const reported = new Set<string>();
+      for (const { key, at } of written) {
+        const first = seen.get(key);
+        if (!first) {
+          seen.set(key, { key, at, fromJob: false });
+          continue;
+        }
+        if (reported.has(key)) continue;
+        reported.add(key);
+        const firstIs = first.at ? ` The first is on line ${first.at.line}${first.at.file === at?.file ? "" : ` of ${first.at.file.split(/[\\/]/).at(-1)}`}.` : "";
+        const fails = `Deploy fails with "Duplicate job environment keys: ${key} found".`;
+        findings.push({
+          kind: "duplicate_environment_key",
+          jobKey,
+          subject: `${target ?? ""}:${key}`,
+          ...(target !== undefined && first.fromJob
+            ? {
+                title: `Target "${target}" lists environment "${key}" again: job "${jobKey}" would have it twice, so deploy may fail.`,
+                fixHint: `Remove it from the target, and use a variable in the job's environment for what differs between targets.${firstIs} A target adds environments and can't change one. ${fails}`,
+              }
+            : {
+                title: `${target === undefined ? "Job" : `In target "${target}", job`} "${jobKey}" lists environment "${key}" twice, so deploy may fail.`,
+                fixHint: `Remove one, or give it another environment_key.${firstIs} ${fails}`,
+              }),
+          ...located(at),
         });
       }
     }
