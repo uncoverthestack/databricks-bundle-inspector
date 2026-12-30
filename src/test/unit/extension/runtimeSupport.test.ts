@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "@jest/globals";
 import { parse } from "yaml";
+import type { ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import type { SourceFile } from "../../../bundle/jobStructure.js";
 import {
   ENVIRONMENT_VERSIONS,
@@ -11,6 +12,7 @@ import {
   runtimeVersionOf,
   todayForChecks,
 } from "../../../bundle/runtimeSupport.js";
+import { defaultUnusedByTargets, resolveExpressionForTarget } from "../../../bundle/targetResolution.js";
 
 // Issue 485: a hint a month before a runtime's end of support, a warning after it.
 const TODAY = "2026-11-24";
@@ -149,6 +151,112 @@ targets:
   test("near miss (runtime_end_of_support): a bundle with no clusters, or only current ones, has no findings", () => {
     expect(findRuntimeSupportProblems({}, [], { today: TODAY })).toEqual([]);
     expect(findRuntimeSupportProblems({ clusters: { a: { spark_version: "17.3.x-scala2.13" } } }, [], { today: TODAY })).toEqual([]);
+  });
+});
+
+describe("with no target picked, a cluster is judged as each target deploys it (issue #1407)", () => {
+  const load = (yaml: string) => {
+    const file = sourceFile("/b/databricks.yml", yaml);
+    const doc: ParsedBundleConfig = parse(yaml);
+    const resolve = (value: string, target: string | undefined) => {
+      const name = /^\$\{var\.(.+)\}$/.exec(value)?.[1];
+      return !target && name && defaultUnusedByTargets(doc, name) ? undefined : resolveExpressionForTarget(value, doc, target).value;
+    };
+    return findRuntimeSupportProblems((doc.resources ?? {}) as Record<string, unknown>, [file], {
+      today: TODAY,
+      targets: (doc.targets ?? {}) as Record<string, unknown>,
+      resolve,
+    }).map((f) => [f.subject, f.location?.line, f.title.replace(/ may be past.*/, "")]);
+  };
+  const base = (version: string) => `resources:
+  jobs:
+    j:
+      job_clusters:
+        - job_cluster_key: main
+          new_cluster:
+            spark_version: ${version}
+`;
+  const target = (name: string, version: string) => `  ${name}:
+    resources:
+      jobs:
+        j:
+          job_clusters:
+            - job_cluster_key: main
+              new_cluster:
+                spark_version: ${version}
+`;
+  const OLD = "13.3.x-scala2.12";
+  const NEW = "17.3.x-scala2.13";
+
+  test("near miss (runtime_end_of_support): an old version that every target replaces is never deployed", () => {
+    expect(load(`${base(OLD)}targets:\n${target("dev", NEW)}${target("prod", NEW)}`)).toEqual([]);
+  });
+
+  test("an old version that one target leaves as it is stays, at its own line and with its own words", () => {
+    expect(load(`${base(OLD)}targets:\n${target("dev", NEW)}  prod: {}\n`)).toEqual([["job_cluster:main", 7, "Databricks Runtime 13.3 LTS"]]);
+    // The same runtime with Photon in a target isn't a second problem.
+    expect(load(`${base(OLD)}targets:\n${target("dev", "13.3.x-photon-scala2.12")}  prod: {}\n`)).toEqual([
+      ["job_cluster:main", 7, "Databricks Runtime 13.3 LTS"],
+    ]);
+  });
+
+  test("an old version only a target sets names the target, at the target's line", () => {
+    expect(load(`${base(NEW)}targets:\n  dev: {}\n${target("prod", "12.2.x-scala2.12")}`)).toEqual([
+      ["job_cluster:main", 17, 'Target "prod": Databricks Runtime 12.2 LTS'],
+    ]);
+  });
+
+  test("two targets on two old versions are two findings, two on one version are one", () => {
+    expect(load(`${base(NEW)}targets:\n${target("dev", "10.4.x-scala2.12")}${target("test", OLD)}${target("prod", OLD)}`)).toEqual([
+      ["job_cluster:main", 16, 'Target "dev": Databricks Runtime 10.4'],
+      ["job_cluster:main:13.3", 24, 'Targets "test" and "prod": Databricks Runtime 13.3 LTS'],
+    ]);
+  });
+
+  test("a task that only targets give a cluster is read, unless the task uses a job cluster", () => {
+    const task = (key: string) => `resources:
+  jobs:
+    j:
+      tasks:
+        - task_key: t${key}
+targets:
+  dev:
+    resources: {jobs: {j: {tasks: [{task_key: t, new_cluster: {spark_version: ${OLD}}}]}}}
+`;
+    expect(load(task(""))).toEqual([["task:t", 8, 'Target "dev": Databricks Runtime 13.3 LTS']]);
+    expect(load(task("\n          job_cluster_key: main"))).toEqual([]);
+  });
+
+  test("a variable's value in each target counts, not only its default", () => {
+    const yaml = (dev: string, prod: string) => `${base("${var.runtime}")}variables: {runtime: {default: ${NEW}}}
+targets:
+  dev: {variables: {runtime: ${dev}}}
+  prod: {variables: {runtime: ${prod}}}
+`;
+    expect(load(yaml(NEW, OLD))).toEqual([["job_cluster:main", 7, 'Target "prod": Databricks Runtime 13.3 LTS']]);
+    expect(load(yaml(NEW, NEW))).toEqual([]);
+  });
+
+  test("a variable that holds the whole cluster is read, also when a target replaces it", () => {
+    const yaml = (version: string, targets = "") => `variables:
+  cluster: {type: complex, default: {spark_version: ${version}, num_workers: 1}}
+resources:
+  jobs:
+    j:
+      job_clusters:
+        - job_cluster_key: main
+          new_cluster: \${var.cluster}
+${targets}`;
+    const prod = (version: string) => `targets: {prod: {variables: {cluster: {spark_version: ${version}, num_workers: 1}}}}\n`;
+    expect(load(yaml(OLD))).toEqual([["job_cluster:main", 8, "Databricks Runtime 13.3 LTS"]]);
+    expect(load(yaml(NEW))).toEqual([]);
+    expect(load(yaml(OLD, prod(NEW)))).toEqual([]);
+    expect(load(yaml(NEW, prod(OLD)))).toEqual([["job_cluster:main", 8, 'Target "prod": Databricks Runtime 13.3 LTS']]);
+  });
+
+  test("near miss (runtime_end_of_support): a version nobody can tell offline is left alone", () => {
+    expect(load(`${base("${var.runtime}")}variables: {runtime: {description: set at deploy}}\ntargets: {dev: {}}\n`)).toEqual([]);
+    expect(load(`${base("${var.runtime}")}variables: {runtime: {lookup: {cluster_policy: p}}}\n`)).toEqual([]);
   });
 });
 

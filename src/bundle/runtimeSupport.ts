@@ -168,6 +168,8 @@ export interface RuntimeSupportOptions {
   /** Today as YYYY-MM-DD; the unit tests pass a fixed day. */
   today?: string;
   activeTarget?: string;
+  /** The bundle's targets as written: with none picked, each one's own version is judged. */
+  targets?: Record<string, unknown>;
   /** A value with `${...}` in it as the CLI would read it, or undefined when that can't be told offline. */
   resolve?: (value: string, target: string | undefined) => string | undefined;
 }
@@ -225,22 +227,6 @@ function environmentWording(key: string, version: string, today: string): Pick<R
       };
 }
 
-/** Where a value is written: the picked target's override first, then the resource's own. */
-function firstLocation(
-  files: SourceFile[],
-  locate: Map<SourceFile, (path: (string | number)[]) => YamlLocation | undefined>,
-  paths: (target: string | undefined) => Array<{ file: SourceFile; path: (string | number)[] }>,
-  activeTarget: string | undefined,
-): YamlLocation | undefined {
-  for (const target of activeTarget ? [activeTarget, undefined] : [undefined]) {
-    for (const { file, path } of paths(target)) {
-      const found = locate.get(file)?.(path);
-      if (found) return found;
-    }
-  }
-  return undefined;
-}
-
 /** A resource's place in a file: `resources.<kind>.<key>`, or the same under `targets.<target>`. */
 function resourceRoot(doc: unknown, kind: string, key: string, target: string | undefined) {
   const root = target ? record(record(record(doc).targets)[target]) : record(doc);
@@ -249,11 +235,90 @@ function resourceRoot(doc: unknown, kind: string, key: string, target: string | 
   return resource === undefined ? undefined : { resource: record(resource), path };
 }
 
+/** A place that can hold a cluster: `resources.clusters`, a job cluster, a task, or a for-each task's inner task. */
+interface ClusterPlace {
+  finding: Pick<RuntimeSupportFinding, "resourceId" | "subject" | "taskKey">;
+  /** The `spark_version` written here; undefined when it isn't. */
+  version: unknown;
+  /** The task's `job_cluster_key`; beside one, the task's own cluster is never made (#752). */
+  jobClusterKey?: unknown;
+  kind: "clusters" | "jobs";
+  key: string;
+  /** The entry of the job's list, by its key. */
+  entry?: { list: "job_clusters" | "tasks"; keyField: string; key: string };
+  /** From the resource or the entry to the cluster. */
+  toCluster: string[];
+}
+
+/** A cluster's `spark_version`; for a variable that holds the whole cluster, a reference to that field of it. */
+function sparkVersion(cluster: unknown): unknown {
+  const variable = typeof cluster === "string" ? /^\s*\$\{(var\.[^${}]+)\}\s*$/.exec(cluster)?.[1] : undefined;
+  return variable ? `\${${variable}.spark_version}` : record(cluster).spark_version;
+}
+
+/** Every place for a cluster in one `resources` section, the bundle's own or a target's. */
+function clusterPlaces(resources: Record<string, unknown>): Map<string, ClusterPlace> {
+  const places = new Map<string, ClusterPlace>();
+  const add = (place: ClusterPlace) => places.set(`${place.finding.resourceId}:${place.finding.subject}`, place);
+  for (const [key, cluster] of Object.entries(record(resources.clusters))) {
+    add({ finding: { resourceId: `resources.clusters.${key}`, subject: key }, version: sparkVersion(cluster), kind: "clusters", key, toCluster: [] });
+  }
+  for (const [key, job] of Object.entries(record(resources.jobs))) {
+    const resourceId = `resources.jobs.${key}`;
+    for (const jobCluster of list(record(job).job_clusters)) {
+      const clusterKey = record(jobCluster).job_cluster_key;
+      if (typeof clusterKey !== "string") continue;
+      add({
+        finding: { resourceId, subject: `job_cluster:${clusterKey}` },
+        version: sparkVersion(record(jobCluster).new_cluster),
+        kind: "jobs",
+        key,
+        entry: { list: "job_clusters", keyField: "job_cluster_key", key: clusterKey },
+        toCluster: ["new_cluster"],
+      });
+    }
+    for (const task of list(record(job).tasks)) {
+      const taskKey = record(task).task_key;
+      if (typeof taskKey !== "string") continue;
+      const entry = { list: "tasks", keyField: "task_key", key: taskKey } as const;
+      add({
+        finding: { resourceId, taskKey, subject: `task:${taskKey}` },
+        version: sparkVersion(record(task).new_cluster),
+        jobClusterKey: record(task).job_cluster_key,
+        kind: "jobs",
+        key,
+        entry,
+        toCluster: ["new_cluster"],
+      });
+      add({
+        finding: { resourceId, taskKey, subject: `for_each:${taskKey}` },
+        version: sparkVersion(record(record(record(task).for_each_task).task).new_cluster),
+        kind: "jobs",
+        key,
+        entry,
+        toCluster: ["for_each_task", "task", "new_cluster"],
+      });
+    }
+  }
+  return places;
+}
+
+/** `Target "dev": ` or `Targets "dev" and "test": `, before a sentence that isn't about the bundle's own setting. */
+function targetPrefix(targets: string[]): string {
+  const shown = targets.slice(0, 3).map((target) => `"${target}"`);
+  if (targets.length > 3) shown.push(`${targets.length - 3} more`);
+  const last = shown.pop()!;
+  return shown.length === 0 ? `Target ${last}: ` : `Targets ${shown.join(", ")} and ${last}: `;
+}
+
 /**
  * Every `spark_version` in the bundle as the CLI resolved it: all-purpose clusters, job clusters,
  * and a task's own `new_cluster` (also a for-each task's inner task). Pipelines use `channel`,
  * not `spark_version`, and `existing_cluster_id` doesn't say its version, so neither is checked.
  * Also the version of each job environment that a task uses.
+ *
+ * With no target picked, a cluster is judged as each target deploys it (#1407): the CLI merges a
+ * target's cluster into the bundle's by key, so the target's version wins where it writes one.
  */
 export function findRuntimeSupportProblems(
   resources: Record<string, unknown>,
@@ -264,81 +329,67 @@ export function findRuntimeSupportProblems(
   const locate = new Map(files.map((file) => [file, locator(file)]));
   const findings: RuntimeSupportFinding[] = [];
 
-  const judge = (
-    raw: unknown,
-    finding: Pick<RuntimeSupportFinding, "resourceId" | "subject" | "taskKey">,
-    where: () => YamlLocation | undefined,
-  ) => {
-    if (typeof raw !== "string") return;
-    const value = raw.includes("${") ? options.resolve?.(raw, options.activeTarget) : raw;
-    if (!value || value.includes("${")) return;
-    const version = runtimeVersionOf(value);
-    if (!version) return;
-    const words = wording(runtimeSupport(version, today));
-    if (!words) return;
-    const location = where();
-    findings.push({ ...finding, ...words, ...(location ? { location } : {}) });
+  /** The line of a place's version, or of the cluster when a variable holds all of it, in the first of these sections that writes it. */
+  const locationOf = (place: ClusterPlace, sections: (string | undefined)[]): YamlLocation | undefined => {
+    for (const field of [["spark_version"], []]) {
+      for (const section of sections) {
+        for (const file of files) {
+          const at = resourceRoot(file.doc, place.kind, place.key, section);
+          if (!at) continue;
+          const { entry } = place;
+          const index = entry ? list(at.resource[entry.list]).findIndex((one) => record(one)[entry.keyField] === entry.key) : 0;
+          if (index < 0) continue;
+          const found = locate.get(file)?.([...at.path, ...(entry ? [entry.list, index] : []), ...place.toCluster, ...field]);
+          if (found) return found;
+        }
+      }
+    }
+    return undefined;
   };
+  const versionOf = (raw: unknown, target: string | undefined): string | undefined => {
+    if (typeof raw !== "string") return undefined;
+    const value = raw.includes("${") ? options.resolve?.(raw, target) : raw;
+    return value && !value.includes("${") ? runtimeVersionOf(value) : undefined;
+  };
+  const dropped = (jobClusterKey: unknown) => typeof jobClusterKey === "string" && jobClusterKey !== "";
 
-  for (const [key, cluster] of Object.entries(record(resources.clusters))) {
-    judge(record(cluster).spark_version, { resourceId: `resources.clusters.${key}`, subject: key }, () =>
-      firstLocation(
-        files,
-        locate,
-        (target) =>
-          files.flatMap((file) => {
-            const at = resourceRoot(file.doc, "clusters", key, target);
-            return at ? [{ file, path: [...at.path, "spark_version"] }] : [];
-          }),
-        options.activeTarget,
-      ),
-    );
+  const bundles = clusterPlaces(resources);
+  const targets = options.activeTarget ? [] : Object.entries(options.targets ?? {});
+  const inTargets = new Map(targets.map(([target, settings]) => [target, clusterPlaces(record(record(settings).resources))]));
+  // The bundle's own places first, in their order, then those only a target has.
+  const places = new Map(bundles);
+  for (const found of inTargets.values()) for (const [id, place] of found) if (!places.has(id)) places.set(id, place);
+  for (const [id, place] of places) {
+    const written = bundles.get(id);
+    const ownVersion = dropped(written?.jobClusterKey) ? undefined : versionOf(written?.version, options.activeTarget);
+    /** Each version, with the targets that deploy it; with no targets to ask, the bundle's own. */
+    const versions = new Map<string, string[]>();
+    if (inTargets.size === 0 && ownVersion) versions.set(ownVersion, []);
+    for (const [target, found] of inTargets) {
+      const change = found.get(id);
+      if (dropped(change?.jobClusterKey ?? written?.jobClusterKey)) continue;
+      const version = versionOf(change?.version ?? written?.version, target);
+      if (version) versions.set(version, [...(versions.get(version) ?? []), target]);
+    }
+    let reported = 0;
+    for (const [version, deployedBy] of versions) {
+      const words = wording(runtimeSupport(version, today));
+      if (!words) continue;
+      const isOwn = version === ownVersion;
+      const location = locationOf(place, isOwn ? [options.activeTarget, undefined] : [...deployedBy, undefined]);
+      findings.push({
+        ...place.finding,
+        ...words,
+        // Two old versions in two targets are two findings, so each needs a name of its own.
+        ...(reported++ > 0 ? { subject: `${place.finding.subject}:${version}` } : {}),
+        ...(isOwn ? {} : { title: `${targetPrefix(deployedBy)}${words.title}` }),
+        ...(location ? { location } : {}),
+      });
+    }
   }
 
   for (const [jobKey, job] of Object.entries(record(resources.jobs))) {
     const resourceId = `resources.jobs.${jobKey}`;
-    // Where an entry of a job list (`job_clusters` or `tasks`) with this key writes a field.
-    const inList = (listName: string, keyField: string, entryKey: string, field: (string | number)[]) => () =>
-      firstLocation(
-        files,
-        locate,
-        (target) =>
-          files.flatMap((file) => {
-            const at = resourceRoot(file.doc, "jobs", jobKey, target);
-            if (!at) return [];
-            const index = list(at.resource[listName]).findIndex((entry) => record(entry)[keyField] === entryKey);
-            return index < 0 ? [] : [{ file, path: [...at.path, listName, index, ...field] }];
-          }),
-        options.activeTarget,
-      );
-
-    for (const jobCluster of list(record(job).job_clusters)) {
-      const clusterKey = record(jobCluster).job_cluster_key;
-      if (typeof clusterKey !== "string") continue;
-      judge(
-        record(record(jobCluster).new_cluster).spark_version,
-        { resourceId, subject: `job_cluster:${clusterKey}` },
-        inList("job_clusters", "job_cluster_key", clusterKey, ["new_cluster", "spark_version"]),
-      );
-    }
-    for (const task of list(record(job).tasks)) {
-      const taskKey = record(task).task_key;
-      if (typeof taskKey !== "string") continue;
-      // Beside a job_cluster_key the task's own cluster is never made (#752).
-      const dropped = typeof record(task).job_cluster_key === "string" && record(task).job_cluster_key !== "";
-      judge(
-        dropped ? undefined : record(record(task).new_cluster).spark_version,
-        { resourceId, taskKey, subject: `task:${taskKey}` },
-        inList("tasks", "task_key", taskKey, ["new_cluster", "spark_version"]),
-      );
-      const inner = record(record(record(task).for_each_task).task);
-      judge(
-        record(inner.new_cluster).spark_version,
-        { resourceId, taskKey, subject: `for_each:${taskKey}` },
-        inList("tasks", "task_key", taskKey, ["for_each_task", "task", "new_cluster", "spark_version"]),
-      );
-    }
-
     const keyIn = (raw: unknown) => keyOf(raw, options.activeTarget, options);
     const used = new Set(
       list(record(job).tasks).flatMap((task) => [task, record(record(task).for_each_task).task].map((one) => keyIn(record(one).environment_key))),
