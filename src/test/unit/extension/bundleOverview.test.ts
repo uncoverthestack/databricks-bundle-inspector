@@ -734,7 +734,7 @@ describe("overview groups", () => {
 
   /** The groups in the tables of docs/supported-resources.md between these headings. */
   const documented = (from: string | undefined, to: string) => {
-    const doc = readFileSync(path.resolve(__dirname, "../../../../docs/supported-resources.md"), "utf8");
+    const doc = readFileSync(path.resolve(__dirname, "../../../../docs/supported-resources.md"), "utf8").replace(/\r\n/g, "\n");
     const [start, end] = [from === undefined ? 0 : doc.indexOf(`\n${from}\n`), doc.indexOf(`\n${to}\n`)];
     expect(Math.min(start, end)).toBeGreaterThanOrEqual(0);
     return [...doc.slice(start, end).matchAll(/^\| \[?`([a-z_]+)`/gm)].map(([, group]) => group!).sort();

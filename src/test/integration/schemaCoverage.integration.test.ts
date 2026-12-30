@@ -57,7 +57,7 @@ const NOT_SUPPORTED_HEADING = "## Not supported yet";
  * table and the not supported list, by the headings of the last two.
  */
 function documentedResourceGroups(): { supported: string[]; lakebase: string[]; notSupported: string[] } {
-  const doc = readFileSync(path.resolve(__dirname, "../../../docs/supported-resources.md"), "utf8");
+  const doc = readFileSync(path.resolve(__dirname, "../../../docs/supported-resources.md"), "utf8").replace(/\r\n/g, "\n");
   const [lakebaseAt, headingAt] = [LAKEBASE_HEADING, NOT_SUPPORTED_HEADING].map((heading) => {
     const at = doc.indexOf(`\n${heading}\n`);
     if (at === -1) throw new Error(`docs/supported-resources.md has no "${heading}" heading`);
