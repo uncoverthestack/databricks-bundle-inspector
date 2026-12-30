@@ -388,7 +388,9 @@ describe("progressFindings", () => {
     const lines = text.split("\n");
     // In a notebook, a markdown cell of its own above the first, so no cell changes what it means.
     if (/^(#|--) Databricks notebook source/.test(lines[0] ?? "")) {
-      lines.splice(1, 0, `${comment} MAGIC %md`, `${comment} MAGIC moved down`, "", `${comment} COMMAND ----------`, "");
+      // Below the notebook's saved environment, which stays right under the header (#1371).
+      const start = lines[1] === "# /// script" ? lines.indexOf("# ///") + 1 : 1;
+      lines.splice(start, 0, `${comment} MAGIC %md`, `${comment} MAGIC moved down`, "", `${comment} COMMAND ----------`, "");
     } else {
       lines.splice(/^#!/.test(lines[0] ?? "") ? 1 : 0, 0, `${comment} moved`, `${comment} down`);
     }

@@ -1,0 +1,35 @@
+{
+  "bundle": {
+    "name": "notebook_environment_block"
+  },
+  "resources": {
+    "jobs": {
+      "serverless": {
+        "name": "serverless",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/main.py"
+            },
+            "task_key": "main"
+          }
+        ]
+      },
+      "warehouse": {
+        "name": "warehouse",
+        "tasks": [
+          {
+            "notebook_task": {
+              "notebook_path": "./src/main.py",
+              "warehouse_id": "abc123"
+            },
+            "task_key": "main"
+          }
+        ]
+      }
+    }
+  },
+  "targets": {
+    "default": {}
+  }
+}

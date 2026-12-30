@@ -129,6 +129,21 @@ function buildViews(lines: Line[], runs: NotebookRun[]): NotebookViews {
   };
 }
 
+/**
+ * How many lines the notebook's environment takes: Databricks saves it as a `# /// script` block
+ * right after the header, with no `# COMMAND` line before the first cell. That cell is read as if
+ * the block weren't there: `%run` and `%sql` start it (serverless job runs, CLI v1.34.0, #1371).
+ * Python only: with the same block in `--` comments, a SQL notebook's first cell fails to parse.
+ * 0 without a block, or when nothing closes it before the notebook's code.
+ */
+function environmentBlockLength(texts: readonly string[]): number {
+  if (!/^# \/\/\/ script\s*$/.test(texts[1] ?? "")) return 0;
+  for (let at = 2; at < texts.length && /^#(?! (?:MAGIC|COMMAND|DBTITLE)\b)/.test(texts[at]!); at++) {
+    if (/^# \/\/\/\s*$/.test(texts[at]!)) return at;
+  }
+  return 0;
+}
+
 function sourceNotebookLines(
   content: string,
   language: CodeLanguage,
@@ -153,8 +168,10 @@ function sourceNotebookLines(
   // A cell's title is not its first line of code: a titled `%sql` cell is still SQL (#934).
   const title = new RegExp(`^${comment} DBTITLE `);
   let nonSqlCell: NonSqlCell | undefined;
-  for (const text of content.split("\n")) {
-    if (lines.length === 0 && header.test(text)) {
+  const texts = content.split("\n");
+  const headerLines = header.test(texts[0]!) ? 1 + (language === "python" ? environmentBlockLength(texts) : 0) : 0;
+  for (const text of texts) {
+    if (lines.length < headerLines) {
       lines.push({ text, language: "other", markupLength: 0 });
       continue;
     }
