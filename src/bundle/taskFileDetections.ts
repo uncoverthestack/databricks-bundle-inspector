@@ -971,25 +971,50 @@ const EXPRESSION_START_KEYWORDS = new Set([
   "USING", "VALUES", "VAR", "VARIABLE", "WHEN", "WHERE", "WITH",
 ]);
 
-/** Words of the list above that are also ordinary column names: a value follows them only in a clause (`LOCATION :path`), never where an expression starts. */
+/** Words of the list above that are also ordinary column names: a value follows them only as a clause (`LOCATION :path`). */
 const KEYWORD_COLUMNS = new Set(["COMMENT", "DATE", "LOCATION", "OPTIONS", "TIMESTAMP", "TIMESTAMP_NTZ"]);
-/** Words a column name was tested right after. `SET` isn't here: in `ALTER TABLE t SET LOCATION :path` the name is a parameter. */
-const BEFORE_COLUMN = new Set(["AND", "BY", "DISTINCT", "ELSE", "SELECT", "THEN", "WHEN", "WHERE"]);
+/** Words before a column in the part of a statement that has those clauses. `SET` isn't here: `ALTER TABLE t SET LOCATION :path`. */
+const BEFORE_COLUMN = new Set(["AND", "BY", "DISTINCT", "ELSE", "RETURN", "THEN", "WHEN"]);
+
+const isAfterDot = (tokens: readonly SqlToken[], index: number) => tokens[index - 1]?.kind === "op" && tokens[index - 1]!.value === ".";
+
+/**
+ * Whether a token is in the part of a `CREATE`, `ALTER` or `REPLACE TABLE` statement that says what
+ * to make, before the query it may end with. Looks back for the word that decides, past anything
+ * in brackets that are closed by then.
+ */
+function isInDefinition(tokens: readonly SqlToken[], index: number): boolean {
+  let closed = 0;
+  for (let i = index - 1; i >= 0; i--) {
+    const { kind, value } = tokens[i]!;
+    if (kind === "op") {
+      if (value === ";") return false;
+      if (value === ")") closed++;
+      else if (value === "(" && closed > 0) closed--;
+    } else if (kind === "word" && closed === 0 && !isAfterDot(tokens, i)) {
+      const word = value.toUpperCase();
+      if (word === "SELECT" || word === "WHERE" || word === "MERGE") return false;
+      if (word === "CREATE" || word === "ALTER" || (word === "REPLACE" && tokens[i + 1]?.value.toUpperCase() === "TABLE")) return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Whether a keyword is a column here, so the `:` after it is a JSON path (#1382): any of them
- * after a dot (`e.location:city`), and the ones in {@link KEYWORD_COLUMNS} right after a word or
- * sign on the lists here (`SELECT location:city`). Checked on a serverless SQL warehouse,
- * 2026-12-30: all 57 keywords after a dot, and those six in each of these places. Other places,
- * such as after `OR`, weren't tested, so a parameter is still read there.
+ * after a dot (`e.location:city`), and the ones in {@link KEYWORD_COLUMNS} everywhere but as a
+ * clause of a definition (#1399). Checked on a serverless SQL warehouse, 2026-12-30: all 57
+ * keywords after a dot, and those six in 80 statements, two runs each.
  */
 function isKeywordColumn(tokens: readonly SqlToken[], index: number): boolean {
   const token = tokens[index];
   const before = tokens[index - 1];
-  if (token?.kind !== "word" || !before) return false;
-  if (before.kind === "op" && before.value === ".") return true;
+  if (token?.kind !== "word") return false;
+  if (isAfterDot(tokens, index)) return true;
   if (!KEYWORD_COLUMNS.has(token.value.toUpperCase())) return false;
-  return before.kind === "op" ? ["(", ",", "="].includes(before.value) : before.kind === "word" && BEFORE_COLUMN.has(before.value.toUpperCase());
+  if (!isInDefinition(tokens, index)) return true;
+  // `GENERATED ALWAYS AS (location:city)`, and not `y INT COMMENT :text`.
+  return before?.kind === "op" ? ["(", ",", "="].includes(before.value) : before?.kind === "word" && BEFORE_COLUMN.has(before.value.toUpperCase());
 }
 
 /** Whether a token ends an expression, so a `:` after it is a JSON path (`details :a.b`). */
