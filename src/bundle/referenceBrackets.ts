@@ -6,6 +6,7 @@
  * Only what can be nothing else counts: `bundle.name`, `bundle.target`, and a variable the bundle
  * declares. `{{job.parameters.region}}`, or a template of someone's own, is left alone.
  */
+import { hasMutators } from "./pythonMutators.js";
 import type { SourceFile } from "./jobStructure.js";
 import type { ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { own } from "./ownKeys.js";
@@ -83,9 +84,4 @@ export function findUnfilledReferences(cliOutput: ParsedBundleConfig, files: Sou
   // The line an anchor writes the text on is the one to fix, so its aliases aren't listed too.
   const texts = new Set([...found.values()].map(({ rename }) => rename.from));
   return [...found.values(), ...[...aliased.values()].filter(({ rename }) => !texts.has(rename.from))];
-}
-
-function hasMutators(cliOutput: ParsedBundleConfig): boolean {
-  const { python, experimental } = cliOutput as { python?: { mutators?: unknown }; experimental?: { python?: { mutators?: unknown } } };
-  return [python?.mutators, experimental?.python?.mutators].some((mutators) => Array.isArray(mutators) && mutators.length > 0);
 }

@@ -184,6 +184,8 @@ The inspector could not finish one or more checks on a local source file. This r
 
 A check stopped before it could examine all its inputs. This is a note about coverage, not a mistake in the bundle. Pipeline glob upload checks stop after 2,000 files and report folders they cannot read. They do not infer that all files are uploaded or supported from a partial listing. An import of a local module that isn't deployed gets this note when the run may get the module another way: see [`excluded_from_sync`](#excluded_from_sync). So does a task value that may be set in code the task imports: see [`task_value_key_not_set`](#task_value_key_not_set).
 
+A bundle with Python `mutators` gets one note per job in place of findings about names the job's YAML lacks, as a mutator can add them and the inspector never runs a bundle's Python, with or without a target. The note names the lines. It covers `sql_parameter_not_set`, `task_reference_not_upstream`, `task_value_not_upstream`, `task_value_unknown_task`, `unknown_environment_key`, `unknown_job_parameter`, `unknown_task_dependency`, `unknown_task_reference` and `widget_not_set`. Checked by deploying and running a job twice whose parameter, environment and task come from a mutator (Databricks CLI v1.34.0, serverless, 2026-12-30): it runs, and without the mutator deploy is refused.
+
 - **Severity:** note. Listed under **Not checked** in the graph, the sidebar and the status bar, apart from problems; it is not in VS Code's Problems panel.
 - **Fix:** narrow the pipeline glob or inspect its uploaded files separately. Make unreadable folders readable and check again.
 

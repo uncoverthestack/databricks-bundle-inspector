@@ -6,6 +6,7 @@ import type { AnalysisSnapshot } from "./analysis/snapshot.js";
  * and the command-line tool (#348), so the two never report different things.
  */
 
+import path from "node:path";
 import type { BundleGraph, ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { enrichGraphWithFileContent } from "./graph/enrichGraph.js";
 import { applyIgnoreComments } from "./ignoredFindings.js";
@@ -13,6 +14,7 @@ import { buildInspectorIssues, type InspectorIssue } from "./issues.js";
 import { notebookHeaderRuleFor } from "./notebookFiles.js";
 import type { BundleDiagnostic } from "./parseBundleDiagnostics.js";
 import { isAuthDiagnostic } from "./authDiagnostics.js";
+import { withoutMutatorAdded } from "./pythonMutators.js";
 import { withoutTargetSupplied } from "./targetSupplied.js";
 import { extractBundleGraph, type BundleResult } from "./validateBundle.js";
 
@@ -134,7 +136,8 @@ export async function inspectBundleAnalysis(
   const kept = options.target !== undefined
     ? found
     : await withoutTargetSupplied(found, result.data, bundleRoot, async (data) => (await checkedBundle({ ...result, data, issues: [] }, bundleRoot)).found);
-  const { issues, ignored } = await applyIgnoreComments(kept, { bundleRoot, graph, bundle: result.data, target: options.target });
+  const { issues: listed, ignored } = await applyIgnoreComments(kept, { bundleRoot, graph, bundle: result.data, target: options.target });
+  const issues = withoutMutatorAdded(listed, result.data, (file) => path.relative(bundleRoot, file).split(path.sep).join("/"));
   return { analysis: { ...analysis, findings: issues }, graph, issues, ignored };
 }
 
