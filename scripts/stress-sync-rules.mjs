@@ -27,6 +27,17 @@ const cases = [
   { name: "include-info-exclude", source: "info-exclude", include: true },
   { name: "include-core-excludesfile", source: "core", include: true },
   { name: "exclude-overrides-include", source: "gitignore", include: true, exclude: true },
+  // The patterns of sync.include and sync.exclude are matched like this too, not as Git does (#1369).
+  { name: "exclude-folder-files-at-any-depth", file: "src/tests/nb.py", exclude: ["tests/*"] },
+  { name: "exclude-longer-folder-name", file: "src/unit_tests/nb.py", exclude: ["tests/*"] },
+  { name: "exclude-middle-slash", file: "src/scripts/local/nb.py", exclude: ["scripts/local"] },
+  { name: "exclude-double-star", file: "src/docs/a/nb.py", exclude: ["docs/**"] },
+  { name: "exclude-leading-slash", file: "src/data/nb.py", exclude: ["/data/"] },
+  { name: "exclude-letter-case", file: "src/data/nb.py", exclude: ["Data/"] },
+  { name: "exclude-all-but-a-folder", file: "src/nb.py", exclude: ["/*", "!/src", "!databricks.yml"] },
+  { name: "exclude-all-but-another-folder", file: "other/nb.py", exclude: ["*", "!src/**", "!databricks.yml"] },
+  { name: "include-folder-files-at-any-depth", source: "gitignore", file: "src/generated/nb.py", patterns: "generated/\n", include: ["generated/*"] },
+  { name: "include-another-folder", source: "gitignore", file: "src/generated/nb.py", patterns: "generated/\n", include: ["other/*"] },
 ];
 
 function makeBundle({ name, source, include, exclude, file = notebook, patterns, ignoreName = `${name}.ignore` }) {
@@ -43,8 +54,10 @@ function makeBundle({ name, source, include, exclude, file = notebook, patterns,
   if (source === "subsection") git("config", "core.custom.excludesfile", ignore);
   if (source === "gitignore") writeFileSync(path.join(dir, ".gitignore"), patterns ?? notebook + "\n");
   if (source === "info-exclude") writeFileSync(path.join(dir, ".git", "info", "exclude"), notebook + "\n");
+  // `true` is the notebook's own path.
+  const list = (patterns) => JSON.stringify(patterns === true ? [notebook] : patterns);
   const sync = include || exclude
-    ? `sync:\n${include ? `  include: [${notebook}]\n` : ""}${exclude ? `  exclude: [${notebook}]\n` : ""}`
+    ? `sync:\n${include ? `  include: ${list(include)}\n` : ""}${exclude ? `  exclude: ${list(exclude)}\n` : ""}`
     : "";
   writeFileSync(path.join(dir, "databricks.yml"), `bundle:
   name: dbi_sync_probe

@@ -33,9 +33,10 @@ export interface CliGitignore {
   ignores(path: string): boolean;
 }
 
-export function cliGitignore(text: string): CliGitignore {
+/** The rules in a `.gitignore` file's text, or in a list with one rule per entry. */
+export function cliGitignore(rules: string | readonly string[]): CliGitignore {
   const patterns: { expression: RE2JS; negate: boolean }[] = [];
-  for (const raw of text.split("\n")) {
+  for (const raw of typeof rules === "string" ? rules.split("\n") : rules) {
     let line = raw.replace(/\r+$/, "");
     if (line.startsWith("#")) continue;
     line = line.replace(/^ +| +$/g, "");

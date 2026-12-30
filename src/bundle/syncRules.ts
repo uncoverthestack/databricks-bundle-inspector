@@ -18,7 +18,10 @@ import type { Sync } from "./graph/bundleGraph.js";
  *   back a file a parent `.gitignore` skipped.
  * - `sync.include` adds back files a `.gitignore` skipped.
  * - `sync.exclude` skips files, and wins over `sync.include`.
- * - Patterns use gitignore syntax: `src/dir` skips the folder, `*.tmp` matches at any depth.
+ * - Both lists are read with the CLI's own matcher, not Git's (#1369, checked with
+ *   `bundle sync --dry-run` on CLI v0.299.0, v1.17.0 and v1.34.0): `tests/*` matches at any
+ *   depth, a leading slash doesn't anchor, letter case counts, and each file is matched on
+ *   its own, so `!src/**` brings files back after `*`.
  * - Two ignore files that aren't committed count too (CLI v1.28.0, `libs/git/repository.go`,
  *   checked with `bundle sync --dry-run`, #747): the global git ignore file, even outside a
  *   git repository, and `.git/info/exclude` inside one. Their patterns are read from the
@@ -362,6 +365,11 @@ export function syncsFromBundleRoot(bundleRoot: string, sync?: Sync): boolean {
 }
 
 
+/** `sync.include` or `sync.exclude`, each pattern cleaned as the CLI does before it matches. */
+function syncList(patterns: readonly string[]): CliGitignore {
+  return cliGitignore(patterns.map((pattern) => goJoin("", pattern)));
+}
+
 export function createSyncFilter(bundleRoot: string, sync?: Sync): SyncFilter {
   const exclusionOf = createSyncExclusion(bundleRoot, sync);
   return (absolutePath, folder) => exclusionOf(absolutePath, folder) === undefined;
@@ -443,12 +451,13 @@ export function createSyncExclusion(
   }
 
   const alwaysSkipped = ignore().add(ALWAYS_SKIPPED);
-  const included = ignore().add(sync?.include ?? []);
-  const excluded = ignore().add(sync?.exclude ?? []);
+  const included = syncList(sync?.include ?? []);
+  const excluded = syncList(sync?.exclude ?? []);
+  const bringsBack = (sync?.exclude ?? []).some((pattern) => pattern.startsWith("!"));
   // Each pattern alone, to name the one that left a file out: the last one that matches it,
   // as a later `!` pattern would otherwise have brought the file back.
   const excludePatterns = (sync?.exclude ?? []).filter((pattern) => !pattern.startsWith("!"))
-    .map((pattern) => ({ pattern, rules: ignore().add(pattern) }));
+    .map((pattern) => ({ pattern, rules: syncList([pattern]) }));
   function excludedBy(rel: string): Extract<SyncExclusion, { rule: "sync_exclude" }> {
     const pattern = excludePatterns.filter(({ rules }) => rules.ignores(rel)).at(-1)?.pattern;
     const [origin, ...alsoIn] = pattern !== undefined && origins && Object.hasOwn(origins, pattern) ? origins[pattern]! : [];
@@ -488,7 +497,9 @@ export function createSyncExclusion(
     if (link) return { rule: "symlink", link, folder: link !== absolutePath };
     const rel = toPosix(relative(bundleRoot, absolutePath)) + (folder ? "/" : "");
     if (alwaysSkipped.ignores(rel)) return { rule: "always" };
-    if (excluded.ignores(rel)) return excludedBy(rel);
+    // The CLI matches files, never folders: with a `!` pattern, a folder that matches can
+    // still hold a file that is uploaded, so only its files can tell (#1369).
+    if (excluded.ignores(rel) && !(folder && bringsBack)) return excludedBy(rel);
     if (included.ignores(rel)) return undefined;
     // The CLI uploads (files under sync.paths, less .gitignore) plus sync.include, less sync.exclude.
     if (pathsRule && !underSyncPaths(resolve(absolutePath), folder)) return pathsRule;

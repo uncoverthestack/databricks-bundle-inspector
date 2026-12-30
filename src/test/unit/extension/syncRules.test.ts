@@ -83,7 +83,7 @@ describe("createSyncFilter", () => {
     ).toEqual({ "src/ignored_but_included/i.py": true });
   });
 
-  test("sync.exclude uses gitignore syntax and wins over sync.include", () => {
+  test("sync.exclude skips files, folders and names, and wins over sync.include", () => {
     expect(
       synced(
         ["src/both/b.py", "src/plain_dir/p.py", "src/deep/a/x.tmp", "src/keep.py"],
@@ -95,6 +95,37 @@ describe("createSyncFilter", () => {
       "src/deep/a/x.tmp": false,
       "src/keep.py": true,
     });
+  });
+
+  // Each row is what `databricks bundle sync --dry-run` lists on CLI v1.34.0 (#1369).
+  test.each<[string, string[], string, boolean]>([
+    ["a folder's files, at any depth", ["tests/*"], "src/tests/nb.py", false],
+    ["a path with a middle slash, at any depth", ["scripts/local"], "src/scripts/local/x.py", false],
+    ["`folder/**`, at any depth", ["docs/**"], "src/docs/a/nb.py", false],
+    ["a leading slash, which doesn't anchor", ["/data/"], "src/data/nb.py", false],
+    ["near miss (excluded_from_sync): a file brought back by `!folder/**`", ["*", "!src/**"], "src/nb.py", true],
+    ["near miss (excluded_from_sync): a file brought back by `!/folder`", ["/*", "!/src"], "src/nb.py", true],
+    ["a file that nothing brings back", ["*", "!src/**"], "other/nb.py", false],
+    ["near miss (excluded_from_sync): a folder in other letter case", ["Data/"], "src/data/nb.py", true],
+    ["near miss (excluded_from_sync): a longer folder name", ["tests/*"], "src/unit_tests/nb.py", true],
+  ])("sync.exclude matches as the CLI does: %s", (_name, exclude, file, expected) => {
+    expect(synced([file], { exclude })).toEqual({ [file]: expected });
+  });
+
+  test("sync.include matches as the CLI does: `folder/*` brings back a file at any depth (#1369)", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "dbi-sync-include-"));
+    try {
+      await writeFile(path.join(dir, ".gitignore"), "generated/\n");
+      const isSynced = createSyncFilter(dir, { include: ["generated/*"] });
+      expect(isSynced(path.join(dir, "src", "generated", "nb.py"))).toBe(true);
+      expect(createSyncFilter(dir, { include: ["other/*"] })(path.join(dir, "src", "generated", "nb.py"))).toBe(false);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  test("a folder that matches is still read when a later pattern brings a file in it back (#1369)", () => {
+    const folder = (exclude: string[]) => createSyncFilter(bundleRoot, { exclude })(path.join(bundleRoot, "src"), true);
+    expect(folder(["*", "!src/nested/**"])).toBe(true);
+    expect(folder(["*"])).toBe(false);
   });
 
   test("never syncs .databricks or .git", () => {
