@@ -219,9 +219,7 @@ function collectRawSyncPaths(
 ): boolean {
   if (rawPaths === undefined || rawPaths === null) return false;
   if (Array.isArray(rawPaths)) {
-    for (const item of rawPaths) {
-      if (typeof item === "string") entries.push({ dir, entry: item });
-    }
+    for (const entry of listAsRead(rawPaths)) entries.push({ dir, entry });
     return true;
   }
   if (typeof rawPaths === "string" && hasUnescapedTemplate(rawPaths)) {
