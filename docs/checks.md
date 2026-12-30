@@ -1460,7 +1460,7 @@ A secret's value is a variable that has a value in the bundle, a `default` or a 
 
 ### `cli_diagnostic`
 
-An error or warning from the Databricks CLI's own `bundle validate`, passed through as the CLI wrote it. One note says more than the CLI's own line: for a file named for one resource, such as `evidence.volume.yml`, it first says what the CLI found there, more than one volume or another type of resource. One is left out: from v1.20.0, the CLI warns when it is more than six months old itself, which isn't about the bundle.
+An error or warning from the Databricks CLI's own `bundle validate`, passed through as the CLI wrote it. One note says more than the CLI's own line: for a file named for one resource, such as `evidence.volume.yml`, it first says what the CLI found there, more than one volume or another type of resource. One is left out: from v1.20.0, the CLI warns when it is more than six months old itself, which isn't about the bundle. Of a message with several lines, the first sentence is shown. The rest is left out, because it can name who is signed in (#1419).
 
 - **Severity:** as the CLI reports it.
 - **Fix:** follow the CLI's message.

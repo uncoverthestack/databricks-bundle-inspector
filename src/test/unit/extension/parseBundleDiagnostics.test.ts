@@ -175,6 +175,75 @@ describe("parseBundleDiagnostics", () => {
     ]);
   });
 
+  // Printed by CLI v1.34.0 with a target, 2026-12-30; names replaced (#1419).
+  describe("a message of several lines, with its place after the last one (#1419)", () => {
+    const BUNDLE_NAME = [
+      "Warning: Please do not use variable interpolation in the name of your bundle. The name of your bundle",
+      "is a part of the path at which your bundle state is stored at by default. Parameterizing it at",
+      "runtime can have unexpected consequences like duplicate deployments or resources not being",
+      "cleaned up during bundle destroy.",
+      "  at bundle.name",
+      "  in databricks.yml:2:9",
+      "",
+    ];
+    const RUN_AS = [
+      "Error: apps do not support a setting a run_as user that is different from the owner.",
+      "Current identity: ana@example.com. Run as identity: 11111111-2222-3333-4444-555555555555.",
+      "See https://docs.databricks.com/dev-tools/bundles/run-as.html to learn more about the run_as property.",
+      "  in databricks.yml:7:5",
+      "",
+    ];
+
+    it("gets its place, and the whole sentence", () => {
+      expect(parseBundleDiagnostics(BUNDLE_NAME.join("\n"), PROBE)).toEqual([
+        {
+          severity: "warning",
+          message:
+            "Please do not use variable interpolation in the name of your bundle. The name of your bundle is a part of the path at which your bundle state is stored at by default. Parameterizing it at runtime can have unexpected consequences like duplicate deployments or resources not being cleaned up during bundle destroy.",
+          path: "databricks.yml",
+          line: 2,
+          column: 9,
+          yamlPath: "bundle.name",
+        },
+      ]);
+    });
+
+    it("leaves out the sentence that names who is signed in", () => {
+      expect(parseBundleDiagnostics([...RUN_AS, ...BUNDLE_NAME].join("\n"), PROBE)).toEqual([
+        { severity: "error", message: "apps do not support a setting a run_as user that is different from the owner.", path: "databricks.yml", line: 7, column: 5 },
+        expect.objectContaining({ severity: "warning", path: "databricks.yml", line: 2 }),
+      ]);
+    });
+
+    it("finds a place below blank lines and an example", () => {
+      const advice = [
+        "Recommendation: permissions section should explicitly include the current deployment identity 'ana@example.com' or one of its groups",
+        "If it is not included, CAN_MANAGE permissions are only applied if the present identity is used to deploy.",
+        "",
+        "Consider using a adding a top-level permissions section such as the following:",
+        "",
+        "  permissions:",
+        "    - user_name: ana@example.com",
+        "      level: CAN_MANAGE",
+        "",
+        "See https://docs.databricks.com/dev-tools/bundles/permissions.html to learn more about permission configuration.",
+        "  in databricks.yml:4:3",
+      ];
+      expect(parseBundleDiagnostics(advice.join("\n"), PROBE)).toEqual([
+        expect.objectContaining({ severity: "info", path: "databricks.yml", line: 4, column: 3 }),
+      ]);
+    });
+
+    it("near miss: a message with no place never takes the next one's, and keeps its first line", () => {
+      const without = ['Error: notebook "src/a" not found. Local notebook references are expected', "to contain one of the following file extensions: [.py, .sql]", ""];
+      expect(parseBundleDiagnostics([...without, ...RUN_AS].join("\n"), PROBE)).toEqual([
+        { severity: "error", message: 'notebook "src/a" not found. Local notebook references are expected' },
+        expect.objectContaining({ path: "databricks.yml", line: 7 }),
+      ]);
+      expect(parseBundleDiagnostics(without.join("\n"), PROBE)).toHaveLength(1);
+    });
+  });
+
   it("parses failed to load yaml unmarshal errors with indented line details", () => {
     const stderr = [
       "Error: failed to load /tmp/bundle/databricks.yml: yaml: unmarshal errors:",
