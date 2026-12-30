@@ -112,15 +112,16 @@ function magicLanguage(magic: string): CellLanguage {
 }
 
 /**
- * For a cell that starts with `%pip`: tells its command lines (`%pip`, `!`, and what follows a
- * line ending in `\\`) from the Python below them, which runs. Checked as job runs: a `.py`
- * notebook, with and without `# MAGIC` on the Python, and an `.ipynb` (CLI v1.34.0, serverless,
- * 2026-12-30, two runs each, #1381).
+ * For a cell that starts with `%pip`: tells its `%pip` lines, with what follows a line ending in
+ * `\\`, from the Python below them, which runs. Checked as job runs: a `.py` notebook, with and
+ * without `# MAGIC` on the Python, and an `.ipynb` (CLI v1.34.0, serverless, 2026-12-30, two runs
+ * each, #1381). Only these two words count, not every line with `%` or `!` first: Python can start
+ * a line that way too (`% name)`). A `%run` there wasn't tested, so it stays unread.
  */
 function pipCommandLines(): (text: string) => boolean {
   let goesOn = false;
   return (text) => {
-    const isCommand = goesOn || /^\s*[%!]/.test(text);
+    const isCommand = goesOn || /^\s*%(?:pip|run)\b/i.test(text);
     goesOn = isCommand && /\\\s*$/.test(text);
     return isCommand;
   };

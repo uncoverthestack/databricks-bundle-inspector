@@ -36,11 +36,39 @@ describe("Python below %pip in the same cell", () => {
     expect((await detectSecretInNotebook(file)).map(({ scope, key, line }) => [scope, key, line])).toEqual([["prod", "api", 3]]);
   });
 
-  test("only the command is skipped: with the lines it goes on to, and other % and ! lines", () => {
-    const cell = ["%pip install \\\\", "  requests \\\\", "  pandas", "a = 1", "%pip install more", "!ls", "b = 2"].map((line) => line.replace("\\\\", "\\"));
+  test("only %pip lines are skipped, with the lines they go on to", () => {
+    const cell = ["%pip install \\", "  requests \\", "  pandas", "a = 1", "%pip install more", "b = 2"];
     expect(python(HEADER + cell.map((line) => `# MAGIC ${line}`).join("\n"))).toEqual(["a = 1", "b = 2"]);
     expect(python(jupyter([cell.join("\n")]), true)).toEqual(["a = 1", "b = 2"]);
     expect(python(`${HEADER}# MAGIC %pip install a\r\nx = 1\r\n`)).toEqual(["x = 1"]);
+  });
+
+  // IPython 8.21 reads each of these as Python. Leaving such a line out kept a bracket open, which hid the next cells.
+  test.each([
+    ["a % in brackets", 'query = ("select * from %s"\n         % name)'],
+    ["a % after a line that goes on", 'query = "select * from %s" \\\n    % name'],
+    ["a !=", "same = (1\n        != 2)"],
+    ["text", 'query = """\n%s\n! note\n"""'],
+  ])("near miss (widget_not_set): %s at the start of a line is Python", async (_what, code) => {
+    const next = 'dbutils.widgets.text("env", "dev")';
+    const read = 'print(dbutils.widgets.get("env"))';
+    const source = `${HEADER}# MAGIC %pip install requests\n${code}\n\n# COMMAND ----------\n\n${next}\n\n# COMMAND ----------\n\n${read}\n`;
+    expect(python(source)).toEqual([...code.split("\n").map((line) => line.trim()), next, read]);
+    for (const [name, content] of [["lines.py", source], ["lines.ipynb", jupyter([`%pip install requests\n${code}\n`, next, read])]] as const) {
+      const file = path.join(folder, name);
+      writeFileSync(file, content);
+      expect([...(await detectWidgetUsageInFile(file)).defaults]).toEqual(["env"]);
+    }
+  });
+
+  test("other commands between them don't hide the Python, and a %run there stays unread", async () => {
+    const cell = ["%pip install requests", "!ls -la \"it's", "%load_ext autoreload", "%autoreload 2", "%run ./setup", 'dbutils.widgets.text("env", "dev")'];
+    for (const [name, content] of [["commands.py", HEADER + cell.map((line) => `# MAGIC ${line}`).join("\n")], ["commands.ipynb", jupyter([cell.join("\n")])]] as const) {
+      const file = path.join(folder, name);
+      writeFileSync(file, content);
+      expect([...(await detectWidgetUsageInFile(file)).defaults]).toEqual(["env"]);
+      expect(notebookViews(content, { jupyter: name.endsWith(".ipynb"), fileLanguage: "python" }).runs).toEqual([]);
+    }
   });
 
   test("near miss (widget_not_set): other cells are read as before", () => {
