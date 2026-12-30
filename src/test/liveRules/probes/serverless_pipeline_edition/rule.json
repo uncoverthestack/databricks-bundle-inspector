@@ -1,0 +1,47 @@
+{
+  "check": "serverless_pipeline_edition",
+  "issue": 1416,
+  "mistake": "A serverless pipeline sets `edition` to `PRO` or `CORE`",
+  "happens": "\"You must use the Advanced edition when using serverless compute.\"",
+  "note": "docs/checks.md#serverless_pipeline_edition: confirmed by the probe, Databricks CLI v1.34.0, serverless workspace, 2026-12-30, 2 runs per variant.",
+  "tested": {
+    "cli": "1.34.0",
+    "date": "2026-12-30",
+    "runs": 2
+  },
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "You must use the Advanced edition when using serverless compute."
+    },
+    "broken_core": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "You must use the Advanced edition when using serverless compute."
+    },
+    "broken_lower_case": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "You must use the Advanced edition when using serverless compute."
+    },
+    "broken_serverless_in_target": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "You must use the Advanced edition when using serverless compute."
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_lower_case": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  },
+  "tables": [
+    "workspace.default.__NAME__"
+  ]
+}

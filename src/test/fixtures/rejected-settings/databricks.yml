@@ -21,6 +21,8 @@ targets:
       pipelines:
         serverless_in_prod:
           serverless: true
+        edition_in_prod:
+          serverless: true
 
 resources:
   apps:
@@ -110,3 +112,13 @@ resources:
       clusters:
         - label: default
           num_workers: 1
+    # Refused.
+    edition_pro:
+      serverless: true
+      edition: PRO
+    edition_in_prod:
+      edition: core
+    # Accepted.
+    edition_advanced:
+      serverless: true
+      edition: ADVANCED

@@ -8,7 +8,7 @@ import { fixEdit } from "../../../bundle/quickFix.js";
 // Names and settings deploy rejects though validate passes (#238): live, CLI v1.33.0, 2026-12-24.
 // The fixture's JSON is what the CLI prints for the structural preview.
 const bundleRoot = path.resolve(__dirname, "../../fixtures/rejected-settings");
-const CODES = ["invalid_app_name", "invalid_schema_name", "invalid_volume_name", "pipeline_schema_and_target", "serverless_pipeline_clusters"];
+const CODES = ["invalid_app_name", "invalid_schema_name", "invalid_volume_name", "pipeline_schema_and_target", "serverless_pipeline_clusters", "serverless_pipeline_edition"];
 
 type Groups = Record<string, Record<string, Record<string, unknown>>>;
 
@@ -32,19 +32,21 @@ describe("settings deploy rejects though validate passes", () => {
   test("are errors on the line that writes them, naming a target only when others are fine", async () => {
     const issues = await findings();
     expect(issues.map((issue) => `${issue.line} ${issue.kind} ${issue.title}`).sort()).toEqual([
-      '28 invalid_app_name App name "my_app" has characters Databricks doesn\'t accept, so deploy may fail.',
-      '31 invalid_app_name App name "orders-dashboard-for-the-finance-team" is longer than 30 characters, so deploy may fail.',
-      '34 invalid_app_name App name "a" is shorter than 2 characters, so deploy may fail.',
-      '37 invalid_app_name App name "orders-" starts or ends with a dash, so deploy may fail.',
-      '40 invalid_app_name App name "my_app-${workspace.current_user.short_name}" has characters Databricks doesn\'t accept, so deploy may fail.',
-      '43 invalid_app_name App name "Shop_App" has characters Databricks doesn\'t accept on target "prod", so deploy may fail.',
-      '58 invalid_schema_name Schema name "main.sales" has a dot, so deploy may fail.',
-      '67 invalid_volume_name Volume name "raw files" has a space, so deploy may fail.',
-      '71 invalid_volume_name Volume name "raw/files" has a slash, so deploy may fail.',
+      '30 invalid_app_name App name "my_app" has characters Databricks doesn\'t accept, so deploy may fail.',
+      '33 invalid_app_name App name "orders-dashboard-for-the-finance-team" is longer than 30 characters, so deploy may fail.',
+      '36 invalid_app_name App name "a" is shorter than 2 characters, so deploy may fail.',
+      '39 invalid_app_name App name "orders-" starts or ends with a dash, so deploy may fail.',
+      '42 invalid_app_name App name "my_app-${workspace.current_user.short_name}" has characters Databricks doesn\'t accept, so deploy may fail.',
+      '45 invalid_app_name App name "Shop_App" has characters Databricks doesn\'t accept on target "prod", so deploy may fail.',
+      '60 invalid_schema_name Schema name "main.sales" has a dot, so deploy may fail.',
+      '69 invalid_volume_name Volume name "raw files" has a space, so deploy may fail.',
+      '73 invalid_volume_name Volume name "raw/files" has a slash, so deploy may fail.',
       '20 invalid_volume_name Volume name "landing zone" has a space on target "prod", so deploy may fail.',
-      '89 pipeline_schema_and_target Pipeline "both" sets both schema and target, so deploy may fail.',
-      '92 serverless_pipeline_clusters Pipeline "clusters" is serverless and also sets clusters, so deploy may fail.',
-      '96 serverless_pipeline_clusters Pipeline "serverless_in_prod" is serverless and also sets clusters on target "prod", so deploy may fail.',
+      '91 pipeline_schema_and_target Pipeline "both" sets both schema and target, so deploy may fail.',
+      '94 serverless_pipeline_clusters Pipeline "clusters" is serverless and also sets clusters, so deploy may fail.',
+      '98 serverless_pipeline_clusters Pipeline "serverless_in_prod" is serverless and also sets clusters on target "prod", so deploy may fail.',
+      '118 serverless_pipeline_edition Pipeline "edition_pro" is serverless and sets edition PRO, so deploy may fail.',
+      '120 serverless_pipeline_edition Pipeline "edition_in_prod" is serverless and sets edition core on target "prod", so deploy may fail.',
     ].sort());
     expect(new Set(issues.map((issue) => issue.severity))).toEqual(new Set(["error"]));
     expect(new Set(issues.map((issue) => issue.id)).size).toBe(issues.length);
@@ -86,6 +88,30 @@ describe("settings deploy rejects though validate passes", () => {
       const issues = await findings((resources) => { resources.pipelines!.clusters!.serverless = serverless; });
       expect(issues.map(keyOf)).not.toContain("clusters");
     }
+  });
+
+  // #1416: live, CLI v1.34.0, 2026-12-30.
+  test("near miss (serverless_pipeline_edition): ADVANCED, no edition, or an edition without serverless, is fine", async () => {
+    expect((await findings()).map(keyOf)).not.toContain("edition_advanced");
+    const quiet = async (settings: Record<string, unknown>) => {
+      const issues = await findings((resources) => { Object.assign(resources.pipelines!.edition_pro!, settings); });
+      expect(issues.map(keyOf)).not.toContain("edition_pro");
+    };
+    for (const edition of ["advanced", "", null, undefined, "${var.volume}"]) await quiet({ edition });
+    for (const serverless of [undefined, false, "${var.volume}"]) await quiet({ serverless });
+  });
+
+  test("a target that sets the edition, or gives the one its variable has, is reported", async () => {
+    const edition = async (own: unknown, prod: unknown) => (await findings((resources, bundle) => {
+      resources.pipelines!.edition_pro!.edition = own;
+      bundle.variables = { ...bundle.variables, edition: { default: "ADVANCED" } };
+      bundle.targets = { dev: {}, prod } as unknown as NonNullable<ParsedBundleConfig["targets"]>;
+    })).filter((issue) => keyOf(issue) === "edition_pro").map((issue) => issue.title);
+    const named = 'Pipeline "edition_pro" is serverless and sets edition CORE on target "prod", so deploy may fail.';
+    expect(await edition("ADVANCED", { resources: { pipelines: { edition_pro: { edition: "CORE" } } } })).toEqual([named]);
+    expect(await edition("${var.edition}", { variables: { edition: { default: "CORE" } } })).toEqual([named]);
+    expect(await edition("PRO", { resources: { pipelines: { edition_pro: { edition: "ADVANCED" } } } }))
+      .toEqual(['Pipeline "edition_pro" is serverless and sets edition PRO on target "dev", so deploy may fail.']);
   });
 
   test("a name is offered as a fix only when the file writes the whole name", async () => {
@@ -186,7 +212,7 @@ describe("settings deploy rejects though validate passes", () => {
       const volumes = { renamed_in_prod: { name: null } };
       bundle.targets = { prod: { resources: { volumes } } } as unknown as NonNullable<ParsedBundleConfig["targets"]>;
     });
-    expect(issues.find((issue) => keyOf(issue) === "renamed_in_prod")!.line).toBe(75);
+    expect(issues.find((issue) => keyOf(issue) === "renamed_in_prod")!.line).toBe(77);
   });
 
   test("a schema name the CLI put the target's prefix on gets no name to copy", async () => {

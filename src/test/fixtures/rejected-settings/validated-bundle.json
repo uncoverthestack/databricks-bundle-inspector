@@ -56,6 +56,17 @@
         ],
         "serverless": true
       },
+      "edition_advanced": {
+        "edition": "ADVANCED",
+        "serverless": true
+      },
+      "edition_in_prod": {
+        "edition": "core"
+      },
+      "edition_pro": {
+        "edition": "PRO",
+        "serverless": true
+      },
       "empty_list": {
         "clusters": [],
         "serverless": true
@@ -130,6 +141,9 @@
     "prod": {
       "resources": {
         "pipelines": {
+          "edition_in_prod": {
+            "serverless": true
+          },
           "serverless_in_prod": {
             "serverless": true
           }
