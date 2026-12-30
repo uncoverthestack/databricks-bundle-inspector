@@ -517,6 +517,13 @@ describe("buildTaskNodeData — variableReferences", () => {
     expect(names).toContain("env");
   });
 
+  test("a variable whose name holds another reference is one, and so is the variable inside it (#1378)", () => {
+    const rawTask = { task_key: "t1", notebook_task: { notebook_path: "/n", base_parameters: { a: "${var.cat_${bundle.target}}", b: "${var.bucket_${var.region}}/${var.plain}" } } };
+    expect(buildTaskNodeData(rawTask, {}, "job-1", "t1", "/b").variableReferences.map((ref) => ref.variableName)).toEqual([
+      "cat_${bundle.target}", "bucket_${var.region}", "region", "plain",
+    ]);
+  });
+
   test("no variable expressions → empty variableReferences", () => {
     const result = buildTaskNodeData(
       { notebook_task: { notebook_path: "notebook.py" } },

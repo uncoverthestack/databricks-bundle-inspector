@@ -33,6 +33,7 @@ describe.each(["sql_task", "notebook_task"] as const)("effective parameter value
 
   it("treats escaped $${var.x} as a known literal value, while catching unescaped ${var.y} beside it", () => {
     expect(classifyValue("$${var.x}")).toEqual({ state: "known", value: "$${var.x}" });
+    expect(classifyValue("${var.x_${bundle.target}}")).toEqual({ state: "unresolved", written: "${var.x_${bundle.target}}", reason: "variable", variable: "x_${bundle.target}" });
     expect(classifyValue("$${var.x}-${var.y}")).toEqual({
       state: "unresolved",
       written: "$${var.x}-${var.y}",

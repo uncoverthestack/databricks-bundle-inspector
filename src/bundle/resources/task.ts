@@ -10,6 +10,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { hasTemplate, isRemotePath as isRemotePathRule } from "../fileStatus.js";
 import { hasGlobCharacters } from "../goGlob.js";
 import { localLibrary } from "../localLibraries.js";
+import { variablePattern } from "../variablePattern.js";
 
 export interface TaskNodeData {
   taskKey: string;
@@ -315,7 +316,7 @@ export interface TaskParameterReference {
 
 // --- internals ---
 
-const VAR_PATTERN = /\$\{var\.([^}]+)\}/g;
+const VAR_PATTERN = variablePattern();
 /**
  * `{{job.parameters.<name>}}`. The older `${job.parameters.<name>}` is not one: deploy fails on
  * it (#580), so it fills nothing. Neither does a name with a hyphen outside backticks: the task
@@ -479,6 +480,8 @@ function extractVarRefs(
   let match: RegExpExecArray | null;
   while ((match = VAR_PATTERN.exec(value)) !== null) {
     if (match.index > 0 && value[match.index - 1] === "$") continue;
+    // A variable inside another's name is used too: read it next.
+    if (match[1]!.includes("${var.")) VAR_PATTERN.lastIndex = match.index + 2;
     refs.push({
       expression: match[0],
       variableName: match[1]!,

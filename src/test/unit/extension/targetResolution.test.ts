@@ -352,6 +352,41 @@ describe("escaped references and chained variables (#609)", () => {
   });
 });
 
+describe("a reference inside a variable's name (#1378)", () => {
+  // `bundle validate -t` on CLI v1.34.0, 2026-12-30: the inner one is filled in first.
+  const b: ParsedBundleConfig = {
+    bundle: { name: "demo" },
+    variables: {
+      catalog_dev: { default: "dev_cat" },
+      region: { default: "none" },
+      bucket_eu: { default: "s3-eu" },
+      settings: { default: { dev: { catalog: "field_cat" } } },
+    },
+    targets: { dev: { variables: { region: "eu" } }, prod: {} },
+  };
+
+  test.each([
+    ["${var.catalog_${bundle.target}}", "dev_cat"],
+    ["${var.settings.${bundle.target}.catalog}", "field_cat"],
+    ["a-${var.bucket_${var.region}}-b-${var.region}", "a-s3-eu-b-eu"],
+    ["$${var.catalog_x}-${var.catalog_${bundle.target}}", "$${var.catalog_x}-dev_cat"],
+  ])("%s is filled in for a target", (text, expected) => {
+    expect(resolveExpressionForTarget(text, b, "dev")).toEqual({ value: expected, changed: true, unresolvedVariables: [] });
+  });
+
+  test.each(["catalog_${bundle.target}", "settings.${bundle.target}.catalog", "bucket_${var.region}"])("near miss (unresolved_variable): with no target, %s isn't known to be missing", (name) => {
+    expect(resolveVariableForTarget(b, name, undefined)).toMatchObject({ name, status: "unset" });
+    expect(isVariableResolvedForTarget(b, name)).toBe(true);
+    expect(resolveExpressionForPreview(`\${var.${name}}`, b)).toBe(`\${var.${name}}`);
+  });
+
+  test("one that is missing in the target is still found, by the name it comes to", () => {
+    expect(resolveVariableForTarget(b, "catalog_${bundle.target}", "prod")).toMatchObject({
+      name: "catalog_${bundle.target}", status: "unresolved", cause: { kind: "missing", variable: "catalog_prod" },
+    });
+  });
+});
+
 describe("resolveExpressionForPreview: no target shows only values some target deploys", () => {
   const bundle = (extra: Partial<ParsedBundleConfig>): ParsedBundleConfig => ({ bundle: { name: "b" }, ...extra });
   const everyTargetReplaces = bundle({

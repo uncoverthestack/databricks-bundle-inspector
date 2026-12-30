@@ -5,6 +5,7 @@
  */
 
 import { runtimeSecretGroup, runtimeSecretLabel, taskRuntimeSecrets } from "./runtimeSecrets.js";
+import { ONE_VARIABLE } from "./variablePattern.js";
 
 export type UsesKind = "warehouse" | "cluster" | "secret_scope";
 
@@ -65,7 +66,6 @@ export interface JobUsesGraph {
 }
 
 const RESOURCE_REFERENCE = /^\$\{resources\.([^.}]+)\.([^.}]+)\.[^}]+\}$/;
-const VARIABLE_REFERENCE = /^\$\{var\.[^}]+\}$/;
 const KIND_ORDER: Record<UsesKind, number> = { warehouse: 0, cluster: 1, secret_scope: 2 };
 
 /**
@@ -86,7 +86,7 @@ export function computeName(
   if (expression) {
     const resource = RESOURCE_REFERENCE.exec(expression);
     if (resource) return { label: resource[2]!, source: "bundle", expression };
-    if (VARIABLE_REFERENCE.test(expression)) {
+    if (ONE_VARIABLE.test(expression)) {
       const value = resolve(expression);
       return { label: value && value !== expression ? value : expression, source: "variable", expression };
     }
