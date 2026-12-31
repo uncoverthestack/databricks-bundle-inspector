@@ -209,8 +209,10 @@ async function compare(options: CompareOptions, temp: string, onOldCommit: (comm
 
   // Such a folder is named itself when none of the files behind it is.
   const isHidden = (name: string) => oldFiles.stoppedAt.includes(name) && ![...offLimits.keys()].some((file) => used.has(file) && isBehind(file, name));
-  const inRepository = (await changedFiles(root, base.commit)).filter(({ file }) => !used.has(file));
+  const changed = await changedFiles(root, base.commit);
+  const inRepository = changed.filter(({ file }) => !used.has(file));
   const fromBundle = (file: string) => path.posix.relative(folder, file);
+  const bundleFiles = changed.flatMap(({ file, change }) => (used.has(file) && !offLimits.has(file) && change !== "changed" ? [{ file: fromBundle(file), change }] : []));
   const compared = compareVersions({
     old: old.version,
     new: now.version,
@@ -234,6 +236,7 @@ async function compare(options: CompareOptions, temp: string, onOldCommit: (comm
       base,
       ...compared,
       files: counted(compared.files),
+      ...(bundleFiles.length > 0 ? { bundleFiles } : {}),
       notAnalyzed: compared.notAnalyzed.map((entry) => (entry.code === "codeFiles" ? { ...entry, files: counted(entry.files) } : entry)),
     },
     versions: { old: old.version, new: now.version },

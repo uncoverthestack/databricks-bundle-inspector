@@ -102,8 +102,19 @@ ${many(7, (index) => `  t${index}: { resources: { jobs: { own_${index}: { name: 
     const text = (...tasks: string[]) => `resources: { jobs: { a: { tasks: [${tasks.map((key) => `{ task_key: ${key}, notebook_task: { notebook_path: ${key}.py } }`).join(", ")}] } } }\ntargets: { dev: {} }\n`;
     const { words } = await opened(text("load", "export"), text("load"), { changedFiles: [{ file: "export.py", change: "removed", lines: { added: 0, removed: 4 } }] });
     expect(words).toContain("Compared with main 1 change.");
-    expect(words).toContain("Changed files databricks.yml 1 change Open diff export.py Removed −4 Open diff");
+    expect(words).toContain("Changed files databricks.yml 1 change Open diff export.py Removed file −4 Open file");
     expect(words).not.toContain("Not compared");
+  });
+
+  test("says that a file is new or gone, and offers to open it, with no diff to show", async () => {
+    const jobs = (...names: string[]) => `resources: { jobs: { ${names.map((name) => `${name}: { name: ${name} }`).join(", ")} } }\n`;
+    const root = "include: [jobs/*.yml]\ntargets: { dev: {} }\n";
+    const { words } = await opened(
+      { "databricks.yml": root, "jobs/gone.yml": jobs("gone"), "jobs/kept.yml": jobs("kept") },
+      { "databricks.yml": root, "jobs/kept.yml": jobs("kept", "more"), "jobs/new.yml": jobs("one", "two") },
+      { bundleFiles: [{ file: "jobs/gone.yml", change: "removed" }, { file: "jobs/new.yml", change: "added" }] },
+    );
+    expect(words).toContain("Changed files jobs/new.yml New file Open file jobs/gone.yml Removed file Open file jobs/kept.yml 1 change Open diff");
   });
 
   test("keeps every box in view when only the bundle's own settings changed, and never calls it a warning", async () => {

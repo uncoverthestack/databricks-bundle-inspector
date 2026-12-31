@@ -3,7 +3,7 @@
  * comparison only has facts; which box a change is on, and what is said there, is decided here.
  */
 import { startOf, wireFollower } from "../followWires.js";
-import type { BundleChange, ChangedFile as FileOfDiff, DiffLocation, DiffResource, DiffVersion, Edit, PathPart, Wire, WireEnd } from "../bundleDiff.js";
+import type { BundleChange, ChangedFile as FileOfDiff, DiffLocation, DiffResource, DiffVersion, Edit, NewOrGoneFile, PathPart, Wire, WireEnd } from "../bundleDiff.js";
 import { BUNDLE_NAME } from "../ownNames.js";
 import { UNORDERED } from "../unorderedLists.js";
 import type { ParsedBundleConfig } from "../../graph/bundleGraph.js";
@@ -606,6 +606,8 @@ export interface ChangedFile {
   file: string;
   /** How many changes to settings and variables it has. */
   count: number;
+  /** Only for a file that is new or gone. */
+  change?: NewOrGoneFile["change"];
 }
 
 /** Each file the changed settings name that changed itself, once, with what happened to it. */
@@ -620,7 +622,8 @@ export function filesWithSetting(diff: ComparedDiff): FileOfDiff[] {
 }
 
 /** Each bundle file that was edited, once, with the most changed one first: those of the settings, and those of the variables they use. */
-export function changedFiles(changes: readonly PlacedChange[], settings: readonly PlacedSetting[] = []): ChangedFile[] {
+export function changedFiles(changes: readonly PlacedChange[], settings: readonly PlacedSetting[] = [], bundleFiles: readonly NewOrGoneFile[] = []): ChangedFile[] {
+  const newOrGone = new Map(bundleFiles.map(({ file, change }) => [file, { change }]));
   const edits = new Map<string, Set<string>>();
   const add = (location: DiffLocation | undefined, edit: string) => {
     if (location) edits.set(location.file, (edits.get(location.file) ?? new Set()).add(edit));
@@ -630,7 +633,7 @@ export function changedFiles(changes: readonly PlacedChange[], settings: readonl
     if (isEdited(change)) add(location, own === undefined ? `setting ${index}` : `variable ${own}`);
     for (const variable of variables ?? []) add(variable.location, `variable ${variable.name}`);
   }
-  return [...edits].map(([file, { size }]) => ({ file, count: size })).sort((a, b) => b.count - a.count || a.file.localeCompare(b.file));
+  return [...edits].map(([file, { size }]) => ({ file, count: size, ...newOrGone.get(file) })).sort((a, b) => b.count - a.count || a.file.localeCompare(b.file));
 }
 
 export interface ResourceLine {

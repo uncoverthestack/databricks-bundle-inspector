@@ -153,6 +153,13 @@ describe("code files, which aren't compared", () => {
     expect(await codeIn(repository)).toEqual(["changed src/a.py", "removed src/b.sql", "removed src/c.py", "added src/d.py", "added src/new é.py"]);
   });
 
+  test("the bundle's own files that are new or gone, and not the ones that only changed", async () => {
+    const repository = await branch(BEFORE, { ...MINE, "resources/c.yml": jobs({ c: "three" }), "notes.yml": "a: 1\n" });
+    await rm(path.join(repository.root, "resources", "b.yml"));
+    expect(await compare(repository)).toMatchObject({ bundleFiles: [{ file: "resources/b.yml", change: "removed" }, { file: "resources/c.yml", change: "added" }] });
+    expect(await compare(await branch())).not.toHaveProperty("bundleFiles");
+  });
+
   test("only the bundle's own folder", async () => {
     const repository = await branch({ "one/databricks.yml": bundle({ a: "one" }), "one/a.py": "1\n", "two/b.py": "1\n" }, { "one/a.py": "2\n", "two/b.py": "2\n" });
     expect(await codeIn(repository, { bundleRoot: path.join(repository.root, "one") })).toEqual(["changed a.py"]);

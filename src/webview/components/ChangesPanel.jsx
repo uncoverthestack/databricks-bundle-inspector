@@ -7,7 +7,7 @@ import { aheadWords, checkedOut, comparedName } from "../../shared/comparedWith"
 import { taskWords } from "../lib/overviewView";
 import { useKeptFocus } from "../hooks/useKeptFocus";
 import { Branches, BranchName, GO, LastBranchName } from "./BranchNames";
-import { Before, LineCount, MoreButton, OldNew, OpenDiff } from "./ChangeBits";
+import { Before, FileTag, LineCount, MoreButton, OldNew, OpenDiff } from "./ChangeBits";
 import SidePanel from "./SidePanel";
 
 /** @typedef {import("../../bundle/diff/words/bundleChanges").PlacedChange} PlacedChange */
@@ -143,7 +143,7 @@ export function ChangeCard({ change, allTargets, onOpenLocation, place, onPick, 
           <code key={line} className="font-mono text-[11px]">{line}</code>
         ))}
         {check?.places.map((item, index) => <LineLink key={index} location={item.location} onOpen={onOpenLocation} />)}
-        {onOpenDiff && change.files && (change.files.length === 1 ? <OpenDiff file={/** @type {{ file: string }} */ (change.files[0]).file} onOpen={onOpenDiff} /> : <FileLinks files={change.files.map(({ file, ...changed }) => ({ name: file, ...changed }))} onOpenDiff={onOpenDiff} />)}
+        {onOpenDiff && change.files && (change.files.length === 1 ? <OpenDiff {.../** @type {{ file: string, change: string }} */ (change.files[0])} onOpen={onOpenDiff} /> : <FileLinks files={change.files.map(({ file, ...changed }) => ({ name: file, ...changed }))} onOpenDiff={onOpenDiff} />)}
         {!check?.places.length && editedLines(change).map((location, index) => <LineLink key={index} location={location} onOpen={onOpenLocation} />)}
       </div>
     </div>
@@ -409,11 +409,11 @@ function JoinedCard({ check, boxLabel, openLists, onPick, onOpenLocation, allTar
 const MAX_FILES = 5;
 
 /** Every file with a change in view, once: how to see the changes as they are written. */
-/** @param {{ changes: readonly PlacedChange[], settings: readonly PlacedSetting[], others: readonly import("../../bundle/diff/bundleDiff").ChangedFile[], onOpenDiff: (file: string) => void }} props */
-function ChangedFiles({ changes, settings, others, onOpenDiff }) {
+/** @param {{ changes: readonly PlacedChange[], settings: readonly PlacedSetting[], bundleFiles: readonly import("../../bundle/diff/bundleDiff").NewOrGoneFile[] | undefined, others: readonly import("../../bundle/diff/bundleDiff").ChangedFile[], onOpenDiff: (file: string) => void }} props */
+function ChangedFiles({ changes, settings, bundleFiles, others, onOpenDiff }) {
   const [open, setOpen] = useState(false);
   /** @type {{ file: string, count?: number, lines?: import("../../bundle/diff/bundleDiff").ChangedFile["lines"], change?: string }[]} */
-  const files = [...changedFiles(changes, settings), ...filesNamed(changes), ...others];
+  const files = [...changedFiles(changes, settings, bundleFiles), ...filesNamed(changes), ...others];
   if (files.length === 0) return null;
   return (
     <div className="flex flex-col gap-1.5" data-changed-files={files.length}>
@@ -422,9 +422,9 @@ function ChangedFiles({ changes, settings, others, onOpenDiff }) {
         <div key={file} className="flex items-center gap-2">
           <div className="min-w-0 flex-1 text-xs text-fg wrap-anywhere">
             {file}
-            <div className="text-[11px] text-muted">{count !== undefined ? plural(count, "change") : <>{change === "added" ? "New " : change === "removed" ? "Removed " : ""}<LineCount lines={lines} /></>}</div>
+            <div className="text-[11px] text-muted"><FileTag change={change} />{lines && " "}<LineCount lines={lines} />{count !== undefined && change === undefined && plural(count, "change")}</div>
           </div>
-          <OpenDiff file={file} onOpen={onOpenDiff} />
+          <OpenDiff file={file} change={change} onOpen={onOpenDiff} />
         </div>
       ))}
       {files.length > MAX_FILES && <MoreButton open={open} count={files.length - MAX_FILES} noun="files" onOpen={setOpen} />}
@@ -530,6 +530,7 @@ function IsAhead({ comparedWith, cameBack, onShow }) {
  *   targets: readonly string[],
  *   more: readonly MoreInTarget[],
  *   notes: readonly import("../../bundle/diff/words/compareWords").NotComparedNote[],
+ *   bundleFiles?: readonly import("../../bundle/diff/bundleDiff").NewOrGoneFile[] | undefined,
  *   otherFiles: readonly import("../../bundle/diff/bundleDiff").ChangedFile[],
  *   boxLabel: (box: string) => string,
  *   onPick: (change: PlacedChange) => void,
@@ -541,9 +542,9 @@ function IsAhead({ comparedWith, cameBack, onShow }) {
  *   onSwitchBranch: () => void,
  *   onPickBranch: () => void,
  *   onShowAhead: () => void,
- * }} props `cameBack`: the user was just looking at what is ahead on the other branch. `changes` and `settings` are those of the kind in view, of `total`. `otherFiles` came or went with the setting that names them. `comparing`: a newer comparison is on its way.
+ * }} props `cameBack`: the user was just looking at what is ahead on the other branch. `changes` and `settings` are those of the kind in view, of `total`. `bundleFiles` are the bundle's own that are new or gone. `otherFiles` came or went with the setting that names them. `comparing`: a newer comparison is on its way.
  */
-export function ChangesPanel({ bundle, comparedWith, comparing, cameBack, changes, settings, total, noChanges, target, targets, more, notes, otherFiles, boxLabel, onPick, onPickBox, onTarget, onOpenLocation, onOpenDiff, openLists, onSwitchBranch, onPickBranch, onShowAhead }) {
+export function ChangesPanel({ bundle, comparedWith, comparing, cameBack, changes, settings, total, noChanges, target, targets, more, notes, bundleFiles, otherFiles, boxLabel, onPick, onPickBox, onTarget, onOpenLocation, onOpenDiff, openLists, onSwitchBranch, onPickBranch, onShowAhead }) {
   const count = countEdits(changes, settings);
   const allTargets = targets.length;
   const others = targets.filter((name) => name !== target);
@@ -583,7 +584,7 @@ export function ChangesPanel({ bundle, comparedWith, comparing, cameBack, change
           {others.length > 3 ? "No other target has more changes." : `${others.join(" and ")} ${others.length === 1 ? "has" : "have"} no other changes.`}
         </div>
       )}
-      <ChangedFiles changes={changes} settings={settings} others={otherFiles} onOpenDiff={onOpenDiff} />
+      <ChangedFiles changes={changes} settings={settings} bundleFiles={bundleFiles} others={otherFiles} onOpenDiff={onOpenDiff} />
       {checks.length > 0 && (
         <div className="flex flex-col gap-1.5" data-check-before-deploy>
           <div className={HEADING}>Check {beforeDeploy(isAhead)}</div>

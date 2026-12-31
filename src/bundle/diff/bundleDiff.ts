@@ -170,6 +170,8 @@ const ChangedFileSchema = z.strictObject({
   lines: z.strictObject({ added: z.int().nonnegative(), removed: z.int().nonnegative() }).optional(),
 });
 
+const NewOrGoneFileSchema = z.strictObject({ file: z.string(), change: z.enum(["added", "removed"]) });
+
 const FileReasonSchema = z.enum([
   "ignoredByGit",
   "notOnDisk",
@@ -245,6 +247,8 @@ export const BundleDiffSchema = z.discriminatedUnion("status", [
      * and those that are new or gone together with the setting that names them.
      */
     files: z.array(ChangedFileSchema),
+    /** The bundle's own files that are new or gone. Left out when there are none. */
+    bundleFiles: z.array(NewOrGoneFileSchema).min(1).optional(),
     /**
      * The same with no target applied, as the inspector shows a bundle before a target is picked: a
      * comparison of its own, never mixed with the targets. A setting every target overrides can
@@ -272,6 +276,7 @@ export type WireEnd = z.infer<typeof WireEndSchema>;
 export type Wire = z.infer<typeof WireSchema>;
 export type NotAnalyzed = z.infer<typeof NotAnalyzedSchema>;
 export type ChangedFile = z.infer<typeof ChangedFileSchema>;
+export type NewOrGoneFile = z.infer<typeof NewOrGoneFileSchema>;
 export type FileReason = z.infer<typeof FileReasonSchema>;
 export type CannotCompare = z.infer<typeof CannotCompareSchema>;
 export type BundleDiff = z.infer<typeof BundleDiffSchema>;
