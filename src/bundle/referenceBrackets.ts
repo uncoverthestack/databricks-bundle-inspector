@@ -56,7 +56,7 @@ export function findUnfilledReferences(cliOutput: ParsedBundleConfig, files: Sou
   const found = new Map<string, UnfilledReference>();
   /** Written once with an anchor and used here through its alias, so on the alias's line. */
   const aliased = new Map<string, UnfilledReference>();
-  for (const { path, text, local } of settingsReached(cliOutput, target)) {
+  for (const { path, text, local } of settingsReached(cliOutput, target, "deploy")) {
     // What a variable is for, in words.
     if (local[0] === "variables" && local[2] === "description") continue;
     const wrong = [...text.matchAll(WRONG_BRACKETS)]

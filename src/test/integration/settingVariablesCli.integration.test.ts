@@ -75,6 +75,31 @@ const CASES: Record<string, Section> = {
   both_set_one_declared_with_nothing: { ...job(), variables: { z: null }, targets: { dev: { default: true, variables: { z: "x" } }, prod: { variables: { z: "x" } } } },
 };
 
+const GONE = "${resources.pipelines.gone.id}";
+const load = (pipelineId: string, taskKey = "load") => ({ tasks: [{ task_key: taskKey, pipeline_task: { pipeline_id: pipelineId } }] });
+const app = (id: string, settings: Section = {}): Section =>
+  ({ resources: { apps: { web: { name: "web", source_code_path: ".", resources: [{ name: "job", job: { id, permission: "CAN_VIEW" }, ...settings }] } } } });
+
+/** References to a resource the bundle doesn't have, in list items a target changes (#1453). */
+const REFERENCES: Record<string, Section> = {
+  gone_in_a_task: job(load(GONE)),
+  gone_prod_replaces_a_task_setting: { ...job(load(GONE)), ...prod(job(load("a-1"))) },
+  gone_prod_adds_a_task: { ...job(load(GONE)), ...prod(job(load("a-1", "other"))) },
+  gone_prod_changes_a_task: { ...job(load(GONE)), ...prod(job({ tasks: [{ task_key: "load", max_retries: 1 }] })) },
+  gone_prod_names_a_task_by_variable: { ...job(load(GONE, "t1")), ...prod(job(load("a-1", "t${var.ok}"))) },
+  gone_prod_replaces_a_parameter: { ...job({ parameters: [{ name: "p", default: GONE }] }), ...prod(job({ parameters: [{ name: "p", default: "1" }] })) },
+  gone_prod_replaces_a_cluster_setting: { ...job({ job_clusters: cluster(GONE) }), ...prod(job({ job_clusters: [{ job_cluster_key: "m", new_cluster: { node_type_id: "x" } }] })) },
+  gone_prod_adds_a_library: {
+    ...job({ tasks: [{ task_key: "load", libraries: [{ pypi: { package: GONE } }] }] }),
+    ...prod(job({ tasks: [{ task_key: "load", libraries: [{ pypi: { package: "a" } }] }] })),
+  },
+  gone_prod_replaces_a_pipeline_cluster: {
+    resources: { pipelines: { p: { name: "p", clusters: [{ num_workers: 1, policy_id: GONE }] } } },
+    ...prod({ resources: { pipelines: { p: { clusters: [{ label: "Default", policy_id: "ABC" }] } } } }),
+  },
+  gone_prod_replaces_an_app_resource: { ...app("1", { description: GONE }), ...prod(app("2")) },
+};
+
 let server: http.Server;
 let host: string;
 let root: string;
@@ -108,7 +133,7 @@ afterAll(async () => {
 function writeCase(name: string): string {
   const dir = path.join(root, name);
   mkdirSync(dir);
-  const { variables, workspace, ...config } = CASES[name]!;
+  const { variables, workspace, ...config } = (CASES[name] ?? REFERENCES[name])!;
   const bundle = {
     bundle: { name: `settings_${name}` },
     targets: { dev: { default: true }, prod: {} },
@@ -120,20 +145,25 @@ function writeCase(name: string): string {
   return dir;
 }
 
-/** Whether the CLI stops at a variable, also one that is only set (#1336). A bare `${var}` crashes it (#1163). */
-async function cliStops(dir: string, target: string): Promise<boolean> {
+/** What `bundle validate -t <target> -o json` prints, and its messages. */
+async function validated(dir: string, target: string): Promise<{ stdout: string; stderr: string }> {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("DATABRICKS_") && !key.startsWith("BUNDLE_VAR_")));
-  let output = "";
   try {
-    ({ stderr: output } = await execFileAsync(cli, ["bundle", "validate", "-t", target, "-o", "json"], {
+    return await execFileAsync(cli, ["bundle", "validate", "-t", target, "-o", "json"], {
       cwd: dir,
       timeout: 60_000,
       maxBuffer: 20 * 1024 * 1024,
       env: { ...env, DATABRICKS_CONFIG_FILE: path.join(root, "empty.cfg"), DATABRICKS_TOKEN: "not-a-real-token" },
-    }));
+    });
   } catch (error) {
-    output = (error as { stderr?: string }).stderr ?? "";
+    const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
+    return { stdout, stderr };
   }
+}
+
+/** Whether the CLI stops at a variable, also one that is only set (#1336). A bare `${var}` crashes it (#1163). */
+async function cliStops(dir: string, target: string): Promise<boolean> {
+  const { stderr: output } = await validated(dir, target);
   if (/reference does not exist: \$\{var\.|is not defined but is assigned a value|expected a map to index "variables\.|unexpectedly had a fatal error/.test(output)) return true;
   // Anything else would mean the fake workspace didn't get the CLI as far as variables.
   expect(output).not.toMatch(/^Error:/m);
@@ -150,5 +180,24 @@ describe(`misspelled variables outside tasks match the CLI (${cli})`, () => {
     // [target, the CLI stops, the inspector says so]
     expect([["dev", dev, says("dev")], ["prod", prodStops, says("prod")]].filter(([, stops, said]) => stops !== said)).toEqual([]);
     expect(found.filter((issue) => !issue.line)).toEqual([]);
+  });
+});
+
+describe(`references to a missing resource match what the CLI deploys (${cli})`, () => {
+  test.each(Object.keys(REFERENCES))("%s", async (name) => {
+    const dir = writeCase(name);
+    /** Whether the target still has the reference once the CLI has merged its settings: deploy stops at it. */
+    const deploysIt = async (target: string) => {
+      const { stdout, stderr } = await validated(dir, target);
+      expect(stderr).not.toMatch(/^Error:/m);
+      return JSON.stringify((JSON.parse(stdout) as { resources: unknown }).resources).includes(GONE);
+    };
+    const [preview, dev, inProd] = await Promise.all([validateBundle(dir, undefined, cli), deploysIt("dev"), deploysIt("prod")]);
+    if (!preview.ok) throw new Error(JSON.stringify(preview.error));
+    const found = (await inspectorFindings(preview, dir)).issues.filter((issue) => issue.kind === "resource_reference_not_found");
+    const says = (target: string) => found.some(({ title }) => !/ that targets? "/.test(title) || title.includes(`"${target}"`));
+    // [target, the CLI deploys it, the inspector says so]
+    expect([["dev", dev, says("dev")], ["prod", inProd, says("prod")]].filter(([, deploys, said]) => deploys !== said)).toEqual([]);
+    expect(dev).toBe(true);
   });
 });

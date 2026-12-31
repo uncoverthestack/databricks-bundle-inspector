@@ -70,6 +70,17 @@ describe("bundle values in brackets the CLI doesn't fill in (#1296)", () => {
     expect(await unfilled((bundle) => { bundle.variables = {}; })).toHaveLength(1);
   });
 
+  test("near miss (bundle_reference_not_filled_in): one that every target replaces in its own version of the task (#1453)", async () => {
+    const bundle = recorded();
+    const regionIn = async () => (await extractBundleGraph(bundle, root, { cliVersion: "v1.33.0" })).unfilledReferences?.filter(({ yamlPath }) => yamlPath.endsWith("base_parameters.region")).length;
+    expect(await regionIn()).toBe(1);
+    const override = { resources: { jobs: { wrong: { tasks: [{ task_key: "load", notebook_task: { base_parameters: { region: "eu" } } }] } } } };
+    bundle.targets = { dev: override, prod: {} };
+    expect(await regionIn()).toBe(1);
+    bundle.targets = { dev: override, prod: override };
+    expect(await regionIn()).toBe(0);
+  });
+
   test("Python that may change the settings before a deploy: not known until a target is picked", async () => {
     const mutators = (bundle: ParsedBundleConfig) => { Object.assign(bundle, { python: { mutators: ["resources:edit"] } }); };
     expect(await unfilled(mutators)).toEqual([]);
