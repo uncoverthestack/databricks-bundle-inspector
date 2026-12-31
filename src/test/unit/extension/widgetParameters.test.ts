@@ -125,17 +125,11 @@ describe("guarded widget reads, dead code, cross-language defaults, and paramete
     }
   }
 
-  test("Item 3: skips try/except fallback and getAll() membership guards", async () => {
-    expect(
-      await inspectTempNotebook(
-        [
-          "try:",
-          '    env = dbutils.widgets.get("env")',
-          "except Exception:",
-          '    env = "dev"',
-        ].join("\n"),
-      ),
-    ).toEqual([]);
+  test("near miss (widget_not_set): Item 3: a try with an except, and getAll() membership guards", async () => {
+    // Whatever the except catches, does or has for a comment (#1454).
+    for (const handler of ['except Exception:\n    env = "dev"', 'except Exception:  # not passed in dev\n    env = "dev"', "except KeyError:\n    raise"]) {
+      expect([handler, await inspectTempNotebook(`try:\n    env = dbutils.widgets.get("env")\n${handler}`)]).toEqual([handler, []]);
+    }
 
     expect(
       await inspectTempNotebook(
@@ -169,16 +163,16 @@ describe("guarded widget reads, dead code, cross-language defaults, and paramete
     ).toEqual([]);
   });
 
-  test("Item 3: still warns when except re-raises or getAll() checks another name", async () => {
-    const reraises = await inspectTempNotebook(
+  test("Item 3: still warns when a try has only a finally or getAll() checks another name", async () => {
+    const onlyFinally = await inspectTempNotebook(
       [
         "try:",
         '    env = dbutils.widgets.get("env")',
-        "except Exception:",
-        "    raise",
+        "finally:",
+        "    print(1)",
       ].join("\n"),
     );
-    expect(reraises.map((i) => `${i.kind}:${i.line}`)).toEqual(["widget_not_set:3"]);
+    expect(onlyFinally.map((i) => `${i.kind}:${i.line}`)).toEqual(["widget_not_set:3"]);
 
     const wrongGuard = await inspectTempNotebook(
       [

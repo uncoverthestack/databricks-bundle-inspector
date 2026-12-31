@@ -809,7 +809,7 @@ export interface WidgetDetection {
    */
   withDefault?: true;
   /**
-   * A widget read guarded by a `try/except` fallback or `"<name>" in dbutils.widgets.getAll()`.
+   * A widget read in a `try` that has an `except`, or after `"<name>" in dbutils.widgets.getAll()`.
    */
   guarded?: true;
 }
@@ -2387,7 +2387,7 @@ export async function detectWidgetUsageInFile(
 export interface TaskValueUsage {
   /** `collection`: the value is a dictionary or list written in the call (#922). */
   sets: Array<{ key: string | null; line: number; collection?: "dictionary" | "list" }>;
-  /** `guarded`: in a `try` whose `except` catches a missing value or task, so the run goes on (#1372). */
+  /** `guarded`: in a `try` that has an `except`, so a missing value or task may be handled (#1372). */
   gets: Array<{ taskKey: string | null; key: string | null; hasDefault: boolean; line: number; guarded?: true }>;
   /** A `%run`, which can set task values in a notebook the scan doesn't cover. */
   runsOtherNotebooks: boolean;
