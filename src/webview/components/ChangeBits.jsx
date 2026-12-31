@@ -1,5 +1,5 @@
 // @ts-check
-import { Diff } from "lucide-react";
+import { Diff, FileText } from "lucide-react";
 import { lineWords } from "../../bundle/diff/words/bundleChanges";
 import { plural } from "../../bundle/diff/words/changeWords";
 import MoreToggle from "./MoreToggle";
@@ -95,18 +95,31 @@ export function ChangeTag({ words }) {
   );
 }
 
-/** The old and the new file side by side. A real button: as a link it was missed. */
-/** @param {{ file: string, words?: string, onOpen: (file: string) => void }} props */
-export function OpenDiff({ file, words = "Open diff", onOpen }) {
+/** Says that a file is new or gone, where there is nothing to compare it with. */
+/** @param {{ change?: string | undefined }} props */
+export function FileTag({ change }) {
+  if (change === "added") return <span className="text-added">New file</span>;
+  return change === "removed" ? <span className="text-gone">Removed file</span> : null;
+}
+
+/**
+ * The old and the new file side by side, or the one there is when it is new or gone. A real button: as a link it was missed.
+ * @param {{ file: string, change?: string | undefined, named?: boolean, onOpen: (file: string) => void }} props `named`: it is one of several, so it says which.
+ */
+export function OpenDiff({ file, change, named = false, onOpen }) {
+  const isAlone = change === "added" || change === "removed";
+  const Icon = isAlone ? FileText : Diff;
+  const name = file.split("/").pop();
+  const words = isAlone ? `Open ${named ? name : "file"}` : `Open diff${named ? ` of ${name}` : ""}`;
   return (
     <button
       type="button"
       data-open-diff={file}
-      title={`See the old and the new ${file} side by side`}
+      title={isAlone ? `Open ${file}${change === "removed" ? " as it was" : ""}` : `See the old and the new ${file} side by side`}
       onClick={() => onOpen(file)}
       className="inline-flex max-w-full shrink-0 items-center gap-1.5 self-start rounded-md border border-line-strong bg-widget px-2 py-1 text-left text-xs font-medium text-fg hover:bg-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
     >
-      <Diff size={13} className="shrink-0" aria-hidden="true" />
+      <Icon size={13} className="shrink-0" aria-hidden="true" />
       <span className="min-w-0 break-all">{words}</span>
     </button>
   );

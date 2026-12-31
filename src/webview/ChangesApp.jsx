@@ -241,11 +241,11 @@ function Changes({ view, latest, cameBack, onBack, post, actions }) {
   /** @param {string} id */
   function boxDetails(id) {
     const { own, oldNames } = changesOn(shown, id);
-    const files = changedFiles(own);
+    const files = changedFiles(own, [], diff.bundleFiles);
     return (
       <>
-        {files.map(({ file }) => (
-          <OpenDiff key={file} file={file} words={files.length > 1 ? `Open diff of ${file.split("/").pop()}` : "Open diff"} onOpen={openDiff} />
+        {files.map(({ file, change }) => (
+          <OpenDiff key={file} file={file} change={change} named={files.length > 1} onOpen={openDiff} />
         ))}
         <ChangeSection
           changes={[...own, ...oldNames]}
@@ -419,6 +419,7 @@ function Changes({ view, latest, cameBack, onBack, post, actions }) {
                     targets={targets}
                     more={more}
                     notes={notCompared}
+                    bundleFiles={diff.bundleFiles}
                     otherFiles={kind === "all" || kind === "code" ? filesWithSetting(diff) : NO_FILES}
                     boxLabel={boxLabel}
                     onPick={({ box }) => setSelectedBox(box)}
