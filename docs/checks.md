@@ -1305,7 +1305,7 @@ A setting refers to a resource the bundle doesn't have, such as `${resources.pip
 - **Fix:** correct the type or the key, or add the resource to the bundle, in a file `include` loads.
 - **Did you mean:** a key of that type one letter off, or the type in the plural: `resources.pipelines` for `resources.pipeline`. The quick fix changes it.
 - **Checked settings:** every setting of a resource: tasks, parameters, tags, descriptions, permissions, a volume's schema, an environment's dependencies. A value from a variable is checked once a target is picked, on the line that uses the variable.
-- **Targets:** a resource that only another target has doesn't count. With no target picked, the finding names the targets it fails.
+- **Targets:** a resource that only another target has doesn't count. With no target picked, the finding names the targets it fails. A target that replaces the value isn't one of them, also in its own version of a task, job parameter, job or pipeline cluster, or app resource, which the CLI merges by name (#1453).
 - **Checked:** deploys on Databricks CLI v1.34.0, serverless, 2026-12-30, two runs each, and one each on v1.17.0 and v0.299.0, which word the error differently.
 - **Limits:** only settings of resources are checked, not a target's own `cluster_id`. A Run Job task's `job_id` has its own finding, `run_job_unknown_job`. A bundle with Python that can add resources (`python:`) isn't checked, as the inspector never runs it. A setting that doesn't exist on a resource the bundle has, such as `${resources.jobs.nightly.idd}`, is left to `bundle validate`, which reports it from v1.33.0.
 

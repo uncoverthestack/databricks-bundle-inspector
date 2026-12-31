@@ -61,6 +61,62 @@ describe("a reference to a resource the bundle doesn't have (#1431)", () => {
     expect(await titles()).toEqual([]);
   });
 
+  describe("in a list item a target changes by its name (#1453)", () => {
+    const gone = (name: string) => `\${resources.pipelines.${name}.id}`;
+    const NIGHTLY = job(`      parameters:
+        - { name: pid, default: "${gone("in_parameter")}" }
+      job_clusters:
+        - { job_cluster_key: main, new_cluster: { num_workers: 1, policy_id: "${gone("in_cluster")}" } }
+      tasks:
+        - task_key: load
+          pipeline_task: { pipeline_id: "${gone("in_task")}" }
+        - task_key: loop
+          for_each_task: { inputs: "[1]", task: { task_key: each, pipeline_task: { pipeline_id: "${gone("in_loop")}" } } }
+`);
+    const REPLACED = `parameters: [{ name: pid, default: "1" }], job_clusters: [{ job_cluster_key: main, new_cluster: { policy_id: ABC } }],
+        tasks: [{ task_key: load, pipeline_task: { pipeline_id: a-1 } }, { task_key: loop, for_each_task: { task: { pipeline_task: { pipeline_id: a-1 } } } }]`;
+    const target = (name: string, resources: string) => `  ${name}: { resources: { ${resources} } }\n`;
+    const nightly = (name: string, settings: string) => target(name, `jobs: { nightly: { ${settings} } }`);
+    /** The resource each finding names, with the targets it is about. */
+    const named = async (resources: string, ...targets: string[]) =>
+      (await found(bundle(resources, `variables: { load: { default: load } }\ntargets:\n${targets.join("")}`)))
+        .map(({ title }) => [/pipelines\.(\w+)/.exec(title)![1], ...title.split(" that ")[1]?.match(/(?<=")\w+(?=")/g) ?? []]);
+
+    test("near miss (resource_reference_not_found): one every target replaces stays quiet", async () => {
+      expect(await named(NIGHTLY, nightly("dev", REPLACED), nightly("prod", REPLACED))).toEqual([]);
+    });
+
+    test("one that only some targets replace names the others", async () => {
+      const others = ["in_parameter", "in_cluster", "in_task", "in_loop"].map((name) => [name, "dev"]);
+      expect(await named(NIGHTLY, "  dev: {}\n", nightly("prod", REPLACED))).toEqual(others);
+    });
+
+    test("another item, or another setting of the same one, replaces nothing", async () => {
+      const otherwise = `parameters: [{ name: other, default: "1" }], job_clusters: [{ job_cluster_key: main, new_cluster: { num_workers: 2 } }],
+        tasks: [{ task_key: load, max_retries: 1 }, { task_key: Loop, for_each_task: { task: { pipeline_task: { pipeline_id: a-1 } } } }]`;
+      expect(await named(NIGHTLY, nightly("dev", otherwise))).toEqual([["in_parameter"], ["in_cluster"], ["in_task"], ["in_loop"]]);
+    });
+
+    test("a list inside the item only grows", async () => {
+      const libraries = job(`      tasks:\n        - task_key: load\n          libraries: [{ whl: "${gone("in_library")}" }]\n`);
+      expect(await named(libraries, nightly("dev", "tasks: [{ task_key: load, libraries: [{ whl: a.whl }] }]"))).toEqual([["in_library"]]);
+    });
+
+    test("the item's name can come from a variable", async () => {
+      const task = job(`      tasks:\n        - task_key: "\${var.load}"\n          pipeline_task: { pipeline_id: "${gone("in_task")}" }\n`);
+      expect(await named(task, nightly("dev", "tasks: [{ task_key: load, pipeline_task: { pipeline_id: a-1 } }]"))).toEqual([]);
+    });
+
+    test("a target's app resource replaces the bundle's whole; a pipeline cluster with no label is the default one", async () => {
+      const app = `  apps:\n    web:\n      name: web\n      resources:\n        - { name: job, description: "${gone("in_app")}", job: { id: "1", permission: CAN_VIEW } }\n`;
+      const changed = (name: string) => target("dev", `apps: { web: { resources: [{ name: ${name}, job: { id: "2", permission: CAN_VIEW } }] } }`);
+      expect(await named(app, changed("job"))).toEqual([]);
+      expect(await named(app, changed("other"))).toEqual([["in_app"]]);
+      const pipeline = `  pipelines:\n    sales:\n      name: sales\n      clusters:\n        - { num_workers: 1, policy_id: "${gone("in_cluster")}" }\n`;
+      expect(await named(pipeline, target("dev", "pipelines: { sales: { clusters: [{ label: Default, policy_id: ABC }] } }"))).toEqual([]);
+    });
+  });
+
   test("a setting a target writes is checked in that target", async () => {
     const inTarget = (name: string) => bundle(VOLUME + job(""), `targets:\n  dev:\n    resources:\n      jobs:\n        nightly:\n          description: "\${resources.volumes.${name}.name}"\n`);
     expect((await found(inTarget("landin"))).map(({ line, title }) => [line, title.includes('target "dev"')])).toEqual([[8, true]]);

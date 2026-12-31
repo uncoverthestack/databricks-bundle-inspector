@@ -13,6 +13,9 @@
  * - A target's own value replaces the bundle's before that, so it can remove a reference: only
  *   a plain value reached through mappings does. Lists are joined first and merged by their
  *   keys later, an empty mapping adds nothing, and `null` is ignored.
+ * - That is why `${resources...}` differs: deploy fills it in, after the lists are merged. So a
+ *   target's own task, parameter or cluster replaces such a reference in the bundle's one of the
+ *   same name (v1.34.0, 2026-12-31, #1453).
  * - A target's `run_as` replaces the bundle's whole.
  * - A target can only set a variable the bundle declares, in any of its files. Another name under
  *   its `variables` stops that target ("is not defined but is assigned a value"), used or not and
@@ -21,6 +24,7 @@
 import type { SourceFile } from "./jobStructure.js";
 import type { ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { isAtLeastVersion } from "../databricksCli/parsing.js";
+import { itemId, joinedList, VariableFiller } from "./diff/resolvedResources.js";
 import { suggestName } from "./nameSuggestion.js";
 import { hasOwnKey, own } from "./ownKeys.js";
 import type { YamlLocation } from "./sourceLocations.js";
@@ -80,7 +84,12 @@ function replacedByTarget(target: unknown, path: Path): boolean {
     if (!isFullFormOverride(override)) return override !== null && override !== undefined;
     return [override.default, override.value, override.lookup].some((value) => value !== undefined && value !== null);
   }
-  let value = target;
+  return replaces(target, path);
+}
+
+/** Whether `override` has a plain value where the bundle has the one at a path, reached through mappings only. */
+function replaces(override: unknown, path: Path): boolean {
+  let value = override;
   for (const part of path) {
     if (value === undefined || value === null || Array.isArray(value)) return false;
     // A plain value where the bundle has a mapping or a list: the CLI stops there with its own
@@ -89,6 +98,26 @@ function replacedByTarget(target: unknown, path: Path): boolean {
     value = typeof part === "string" && hasOwnKey(value, part) ? value[part] : undefined;
   }
   return value !== undefined && value !== null && typeof value !== "object";
+}
+
+/**
+ * Whether a target's own item replaces the value at a path in a list the CLI merges by name, such
+ * as `resources.jobs.nightly.tasks[0].pipeline_task.pipeline_id`. Names are compared with their
+ * variables filled in, as the CLI does.
+ */
+function replacedInItem(bundle: ParsedBundleConfig, target: string, path: Path): boolean {
+  const [section, type, , list, index, ...inItem] = path;
+  const joining = section === "resources" && typeof index === "number" ? joinedList(String(type), String(list)) : undefined;
+  if (!joining) return false;
+  const filler = new VariableFiller(bundle, target);
+  const idOf = (item: Record<string, unknown>) => {
+    const name = item[joining.name];
+    return itemId({ [joining.name]: typeof name === "string" ? filler.text(name) : name }, joining);
+  };
+  const item = valueAtPath(bundle, path.slice(0, 5)).value;
+  const items = valueAtPath(own(bundle.targets, target), path.slice(0, 4)).value;
+  return isRecord(item) && Array.isArray(items) &&
+    items.some((other) => isRecord(other) && (joining.replace === true || replaces(other, inItem)) && idOf(other) === idOf(item));
 }
 
 /** Every string under a value, with its path. */
@@ -162,11 +191,13 @@ export interface ReachedSetting {
 }
 
 /**
- * Every text the CLI fills variables in, that at least one target deploys as it is written.
+ * Every text with a reference in it that at least one target has as it is written.
  *
  * @param target The target picked; none in the structural preview.
+ * @param when `"variables"`: as the CLI fills in `${var.*}`, with a target's list items only added
+ *   to the bundle's. `"deploy"`: as it deploys, with the items of one name merged.
  */
-export function* settingsReached(cliOutput: ParsedBundleConfig, target: string | undefined): Generator<ReachedSetting> {
+export function* settingsReached(cliOutput: ParsedBundleConfig, target: string | undefined, when: "variables" | "deploy"): Generator<ReachedSetting> {
   const bundleTargets = target ? {} : isRecord(cliOutput.targets) ? cliOutput.targets : {};
   const names = Object.keys(bundleTargets);
   function* read(config: unknown, prefix: Path, among: (string | undefined)[], everywhere: number): Generator<ReachedSetting> {
@@ -178,7 +209,8 @@ export function* settingsReached(cliOutput: ParsedBundleConfig, target: string |
     for (const { path, text } of stringsIn(config, prefix, skip)) {
       if (!text.includes("{")) continue;
       const local = path.slice(prefix.length);
-      const reaching = inTarget ? among : among.filter((name) => name === undefined || !replacedByTarget(own(bundleTargets, name), local));
+      const reaching = inTarget ? among : among.filter((name) => name === undefined ||
+        !(replacedByTarget(own(bundleTargets, name), local) || (when === "deploy" && replacedInItem(cliOutput, name, local))));
       if (reaching.length > 0) yield { path, text, local, inTarget, reaching, everywhere };
     }
   }
@@ -214,7 +246,7 @@ export function findUnresolvedSettingVariables(
     return [{ name, missing }];
   });
 
-  for (const { path, text, local, inTarget, reaching, everywhere } of settingsReached(cliOutput, target)) {
+  for (const { path, text, local, inTarget, reaching, everywhere } of settingsReached(cliOutput, target, "variables")) {
     if (!text.includes("${var")) continue;
     // A task's own references are checked with the task, except where only a target writes them.
     const checkedWithTask = !inTarget && local[0] === "resources" && local[1] === "jobs" && local[3] === "tasks";

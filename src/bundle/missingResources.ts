@@ -9,6 +9,8 @@
  *   was removed from the bundle.
  * - A type that doesn't exist fails the same way: `${resources.pipeline.sales.id}`.
  * - In a variable's value it fails only when a resource uses the variable.
+ * - Deploy reads it after a target's tasks, parameters and clusters are merged into the bundle's by
+ *   name, so one that the target replaces there doesn't fail (`bundle plan`, v1.34.0, 2026-12-31, #1453).
  */
 import type { SourceFile } from "./jobStructure.js";
 import type { ParsedBundleConfig } from "./graph/bundleGraph.js";
@@ -85,7 +87,7 @@ export function findMissingResourceReferences(cliOutput: ParsedBundleConfig, fil
     groupsOf(name).some((groups) => isRecord(own(groups, type)) && hasOwnKey(own(groups, type) as Record<string, unknown>, key));
 
   const found = new Map<string, MissingResourceReference>();
-  for (const setting of settingsReached(cliOutput, target)) {
+  for (const setting of settingsReached(cliOutput, target, "deploy")) {
     const { path, text, local, reaching, everywhere } = setting;
     if (local[0] !== "resources" || local.length < 4 || !text.includes("${resources.")) continue;
     for (const name of new Set(variableReferences(text))) {

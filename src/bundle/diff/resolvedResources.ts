@@ -33,8 +33,15 @@ export const ITEM_NAMES = ["task_key", "job_cluster_key", "environment_key", "la
 const IDENTITY = new RegExp(String.raw`(?:^|\.)(?:task_key|job_cluster_key|environment_key)$|\.\[\]\.(?:${ITEM_NAMES.join("|")})$`);
 const asIdentity = (value: unknown, setting: string): unknown => ((typeof value === "number" || typeof value === "boolean") && IDENTITY.test(setting) ? String(value) : value);
 
+interface JoinedList {
+  /** The field that names an item. */
+  name: string;
+  /** The target's item replaces the bundle's whole, instead of being merged into it. */
+  replace?: true;
+}
+
 /** How the CLI joins the list items a target repeats, by resource type and list. Any other list only grows. */
-const JOINED_LISTS: Readonly<Record<string, Readonly<Record<string, { name: string; replace?: true }>>>> = {
+const JOINED_LISTS: Readonly<Record<string, Readonly<Record<string, JoinedList>>>> = {
   jobs: { tasks: { name: "task_key" }, job_clusters: { name: "job_cluster_key" }, parameters: { name: "name" } },
   pipelines: { clusters: { name: "label" } },
   apps: { resources: { name: "name", replace: true } },
@@ -83,18 +90,23 @@ export function withOverride(base: unknown, override: unknown): unknown {
 /** A name as text. A variable can put a block where a name belongs, and a block here has no text of its own. */
 const nameText = (value: unknown) => (typeof value === "object" && value !== null ? JSON.stringify(value) : String(value ?? ""));
 
+/** How the CLI joins a list of a resource: `tasks` of `jobs` by `task_key`. Nothing for a list that only grows. */
+export const joinedList = (type: string, list: string): JoinedList | undefined => own(own(JOINED_LISTS, type) ?? {}, list);
+
+/** What the CLI tells an item of a joined list apart by. A pipeline cluster without a label is the default one, and labels ignore case. */
+export const itemId = (item: Record<string, unknown>, { name }: JoinedList): string =>
+  name === "label" ? nameText(item.label || "default").toLowerCase() : nameText(item[name]);
+
 function joinItems(type: string, body: Body): void {
-  for (const [list, { name, replace }] of Object.entries(own(JOINED_LISTS, type) ?? {})) {
+  for (const [list, joining] of Object.entries(own(JOINED_LISTS, type) ?? {})) {
     const items = body[list];
     if (!Array.isArray(items) || !items.every(isRecord)) continue;
     const joined = new Map<string, Record<string, unknown>>();
     for (const item of items) {
-      // A pipeline cluster without a label is the default one, and labels ignore case.
-      const isLabel = name === "label";
-      const entry = isLabel && !item.label ? { ...item, label: "default" } : item;
-      const id = isLabel ? nameText(entry.label).toLowerCase() : nameText(entry[name]);
+      const entry = joining.name === "label" && !item.label ? { ...item, label: "default" } : item;
+      const id = itemId(entry, joining);
       const earlier = joined.get(id);
-      joined.set(id, earlier && !replace ? (withOverride(earlier, entry) as Record<string, unknown>) : entry);
+      joined.set(id, earlier && !joining.replace ? (withOverride(earlier, entry) as Record<string, unknown>) : entry);
     }
     // A privilege granted twice to one principal counts once.
     const once = (item: Record<string, unknown>) => (Array.isArray(item.privileges) ? { ...item, privileges: [...new Set(item.privileges)] } : item);
