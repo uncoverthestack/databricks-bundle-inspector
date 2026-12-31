@@ -70,7 +70,7 @@ import {
   type UploadSyncLimitation,
 } from "../syncRules.js";
 import { resourcePathField } from "../resourcePathChecks.js";
-import { localizeBundleRootPaths, localizeWorkspacePaths, substituted, type SourceDocument } from "../workspacePaths.js";
+import { localizeBundleRootPaths, localizeWorkspacePaths, substituted, type MissingUpload, type SourceDocument } from "../workspacePaths.js";
 import {
   findClusterSecretReferences,
   matchSecretScope,
@@ -497,6 +497,8 @@ export interface BundleGraph {
   /** What `sync.paths` uploads when it is only part of the bundle root (absolute paths). */
   syncPathFolders?: string[];
   uploadSyncLocation?: { file: string; line?: number };
+  /** Paths under the folder deploy uploads to that no file is there for, by the path as the CLI gives it (#1465). */
+  missingUploads?: Record<string, MissingUpload>;
   /** Where each `sync.exclude` pattern in {@link effectiveSync} is written, by the pattern as the CLI reads it. */
   syncExcludeOrigins?: Record<string, SyncPatternOrigin[]>;
   /**
@@ -1500,14 +1502,16 @@ async function buildBundleGraph(
     const file = resourceSourceMap.get(`${group}.${key}`);
     return file ? dirname(file) : bundleRoot!;
   };
-  // Real-target paths, read back as the YAML has them: uploaded paths first, then paths the
-  // CLI left relative to the bundle root because one of them failed its check.
+  const missingUploads = new Map<string, MissingUpload>();
+  // Real-target paths, read back as the YAML has them: paths the CLI left relative to the
+  // bundle root because one of them failed its check, then uploaded paths.
   const localizedBundle = bundleRoot
-    ? localizeBundleRootPaths(
-        localizeWorkspacePaths(cliOutput, sourceIndex.sourceDocuments, dirOf),
+    ? localizeWorkspacePaths(
+        localizeBundleRootPaths(cliOutput, sourceIndex.sourceDocuments, dirOf, bundleRoot),
         sourceIndex.sourceDocuments,
         dirOf,
         bundleRoot,
+        missingUploads,
       )
     : cliOutput;
 
@@ -1857,6 +1861,8 @@ async function buildBundleGraph(
         uploadSyncLimitation,
       )
     : undefined;
+  // A file the build writes isn't there yet.
+  const missing = [...missingUploads].filter(([, { file }]) => !mayBeBuilt(file, outputs));
   const canCheckUploads = !uploadRules.needsTarget && !uploadSyncLimitation &&
     (syncPathFolders !== undefined || syncsFromBundleRoot(bundleRoot ?? "", uploadRules.sync));
   const projectExclusion = bundleRoot && canCheckUploads
@@ -1909,6 +1915,7 @@ async function buildBundleGraph(
     ...(uploadSyncLimitation ? { uploadSyncLimitation } : {}),
     ...(syncPathFolders ? { syncPathFolders } : {}),
     ...(uploadSyncLocation ? { uploadSyncLocation } : {}),
+    ...(missing.length > 0 ? { missingUploads: Object.fromEntries(missing) } : {}),
     ...(outputs ? { buildOutputs: outputs } : {}),
     ...(wheelArtifactChecks.length ? { wheelArtifactChecks } : {}),
     ...(bundleRoot && canCheckUploads

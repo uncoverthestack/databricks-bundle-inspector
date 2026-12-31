@@ -3,8 +3,8 @@
  * code the inspector didn't read. Worked out from the checked graph: each task's files and what
  * reading them found.
  *
- * Anything a finding already says is left out: a path set by a variable (`path_not_checked`)
- * and a file that failed to read (`file_scan_failed`).
+ * Anything a finding already says is left out: a path set by a variable (`path_not_checked`), a file
+ * that isn't in the upload (`missing_file`) and one that failed to read (`file_scan_failed`).
  *
  * Shared by the copied reviews (in the webview, so no Node modules here), the full report and
  * the command-line tool.
@@ -83,6 +83,7 @@ function forTask(graph: BundleGraph, task: BundleGraphNode, data: TaskNodeData, 
       items.push({ reason: "code_in_git", text: `Code from the job's Git repository isn't read: ${ref.path} (task ${key}).`, ...at });
       continue;
     }
+    if (graph.missingUploads?.[ref.path]) continue;
     if (isRemotePath(ref.path)) {
       items.push({ reason: "code_in_workspace", text: `Code outside the bundle isn't read: ${ref.path} (task ${key}).`, ...at });
       continue;

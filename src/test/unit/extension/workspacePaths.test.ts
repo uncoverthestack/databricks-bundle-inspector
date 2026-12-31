@@ -3,9 +3,10 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
-import { localizeBundleRootPaths, localizeWorkspacePaths, type SourceDocument } from "../../../bundle/workspacePaths.js";
+import { localizeBundleRootPaths, localizeWorkspacePaths, type MissingUpload, type SourceDocument } from "../../../bundle/workspacePaths.js";
 import { enrichGraphWithFileContent } from "../../../bundle/graph/enrichGraph.js";
 import { buildInspectorIssues } from "../../../bundle/issues.js";
+import { notCheckedIn } from "../../../bundle/notChecked.js";
 
 // Shapes follow real `bundle validate -o json` output for a fully resolved target (CLI
 // 1.21.0, checked against a workspace): local paths become paths under
@@ -107,7 +108,7 @@ describe("localizeWorkspacePaths: normal cases", () => {
       inner: `${FILES}/src/inner`, pnb: `${FILES}/pipelines/nb`, pfile: `${FILES}/pipelines/p1.py`, glob: `${FILES}/pipelines/glob/**`,
     });
 
-    const out = localizeWorkspacePaths(output(cli, { workspace: { file_path: FILES } }), writtenInResources(written), dirOf);
+    const out = localizeWorkspacePaths(output(cli, { workspace: { file_path: FILES } }), writtenInResources(written), dirOf, bundleRoot);
 
     expect((out as any).resources).toEqual(written.resources);
   });
@@ -116,7 +117,7 @@ describe("localizeWorkspacePaths: normal cases", () => {
   // (live, CLI 1.27.0). Mapped back, the pipeline check finds the folder has no files.
   test("a pipeline glob whose folder doesn't exist is mapped back too", () => {
     const pipeline = (include: string) => ({ resources: { pipelines: { p: { libraries: [{ glob: { include } }] } } } });
-    const out = localizeWorkspacePaths(output(pipeline(`${FILES}/resources/src/dlt/**`)), writtenInResources(pipeline("src/dlt/**")), dirOf) as any;
+    const out = localizeWorkspacePaths(output(pipeline(`${FILES}/resources/src/dlt/**`)), writtenInResources(pipeline("src/dlt/**")), dirOf, bundleRoot) as any;
     expect(out.resources.pipelines.p.libraries[0].glob.include).toBe("./src/dlt/**");
   });
 
@@ -127,6 +128,7 @@ describe("localizeWorkspacePaths: normal cases", () => {
       output(pipelines(root, `${FILES}/etl/transformations/**`)),
       writtenInResources(pipelines("../etl", "../etl/transformations/**")),
       dirOf,
+      bundleRoot,
     ) as any).resources.pipelines.p.root_path;
     expect(rootOf(`${FILES}/etl`)).toBe("../etl");
     expect(rootOf("/Workspace/Shared/etl")).toBe("/Workspace/Shared/etl");
@@ -149,27 +151,27 @@ describe("localizeWorkspacePaths: normal cases", () => {
 
   test("a resource defined in the bundle folder gets ./ paths", () => {
     const sources = [{ file: path.join(bundleRoot, "databricks.yml"), doc: job([notebookTask("t", "./src/nb.py")]) }];
-    const out = localizeWorkspacePaths(output(job([notebookTask("t", `${FILES}/src/nb`)])), sources, () => bundleRoot);
+    const out = localizeWorkspacePaths(output(job([notebookTask("t", `${FILES}/src/nb`)])), sources, () => bundleRoot, bundleRoot);
     expect(notebookPathOf(out)).toBe("./src/nb.py");
   });
 
   test("leaves other values alone, such as a parameter that names a workspace file", () => {
     const cli = job([{ ...notebookTask("t", `${FILES}/src/nb`), notebook_task: { notebook_path: `${FILES}/src/nb`, base_parameters: { conf: `${FILES}/conf.yml` } } }]);
-    const out = localizeWorkspacePaths(output(cli), writtenInResources(job([notebookTask("t", "../src/nb.py")])), dirOf) as any;
+    const out = localizeWorkspacePaths(output(cli), writtenInResources(job([notebookTask("t", "../src/nb.py")])), dirOf, bundleRoot) as any;
     expect(out.resources.jobs.j.tasks[0].notebook_task.base_parameters.conf).toBe(`${FILES}/conf.yml`);
   });
 
   test("leaves the structural preview and partial runs alone (no rewritten paths)", () => {
     const preview = output(job([notebookTask("t", "../src/nb.py")]));
-    expect(localizeWorkspacePaths(preview, writtenInResources(job([notebookTask("t", "../src/nb.py")])), dirOf)).toBe(preview);
+    expect(localizeWorkspacePaths(preview, writtenInResources(job([notebookTask("t", "../src/nb.py")])), dirOf, bundleRoot)).toBe(preview);
     const templated = output(job([notebookTask("t", "../src/nb.py")]), { workspace: { file_path: "${workspace.root_path}/files" } });
-    expect(localizeWorkspacePaths(templated, [], dirOf)).toBe(templated);
+    expect(localizeWorkspacePaths(templated, [], dirOf, bundleRoot)).toBe(templated);
   });
 
   test("does not change the CLI output it was given", () => {
     const cli = output(job([notebookTask("t", `${FILES}/src/nb`)]));
     const before = JSON.stringify(cli);
-    localizeWorkspacePaths(cli, writtenInResources(job([notebookTask("t", "../src/nb.py")])), dirOf);
+    localizeWorkspacePaths(cli, writtenInResources(job([notebookTask("t", "../src/nb.py")])), dirOf, bundleRoot);
     expect(JSON.stringify(cli)).toBe(before);
   });
 });
@@ -180,6 +182,7 @@ describe("localizeWorkspacePaths: where the files were uploaded from", () => {
       output(job([notebookTask("t", `${FILES}/proj/src/nb`)])),
       writtenInResources(job([notebookTask("t", "../src/nb.py")])),
       dirOf,
+      bundleRoot,
     );
     expect(notebookPathOf(out)).toBe("../src/nb.py");
   });
@@ -191,6 +194,7 @@ describe("localizeWorkspacePaths: where the files were uploaded from", () => {
       output(job([notebookTask("t", `${FILES}/proj/src/nb`)])),
       writtenInResources(job([notebookTask("t", "../src/nb.py")])),
       dirOf,
+      bundleRoot,
     );
     expect(path.resolve(resourcesDir, notebookPathOf(out))).toBe(path.join(bundleRoot, "src", "nb.py"));
   });
@@ -199,20 +203,63 @@ describe("localizeWorkspacePaths: where the files were uploaded from", () => {
     await touch("x/b.py", "# Databricks notebook source\n");
     const cli = output(job([notebookTask("a", `${FILES}/src/nb`), notebookTask("b", `${FILES}/proj/x/b`)]));
     const written = writtenInResources(job([notebookTask("a", "../src/nb.py"), notebookTask("b", "../x/b.py")]));
-    expect(localizeWorkspacePaths(cli, written, dirOf)).toBe(cli);
+    expect(localizeWorkspacePaths(cli, written, dirOf, bundleRoot)).toBe(cli);
   });
 
-  test("no anchor (every path is a workspace substitution) maps nothing", () => {
-    const cli = output(job([notebookTask("t", `${FILES}/src/nb.py`)]));
-    const written = writtenInResources(job([notebookTask("t", "${workspace.file_path}/src/nb.py")]));
-    expect(localizeWorkspacePaths(cli, written, dirOf)).toBe(cli);
+  // Every path is a workspace substitution, so none shows where the files come from (#1465).
+  // CLI v0.299.2, v1.17.0 and v1.34.0, 2026-12-31.
+  describe("with no anchor, from the folder sync.paths leads to (#1465)", () => {
+    const from = (rest: string, sync?: unknown) => {
+      const missing = new Map<string, MissingUpload>();
+      const cli = output(job([notebookTask("t", `${FILES}/${rest}`)]));
+      const written: SourceDocument[] = [
+        ...writtenInResources(job([notebookTask("t", `\${workspace.file_path}/${rest}`)])),
+        ...(sync ? [{ file: path.join(bundleRoot, "databricks.yml"), doc: { sync } }] : []),
+      ];
+      const out = localizeWorkspacePaths(cli, written, dirOf, bundleRoot, missing);
+      return { path: out === cli ? "as the CLI gave it" : notebookPathOf(out), missing: [...missing.values()] };
+    };
+
+    test("the bundle folder, with and without the extension", () => {
+      expect(from("src/nb.py")).toEqual({ path: "../src/nb.py", missing: [] });
+      expect(from("src/nb")).toEqual({ path: "../src/nb.py", missing: [] });
+    });
+
+    test("the folder above, when sync.paths reaches there", async () => {
+      await touch("../common/shared.py", "# Databricks notebook source\n");
+      const sync = { paths: [".", "../common"] };
+      expect(from("proj/src/nb", sync)).toEqual({ path: "../src/nb.py", missing: [] });
+      expect(from("common/shared", sync)).toEqual({ path: "../../common/shared.py", missing: [] });
+      expect(from("src/nb", sync)).toEqual({
+        path: "as the CLI gave it",
+        missing: [{ shown: "${workspace.file_path}/src/nb", file: path.join(parent, "src", "nb") }],
+      });
+    });
+
+    test("near miss (missing_file): two files it could be, a folder, and a path out of the upload folder are left alone", async () => {
+      await touch("src/two.py", "# Databricks notebook source\n");
+      await touch("src/two.sql", "-- Databricks notebook source\n");
+      await touch("../outside.py", "# Databricks notebook source\n");
+      for (const rest of ["src/two", "src", "../outside", "src/../../outside.py", "../gone"]) {
+        expect([rest, from(rest)]).toEqual([rest, { path: "as the CLI gave it", missing: [] }]);
+      }
+      expect(from("src/../src/nb").path).toBe("../src/nb.py");
+    });
+
+    test("a missing file isn't reported when a path as written shows another upload folder than sync.paths", () => {
+      const missing = new Map<string, MissingUpload>();
+      const cli = output(job([notebookTask("a", `${FILES}/proj/src/nb`), notebookTask("b", `${FILES}/gone`)]));
+      const written = writtenInResources(job([notebookTask("a", "../src/nb.py"), notebookTask("b", "${workspace.file_path}/gone")]));
+      expect(notebookPathOf(localizeWorkspacePaths(cli, written, dirOf, bundleRoot, missing))).toBe("../src/nb.py");
+      expect(missing.size).toBe(0);
+    });
   });
 
   test("one literal path anchors the others, including a workspace substitution", async () => {
     await touch("src/b.py", "# Databricks notebook source\n");
     const cli = output(job([notebookTask("a", `${FILES}/src/nb`), notebookTask("b", `${FILES}/src/b.py`)]));
     const written = writtenInResources(job([notebookTask("a", "../src/nb.py"), notebookTask("b", "${workspace.file_path}/src/b.py")]));
-    const out = localizeWorkspacePaths(cli, written, dirOf);
+    const out = localizeWorkspacePaths(cli, written, dirOf, bundleRoot);
     expect([notebookPathOf(out, 0), notebookPathOf(out, 1)]).toEqual(["../src/nb.py", "../src/b.py"]);
   });
 });
@@ -220,7 +267,7 @@ describe("localizeWorkspacePaths: where the files were uploaded from", () => {
 describe("localizeWorkspacePaths: how a path was written", () => {
   test("a variable, filled in from the CLI's final value", () => {
     const cli = output(job([notebookTask("t", `${FILES}/src/nb`)]), { variables: { nb_dir: { value: "../src" } } });
-    const out = localizeWorkspacePaths(cli, writtenInResources(job([notebookTask("t", "${var.nb_dir}/nb.py")])), dirOf);
+    const out = localizeWorkspacePaths(cli, writtenInResources(job([notebookTask("t", "${var.nb_dir}/nb.py")])), dirOf, bundleRoot);
     expect(notebookPathOf(out)).toBe("../src/nb.py");
   });
 
@@ -230,6 +277,7 @@ describe("localizeWorkspacePaths: how a path was written", () => {
       output(job([notebookTask("t", `${FILES}/src/dev/nb`)])),
       writtenInResources(job([notebookTask("t", "../src/${bundle.target}/nb.py")])),
       dirOf,
+      bundleRoot,
     );
     expect(notebookPathOf(out)).toBe("../src/dev/nb.py");
   });
@@ -239,7 +287,7 @@ describe("localizeWorkspacePaths: how a path was written", () => {
     const sources: SourceDocument[] = [
       { file: path.join(bundleRoot, "databricks.yml"), doc: { ...job([notebookTask("t", "./src/nb.py")]), targets: { dev: job([notebookTask("t", "./src/b.py")]) } } },
     ];
-    const out = localizeWorkspacePaths(output(job([notebookTask("t", `${FILES}/src/b`)])), sources, () => bundleRoot);
+    const out = localizeWorkspacePaths(output(job([notebookTask("t", `${FILES}/src/b`)])), sources, () => bundleRoot, bundleRoot);
     expect(notebookPathOf(out)).toBe("./src/b.py");
   });
 
@@ -249,6 +297,7 @@ describe("localizeWorkspacePaths: how a path was written", () => {
       output(job([notebookTask("t", `${FILES}/src/nb`)])),
       writtenInResources(job([notebookTask("t", "../src/nb.sql")])),
       dirOf,
+      bundleRoot,
     );
     expect(notebookPathOf(out)).toBe("../src/nb.sql");
   });
@@ -258,7 +307,7 @@ describe("localizeWorkspacePaths: how a path was written", () => {
     await touch("src/other.sql", "-- Databricks notebook source\n");
     const cli = output(job([notebookTask("a", `${FILES}/src/nb`), notebookTask("b", `${FILES}/src/other`)]));
     const written = writtenInResources(job([notebookTask("a", "../src/nb.py"), notebookTask("b", "${workspace.file_path}/src/other")]));
-    const out = localizeWorkspacePaths(cli, written, dirOf);
+    const out = localizeWorkspacePaths(cli, written, dirOf, bundleRoot);
     expect([notebookPathOf(out, 0), notebookPathOf(out, 1)]).toEqual(["../src/nb.py", `${FILES}/src/other`]);
   });
 
@@ -266,7 +315,7 @@ describe("localizeWorkspacePaths: how a path was written", () => {
     await touch("dbt_project.yml");
     const dbt = (dir: string) => job([{ task_key: "dbt", dbt_task: { project_directory: dir } }]);
     const sources = [{ file: path.join(bundleRoot, "databricks.yml"), doc: dbt(".") }];
-    const out = localizeWorkspacePaths(output(dbt(FILES)), sources, () => bundleRoot) as any;
+    const out = localizeWorkspacePaths(output(dbt(FILES)), sources, () => bundleRoot, bundleRoot) as any;
     expect(out.resources.jobs.j.tasks[0].dbt_task.project_directory).toBe(".");
   });
 });
@@ -276,7 +325,7 @@ describe("localizeWorkspacePaths: immutable sync mode (#344)", () => {
 
   test.each(["${workspace.snapshot_path}/files", "${workspace.snapshot_path}/src/files"])("legacy resource prefix %s with an unchanged workspace.file_path", (prefix) => {
     const cli = output(job([notebookTask("t", `${prefix}/src/nb`)]), { experimental: { immutable_folder: true } });
-    const out = localizeWorkspacePaths(cli, writtenInResources(job([notebookTask("t", "../src/nb.py")])), dirOf);
+    const out = localizeWorkspacePaths(cli, writtenInResources(job([notebookTask("t", "../src/nb.py")])), dirOf, bundleRoot);
     expect(notebookPathOf(out)).toBe("../src/nb.py");
   });
 
@@ -285,6 +334,7 @@ describe("localizeWorkspacePaths: immutable sync mode (#344)", () => {
       immutable(job([notebookTask("t", `${SNAPSHOT_FILES}/proj/src/nb`)])),
       writtenInResources(job([notebookTask("t", "../src/nb.py")])),
       dirOf,
+      bundleRoot,
     );
     expect(notebookPathOf(out)).toBe("../src/nb.py");
   });
@@ -295,7 +345,7 @@ describe("localizeWorkspacePaths: immutable sync mode (#344)", () => {
       "${resources.internal_immutable_snapshots.other.full_path}/files",
     ]) {
       const cli = output(job([notebookTask("t", `${filePath}/src/nb`)]), { workspace: { file_path: filePath } });
-      expect(localizeWorkspacePaths(cli, writtenInResources(job([notebookTask("t", "../src/nb.py")])), dirOf)).toBe(cli);
+      expect(localizeWorkspacePaths(cli, writtenInResources(job([notebookTask("t", "../src/nb.py")])), dirOf, bundleRoot)).toBe(cli);
     }
   });
 
@@ -390,10 +440,63 @@ describe("localizeBundleRootPaths", () => {
       { whl: "../dist/a.whl" },
       // Written from the bundle root in resources/job.yml: kept pointing where the CLI reads it.
       { jar: "./dist/wrong.jar" },
-      // Not written anywhere for this task: left as the CLI gave it.
-      { whl: "other/c.whl" },
+      // Not written for this task, so a variable holds it: counted from the bundle root, as the CLI does (#1464).
+      { whl: "../other/c.whl" },
       { pypi: { package: "x" } },
     ]);
+  });
+
+  // What validate prints and which files `bundle plan` finds: CLI v0.299.2, v1.17.0 and v1.34.0, 2026-12-31.
+  describe("libraries when sync.paths reaches above the bundle, or a variable holds them (#1464)", () => {
+    const task = (libraries: unknown, notebook?: string) => ({ task_key: "t", ...(notebook ? { notebook_task: { notebook_path: notebook } } : {}), libraries });
+    const mapped = (reported: unknown, written: unknown, sync?: unknown, notebook: [string, string] | [] = []) => {
+      const sources: SourceDocument[] = [
+        ...writtenInResources(job([task(written, notebook[1])])),
+        ...(sync ? [{ file: path.join(bundleRoot, "databricks.yml"), doc: { sync } }] : []),
+      ];
+      return (localizeBundleRootPaths(rootOutput(job([task(reported, notebook[0])])), sources, dirOf, bundleRoot) as any).resources.jobs.j.tasks[0].libraries;
+    };
+    const ABOVE = { paths: [".", "../common"] };
+
+    test("a library of the bundle, and one in the other folder", () => {
+      expect(mapped([{ whl: "proj/dist/a.whl" }, { jar: "common/b.jar" }], [{ whl: "../dist/a.whl" }, { jar: "../../common/b.jar" }], ABOVE)).toEqual([
+        { whl: "../dist/a.whl" },
+        { jar: "../../common/b.jar" },
+      ]);
+    });
+
+    test("another path failed, so the CLI still counts them from the bundle folder", () => {
+      expect(mapped([{ whl: "dist/a.whl" }], [{ whl: "../dist/a.whl" }], ABOVE, ["src/gone.py", "../src/gone.py"])).toEqual([{ whl: "../dist/a.whl" }]);
+      expect(mapped([{ whl: "dist/a.whl" }], "${var.libs}", ABOVE, ["src/gone.py", "../src/gone.py"])).toEqual([{ whl: "../dist/a.whl" }]);
+    });
+
+    test("held in a variable: where the file is, or else where deploy looks for it", async () => {
+      expect(mapped([{ whl: "dist/a.whl" }], "${var.libs}")).toEqual([{ whl: "../dist/a.whl" }]);
+      expect(mapped([{ whl: "proj/dist/a.whl" }], "${var.libs}", ABOVE)).toEqual([{ whl: "../dist/a.whl" }]);
+      await touch("dist/a.whl");
+      expect(mapped([{ whl: "dist/a.whl[extra]" }], "${var.libs}")).toEqual([{ whl: "../dist/a.whl[extra]" }]);
+    });
+
+    test("near miss (missing_library): a library that isn't counted from a folder here stays as it is", () => {
+      const elsewhere = [{ whl: "/Workspace/Shared/a.whl" }, { whl: "/Volumes/a/b/c/a.whl" }, { whl: "dbfs:/libs/a.whl" }, { jar: "s3://bucket/a.jar" }, { whl: "${var.unset}/a.whl" }];
+      expect(mapped(elsewhere, "${var.libs}")).toEqual(elsewhere);
+      expect(mapped(elsewhere, elsewhere, ABOVE)).toEqual(elsewhere);
+    });
+  });
+
+  test("a task list or pipeline sources held in a variable are counted from the bundle root (#1464)", () => {
+    const reported = {
+      resources: {
+        jobs: { j: { tasks: [notebookTask("nb", "src/nb.py")] }, git: { git_source: { git_branch: "main" }, tasks: [notebookTask("nb", "src/nb.py")] } },
+        pipelines: { p: { libraries: [{ file: { path: "src/a.sql" } }] } },
+      },
+    };
+    const written = { resources: { jobs: { j: { tasks: "${var.tasks}" }, git: { git_source: { git_branch: "main" }, tasks: "${var.tasks}" } }, pipelines: { p: { libraries: "${var.sources}" } } } };
+    const { jobs, pipelines } = (localizeBundleRootPaths(rootOutput(reported), writtenInResources(written), dirOf, bundleRoot) as any).resources;
+    expect(jobs.j.tasks[0].notebook_task.notebook_path).toBe("../src/nb.py");
+    expect(pipelines.p.libraries[0].file.path).toBe("../src/a.sql");
+    // Those are files in the Git repository.
+    expect(jobs.git.tasks[0].notebook_task.notebook_path).toBe("src/nb.py");
   });
 
   // With one missing file, the paths written in these ways were left counted from the bundle
@@ -506,5 +609,51 @@ describe("localizeBundleRootPaths", () => {
     expect(issues.map((issue) => [issue.kind, issue.title])).toEqual([
       ["notebook_missing_extension", 'Notebook "../src/etl" may not be found. Did you mean "../src/etl.py"?'],
     ]);
+  });
+});
+
+describe("a path from ${workspace.file_path}, end to end (#1465)", () => {
+  /** What is found for a target, from the bundle's YAML and what the CLI prints for it. */
+  async function check(yaml: string, resources: unknown) {
+    await writeFile(path.join(bundleRoot, "databricks.yml"), `bundle:\n  name: demo\n${yaml}`);
+    const cli = output(resources);
+    const graph = await enrichGraphWithFileContent(await extractBundleGraph(cli, bundleRoot));
+    const findings = buildInspectorIssues(graph, cli, [], bundleRoot, "dev").map(({ kind, severity, title }) => [kind, severity, title]);
+    return { findings, notes: notCheckedIn(graph).map(({ text }) => text) };
+  }
+  const jobYaml = (notebook: string) => `resources:\n  jobs:\n    j:\n      tasks:\n        - task_key: t\n          notebook_task:\n            notebook_path: ${notebook}\n`;
+  const pipelineYaml = (file: string) => `resources:\n  pipelines:\n    p:\n      libraries:\n        - file:\n            path: ${file}\n`;
+  const pipeline = (file: string) => ({ resources: { pipelines: { p: { libraries: [{ file: { path: file } }] } } } });
+
+  test("the file is read, so its checks run", async () => {
+    await touch("src/nb.py", '# Databricks notebook source\nday = dbutils.widgets.get("day")\n');
+    const { findings, notes } = await check(jobYaml("${workspace.file_path}/src/nb"), job([notebookTask("t", `${FILES}/src/nb`)]));
+    expect(findings).toEqual([["widget_not_set", "warning", expect.stringContaining('"day"')]]);
+    expect(notes).toEqual([]);
+  });
+
+  test("no such file: a warning, without the user's name, and no note as well", async () => {
+    const { findings, notes } = await check(jobYaml("${workspace.file_path}/src/gone"), job([notebookTask("t", `${FILES}/src/gone`)]));
+    expect(findings).toEqual([["missing_file", "warning", "No file in the bundle is uploaded to ${workspace.file_path}/src/gone, so the run may fail."]]);
+    expect(notes).toEqual([]);
+  });
+
+  test("a pipeline source", async () => {
+    await touch("src/a.sql", "CREATE OR REFRESH MATERIALIZED VIEW a AS SELECT 1 AS id\n");
+    expect((await check(pipelineYaml("${workspace.file_path}/src/a.sql"), pipeline(`${FILES}/src/a.sql`))).findings).toEqual([]);
+    expect((await check(pipelineYaml("${workspace.file_path}/src/gone.sql"), pipeline(`${FILES}/src/gone.sql`))).findings).toEqual([
+      ["missing_pipeline_source", "warning", "No file in the bundle is uploaded to ${workspace.file_path}/src/gone.sql, so the run may fail."],
+    ]);
+  });
+
+  test("near miss (missing_file): a file that the build may write", async () => {
+    const yaml = `experimental:\n  scripts:\n    prebuild: make notebooks\n${jobYaml("${workspace.file_path}/src/gone")}`;
+    expect((await check(yaml, { ...job([notebookTask("t", `${FILES}/src/gone`)]), experimental: { scripts: { prebuild: "make notebooks" } } })).findings).toEqual([]);
+  });
+
+  test("near miss (missing_file): another folder of the workspace", async () => {
+    const { findings, notes } = await check(jobYaml("/Workspace/Shared/gone"), job([notebookTask("t", "/Workspace/Shared/gone")]));
+    expect(findings).toEqual([]);
+    expect(notes).toEqual(["Code outside the bundle isn't read: /Workspace/Shared/gone (task t)."]);
   });
 });

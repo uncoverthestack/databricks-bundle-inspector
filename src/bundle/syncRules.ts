@@ -239,6 +239,47 @@ function collectRawSyncPaths(
   return false;
 }
 
+/** Every `sync.paths` entry as written, with the folder it is counted from, and whether any file sets the list. */
+function writtenSyncPaths(
+  sourceDocuments: readonly SourceDocument[],
+  target: string | undefined,
+): { entries: Array<{ dir: string; entry: string }>; defined: boolean } {
+  // The CLI joins every file's `sync.paths`, then adds the target's after them: a target's list
+  // doesn't replace the root's (`MergeTargetOverrides` merges `sync`, and lists are joined).
+  const entries: Array<{ dir: string; entry: string }> = [];
+  let defined = false;
+  for (const { file, doc } of sourceDocuments) {
+    const rawPaths = (doc as { sync?: { paths?: unknown } } | null)?.sync?.paths;
+    if (collectRawSyncPaths(rawPaths, dirname(file), entries)) defined = true;
+  }
+  if (target) {
+    for (const { file, doc } of sourceDocuments) {
+      const targets = (doc as { targets?: Record<string, { sync?: { paths?: unknown } } | null> } | null)?.targets;
+      const rawPaths = targets && Object.hasOwn(targets, target) ? targets[target]?.sync?.paths : undefined;
+      if (collectRawSyncPaths(rawPaths, dirname(file), entries)) defined = true;
+    }
+  }
+  return { entries, defined };
+}
+
+/**
+ * The folder deploy uploads from: the bundle folder, or the closest folder above it that also holds
+ * every `sync.paths` entry. The CLI picks it before it fills variables in, so an entry such as
+ * `${var.shared}` counts as a folder with that name, wherever the variable leads
+ * (`sync_infer_root.go`; seen with validate on CLI v0.299.2 and v1.34.0, 2026-12-31).
+ */
+export function uploadRoot(bundleRoot: string, sourceDocuments: readonly SourceDocument[], target: string): string {
+  const start = resolve(bundleRoot);
+  let root = start;
+  for (const { dir, entry } of writtenSyncPaths(sourceDocuments, target).entries) {
+    const path = resolve(dir, entry);
+    let folder = start;
+    while (path !== folder && !isInside(path, folder) && dirname(folder) !== folder) folder = dirname(folder);
+    if (folder.length < root.length) root = folder;
+  }
+  return root;
+}
+
 /**
  * Inspects effective `sync.paths` for the active target (or base config in structural preview),
  * resolving entries relative to each defining YAML file's directory (#639).
@@ -285,21 +326,7 @@ function readSyncPaths(
       ? rawTarget
       : undefined;
 
-  // The CLI joins every file's `sync.paths`, then adds the target's after them: a target's list
-  // doesn't replace the root's (`MergeTargetOverrides` merges `sync`, and lists are joined).
-  const entries: Array<{ dir: string; entry: string }> = [];
-  let sourceDefinesPaths = false;
-  for (const { file, doc } of sourceDocuments) {
-    const rawPaths = (doc as { sync?: { paths?: unknown } } | null)?.sync?.paths;
-    if (collectRawSyncPaths(rawPaths, dirname(file), entries)) sourceDefinesPaths = true;
-  }
-  if (target) {
-    for (const { file, doc } of sourceDocuments) {
-      const targets = (doc as { targets?: Record<string, { sync?: { paths?: unknown } } | null> } | null)?.targets;
-      const rawPaths = targets && Object.hasOwn(targets, target) ? targets[target]?.sync?.paths : undefined;
-      if (collectRawSyncPaths(rawPaths, dirname(file), entries)) sourceDefinesPaths = true;
-    }
-  }
+  const { entries, defined: sourceDefinesPaths } = writtenSyncPaths(sourceDocuments, target);
   // No YAML file at hand (the files weren't read): the parsed root `sync.paths`, from the root.
   // Not with a target: validate prints the paths from the sync root, which may be above the
   // bundle root (live, CLI v1.30.0: [".", "../shared"] printed as ["bundle", "shared"]).

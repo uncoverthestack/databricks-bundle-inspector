@@ -2,9 +2,10 @@ import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { CLI_NOTEBOOK_EXTENSIONS } from "./notebookFiles.js";
-import { isLocalDependency, requirementsFile } from "./localLibraries.js";
+import { isLocalDependency, localLibrary, requirementsFile, withoutWheelExtras } from "./localLibraries.js";
 import { BUNDLE_PROBE_TARGET } from "./validateBundle.js";
 import { own } from "./ownKeys.js";
+import { uploadRoot } from "./syncRules.js";
 import { splitVariableReference, valueAtPath } from "./targetResolution.js";
 
 /**
@@ -18,8 +19,9 @@ import { splitVariableReference, valueAtPath } from "./targetResolution.js";
  * doesn't say which, and neither its `sync.paths` nor `bundle.git.bundle_root_path` can
  * tell. So the sync root comes from an anchor: a path as written in the bundle's YAML,
  * resolved against the file it is written in (as the CLI does), compared with what the CLI
- * made of the same field. If no anchor is found, anchors disagree, or any rewritten path
- * is missing under the sync root, nothing is mapped and the paths stay as the CLI gave them.
+ * made of the same field. With no anchor, as when every path is written from
+ * `${workspace.file_path}`, it is the folder `sync.paths` leads to ({@link uploadRoot}). If anchors
+ * disagree, nothing is mapped and the paths stay as the CLI gave them.
  */
 
 type PathKind = "notebook" | "file" | "directory" | "glob";
@@ -231,8 +233,12 @@ function rootFromAnchor(written: string, dir: string, rest: string, kind: PathKi
   return parts.slice(0, parts.length - tail.length).join(path.sep) || path.sep;
 }
 
+/** Whether a path under the upload folder stays there: `${workspace.file_path}/../x` isn't one of the uploaded files. */
+const staysInside = (rest: string) => !/^\.\.(?:\/|$)/.test(path.posix.normalize(rest));
+
 /** The local file or folder a rewritten path points at under `root`, if it exists. */
 function localTarget(root: string, rest: string, kind: PathKind): string | undefined {
+  if (!staysInside(rest)) return undefined;
   const exact = path.join(root, ...rest.split("/"));
   const isDir = (p: string) => existsSync(p) && statSync(p).isDirectory();
   const isFile = (p: string) => existsSync(p) && statSync(p).isFile();
@@ -257,6 +263,31 @@ function localTarget(root: string, rest: string, kind: PathKind): string | undef
   }
 }
 
+/** Where a file under the upload folder would be, when nothing is there: no such file, nor a notebook of that name. */
+function missingTarget(root: string, rest: string, kind: PathKind): string | undefined {
+  if ((kind !== "file" && kind !== "notebook") || rest === "" || !staysInside(rest)) return undefined;
+  const exact = path.join(root, ...rest.split("/"));
+  return ["", ...(kind === "notebook" ? CLI_NOTEBOOK_EXTENSIONS : [])].some((extension) => existsSync(exact + extension)) ? undefined : exact;
+}
+
+/** Counted from a folder here: not a workspace path, a URI such as `dbfs:/x`, or a value that isn't filled in. */
+const isRelativePath = (value: string) =>
+  !value.startsWith("/") && !path.isAbsolute(value) && !value.includes("${") && !/^[a-z][a-z0-9+.-]*:/i.test(value);
+
+/** A local file as a YAML file in `folder` would name it: `./src/a.py`, `../src/a.py`. */
+function writtenFrom(folder: string, file: string): string {
+  const relative = path.relative(folder, file).split(path.sep).join("/") || ".";
+  return relative.startsWith(".") ? relative : `./${relative}`;
+}
+
+/** A path under the folder deploy uploads to, with no file to upload there. */
+export interface MissingUpload {
+  /** `${workspace.file_path}/src/etl`, without the user's name that the full path has. */
+  shown: string;
+  /** Where the file would be. */
+  file: string;
+}
+
 /**
  * Returns the CLI output with rewritten workspace paths mapped back to local paths,
  * relative to each resource's YAML folder as in the structural preview. Returns the
@@ -264,11 +295,17 @@ function localTarget(root: string, rest: string, kind: PathKind): string | undef
  *
  * @param sources The bundle's YAML files as written, for the anchors.
  * @param dirOf The folder of the YAML file that defines a resource.
+ * @param bundleRoot The folder of `databricks.yml`.
+ * @param missing Gets each path under the upload folder that has no local file, by the path as the
+ *   CLI gives it. The CLI checks only the paths it rewrites itself, so one written from
+ *   `${workspace.file_path}` passes deploy and fails in the run.
  */
 export function localizeWorkspacePaths(
   config: ParsedBundleConfig,
   sources: SourceDocument[],
   dirOf: (group: string, key: string) => string,
+  bundleRoot: string,
+  missing?: Map<string, MissingUpload>,
 ): ParsedBundleConfig {
   const output = record(config);
   const filePath = record(output?.workspace)?.file_path;
@@ -314,19 +351,23 @@ export function localizeWorkspacePaths(
       writtenFiles.set(slot.id, files);
     }
   }
-  if (roots.size !== 1) return config;
-  const [root] = [...roots];
+  const uploadedFrom = typeof target === "string" ? uploadRoot(bundleRoot, sources, target) : undefined;
+  const root = [...roots][0] ?? uploadedFrom;
+  if (roots.size > 1 || root === undefined) return config;
 
   // Each path is mapped on its own: one that can't be matched to exactly one local file
   // stays as the CLI gave it, so its checks are skipped rather than run on a guess.
   let mapped = false;
   for (const slot of rewritten.values()) {
     const written = [...(writtenFiles.get(slot.id) ?? [])].filter((f) => existsSync(f));
-    const local = written.length === 1 ? written[0] : localTarget(root!, rest(slot), slot.kind);
-    if (!local) continue;
+    const local = written.length === 1 ? written[0] : localTarget(root, rest(slot), slot.kind);
+    if (!local) {
+      const wanted = root === uploadedFrom ? missingTarget(root, rest(slot), slot.kind) : undefined;
+      if (wanted) missing?.set(slot.holder[slot.key] as string, { shown: `\${workspace.file_path}/${rest(slot)}`, file: wanted });
+      continue;
+    }
     const [group, key] = slot.id.split(".");
-    const relative = path.relative(dirOf(group!, key!), local).split(path.sep).join("/") || ".";
-    slot.holder[slot.key] = relative.startsWith(".") ? relative : `./${relative}`;
+    slot.holder[slot.key] = writtenFrom(dirOf(group!, key!), local);
     mapped = true;
   }
   // The CLI rewrites a requirements flag's path too, but it is not a wheel library
@@ -341,10 +382,9 @@ export function localizeWorkspacePaths(
         const file = typeof dependency === "string" ? requirementsFile(dependency) : undefined;
         const folder = file && baseFor(file);
         if (!file || !folder) return;
-        const local = localTarget(root!, file.slice(folder.length + 1), "file");
+        const local = localTarget(root, file.slice(folder.length + 1), "file");
         if (!local) return;
-        const relative = path.relative(dirOf("jobs", jobKey), local).split(path.sep).join("/");
-        dependencies[index] = `-r ${relative.startsWith(".") ? relative : `./${relative}`}`;
+        dependencies[index] = `-r ${writtenFrom(dirOf("jobs", jobKey), local)}`;
         mapped = true;
       });
     }
@@ -365,6 +405,12 @@ export function localizeWorkspacePaths(
  * A path is only mapped when the CLI's value, read from the bundle root, and the value
  * written in the YAML, read from its own file, name the same file. So the file never
  * changes, only the folder its path is counted from. Anything else stays as the CLI gave it.
+ * The exception is a path no YAML file writes in its place, because a complex variable holds the
+ * task or the list it is in: the CLI's value, read from the bundle root, is all there is.
+ *
+ * Library files come from the bundle root only while the CLI stopped at another path. Once every path
+ * passed, they come from the folder deploy uploads from, which `sync.paths` can put above the
+ * bundle ({@link uploadRoot}). Deploy then looks for them there (`expand_glob_references.go`).
  *
  * An unresolved variable stops the CLI before it rewrites any path, so each one is still as
  * written, counted from its own file. {@link dirOf} knows no file for a resource that only a
@@ -385,8 +431,28 @@ export function localizeBundleRootPaths(
   const slots = new Map(slotsIn(record(copy)?.resources).map((slot) => [slot.id, slot]));
   const target = record(output?.bundle)?.target;
   const keyOf: KeyOf = (key) => substituted(key, output) ?? key;
+  const isRealTarget = typeof target === "string" && target !== BUNDLE_PROBE_TARGET;
+  /** The paths the CLI left counted from a folder here. It leaves those of a job with a `git_source` as written. */
+  const relativeSlots = [...slots.values()].filter((slot) => {
+    const [group, key] = slot.id.split(".");
+    return isRelativePath(slot.holder[slot.key] as string) &&
+      !(group === "jobs" && record(record(record(record(copy)?.resources)?.jobs)?.[key!])?.git_source);
+  });
   let mapped = false;
-  for (const { file, anchor } of writtenSlots(sources, target, keyOf)) {
+  const written = writtenSlots(sources, target, keyOf);
+  if (isRealTarget) {
+    const inPlace = new Set(written.map(({ anchor }) => anchor.id));
+    for (const slot of relativeSlots) {
+      if (inPlace.has(slot.id)) continue;
+      const [group, key] = slot.id.split(".");
+      const folder = dirOf(group!, key!);
+      const local = path.resolve(bundleRoot, slot.holder[slot.key] as string);
+      if (path.resolve(folder, slot.holder[slot.key] as string) === local) continue;
+      slot.holder[slot.key] = writtenFrom(folder, local);
+      mapped = true;
+    }
+  }
+  for (const { file, anchor } of written) {
     const slot = slots.get(anchor.id);
     const value = slot && substituted(anchor.holder[anchor.key] as string, output);
     const reported = slot?.holder[slot.key] as string | undefined;
@@ -396,8 +462,7 @@ export function localizeBundleRootPaths(
     const [group, key] = slot.id.split(".");
     const folder = dirOf(group!, key!);
     if (reported === value ? path.resolve(folder, reported) === local : path.resolve(bundleRoot, reported) !== local) continue;
-    const relative = path.relative(folder, local).split(path.sep).join("/") || ".";
-    slot.holder[slot.key] = relative.startsWith(".") ? relative : `./${relative}`;
+    slot.holder[slot.key] = writtenFrom(folder, local);
     mapped = true;
   }
 
@@ -406,17 +471,19 @@ export function localizeBundleRootPaths(
   // job's own, so a library is found by its task and the file it names, not by its position.
   // The structural preview gives them as written: mapping them there could turn a path
   // written from the bundle root into a right one when the same task also names that file.
-  if (typeof target !== "string" || target === BUNDLE_PROBE_TARGET) return mapped ? copy : config;
+  if (!isRealTarget) return mapped ? copy : config;
+  const uploadedFrom = uploadRoot(bundleRoot, sources, target);
+  // A path left relative means that the CLI stopped before it counted the libraries from there.
+  const folders = relativeSlots.length > 0 ? [bundleRoot, uploadedFrom] : [uploadedFrom, bundleRoot];
   const writtenLibraries = new Map<string, Set<string>>();
   /** The file each library names, by its task and the path as written. */
   const libraryAsWritten = new Map<string, string>();
   for (const { file, doc } of sources) {
     const d = record(doc);
-    const written = [
+    for (const anchor of [
       ...librarySlotsIn(d?.resources, keyOf),
-      ...(typeof target === "string" ? librarySlotsIn(record(record(record(d?.targets)?.[target]))?.resources, keyOf) : []),
-    ];
-    for (const anchor of written) {
+      ...librarySlotsIn(record(record(record(d?.targets)?.[target]))?.resources, keyOf),
+    ]) {
       const value = substituted(anchor.holder[anchor.key] as string, output);
       if (!value || path.isAbsolute(value)) continue;
       const files = writtenLibraries.get(anchor.task) ?? new Set<string>();
@@ -428,14 +495,17 @@ export function localizeBundleRootPaths(
   }
   for (const slot of librarySlotsIn(record(copy)?.resources)) {
     const reported = slot.holder[slot.key] as string;
-    if (path.isAbsolute(reported) || reported.includes("${")) continue;
-    const fromRoot = path.resolve(bundleRoot, reported);
-    const local = writtenLibraries.get(slot.task)?.has(fromRoot) ? fromRoot : libraryAsWritten.get(`${slot.task}\0${reported}`);
+    if (!isRelativePath(reported)) continue;
+    const places = folders.map((folder) => path.resolve(folder, reported));
+    const local = places.find((place) => writtenLibraries.get(slot.task)?.has(place)) ??
+      libraryAsWritten.get(`${slot.task}\0${reported}`) ??
+      // Held in a complex variable, so no task writes it.
+      places.find((_, index) => localLibrary(withoutWheelExtras(reported), folders[index]!).exists) ??
+      places[0]!;
     const [, key] = slot.task.split(".");
     const folder = dirOf("jobs", key!);
-    if (local === undefined || path.resolve(folder, reported) === local) continue;
-    const relative = path.relative(folder, local).split(path.sep).join("/") || ".";
-    const value = relative.startsWith(".") ? relative : `./${relative}`;
+    if (path.resolve(folder, reported) === local) continue;
+    const value = writtenFrom(folder, local);
     if (value === reported) continue;
     slot.holder[slot.key] = value;
     mapped = true;

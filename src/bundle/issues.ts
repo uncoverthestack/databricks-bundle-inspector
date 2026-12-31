@@ -77,6 +77,16 @@ function usesVariable(rawPath: string): boolean {
 export const PICK_TARGET_IN_GRAPH = "Pick a target in the graph to check it.";
 export const CHECK_WITH_TARGET_CLI = "Use --target to check it.";
 
+/** Deploy passes, as the CLI checks only relative paths, and the run then finds no file there (#1465). */
+function missingUploadIssue(graph: BundleGraph, value: string): Pick<InspectorIssue, "severity" | "title" | "fixHint"> | undefined {
+  const missing = graph.missingUploads?.[value];
+  return missing && {
+    severity: "warning",
+    title: `No file in the bundle is uploaded to ${missing.shown}, so the run may fail.`,
+    fixHint: "Point it at a file in the bundle, or add the file. Deploy checks a relative path, such as ../src/etl.py, but not one that starts with ${workspace.file_path}.",
+  };
+}
+
 function pathNotCheckedIssue(
   rawPath: string,
   targetName: string | null | undefined,
@@ -1138,6 +1148,20 @@ function buildInspectorIssuesIndexed(
         continue;
       }
 
+      const missingUpload = ref.source === "GIT" ? undefined : missingUploadIssue(graph, ref.path);
+      if (missingUpload) {
+        issues.push({
+          id: `missing-file:${task.id}:${ref.yamlPath}:${ref.path}`,
+          kind: "missing_file",
+          ...missingUpload,
+          taskId: task.id,
+          taskName: task.displayName,
+          yamlPath: ref.yamlPath,
+          ...issueLocation(ref.sourceFile || sourceFileForTask(task), ref.sourceLine || undefined, ref.sourceColumn),
+        });
+        continue;
+      }
+
       const excluded = parentJobHasGitSource(graph, task) ? undefined : taskUploadIssue(task, ref, syncExclusionOf, bundleRoot);
       if (excluded) {
         issues.push(excluded);
@@ -1252,6 +1276,18 @@ function buildInspectorIssuesIndexed(
             ref.sourceLine || undefined,
             ref.sourceColumn,
           ),
+          resourceId: pipeline.id,
+          yamlPath: `${pipeline.id}.${ref.yamlPath}`,
+          ...issueLocation(ref.sourceFile, ref.sourceLine || undefined, ref.sourceColumn),
+        });
+        continue;
+      }
+      const missingUpload = missingUploadIssue(graph, ref.path);
+      if (missingUpload) {
+        issues.push({
+          id: `missing-pipeline-source:${pipeline.id}:${ref.yamlPath}`,
+          kind: "missing_pipeline_source",
+          ...missingUpload,
           resourceId: pipeline.id,
           yamlPath: `${pipeline.id}.${ref.yamlPath}`,
           ...issueLocation(ref.sourceFile, ref.sourceLine || undefined, ref.sourceColumn),
