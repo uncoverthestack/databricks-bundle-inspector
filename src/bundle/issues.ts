@@ -578,7 +578,7 @@ function widgetParameterIssues(
     // as unset (#767). Parameters the notebook never reads are still checked below.
     for (const read of usage.hasDynamicCreates ? [] : usage.reads) {
       // getArgument(name, default) returns the default when the widget isn't set.
-      // Reads guarded by try/except fallbacks or getAll() membership checks also handle unset widgets.
+      // Reads in a try with an except, or after a getAll() membership check, may handle unset widgets.
       if (read.withDefault || read.guarded || passed.has(read.name) || reported.has(read.name)) continue;
       if (defaults.has(read.name) && !read.beforeCreate) continue;
       reported.add(read.name);

@@ -290,65 +290,26 @@ describe("try/except fallbacks and getAll() guards (Item 3)", () => {
     ]);
   });
 
-  test("Py4J handlers catch a missing widget, alone, dotted or in a tuple; others don't", async () => {
-    const guard = (header: string, body = '    v = "dev"') =>
-      ["try:", '    v = dbutils.widgets.get("w")', header, body, ""].join("\n");
-    const cases: Array<[string, boolean]> = [
-      [guard("except Py4JJavaError:"), true],
-      [guard("except Py4JError as err:"), true],
-      [guard("except py4j.protocol.Py4JJavaError:"), true],
-      [guard("except (Py4JJavaError, AnalysisException):"), true],
-      [guard("except (\n    ValueError,\n    Py4JJavaError,\n) as err:"), true],
-      [guard("except:"), true],
-      [guard("except AnalysisException:"), false],
-      [guard("except (AnalysisException,):"), false],
-      [guard("except (ValueError, KeyError):"), false],
-      [guard("except* Exception:"), false],
+  test("any except guards a read in its try, whatever it catches and does (#1454)", async () => {
+    const handlers = [
+      "except:\n    v = 1",
+      "except Exception:  # not passed in dev\n    v = 1",
+      "except Exception:\n    # not passed in dev\n    v = 1",
+      "except (  # either\n    ValueError,\n    KeyError,\n) as err:\n    v = 1",
+      "except py4j.protocol.Py4JJavaError as err:\n    v = 1",
+      "except KeyError:\n    v = 1",
+      "except* Exception:\n    v = 1",
+      "except Exception:\n    raise",
+      "except KeyError:\n    raise\nfinally:\n    print(1)",
     ];
-    for (const [source, guarded] of cases) {
-      const [call] = (await pythonFacts(source)).calls;
-      expect([source, call?.guarded === true]).toEqual([source, guarded]);
+    for (const handler of handlers) {
+      const [call] = (await pythonFacts(`try:\n    v = dbutils.widgets.get("w")\n${handler}\n`)).calls;
+      expect([handler, call?.guarded]).toEqual([handler, true]);
     }
   });
 
-  test("a raise under a condition leaves a fallback; one that always runs doesn't", async () => {
-    const handler = (...lines: string[]) =>
-      ["try:", '    v = dbutils.widgets.get("w")', "except Exception as e:", ...lines.map((line) => `    ${line}`), ""].join("\n");
-    const cases: Array<[string, boolean]> = [
-      [handler('if "x" in str(e):', "    raise", 'v = "dev"'), true],
-      [handler("if strict:", "    raise", "else:", '    v = "dev"'), true],
-      [handler("if True:", "    raise"), false],
-      [handler("if (True):", "    log(e)", "    raise"), false],
-      [handler("if strict:", "    raise", "else:", "    raise ValueError()"), false],
-      [handler("if a:", "    raise", "elif b:", '    v = "dev"', "else:", "    raise"), true],
-      [handler("log(e)", "raise"), false],
-    ];
-    for (const [source, guarded] of cases) {
-      const [call] = (await pythonFacts(source)).calls;
-      expect([source, call?.guarded === true]).toEqual([source, guarded]);
-    }
-  });
-
-  test("an Exception name the file binds itself is not the builtin", async () => {
+  test("controls: reads in a try with only a finally, in its except, else or finally, or in a deferred def are not guarded", async () => {
     const facts = await pythonFacts([
-      "class Exception(ValueError):",
-      "    pass",
-      "try:",
-      '    v = dbutils.widgets.get("w")',
-      "except Exception:",
-      '    v = "dev"',
-      "",
-    ].join("\n"));
-    expect(facts.calls.find((call) => call.method === "get")?.guarded).toBeUndefined();
-  });
-
-  test("controls: try/except ending in raise, try/finally, reads inside except, or deferred def are not guarded", async () => {
-    const facts = await pythonFacts([
-      "try:",
-      '    a = dbutils.widgets.get("reraised")',
-      "except Exception as err:",
-      "    print(err)",
-      "    raise",
       "try:",
       '    b = dbutils.widgets.get("finally_only")',
       "finally:",
@@ -357,6 +318,10 @@ describe("try/except fallbacks and getAll() guards (Item 3)", () => {
       "    pass",
       "except Exception:",
       '    c = dbutils.widgets.get("in_except")',
+      "else:",
+      '    d = dbutils.widgets.get("in_else")',
+      "finally:",
+      '    e = dbutils.widgets.get("in_finally")',
       "try:",
       "    def f():",
       '        return dbutils.widgets.get("in_def")',
@@ -365,13 +330,14 @@ describe("try/except fallbacks and getAll() guards (Item 3)", () => {
       "",
     ].join("\n"));
 
+    expect(facts.calls).toHaveLength(5);
     for (const call of facts.calls) {
       expect(call.guarded).toBeUndefined();
       expect("guarded" in call).toBe(false);
     }
   });
 
-  test("contextlib.suppress with a catching exception guards reads in its body (#1001)", async () => {
+  test("contextlib.suppress guards reads in its body, whatever it names (#1001, #1454)", async () => {
     const facts = await pythonFacts([
       "import contextlib",
       "import contextlib as cl",
@@ -386,7 +352,7 @@ describe("try/except fallbacks and getAll() guards (Item 3)", () => {
       "with open('f') as f, quiet(Exception):",
       '    d = dbutils.widgets.get("second_item")',
       "with suppress(ValueError):",
-      '    e = dbutils.widgets.get("wrong_type")',
+      '    e = dbutils.widgets.get("other_type")',
       "with suppress():",
       '    f = dbutils.widgets.get("nothing")',
       "with contextlib.suppress(Exception):",
@@ -402,8 +368,8 @@ describe("try/except fallbacks and getAll() guards (Item 3)", () => {
       ["alias_tuple", true],
       ["from_import", true],
       ["second_item", true],
-      ["wrong_type", undefined],
-      ["nothing", undefined],
+      ["other_type", true],
+      ["nothing", true],
       ["after", undefined],
       ["in_def", undefined],
     ]);
@@ -438,14 +404,14 @@ describe("try/except fallbacks and getAll() guards (Item 3)", () => {
       "with contextlib.suppress((ValueError, Exception)):",
       '    c = dbutils.widgets.get("tuple")',
       "with contextlib.suppress((ValueError, KeyError)):",
-      '    d = dbutils.widgets.get("tuple_no_catch")',
+      '    d = dbutils.widgets.get("tuple_of_others")',
       "",
     ].join("\n"));
     expect(facts.calls.map((c) => [c.args[0]?.value, c.guarded])).toEqual([
       ["as_target", true],
       ["brackets", true],
       ["tuple", true],
-      ["tuple_no_catch", undefined],
+      ["tuple_of_others", true],
     ]);
   });
 
@@ -462,7 +428,7 @@ describe("try/except fallbacks and getAll() guards (Item 3)", () => {
     ["one unguarded call", "try:\n    a = read_limit()\nexcept Exception:\n    pass\nb = read_limit()\n"],
     ["never called", ""],
     ["passed around", "try:\n    a = read_limit()\nexcept Exception:\n    pass\nhandlers = [read_limit]\n"],
-    ["an except that doesn't catch it", "try:\n    a = read_limit()\nexcept ValueError:\n    pass\n"],
+    ["a try with only a finally", "try:\n    a = read_limit()\nfinally:\n    pass\n"],
     ["a call in the except handler", "try:\n    x = 1\nexcept Exception:\n    a = read_limit()\n"],
     ["a call through an unguarded outer function", "def outer():\n    return read_limit()\na = outer()\n"],
     ["a name rebound later", "try:\n    a = read_limit()\nexcept Exception:\n    pass\nread_limit = None\n"],
@@ -642,16 +608,5 @@ describe("widget guard evidence", () => {
       '    value = dbutils.widgets.get("env")',
     ].join("\n"));
     expect(facts.calls.find((call) => call.method === "get")?.guarded).toBe(true);
-  });
-
-  test("a shadowed Exception name is not proof of a broad fallback", async () => {
-    const facts = await pythonFacts([
-      "Exception = ValueError",
-      "try:",
-      '    value = dbutils.widgets.get("env")',
-      "except Exception:",
-      '    value = "dev"',
-    ].join("\n"));
-    expect(facts.calls.find((call) => call.method === "get")?.guarded).toBeUndefined();
   });
 });

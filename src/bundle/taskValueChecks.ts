@@ -152,9 +152,9 @@ export function taskValueIssues(graph: BundleGraph): InspectorIssue[] {
       const reads: Array<{
         taskKey: string;
         key: string | null;
-        /** A missing key doesn't fail the run: the read has a default, or an `except` catches it. */
+        /** A missing key may not fail the run: the read has a default, or is in a `try` that has an `except`. */
         hasFallback?: boolean;
-        /** An `except` also catches a task that isn't in the job; a default isn't known to (#1372). */
+        /** An `except` may also catch a task that isn't in the job; a default isn't known to (#1372). */
         guarded?: true;
         file?: string;
         line?: number;
