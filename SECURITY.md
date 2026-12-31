@@ -17,12 +17,17 @@ Only the latest release on the VS Code Marketplace and Open VSX receives fixes.
 
 ## What the extension does and does not do
 
-- It reads the files in the folder you open and runs one external program, the Databricks CLI
-  you installed (`databricks bundle validate`), with fixed arguments.
+- It reads the files in the folder you open. It also reads files outside that folder that your
+  bundle points to, such as a notebook in a shared `../common` folder, the local files such code
+  imports or runs, and the `.gitignore` files above the bundle in the same Git repository.
+- It runs the Databricks CLI you installed (`databricks bundle validate`), with fixed arguments.
 - To find that CLI, it may also run `databricks --version` on each `databricks` file on your
   `PATH`, and on the one the Databricks extension ships. On Windows only, when the CLI isn't
   found, it runs `%SystemRoot%\System32\reg.exe query` to read (never change) your stored
   `Path`, so a CLI installed after VS Code started is found without a restart.
+- For Bundle Changes it also runs Git, to read the older version of your bundle. Git downloads
+  nothing, and starts no program that the repository's settings name. A copy of that version goes
+  in the system temp folder and is removed afterwards.
 - It does not run code from your bundle, such as notebooks or build commands. The Databricks
   CLI itself can run code while it loads a bundle (shell commands under `experimental.scripts`,
   Python under the `python` section), so the extension starts it with
@@ -35,6 +40,8 @@ Only the latest release on the VS Code Marketplace and Open VSX receives fixes.
   system temp folder instead. A test checks that the bundle folder is unchanged after a check.
   Where other users share the temp folder (`/tmp` on Linux), that folder is created for your
   user only, and one another user made or a link is never used: a new private folder is.
+  The one exception to writing nothing is Git's own `.git/index` file: for Bundle Changes, Git may
+  update its list of unchanged files there, as it does when you run `git diff` yourself.
 - Usage telemetry never includes paths, names or file contents, and can be turned off.
   See the [README](README.md#telemetry).
 
@@ -45,7 +52,7 @@ Databricks Bundle Inspector leaves Databricks sign-in and credentials to the off
 The extension:
 
 - Does not open or parse the Databricks config file (`~/.databrickscfg`, or the file
-  `DATABRICKS_CONFIG_FILE` names) or OAuth token caches.
+  `DATABRICKS_CONFIG_FILE` names) or OAuth token caches to sign in or to find your profiles.
 - Does not request, store or send Databricks access tokens, refresh tokens or client secrets.
 - Finds your profiles with the CLI's `databricks auth profiles` command only, and keeps each
   profile's name, host and sign-in type. It never asks the CLI about a single profile, as that

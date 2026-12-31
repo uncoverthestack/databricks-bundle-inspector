@@ -203,7 +203,7 @@ Put `# dabi-ignore` (`-- dabi-ignore` in SQL) on the line of a finding you accep
 ## Safety
 
 - It runs the Databricks CLI, and only `databricks bundle validate`. `changes` also runs Git, to read the older version. Nothing is deployed, planned or run. It sets `DATABRICKS_BUNDLE_RESTRICTED_CODE_EXECUTION`, so the CLI doesn't run scripts or Python a bundle asks it to run.
-- It writes nothing into your bundle folders. `changes` puts a copy of the older version in the system's temporary folder and removes it afterwards.
+- It writes nothing into your bundle folders. `changes` puts a copy of the older version in the system's temporary folder and removes it afterwards, and Git may update its own `.git/index` file, as `git diff` does.
 - No telemetry, and no network calls of its own. Only with `--target` does the Databricks CLI contact your workspace.
 - Names and messages from a bundle are printed as text: never a link, a mention or a GitHub workflow command.
 - The `changes` report never shows the value of a `secrets` resource or of a variable marked `sensitive`, only that it changed.
