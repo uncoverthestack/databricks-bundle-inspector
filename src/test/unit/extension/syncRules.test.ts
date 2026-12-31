@@ -2,7 +2,7 @@ import { describe, test, expect, beforeAll, afterAll } from "@jest/globals";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { bundleSyncPathFolders, bundleSyncRules, createSyncExclusion, createSyncFilter, inspectBundleSyncPaths, syncExcludeOrigins } from "../../../bundle/syncRules.js";
+import { bundleSyncPathFolders, bundleSyncRules, createSyncExclusion, createSyncFilter, inspectBundleSyncPaths, syncExcludeOrigins, uploadRoot } from "../../../bundle/syncRules.js";
 import type { ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 
 let bundleRoot: string;
@@ -228,6 +228,40 @@ describe("bundleSyncRules: a sync section with a value of the wrong kind, read a
   test("a correct section reads as before, from the folder of its file", () => {
     expect(rules({ exclude: ["../src/*"], include: ["a/"], paths: [".."] }, path.join("resources", "sync.yml"))).toEqual({ include: ["resources/a"], exclude: ["src/*"], paths: [path.resolve(bundleRoot)] });
     expect(rules(["*.tmp"])).toEqual({ include: [], exclude: [] });
+  });
+});
+
+// `sync.paths` as validate prints it, CLI v0.299.2 and v1.34.0, 2026-12-31 (#1464).
+describe("uploadRoot: the folder deploy uploads from", () => {
+  // Worked out from the YAML alone, so the folders needn't exist.
+  const bundle = path.resolve("/work/team/sales");
+  const above = path.dirname(bundle);
+  const root = (...docs: [string, unknown][]) => uploadRoot(bundle, docs.map(([file, doc]) => ({ file: path.join(bundle, file), doc })), "dev");
+  const paths = (...entries: string[]) => ({ sync: { paths: entries } });
+
+  test("the bundle folder, unless an entry is outside it", () => {
+    expect(root()).toBe(bundle);
+    expect(root(["databricks.yml", paths("src", "./lib")])).toBe(bundle);
+    expect(root(["databricks.yml", paths(".", "../common")])).toBe(above);
+    expect(root(["databricks.yml", paths("../common/lib")])).toBe(above);
+    expect(root(["databricks.yml", paths("..")])).toBe(above);
+    expect(root(["databricks.yml", paths("../../common", "../lib")])).toBe(path.dirname(above));
+  });
+
+  test("an entry counts from its own file, and only the chosen target's are added", () => {
+    expect(root(["resources/sync.yml", paths("../src")])).toBe(bundle);
+    expect(root(["resources/sync.yml", paths("../../common")])).toBe(above);
+    expect(root(["databricks.yml", { ...paths("."), targets: { dev: paths("../common") } }])).toBe(above);
+    expect(root(["databricks.yml", { ...paths("."), targets: { prod: paths("../common") } }])).toBe(bundle);
+  });
+
+  test("an entry from a variable counts as a folder of that name, as the CLI fills it in later", () => {
+    expect(root(["databricks.yml", paths(".", "${var.shared}")])).toBe(bundle);
+    expect(root(["databricks.yml", paths(".", "../${var.shared}")])).toBe(above);
+  });
+
+  test("a folder whose name starts like the bundle's isn't inside it", () => {
+    expect(root(["databricks.yml", paths("../sales-common")])).toBe(above);
   });
 });
 

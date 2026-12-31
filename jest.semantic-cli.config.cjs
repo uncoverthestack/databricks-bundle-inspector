@@ -42,6 +42,7 @@ module.exports = {
     "<rootDir>/src/test/integration/cli.integration.test.ts",
     "<rootDir>/src/test/integration/liveTestedBundles.integration.test.ts",
     "<rootDir>/src/test/integration/nearMisses.integration.test.ts",
+    "<rootDir>/src/test/integration/uploadFolder.integration.test.ts",
     "<rootDir>/src/test/integration/perfBundle.integration.test.ts",
     "<rootDir>/src/test/integration/bundleDiffGit.integration.test.ts",
     "<rootDir>/src/test/integration/cliChanges.integration.test.ts",
