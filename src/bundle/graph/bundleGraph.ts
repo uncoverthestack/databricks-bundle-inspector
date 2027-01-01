@@ -54,6 +54,7 @@ import { findUnfilledReferences, type UnfilledReference } from "../referenceBrac
 import { findMissingResourceReferences, type MissingResourceReference } from "../missingResources.js";
 import { findRejectedSettings, resourcesWithJudgedName, type RejectedSetting } from "../rejectedSettings.js";
 import { findScheduleProblems } from "../scheduleChecks.js";
+import { findResourceNameProblems, type ResourceNameFinding } from "../namesInResource.js";
 import { findLakebaseEndpointProblems, type LakebaseEndpointFinding } from "../lakebaseEndpointChecks.js";
 import { checkAlertEmptyResults, type AlertEmptyResultFinding } from "../alertEmptyResultChecks.js";
 import { checkedParts } from "../checkedParts.js";
@@ -474,6 +475,8 @@ export interface BundleGraph {
   rejectedSettings?: RejectedSetting[];
   /** Lakebase endpoints deploy may refuse (#1251), for the issue list. */
   lakebaseEndpointFindings?: LakebaseEndpointFinding[];
+  /** Names a resource uses that its own list doesn't have (#1525), for the issue list. */
+  resourceNameFindings?: ResourceNameFinding[];
   /** Alerts deploy refuses for their empty result (#1250), for the issue list. */
   alertEmptyResultFindings?: AlertEmptyResultFinding[];
   /** Variable references outside tasks that name no declared variable (#229), for the issue list. */
@@ -2008,6 +2011,7 @@ async function buildBundleGraph(
     targetCheckFindings: findTargetCheckProblems(cliOutput, sourceFiles, options.cliVersion),
     resourceKeyFindings: findResourceKeyProblems(cliOutput, sourceFiles, options.cliVersion),
     rejectedSettings: [...findRejectedSettings(cliOutput, sourceFiles, mergedTarget), ...findScheduleProblems(cliOutput, sourceFiles, mergedTarget)],
+    resourceNameFindings: findResourceNameProblems(parsedBundle, sourceFiles, mergedTarget),
     lakebaseEndpointFindings: findLakebaseEndpointProblems(cliOutput, sourceFiles, mergedTarget),
     alertEmptyResultFindings: alertEmptyResults.findings,
     unresolvedSettingVariables: findUnresolvedSettingVariables(cliOutput, sourceFiles, activeTarget, options.cliVersion),

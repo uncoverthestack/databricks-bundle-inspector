@@ -1,0 +1,34 @@
+{
+  "check": "unknown_environment_variables_key",
+  "issue": 1525,
+  "mistake": "A task's `environment_variables_key` is misspelled",
+  "happens": "\"no entry with that key is defined in the job's 'environment_variables'\"",
+  "note": "Live, Databricks CLI v1.34.0, 2027-01-01, 2 runs: validate passes, deploy is refused (400 INVALID_PARAMETER_VALUE). The same in a for-each loop's task. With the right key it deploys and the run has the variable.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "no entry with that key is defined"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "broken_in_loop": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "no entry with that key is defined"
+    },
+    "working_in_loop": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  },
+  "tested": {
+    "cli": "1.34.0",
+    "date": "2027-01-01",
+    "runs": 2
+  }
+}
