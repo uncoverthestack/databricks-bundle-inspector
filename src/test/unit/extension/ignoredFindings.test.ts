@@ -6,6 +6,7 @@ import type { BundleGraph, ParsedBundleConfig } from "../../../bundle/graph/bund
 import { applyIgnoreComments, canBeIgnored, type IgnoreContext } from "../../../bundle/ignoredFindings.js";
 import { inspectorFindings, inspectorFindingsAt } from "../../../bundle/inspectBundle.js";
 import type { InspectorIssue, InspectorIssueKind } from "../../../bundle/issues.js";
+import { signedOutConfig } from "../../signedOutCli.js";
 
 const bundleRoot = path.resolve("src/test/fixtures/ignore-comments");
 const recorded = () => JSON.parse(readFileSync(path.join(bundleRoot, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
@@ -54,6 +55,64 @@ describe("what a comment can hide", () => {
     expect(canBeIgnored(finding("missing_file"))).toBe(true);
     expect(canBeIgnored({ kind: "missing_file", file: "/b/databricks.yml" })).toBe(false);
     expect(canBeIgnored({ kind: "missing_file" })).toBe(false);
+  });
+});
+
+describe("the CLI's own error behind a hidden finding (#1499)", () => {
+  // Each message is what CLI v1.34.0 printed for that bundle, 2027-01-01.
+  async function check(resources: string, message: string, { preview = false, severity = "error" as "error" | "warning" } = {}) {
+    const root = mkdtempSync(path.join(os.tmpdir(), "dabi-ignore-"));
+    try {
+      const text = `bundle:\n  name: shop\ntargets:\n  dev: {}\nresources:\n  jobs:\n${resources}`;
+      writeFileSync(path.join(root, "databricks.yml"), text);
+      const data = signedOutConfig([text]);
+      const issues = [{ code: "PARTIAL_VALIDATION" as const, message: "x", diagnostics: [{ severity, message }] }];
+      const found = preview
+        ? await inspectorFindings({ ok: true, data, issues }, root)
+        : await inspectorFindingsAt({ ok: true, data, issues }, root, data, "dev");
+      const short = (list: readonly InspectorIssue[]) => list.filter((issue) => issue.severity !== "info").map((issue) => `${issue.kind}:${issue.line}`);
+      return { ...found, shown: short(found.issues), hidden: short(found.ignored) };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+  const IGNORE = "            # dabi-ignore\n";
+  const task = (key: string, comment = "", file = "./src/gone.py") =>
+    `        - task_key: ${key}\n          notebook_task:\n${comment}            notebook_path: ${file}\n`;
+  const job = (tasks: string) => `    j:\n      tasks:\n${tasks}`;
+  const GONE = "notebook src/gone.py not found";
+
+  test("a wrong path: the CLI's error is listed at the line of the hidden finding", async () => {
+    const { shown, hidden, issues, ignored } = await check(job(task("a", IGNORE)), GONE);
+    expect(shown).toEqual(["cli_diagnostic:12"]);
+    expect(hidden).toEqual(["missing_file:12"]);
+    expect(issues[0]).toMatchObject({ severity: "error", title: GONE, taskName: "a" });
+    expect(issues[0]!.fixHint).toContain("can't hide it");
+    expect([...issues, ...ignored].filter((issue) => "cliError" in issue)).toEqual([]);
+  });
+
+  test("a resource key with a dot, and a variable no one declares", async () => {
+    const key = await check("    # dabi-ignore\n    my.job:\n      name: x\n", 'resource key "my.job" must not contain "." or "["');
+    expect([key.shown, key.hidden]).toEqual([["cli_diagnostic:8"], ["resource_key_has_dot:8"]]);
+    const inTask = await check(job(task("a", IGNORE, '"./src/${var.nope}.py"')), "reference does not exist: ${var.nope}");
+    expect(inTask.shown).toEqual(["cli_diagnostic:12"]);
+    const inJob = await check('    j:\n      # dabi-ignore\n      name: "${var.nope}"\n', "reference does not exist: ${var.nope}");
+    expect([inJob.shown, inJob.hidden]).toEqual([["cli_diagnostic:9"], ["unresolved_variable:9"]]);
+  });
+
+  test("once, when two hidden findings are about the same file", async () => {
+    const { shown, hidden } = await check(job(task("a", IGNORE) + task("b", IGNORE)), GONE);
+    expect([shown, hidden]).toEqual([["cli_diagnostic:12"], ["missing_file:12", "missing_file:16"]]);
+  });
+
+  test("near miss (cli_diagnostic): not when a finding that isn't hidden says it", async () => {
+    expect((await check(job(task("a")), GONE)).shown).toEqual(["missing_file:11"]);
+    expect((await check(job(task("a", IGNORE) + task("b")), GONE)).shown).toEqual(["missing_file:15"]);
+  });
+
+  test("near miss (cli_diagnostic): not with no target picked, nor for what the CLI only warns about", async () => {
+    expect((await check(job(task("a", IGNORE)), GONE, { preview: true })).shown).toEqual([]);
+    expect((await check(job(task("a", IGNORE)), GONE, { severity: "warning" })).shown).toEqual([]);
   });
 });
 

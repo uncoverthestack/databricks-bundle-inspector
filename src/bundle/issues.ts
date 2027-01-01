@@ -932,9 +932,9 @@ function buildInspectorIssuesIndexed(
       (syncsFromBundleRoot(bundleRoot, effectiveSync) &&
         (graph.effectiveSync?.paths?.length ? true : syncsFromBundleRoot(bundleRoot, parsedBundle.sync))));
   // The paths a finding below is about, as written and resolved, to drop the CLI's own line for them.
-  const ownPathMistakes = new Set<string>();
+  const ownPathMistakes = new FindingIds();
   /** The variables an unresolved_variable finding names, so the CLI's own line for one isn't listed too. */
-  const unresolvedVariables = new Set<string>();
+  const unresolvedVariables = new FindingIds();
   const syncExclusionOf = syncRulesApply
     ? createSyncExclusion(bundleRoot, effectiveSync, graph.syncExcludeOrigins, {
         ...(graph.syncPathFolders ? { syncPathFolders: graph.syncPathFolders } : {}),
@@ -1005,10 +1005,11 @@ function buildInspectorIssuesIndexed(
       ref: Pick<FileReference, "path" | "resolvedPath" | "sourceFile" | "sourceLine" | "sourceColumn" | "yamlPath">,
       expected: ExpectedFile | undefined,
     ) => {
-      ownPathMistakes.add(path.posix.normalize(ref.path.replaceAll("\\", "/")));
-      if (ref.resolvedPath) ownPathMistakes.add(path.resolve(ref.resolvedPath));
+      const id = `missing-file:${task.id}:${ref.yamlPath}:${ref.path}`;
+      ownPathMistakes.add(path.posix.normalize(ref.path.replaceAll("\\", "/")), id);
+      if (ref.resolvedPath) ownPathMistakes.add(path.resolve(ref.resolvedPath), id);
       issues.push({
-        id: `missing-file:${task.id}:${ref.yamlPath}:${ref.path}`,
+        id,
         severity: "error",
         kind: "missing_file",
         title: "File not found",
@@ -1123,9 +1124,10 @@ function buildInspectorIssuesIndexed(
 
       // The CLI does not check task paths in a job with a git_source.
       if (ref.notebookProblem && !parentJobHasGitSource(graph, task)) {
-        if (ref.resolvedPath) ownPathMistakes.add(path.resolve(ref.resolvedPath));
+        const id = `notebook-path:${task.id}:${ref.yamlPath}:${ref.path}`;
+        if (ref.resolvedPath) ownPathMistakes.add(path.resolve(ref.resolvedPath), id);
         issues.push({
-          id: `notebook-path:${task.id}:${ref.yamlPath}:${ref.path}`,
+          id,
           severity: "error",
           ...notebookProblemIssue(ref.path, ref.notebookProblem),
           ...missingExtensionFix(
@@ -1216,9 +1218,10 @@ function buildInspectorIssuesIndexed(
       // A defined variable whose value uses one that has no value: name that one.
       const missing = unresolved.cause?.kind === "missing" && unresolved.cause.variable !== ref.variableName
         ? unresolved.cause.variable : undefined;
-      unresolvedVariables.add(missing ?? ref.variableName);
+      const id = `unresolved-var:${task.id}:${ref.yamlPath}:${ref.variableName}`;
+      unresolvedVariables.add(missing ?? ref.variableName, id);
       issues.push({
-        id: `unresolved-var:${task.id}:${ref.yamlPath}:${ref.variableName}`,
+        id,
         severity: "error",
         kind: "unresolved_variable",
         title: "Unresolved variable",
@@ -1263,9 +1266,10 @@ function buildInspectorIssuesIndexed(
         });
       }
       if (ref.checked && ref.notebookProblem) {
-        if (ref.resolvedPath) ownPathMistakes.add(path.resolve(ref.resolvedPath));
+        const id = `notebook-path:${pipeline.id}:${ref.yamlPath}`;
+        if (ref.resolvedPath) ownPathMistakes.add(path.resolve(ref.resolvedPath), id);
         issues.push({
-          id: `notebook-path:${pipeline.id}:${ref.yamlPath}`,
+          id,
           severity: "error",
           ...notebookProblemIssue(ref.path, ref.notebookProblem),
           ...missingExtensionFix(
@@ -1319,9 +1323,10 @@ function buildInspectorIssuesIndexed(
       if (ref.kind === "glob" && pipeline.scanFailures?.some((failure) =>
         failure.directory && failure.file === ref.resolvedPath)) continue;
       // The CLI's own "notebook <path> not found" for this file is then left out (#777).
-      if (ref.kind !== "glob" && ref.resolvedPath) ownPathMistakes.add(path.resolve(ref.resolvedPath));
+      const id = `missing-pipeline-source:${pipeline.id}:${ref.yamlPath}`;
+      if (ref.kind !== "glob" && ref.resolvedPath) ownPathMistakes.add(path.resolve(ref.resolvedPath), id);
       issues.push({
-        id: `missing-pipeline-source:${pipeline.id}:${ref.yamlPath}`,
+        id,
         severity: "error",
         kind: "missing_pipeline_source",
         title:
@@ -1359,31 +1364,34 @@ function buildInspectorIssuesIndexed(
   const emptyNameIssues = writtenBundle ? emptyBundleNameInRootPathIssues(writtenBundle, bundleRoot, targetName ?? undefined) : [];
 
   const resourcePaths = resourcePathIssues(graph);
-  for (const { resourceId } of resourcePaths) {
+  for (const { id, resourceId } of resourcePaths) {
     const node = resourceId === undefined ? undefined : nodeWithId(graph, resourceId);
     const local = node && resourcePath(node)?.resolvedPath;
-    if (local) ownPathMistakes.add(local);
+    if (local) ownPathMistakes.add(local, id);
   }
 
+  // Errors of the CLI left out below, with the findings that say them.
+  const leftOut: { error: InspectorIssue; saidBy: readonly string[] }[] = [];
   for (const [issueIndex, issue] of validationIssues.entries()) {
     for (const [diagnosticIndex, diagnostic] of (
       issue.diagnostics ?? []
     ).entries()) {
       if (issue.code === "AUTH_NOT_CONFIGURED" && isAuthDiagnostic(diagnostic)) continue;
+      const saidBy: string[] = [];
       // With a real target the CLI stops at the first wrong path. The finding for the same file
       // already says so, with its line and fix (#777, #1420).
-      if (cliPathMistake(diagnostic.message ?? "", bundleRoot).some((file) => ownPathMistakes.has(file))) continue;
+      saidBy.push(...cliPathMistake(diagnostic.message ?? "", bundleRoot).flatMap((file) => ownPathMistakes.of(file)));
       // From CLI v1.33.0 it names a key resource_key_has_dot already names, with a new name for it (#577).
       const rejectedKey = rejectedResourceKey(diagnostic.message ?? "");
-      if (rejectedKey !== undefined && graph.resourceKeyFindings?.some((finding) => finding.key === rejectedKey)) continue;
+      if (rejectedKey !== undefined) saidBy.push(...(graph.resourceKeyFindings ?? []).filter((finding) => finding.key === rejectedKey).map(resourceKeyFindingId));
       // The CLI stops at the first unresolved variable and names no line; unresolved_variable has it (#229).
       const rejected = rejectedVariable(diagnostic.message ?? "");
-      if (rejected !== undefined && unresolvedVariables.has(rejected)) continue;
+      if (rejected !== undefined) saidBy.push(...unresolvedVariables.of(rejected));
       // It only says the name is not set; empty_bundle_name_in_root_path says what that does, and where (#1210).
-      if (emptyNameIssues.length > 0 && diagnostic.yamlPath === "bundle" && diagnostic.message === 'required field "name" is not set') continue;
+      if (emptyNameIssues.length > 0 && diagnostic.yamlPath === "bundle" && diagnostic.message === 'required field "name" is not set') saidBy.push(...emptyNameIssues.map(({ id }) => id));
       const normalized = validationDiagnosticIssue(issue, diagnostic);
       const resourceId = resourceIdFromYamlPath(diagnostic.yamlPath);
-      issues.push({
+      const found: InspectorIssue = {
         id: `validation:${issueIndex}:${diagnosticIndex}`,
         severity: diagnostic.severity ?? "warning",
         ...normalized,
@@ -1394,7 +1402,10 @@ function buildInspectorIssuesIndexed(
           diagnostic.line,
           diagnostic.column,
         ),
-      });
+      };
+      if (saidBy.length === 0) issues.push(found);
+      // With a target this error is why validate failed, so a comment on our finding must not hide it (#1499).
+      else if (targetName && found.severity === "error") leftOut.push({ error: found, saidBy });
     }
   }
 
@@ -1461,12 +1472,37 @@ function buildInspectorIssuesIndexed(
 
   // Names in findings come from the bundle: a hidden direction character must not make one
   // read as another wherever the finding is shown. Quick-fix edits keep the real text.
-  return issues.map((issue) => ({
+  const visible = (issue: InspectorIssue): InspectorIssue => ({
     ...issue,
     title: withVisibleDirectionControls(issue.title),
     ...(issue.detail !== undefined ? { detail: withVisibleDirectionControls(issue.detail) } : {}),
     ...(issue.fixHint !== undefined ? { fixHint: withVisibleDirectionControls(issue.fixHint) } : {}),
+  });
+  const cliErrors = new Map(leftOut.flatMap(({ error, saidBy }) => {
+    const cliError = visible(error);
+    return saidBy.map((id) => [id, cliError] as const);
   }));
+  return issues.map((issue) => {
+    const cliError = cliErrors.get(issue.id);
+    return { ...visible(issue), ...(cliError ? { cliError } : {}) };
+  });
+}
+
+/** The ids of the findings about one thing, such as a path or a variable. */
+class FindingIds {
+  private readonly ids = new Map<string, string[]>();
+  add(about: string, id: string): void {
+    this.ids.set(about, [...(this.ids.get(about) ?? []), id]);
+  }
+  has(about: string): boolean {
+    return this.ids.has(about);
+  }
+  of(about: string): readonly string[] {
+    return this.ids.get(about) ?? [];
+  }
+  names(): string[] {
+    return [...this.ids.keys()];
+  }
 }
 
 /** References to a resource the bundle doesn't have (#1431). See missingResources.ts. */
@@ -1704,23 +1740,25 @@ function settingVariableIssues(
   graph: BundleGraph,
   parsedBundle: ParsedBundleConfig,
   bundleRoot: string,
-  reported: Set<string>,
+  reported: FindingIds,
 ): InspectorIssue[] {
+  const idOf = ({ yamlPath, variable }: UnresolvedSettingVariable) => `unresolved-var:${yamlPath}:${variable}`;
   const all = graph.unresolvedSettingVariables ?? [];
   const used = all.filter((found) => !found.inVariable || found.variable === "");
-  for (const { variable, missing } of used) reported.add(missing ?? variable);
+  for (const found of used) reported.add(found.missing ?? found.variable, idOf(found));
   // A variable's own value or description is listed only when nothing that uses it is, so one
   // mistake is listed once. One that only passes another variable's mistake on is left out.
   const isReported = ({ variable, assigned }: UnresolvedSettingVariable) =>
-    reported.has(variable) || (assigned === true && [...reported].some((reference) => splitVariableReference(reference).name === variable));
+    reported.has(variable) || (assigned === true && reported.names().some((reference) => splitVariableReference(reference).name === variable));
   const definitions = all.filter((found) => found.inVariable && found.variable !== "" && !found.missing && !isReported(found));
-  for (const { variable } of definitions) reported.add(variable);
+  for (const found of definitions) reported.add(found.variable, idOf(found));
   const findings = [...used, ...definitions];
   // A setting reached through an alias has no line: the finding goes on databricks.yml.
   const bundleFile = findings.some((finding) => !finding.location)
     ? path.join(bundleRoot, readIncludeEntries(bundleRoot).file ?? "databricks.yml")
     : undefined;
-  return findings.map(({ variable, missing, assigned, yamlPath, resourceId, targets, location }) => {
+  return findings.map((found) => {
+    const { variable, missing, assigned, yamlPath, resourceId, targets, location } = found;
     const { file = bundleFile, line, column } = location ?? {};
     const { detail, fixHint } = assigned
       ? undeclaredVariableText(parsedBundle, variable)
@@ -1734,7 +1772,7 @@ function settingVariableIssues(
       ? ` (${targets.length === 1 ? "target" : "targets"} ${targets.map((target) => `"${target}"`).join(", ")})`
       : "";
     return {
-      id: `unresolved-var:${yamlPath}:${variable}`,
+      id: idOf(found),
       severity: "error",
       kind: "unresolved_variable",
       title: "Unresolved variable",
@@ -1747,6 +1785,8 @@ function settingVariableIssues(
   });
 }
 
+const resourceKeyFindingId = ({ group, key }: { group: string; key: string }): string => `resource-key:resources.${group}.${key}`;
+
 /** Resource keys with a dot, which deploy doesn't accept (#511). */
 function resourceKeyIssues(graph: BundleGraph, bundleRoot: string): InspectorIssue[] {
   const findings = graph.resourceKeyFindings ?? [];
@@ -1758,7 +1798,7 @@ function resourceKeyIssues(graph: BundleGraph, bundleRoot: string): InspectorIss
     const { file = bundleFile, line, column } = finding.location ?? {};
     const resourceId = `resources.${finding.group}.${finding.key}`;
     return {
-      id: `resource-key:${resourceId}`,
+      id: resourceKeyFindingId(finding),
       severity: "error",
       kind: "resource_key_has_dot",
       title: finding.title,

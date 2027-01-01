@@ -46,6 +46,30 @@ export interface IgnoreContext {
   target?: string | undefined;
 }
 
+/**
+ * The CLI's own errors whose every stand-in a comment hides (#1499). Validate stopped there, so
+ * without them a bundle that can't be deployed would look fine. At the line of the finding when the
+ * CLI names none.
+ */
+function cliErrorsNoLongerSaid(kept: readonly InspectorIssue[], ignored: readonly InspectorIssue[]): InspectorIssue[] {
+  const said = new Set(kept.map(({ cliError }) => cliError));
+  const errors: InspectorIssue[] = [];
+  for (const { cliError, file, line, column, taskId, taskName } of ignored) {
+    if (cliError === undefined || said.has(cliError)) continue;
+    said.add(cliError);
+    errors.push({
+      ...cliError,
+      ...(cliError.line === undefined && file !== undefined ? { file, ...(line !== undefined ? { line } : {}), ...(column !== undefined ? { column } : {}) } : {}),
+      ...(taskId !== undefined && cliError.resourceId === undefined ? { taskId, ...(taskName !== undefined ? { taskName } : {}) } : {}),
+      fixHint: "Change this before you deploy: with this target, bundle validate and deploy both stop here. A dabi-ignore comment can't hide it.",
+    });
+  }
+  return errors;
+}
+
+const withoutCliError = (issues: readonly InspectorIssue[]): InspectorIssue[] =>
+  issues.map(({ cliError: _cliError, ...issue }) => issue);
+
 /** How many files are read at once. */
 const READ_LIMIT = 16;
 
@@ -71,7 +95,7 @@ export async function applyIgnoreComments(issues: readonly InspectorIssue[], con
     ...issues.filter(canBeIgnored).map((issue) => path.resolve(issue.file!)),
     ...lookedAt,
   ]);
-  if (files.size === 0) return { issues: [...issues], ignored: [] };
+  if (files.size === 0) return { issues: withoutCliError(issues), ignored: [] };
 
   const hides = (issue: InspectorIssue) =>
     canBeIgnored(issue) && files.get(path.resolve(issue.file!))?.comments.some((comment) => comment.covers === issue.line) === true;
@@ -92,11 +116,13 @@ export async function applyIgnoreComments(issues: readonly InspectorIssue[], con
     (hides(issue) || (module !== undefined && modules.has(module)) ? ignored : kept).push(issue);
   }
 
+  kept.push(...cliErrorsNoLongerSaid(kept, ignored));
+
   for (const file of [...lookedAt].sort()) {
     const read = files.get(file);
     if (read) kept.push(...unusedCommentIssues(file, read, issues));
   }
-  return { issues: kept, ignored };
+  return { issues: withoutCliError(kept), ignored: withoutCliError(ignored) };
 }
 
 /**
