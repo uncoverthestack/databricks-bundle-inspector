@@ -359,6 +359,27 @@ describe("secrets", () => {
     expect(JSON.stringify(result)).not.toContain("hunter");
   });
 
+  const NAME = (name: string) => `resources: { jobs: { a: { name: "${name}" } } }\n${TARGETS}`;
+  test.each([
+    ["with a variable in a part of its block", `variables: { env: { default: dev }, db: { default: { url: "db://\${var.env}/hunter1" } } }\n${NAME("${var.db.url}")}`, `variables: { env: { default: dev }, db: { type: complex, sensitive: true } }\n${NAME("plain")}`],
+    ["whose block only names another variable", `variables: { pw: { default: hunter1 }, db: { default: { user: app, password: "\${var.pw}" } } }\n${NAME("${var.db.password}")}`, `variables: { pw: { default: none }, db: { type: complex, sensitive: true } }\n${NAME("plain")}`],
+    ["with the bundle's name in it, in a setting of the bundle", `bundle: { name: shop }\nvariables: { tok: { default: "\${bundle.name}-hunter1" } }\npresets: { tags: { k: "\${var.tok}" } }\n${NAME("a")}`, `bundle: { name: shop }\nvariables: { tok: { default: "\${bundle.name}-hunter2", sensitive: true } }\npresets: { tags: { k: plain } }\n${NAME("a")}`],
+    ["under another name, with a variable in it", `variables: { env: { default: dev }, tok: { default: "\${var.env}-hunter1", sensitive: true } }\n${NAME("a")}`, `variables: { env: { default: dev }, api: { default: "\${var.env}-hunter1" } }\n${NAME("${var.api}")}`],
+  ])("the value of a sensitive variable is hidden however it is written: %s", (_, old, now) => {
+    const result = compare(old, now);
+    expect([...result.changes, ...result.settings].length).toBeGreaterThan(0);
+    expect(JSON.stringify(result)).not.toContain("hunter");
+  });
+
+  test("a yes or no is no secret, and never hides another one", () => {
+    const at = (flag: boolean, sensitive: boolean) => `variables: { flag: { default: ${flag}, sensitive: ${sensitive} } }\nresources: { jobs: { a: { tasks: [{ task_key: t, disable_auto_optimization: ${flag} }] } } }\n${TARGETS}`;
+    for (const sensitive of [true, false]) {
+      const { changes, settings } = compare(at(true, sensitive), at(false, true));
+      expect(changes).toMatchObject([{ path: ["tasks", { value: "t" }, "disable_auto_optimization"], before: true, after: false }]);
+      expect(settings.find(({ path }) => path[2] === "default")).toMatchObject({ valueHidden: true });
+    }
+  });
+
   test("a secret whose value comes from a sensitive variable", () => {
     const text = (value: string) => `variables: { pw: { default: ${value}, sensitive: true } }\n${withSecret('"${var.pw}"')}`;
     expect(compare(text("hunter1"), text("hunter2")).changes).toMatchObject([{ resource: { type: "secrets" }, valueHidden: true, variables: [{ name: "pw" }] }]);

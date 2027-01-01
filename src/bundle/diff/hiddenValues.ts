@@ -62,5 +62,14 @@ export function withSecretsHidden(config: ParsedBundleConfig): ParsedBundleConfi
   } as ParsedBundleConfig;
 }
 
+/** What is wrong with the YAML, up to the text from the file: after a colon, or in quotes. Quotes around a sign, as in `expected ',' or '}'`, are the CLI's own. */
+function yamlFault(words: string): string {
+  const quoted = [...words.matchAll(/(['"`])(.*?)\1/gs)].find(([, , text]) => /[\p{L}\p{N}]/u.test(text!));
+  return words.slice(0, quoted?.index).split(": ")[0]!.trimEnd();
+}
+
 /** The CLI's own words, with nothing from the bundle's values in them. */
-export const withoutValues = (message: string): string => message.replace(/(cannot convert string field to dynamic type "[^"]*").*/s, "$1");
+export const withoutValues = (message: string): string =>
+  message
+    .replace(/(cannot convert string field to dynamic type "[^"]*").*/s, "$1")
+    .replace(/((?:^|: )yaml(?: \(.*?\))?:(?: line \d+:)? )(.*)/s, (_, place: string, words: string) => `${place}${yamlFault(words)}`);

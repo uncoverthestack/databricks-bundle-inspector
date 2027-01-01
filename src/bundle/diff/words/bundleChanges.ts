@@ -614,8 +614,8 @@ export function foldAlike(changes: readonly PlacedChange[]): { folds: Fold[]; re
   const listed = changes.filter((change) => !change.check && isEdited(change));
   const groups = new Map<string, PlacedChange[]>();
   for (const change of listed) {
-    // A whole resource is always a row of its own.
-    const alike = change.whole ? [change.id] : [change.variables?.map(({ name }) => name), change.change, change.form, change.kind, change.name, change.inside, change.before, change.after, change.files, change.targets, change.ownerKind, change.whereKind];
+    // A whole resource is always a row of its own. Of values that are hidden it isn't known whether they are the same.
+    const alike = change.whole || change.hidden ? [change.id] : [change.variables?.map(({ name }) => name), change.change, change.form, change.kind, change.name, change.inside, change.before, change.after, change.files, change.targets, change.ownerKind, change.whereKind];
     groups.set(JSON.stringify(alike), [...(groups.get(JSON.stringify(alike)) ?? []), change]);
   }
   const folds = [...groups.values()].map(foldOf).filter(({ boxes }) => boxes.length >= 3);
