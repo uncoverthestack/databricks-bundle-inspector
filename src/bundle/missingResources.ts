@@ -10,7 +10,7 @@
  * - A type that doesn't exist fails the same way: `${resources.pipeline.sales.id}`.
  * - In a variable's value it fails only when a resource uses the variable.
  * - Deploy reads it after a target's tasks, parameters and clusters are merged into the bundle's by
- *   name, so one that the target replaces there doesn't fail (`bundle plan`, v1.34.0, 2026-12-31, #1453).
+ *   name, so one that the target replaces there doesn't fail (#1453; a task and a parameter deployed, v0.299.0 and v1.34.0, 2027-01-01).
  */
 import type { SourceFile } from "./jobStructure.js";
 import type { ParsedBundleConfig } from "./graph/bundleGraph.js";
