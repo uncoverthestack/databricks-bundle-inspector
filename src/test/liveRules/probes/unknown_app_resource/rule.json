@@ -1,0 +1,36 @@
+{
+  "check": "unknown_app_resource",
+  "issue": 1528,
+  "mistake": "An app's `value_from` names a resource the app doesn't have",
+  "happens": "The app starts without that environment variable. This one needs it: \"App crashed at startup\"",
+  "note": "Live, Databricks CLI v1.34.0, 2027-01-01, 2 runs: validate and deploy pass, and the app starts without the variable. The app here stops when the variable isn't set; the same app without that line started and ran, also twice. The same with valueFrom in app.yaml. With the right name it starts. Run one variant at a time: a Free Edition workspace takes 3 apps.",
+  "tested": {
+    "cli": "1.34.0",
+    "date": "2027-01-01",
+    "runs": 2
+  },
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "App crashed at startup"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "broken_app_yaml": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "fail",
+      "failsWith": "App crashed at startup"
+    },
+    "working_app_yaml": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  }
+}

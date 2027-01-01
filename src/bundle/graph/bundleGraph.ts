@@ -54,6 +54,7 @@ import { findUnfilledReferences, type UnfilledReference } from "../referenceBrac
 import { findMissingResourceReferences, type MissingResourceReference } from "../missingResources.js";
 import { findRejectedSettings, resourcesWithJudgedName, type RejectedSetting } from "../rejectedSettings.js";
 import { findScheduleProblems } from "../scheduleChecks.js";
+import { findAppResourceNames, type AppResourceNameFinding } from "../appResourceNames.js";
 import { findResourceNameProblems, type ResourceNameFinding } from "../namesInResource.js";
 import { findLakebaseEndpointProblems, type LakebaseEndpointFinding } from "../lakebaseEndpointChecks.js";
 import { checkAlertEmptyResults, type AlertEmptyResultFinding } from "../alertEmptyResultChecks.js";
@@ -477,6 +478,8 @@ export interface BundleGraph {
   lakebaseEndpointFindings?: LakebaseEndpointFinding[];
   /** Names a resource uses that its own list doesn't have (#1525), for the issue list. */
   resourceNameFindings?: ResourceNameFinding[];
+  /** App variables that name a resource the app doesn't have (#1528), for the issue list. */
+  appResourceNameFindings?: AppResourceNameFinding[];
   /** Alerts deploy refuses for their empty result (#1250), for the issue list. */
   alertEmptyResultFindings?: AlertEmptyResultFinding[];
   /** Variable references outside tasks that name no declared variable (#229), for the issue list. */
@@ -1899,8 +1902,12 @@ async function buildBundleGraph(
   const settingPaths = bundleRoot
     ? findSettingPaths(parsedBundle, sourceFiles, bundleRoot, { target: mergedTarget, byCli: activeTarget !== undefined, outputs, cliVersion: options.cliVersion })
     : { findings: [], lookedFor: [] };
+  const appResourceNames = findAppResourceNames(parsedBundle, sourceFiles, mergedTarget, (key) => {
+    const node = nodeMap.get(`resources.apps.${key}`);
+    return node && resourcePath(node)?.resolvedPath;
+  }, smallFileText);
   // Filled in while the environment checks below read their files.
-  const environmentPaths: string[] = [...settingPaths.lookedFor];
+  const environmentPaths: string[] = [...settingPaths.lookedFor, ...appResourceNames.lookedFor];
   const bundleLabel =
     typeof cliOutput.bundle?.name === "string" && cliOutput.bundle.name.trim()
       ? cliOutput.bundle.name
@@ -2011,6 +2018,7 @@ async function buildBundleGraph(
     targetCheckFindings: findTargetCheckProblems(cliOutput, sourceFiles, options.cliVersion),
     resourceKeyFindings: findResourceKeyProblems(cliOutput, sourceFiles, options.cliVersion),
     rejectedSettings: [...findRejectedSettings(cliOutput, sourceFiles, mergedTarget), ...findScheduleProblems(cliOutput, sourceFiles, mergedTarget)],
+    appResourceNameFindings: appResourceNames.findings,
     resourceNameFindings: findResourceNameProblems(parsedBundle, sourceFiles, mergedTarget),
     lakebaseEndpointFindings: findLakebaseEndpointProblems(cliOutput, sourceFiles, mergedTarget),
     alertEmptyResultFindings: alertEmptyResults.findings,
