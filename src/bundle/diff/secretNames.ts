@@ -9,12 +9,25 @@ const REFERENCE = /\$\{[^}]*\}/g;
 /** Whether a text has something of its own beside its references. `${workspace.x}` alone is no secret: it is written in the open elsewhere too. */
 const hasOwnText = (text: string) => (text.includes("${") ? /[\p{L}\p{N}]/u.test(text.replace(REFERENCE, "")) : text !== "");
 
+interface Versions {
+  old: BundleVersion;
+  new: BundleVersion;
+}
+
+/** Whether either version calls a variable a secret. */
+export function isSensitive({ old, new: now }: Versions, name: string): boolean {
+  return [old, now].some(({ config }) => {
+    const definition: unknown = own(config.variables, name);
+    return isRecord(definition) && definition.sensitive === true;
+  });
+}
+
 /**
  * Every value a secret or a sensitive variable has in either version, for the targets both have and
- * for none. The order is always the same, so a secret gets the same stand-in in the answer and in
- * the drawing.
+ * for none. A variable that only one version calls a secret is one in both. The order is always the
+ * same, so a secret gets the same stand-in in the answer and in the drawing.
  */
-export function secretTexts(versions: { old: BundleVersion; new: BundleVersion }): string[] {
+export function secretTexts(versions: Versions): string[] {
   const texts = new Set<string>();
   const add = (value: unknown): void => {
     if (Array.isArray(value)) value.forEach(add);
@@ -24,15 +37,14 @@ export function secretTexts(versions: { old: BundleVersion; new: BundleVersion }
   const targetsOf = ({ config }: BundleVersion) => Object.keys(config.targets ?? {});
   const targets = targetsOf(versions.new).filter((target) => targetsOf(versions.old).includes(target));
   const secretsIn = (resources: unknown) => Object.values((isRecord(resources) && isRecord(resources.secrets) ? resources.secrets : {}) as Record<string, unknown>);
+  const sensitive = [...new Set([versions.old, versions.new].flatMap(({ config }) => Object.keys(config.variables ?? {})))].filter((name) => isSensitive(versions, name));
   for (const { config } of [versions.old, versions.new]) {
     for (const target of [undefined, ...targets]) {
       const filler = new VariableFiller(config, target);
       const filled = (value: unknown): unknown => (typeof value === "string" ? (filler.block(value)?.value ?? filler.text(value)) : value);
       const inTarget = target === undefined ? undefined : own(config.targets, target)?.resources;
       for (const secret of [...secretsIn(config.resources), ...secretsIn(inTarget)]) if (isRecord(secret)) add(filled(secret.value));
-      for (const [name, definition] of Object.entries(config.variables ?? {})) {
-        if (isRecord(definition) && definition.sensitive === true) add(filled(`\${var.${name}}`));
-      }
+      for (const name of sensitive) add(filled(`\${var.${name}}`));
     }
   }
   return [...texts];

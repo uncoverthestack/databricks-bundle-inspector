@@ -348,6 +348,17 @@ describe("secrets", () => {
     expect(JSON.stringify(result)).not.toContain("hunter");
   });
 
+  test.each([
+    ["marked now, and no longer used", ["{ default: hunter1 }", "${var.pw}"], ["{ default: other, sensitive: true }", "plain"]],
+    ["marked now, with its default taken out", ["{ default: hunter1 }", "${var.pw}"], ["{ sensitive: true }", "${var.pw}-x"]],
+    ["no longer marked, and used now", ["{ default: other, sensitive: true }", "plain"], ["{ default: hunter2 }", "${var.pw}"]],
+  ] as [string, [string, string], [string, string]][])("a variable only one version marks as sensitive is one in both: %s", (_, before, after) => {
+    const [old, now] = [before, after].map(([variable, name]) => `variables: { pw: ${variable} }\n${job(`name: "${name}"`)}`) as [string, string];
+    const result = compare(old, now);
+    expect(result.changes).toMatchObject([{ path: ["name"], valueHidden: true }]);
+    expect(JSON.stringify(result)).not.toContain("hunter");
+  });
+
   test("a secret whose value comes from a sensitive variable", () => {
     const text = (value: string) => `variables: { pw: { default: ${value}, sensitive: true } }\n${withSecret('"${var.pw}"')}`;
     expect(compare(text("hunter1"), text("hunter2")).changes).toMatchObject([{ resource: { type: "secrets" }, valueHidden: true, variables: [{ name: "pw" }] }]);
