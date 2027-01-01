@@ -404,6 +404,32 @@ describe("files git can't give both versions of", () => {
   test("databricks.yml itself: nothing to compare", async () => {
     expect(names(await compare(await branch({ ".gitignore": "databricks.yml\n" })))).toEqual({ code: "file", file: "databricks.yml", reason: "ignoredByGit" });
   });
+
+  test("a bundle that doesn't load now is said to, whichever file is left out", async () => {
+    const of = async (repository: GitRepository, bundleRoot = repository.root) => {
+      const { diff, brokenNow } = await compareToDraw({ bundleRoot });
+      return [names(diff), brokenNow?.code];
+    };
+    const broken = "resources: [\n";
+    const ignored = { code: "file", file: "databricks.yml", reason: "ignoredByGit" };
+    const notLoaded = expect.objectContaining({ code: "notLoaded", version: "new" });
+    // databricks.yml itself, which has no old version.
+    expect(await of(await branch({ ".gitignore": "databricks.yml\n" }, { "databricks.yml": broken }))).toEqual([ignored, "notLoaded"]);
+    expect(await of(await branch({ ".gitignore": "databricks.yml\n" }))).toEqual([ignored, undefined]);
+    // A file whose old version is too large to read. Without it the bundle would load.
+    const large = `# ${"x".repeat(17 * 1024 * 1024)}\n`;
+    expect(await of(await branch({ ...BEFORE, "resources/big.yml": large }, { "resources/big.yml": broken }))).toEqual([notLoaded, undefined]);
+    // What a filter stores isn't what the bundle has.
+    const filtered = { "databricks.yml": POINTER, ".gitattributes": "databricks.yml filter=lfs\n" };
+    expect(await of(await branch(BEFORE, filtered))).toEqual([{ code: "file", file: "databricks.yml", reason: "gitFilter" }, undefined]);
+    // One file is only not in this checkout, and another one is broken.
+    const sparse = await GitRepository.create(path.join(folder, String(made++)), { "etl/databricks.yml": BEFORE["databricks.yml"].replace("resources/*", "../shared/*"), "shared/b.yml": BEFORE["resources/b.yml"] });
+    await sparse.git("sparse-checkout", "set", "etl");
+    const etl = path.join(sparse.root, "etl");
+    expect(await of(sparse, etl)).toEqual([[], undefined]);
+    await sparse.write({ "shared/c.yml": broken });
+    expect(await of(sparse, etl)).toEqual([notLoaded, undefined]);
+  });
 });
 
 describe("when there is nothing to compare, the reason", () => {
@@ -537,6 +563,29 @@ describe("when there is nothing to compare, the reason", () => {
     expect(await place(repository.root)).toBe("resources/b.yml");
     failing((root) => path.join(path.dirname(root), "shared.yml"));
     expect(await place(repository.root)).toBe("../shared.yml");
+  });
+
+  test("no folder of this machine is in the message, also not for a file beside the bundle's folder", async () => {
+    const files = { "etl/databricks.yml": bundle({ a: "one" }), "shared/jobs.yml": jobs({ b: "two" }) };
+    const repository = await branch(files, { "etl/databricks.yml": bundle({ a: "mine" }) });
+    const linked = path.join(folder, `linked-${made++}`);
+    await symlink(repository.root, linked, "junction");
+    const load = mockValidate.getMockImplementation()!;
+    const failing = (isBroken: (root: string) => boolean, written: (root: string) => string) =>
+      mockValidate.mockImplementation(async (root, ...more) => {
+        const message = [["etl", "a.yml"], ["shared", "jobs.yml"]].map((file) => `no job in ${path.join(written(path.dirname(root)), ...file)}`).join(", ");
+        return isBroken(root) ? { ok: false, error: { error: "Bundle validation failed", bundleDir: root, bundleName: "t", diagnostics: [{ severity: "error", message }] } } : load(root, ...more);
+      });
+    const message = `no job in a.yml, no job in ${path.join("..", "shared", "jobs.yml")}`;
+    for (const top of [repository.root, linked]) {
+      const bundleRoot = path.join(top, "etl");
+      for (const written of [(root: string) => root, realpathSync]) {
+        failing((root) => root === bundleRoot, written);
+        expect(names((await compareToDraw({ bundleRoot })).diff)).toEqual({ code: "notLoaded", version: "new", message });
+        failing((root) => root !== bundleRoot, written);
+        expect(names((await compareToDraw({ bundleRoot })).diff)).toEqual({ code: "notLoaded", version: "old", message });
+      }
+    }
   });
 
   test("a preinit script, when files are included", async () => {

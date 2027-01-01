@@ -79,16 +79,17 @@ async function pullRequest(base = "main"): Promise<{ origin: GitRepository; env:
   return { origin, head, env: { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request", GITHUB_BASE_REF: base, GITHUB_HEAD_REF: "feat", GITHUB_REF: "refs/pull/1/merge", GITHUB_SHA: merge } };
 }
 
-/** What `actions/checkout` does with this `fetch-depth`; 0 is the whole history and every branch. */
-async function checkout(origin: GitRepository, sha: string, depth: number): Promise<GitRepository> {
+/** What `actions/checkout` does with this `fetch-depth`; 0 is the whole history and every branch. With `sparse-checkout` or `filter` it gets only the files it writes. */
+async function checkout(origin: GitRepository, sha: string, depth: number, onlyWritten = false): Promise<GitRepository> {
   const root = path.join(path.dirname(origin.root), `checkout-${depth}`);
   await mkdir(root);
   const run = new GitRepository(root);
   await origin.git("config", "uploadpack.allowAnySHA1InWant", "true");
+  await origin.git("config", "uploadpack.allowFilter", "true");
   await run.git("init", "-q");
   await run.git("remote", "add", "origin", origin.url);
   if (depth === 0) await run.git("fetch", "-q", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*", `+${sha}:refs/remotes/pull/1/merge`);
-  else await run.git("fetch", "-q", "--no-tags", `--depth=${depth}`, "origin", `+${sha}:refs/remotes/pull/1/merge`);
+  else await run.git("fetch", "-q", "--no-tags", ...(onlyWritten ? ["--filter=blob:none"] : []), `--depth=${depth}`, "origin", `+${sha}:refs/remotes/pull/1/merge`);
   await run.git("checkout", "-q", "--force", "refs/remotes/pull/1/merge");
   return run;
 }
@@ -219,6 +220,11 @@ const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name
     expect(parts.d).toMatch(/\nNo settings changed in `e`, compared with `main` \(\w{7}\)\.\n/);
     // No path of the machine it ran on, also not in what the Databricks CLI says.
     for (const place of [folder, os.tmpdir(), os.homedir()]) expect(stdout).not.toContain(place);
+    // Nor for a file beside the bundle's folder, in either version.
+    for (const [before, after] of [["resources: [\n", "resources: {}\n"], ["resources: {}\n", "resources: [\n"]] as const) {
+      const shares = await branch({ "etl/databricks.yml": bundle(START, "include: [../shared/jobs.yml]\n"), "shared/jobs.yml": before }, { "shared/jobs.yml": after });
+      expect((await changes(shares.root)).stdout).toMatch(/\nfailed to load (?:\.\.[\\/]+)shared[\\/]+jobs\.yml: /);
+    }
     // One that doesn't load now has no report, so the run fails. One that didn't load before is no reason to.
     expect(code).toBe(1);
     await me.write({ "c/databricks.yml": same });
@@ -241,6 +247,28 @@ const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name
       expect(code).toBe(1);
       await me.write({ "databricks.yml": good });
       expect((await changes(me.root)).code).toBe(0);
+    }
+  });
+
+  test.concurrent("and in a checkout that doesn't have the old version of its files", async () => {
+    const good = bundle(START);
+    const broken = "resources: [\n";
+    const own = { "databricks.yml": bundle(START, "include: [jobs.yml]\n"), "jobs.yml": "resources: {}\n" };
+    for (const [before, after, code] of [
+      [{ "databricks.yml": good }, { "databricks.yml": `# edited\n${good}` }, 0],
+      [{ "databricks.yml": broken }, { "databricks.yml": `# edited\n${broken}` }, 1],
+      // Without this file, which can't be compared, the bundle would load.
+      [own, { "jobs.yml": broken }, 1],
+    ] as [Files, Files, number][]) {
+      const origin = await server(before);
+      await origin.git("checkout", "-qb", "feat");
+      await origin.commit(after);
+      await origin.git("checkout", "-q", "main");
+      await origin.git("merge", "-q", "--no-ff", "-m", "Merge feat", "feat");
+      const sha = await origin.git("rev-parse", "HEAD");
+      const run = await checkout(origin, sha, 2, true);
+      const ran = await changes(run.root, [], { GITHUB_EVENT_NAME: "pull_request", GITHUB_BASE_REF: "main", GITHUB_SHA: sha });
+      expect(ran).toMatchObject({ code, stdout: expect.stringContaining(code === 1 ? "\nThis bundle can't be loaded.\n" : "one of its versions isn't in this clone") });
     }
   });
 
