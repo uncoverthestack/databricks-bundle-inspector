@@ -2,7 +2,7 @@ import type { ParsedBundleConfig } from "../graph/bundleGraph.js";
 import type { BundleDiagnostic } from "../parseBundleDiagnostics.js";
 import { own } from "../ownKeys.js";
 import type { BundleChange, BundleSettingChange, ChangedFile, DiffResource, DiffVersion, Edit, FileReason, JobPart, NotAnalyzed, PathPart, Wire } from "./bundleDiff.js";
-import { bundleSettingChanges, editedName } from "./bundleSettingChanges.js";
+import { bundleSettingChanges, editedName, renamedTargets } from "./bundleSettingChanges.js";
 import { isCliDefault, withNewServingNames, withOldServingNames } from "./cliRewrites.js";
 import { compareValues, sameValue, type SameValue, type ValueChange } from "./compareValues.js";
 import { editOf, withLocation } from "./edits.js";
@@ -341,12 +341,21 @@ export interface ComparedScope {
   wires: Wire[];
 }
 
+/** Both versions with nothing but the targets that got another name, under the new one. */
+function underNewNames({ old, new: now, ...rest }: VersionsToCompare, renamed: readonly (readonly [string, string])[]): VersionsToCompare {
+  const only = (version: VersionToCompare, nameOf: (pair: readonly [string, string]) => string): VersionToCompare => {
+    const targets = version.config.targets ?? {};
+    return { ...version, config: { ...version.config, targets: Object.fromEntries(renamed.map((pair) => [pair[1], own(targets, nameOf(pair)) ?? {}])) } };
+  };
+  return { ...rest, old: only(old, ([name]) => name), new: only(now, ([, name]) => name) };
+}
+
 /**
  * Compares two versions of a bundle: every resource of every type and the bundle's own settings,
  * for each target both have, and on its own the structural preview, which has no target applied. Pure: the versions are already
  * read. What it can't compare is listed, never left out.
  */
-export function compareVersions(versions: VersionsToCompare): { targets: string[]; preview: ComparedScope; files: ChangedFile[]; notAnalyzed: NotAnalyzed[] } & ComparedScope {
+export function compareVersions(versions: VersionsToCompare): { targets: string[]; preview: ComparedScope; files: ChangedFile[]; notAnalyzed: NotAnalyzed[]; renamedTargets?: Omit<ComparedScope, "wires"> } & ComparedScope {
   const targetsOf = ({ config }: VersionToCompare) => Object.keys(config.targets ?? {});
   const [oldTargets, newTargets] = [targetsOf(versions.old), targetsOf(versions.new)];
   const targets = newTargets.filter((target) => oldTargets.includes(target));
@@ -377,6 +386,8 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
     wires: joinWires(compared.map((side) => ({ target: side.target, old: side.old.wiring, new: side.new.wiring }))).map((wire) => hideInWire(wire, names)),
   });
   const [inTargets, preview] = [scopeOf(targetSides), scopeOf([previewSides])];
+  const renamed = renamedTargets(versions);
+  const inRenamed = renamed.length > 0 ? compareVersions(underNewNames(versions, renamed)) : undefined;
   // What isn't compared is about what is deployed. With no target in common, only the preview is left.
   const sides = targets.length > 0 ? targetSides : [previewSides];
 
@@ -407,6 +418,7 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
     targets,
     ...inTargets,
     preview,
+    ...(inRenamed ? { renamedTargets: { changes: inRenamed.changes, settings: inRenamed.settings } } : {}),
     files: named,
     notAnalyzed: [
       ...[...changedFiles.offLimits].map(([file, reason]): NotAnalyzed => ({ code: "file", file, reason })),

@@ -255,6 +255,12 @@ export const BundleDiffSchema = z.discriminatedUnion("status", [
      * change here and in no target. The only comparison when the two versions share no target.
      */
     preview: z.strictObject({ changes: z.array(ChangeSchema), settings: z.array(BundleSettingChangeSchema), wires: z.array(WireSchema) }),
+    /**
+     * What changed in targets that have another name now, which `targets` doesn't have, while the CLI's
+     * record of what they deployed stays where it was: the next deploy to the new name changes what
+     * the old one created. Each `targets` in here has new names. Left out when there are none.
+     */
+    renamedTargets: z.strictObject({ changes: z.array(ChangeSchema), settings: z.array(BundleSettingChangeSchema) }).optional(),
     notAnalyzed: z.array(NotAnalyzedSchema),
   }),
   z.strictObject({

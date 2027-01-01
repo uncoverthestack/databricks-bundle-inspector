@@ -72,6 +72,25 @@ const placeIn = (sections: Body, name: unknown): RecordPlace => {
   return { name, root: workspace.root_path, state: workspace.state_path };
 };
 
+/**
+ * Targets that have another name now, as old name and new name: both keep the CLI's record in the
+ * same folder of the same workspace, so a deploy to the new name changes what the old one created.
+ */
+export function renamedTargets({ old, new: now }: VersionsToCompare): [string, string][] {
+  const onlyIn = (version: VersionToCompare, other: VersionToCompare) =>
+    Object.keys(version.config.targets ?? {}).flatMap((name): [string, string][] => {
+      if (hasOwnKey(other.config.targets ?? {}, name)) return [];
+      const sections = sectionsOf(version, name);
+      const { host, profile } = isRecord(sections.workspace) ? sections.workspace : {};
+      return [[name, JSON.stringify([recordFolder(placeIn(sections, bundleNameOf(version, name)), name), host, profile])]];
+    });
+  const gone = onlyIn(old, now);
+  return onlyIn(now, old).flatMap(([name, record]): [string, string][] => {
+    const before = gone.find(([, other]) => other === record);
+    return before ? [[before[0], name]] : [];
+  });
+}
+
 function sectionChanges(versions: VersionsToCompare, target: string | undefined): Change[] {
   const [before, after] = [sectionsOf(versions.old, target), sectionsOf(versions.new, target)];
   const [oldName, newName] = [bundleNameOf(versions.old, target), bundleNameOf(versions.new, target)];

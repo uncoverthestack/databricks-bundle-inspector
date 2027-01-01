@@ -99,6 +99,8 @@ export function toldValues({ path, change, listItem, before: old, after: now }: 
 export type InScope<Item extends Edit> = Item & {
   /** Targets where the same setting changed too, to other values. */
   differsIn: string[];
+  /** Those targets are ones with another name now, which the target menu doesn't have: none in it has the change. */
+  onlyRenamed?: true;
 };
 type ScopedChange = InScope<BundleChange>;
 
@@ -121,30 +123,36 @@ function asWrittenIn<Item extends Edit>(change: Item, target: string): Item {
   return { ...rest, ...(here.location ? { location: here.location } : {}), ...(here.variables ? { variables: here.variables } : {}), ...(here.onlyVariables ? { onlyVariables: here.onlyVariables } : {}) } as Item;
 }
 
-/** The changes one choice in the target menu shows, each with the targets that have it too and those where it differs. */
-export function inScope<Item extends Edit & { resource?: DiffResource }>(inTargets: readonly Item[], inPreview: readonly Item[], target: string | null): InScope<Item>[] {
-  const byPlace = new Map<string, Item[]>();
-  for (const change of inTargets) byPlace.set(placeOf(change), [...(byPlace.get(placeOf(change)) ?? []), change]);
+/**
+ * The changes one choice in the target menu shows, each with the targets that have it too and those
+ * where it differs. `inRenamed` is asked only for what no other target has.
+ */
+export function inScope<Item extends Edit & { resource?: DiffResource }>(inTargets: readonly Item[], inPreview: readonly Item[], target: string | null, inRenamed: readonly Item[] = []): InScope<Item>[] {
+  const byPlaceOf = (items: readonly Item[]) => Map.groupBy(items, placeOf);
+  const [byPlace, renamedByPlace] = [byPlaceOf(inTargets), byPlaceOf(inRenamed)];
   const targetsOf = (changes: readonly Item[]) => [...new Set(changes.flatMap(({ targets }) => targets))];
   const valuesOf = ({ before, after, content }: Item & Pick<Partial<BundleChange>, "content">) => JSON.stringify([before, after, content]);
   const shown = target === null ? inPreview : inTargets.filter(({ targets }) => targets.includes(target)).map((change) => asWrittenIn(change, target));
   return shown.map((change) => {
-    const others = byPlace.get(placeOf(change)) ?? [];
+    const place = placeOf(change);
+    const onlyRenamed = !byPlace.has(place) && renamedByPlace.has(place);
+    const others = (onlyRenamed ? renamedByPlace : byPlace).get(place) ?? [];
     const values = valuesOf(change);
     // A value still written as ${...} in the preview is filled in for each target: the same edit, not another one.
     const same = others.filter((other) => valuesOf(other) === values || (target === null && values.includes("${")));
-    return { ...change, targets: targetsOf(same), differsIn: targetsOf(others.filter((other) => !same.includes(other))) };
+    return { ...change, targets: targetsOf(same), differsIn: targetsOf(others.filter((other) => !same.includes(other))), ...(onlyRenamed ? { onlyRenamed } : {}) };
   });
 }
 
 /**
  * A deploy is always to a target. What no target has, such as a default that each one replaces, is a
- * change to the files and nothing the next deploy does, so there is nothing to check before it.
+ * change to the files and nothing the next deploy does, so there is nothing to check before it. What
+ * only follows another resource is told for its warning alone, and goes with it.
  */
-function onlyWhatDeploys(change: ScopedChange, targets: readonly string[]): ScopedChange {
-  if (targets.length === 0 || change.targets.length > 0 || change.differsIn.length > 0) return change;
+function onlyWhatDeploys(change: ScopedChange, targets: readonly string[]): ScopedChange[] {
+  if (targets.length === 0 || change.targets.length > 0 || change.differsIn.length > 0) return [change];
   const { warning: _warning, contents: _contents, oldNameIn: _oldNameIn, ...rest } = change;
-  return rest;
+  return change.follows ? [] : [rest];
 }
 
 /**
@@ -152,7 +160,7 @@ function onlyWhatDeploys(change: ScopedChange, targets: readonly string[]): Scop
  * structural preview compared with itself. The list and the drawing are always of the same bundle.
  */
 export function scopeOf(diff: ComparedDiff, target: string | null): Scope {
-  const changes = inScope(diff.changes, diff.preview.changes, target).map((change) => onlyWhatDeploys(change, diff.targets));
+  const changes = inScope(diff.changes, diff.preview.changes, target, diff.renamedTargets?.changes).flatMap((change) => onlyWhatDeploys(change, diff.targets));
   return { changes, files: diff.files, wires: target === null ? diff.preview.wires : diff.wires };
 }
 
@@ -186,6 +194,7 @@ export interface ToldChange extends SettingWords {
   form: ChangeForm;
   targets: readonly string[];
   differsIn: readonly string[];
+  onlyRenamed?: true;
   location?: DiffLocation;
   before?: string;
   after?: string;
@@ -268,11 +277,12 @@ function checkOf(change: BundleChange, kind: string, now: ParsedBundleConfig): D
 }
 
 /** Where a change is written, and in which targets. */
-export function toldWhere(change: InScope<Edit> & { resource?: DiffResource }): Pick<ToldChange, "place" | "targets" | "differsIn" | "location" | "hidden" | "variables" | "onlyVariables"> {
+export function toldWhere(change: InScope<Edit> & { resource?: DiffResource }): Pick<ToldChange, "place" | "targets" | "differsIn" | "onlyRenamed" | "location" | "hidden" | "variables" | "onlyVariables"> {
   return {
     place: placeOf(change),
     targets: change.targets,
     differsIn: change.differsIn,
+    ...(change.onlyRenamed ? { onlyRenamed: true as const } : {}),
     ...(change.location ? { location: change.location } : {}),
     hidden: change.valueHidden === true,
     ...(change.variables ? { variables: change.variables as NonNullable<ToldChange["variables"]> } : {}),
@@ -492,9 +502,9 @@ export function boxMark(all: readonly PlacedChange[], shown: readonly PlacedChan
 }
 
 /** Which targets a change reaches, when it is not all of them. */
-export function onlyWords({ differsIn, targets }: Pick<ToldChange, "differsIn" | "targets">, allTargets: number): string {
+export function onlyWords({ differsIn, targets, onlyRenamed }: Pick<ToldChange, "differsIn" | "targets" | "onlyRenamed">, allTargets: number): string {
   if (differsIn.length > 0) return `differs in ${differsIn.join(", ")}`;
-  if (targets.length >= allTargets) return "";
+  if (targets.length >= allTargets && !(onlyRenamed && allTargets > 0)) return "";
   return targets.length > 0 ? `${targets.join(", ")} only` : "in no target";
 }
 
