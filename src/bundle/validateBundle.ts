@@ -190,7 +190,7 @@ export function cliNotFoundMessage(failure: CliResolutionFailure): string {
 
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error) {
-    return error.message;
+    return withoutPrintedValue(error.message);
   }
   return String(error);
 }
@@ -232,6 +232,9 @@ function extractStdout(error: unknown): string | undefined {
   return undefined;
 }
 
+/** The CLI's words without the value it couldn't write out, which it prints whole at the end of the line. */
+const withoutPrintedValue = (text: string): string => text.replace(/(cannot convert string field to dynamic type "[^"\n]*")[^\r\n]*/g, "$1");
+
 function extractStderr(error: unknown): string | undefined {
   if (
     typeof error === "object" &&
@@ -239,7 +242,7 @@ function extractStderr(error: unknown): string | undefined {
     "stderr" in error &&
     typeof (error as { stderr?: unknown }).stderr === "string"
   ) {
-    return (error as { stderr: string }).stderr;
+    return withoutPrintedValue((error as { stderr: string }).stderr);
   }
   return undefined;
 }
