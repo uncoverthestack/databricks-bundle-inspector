@@ -811,3 +811,23 @@ describe("validateBundleWithDependencies: time limit per mode", () => {
     expect(result.error.details).toContain("prdo: no such target");
   });
 });
+
+describe("a value the CLI prints in its own error", () => {
+  const line = 'Error: cannot convert string field to dynamic type "map": src="[redacted]" ref=map[string]interface {}{"note":"two\\nlines", "password":"made-up-value"}';
+  test.each([
+    ["in what the CLI wrote", line, "Command failed"],
+    ["beside another error, which stays", `${line}\nError: notebook ./gone.py not found\n`, "Command failed"],
+    ["in the message of the failed command", "", `Command failed: databricks bundle validate\n${line}`],
+  ])("is left out everywhere: %s", async (_, stderr, message) => {
+    const result = await validateBundleWithDependencies("/workspace/demo", "dev", {
+      resolveDatabricksCli: async () => ({ ok: true, candidate: "databricks", versionOutput: undefined }),
+      execFileAsync: async () => { throw Object.assign(new Error(message), { code: 1, stdout: "", stderr }); },
+    });
+    expect(result.ok).toBe(false);
+    const text = JSON.stringify(result);
+    expect(text).toContain("cannot convert string field to dynamic type");
+    expect(text).not.toContain("made-up-value");
+    expect(text).not.toContain("password");
+    expect(text.includes("./gone.py")).toBe(stderr.includes("./gone.py"));
+  });
+});
