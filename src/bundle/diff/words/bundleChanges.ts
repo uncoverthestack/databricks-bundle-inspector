@@ -164,6 +164,17 @@ export function scopeOf(diff: ComparedDiff, target: string | null): Scope {
   return { changes, files: diff.files, wires: target === null ? diff.preview.wires : diff.wires };
 }
 
+/**
+ * The comparison of only the targets that have another name now, under the new one. They are told as
+ * any other target is. Nothing when they have no change.
+ */
+export function inRenamedTargets(diff: ComparedDiff): ComparedDiff | undefined {
+  if (!diff.renamedTargets) return undefined;
+  const { changes, settings } = diff.renamedTargets;
+  const targets = [...new Set([...changes, ...settings].flatMap((change) => change.targets))];
+  return targets.length > 0 ? { ...diff, targets, changes, settings } : undefined;
+}
+
 /** What the next deploy may do, with the words on the box and the sentence about some resources. */
 const DEPLOY_DOES = {
   mayBeDeleted: { tag: "may be deleted", says: (what: string) => `The next deploy may delete ${what}.` },
@@ -400,6 +411,8 @@ export interface MoreInTarget {
   changes: PlacedChange[];
   /** Of the bundle's own settings. */
   settings: PlacedSetting[];
+  /** It has another name now, so it isn't in the target menu and has no view of its own. */
+  isRenamed?: true;
 }
 
 /** Changes other targets have and this view does not. Another value for the same setting is said on the change itself. */
@@ -407,7 +420,7 @@ export function moreIn(here: Omit<MoreInTarget, "target">, others: readonly More
   const places = new Set([...here.changes, ...here.settings].map(({ place }) => place));
   const isMore = ({ place }: ToldChange) => !places.has(place);
   return others
-    .map(({ target, changes, settings }) => ({ target, changes: changes.filter(isMore), settings: settings.filter(isMore) }))
+    .map((other) => ({ ...other, changes: other.changes.filter(isMore), settings: other.settings.filter(isMore) }))
     .filter(({ changes, settings }) => changes.length + settings.length > 0);
 }
 

@@ -274,7 +274,7 @@ export function MoreIn({ more, where = "", onTarget, row = false, isAhead = fals
       data-more-in
       className={row ? "flex shrink-0 flex-wrap items-center gap-x-6 gap-y-1 border-b border-line px-4 py-2" : "flex flex-col gap-1 rounded-md border border-line bg-widget px-2 py-1.5"}
     >
-      {(open ? more : more.slice(0, 3)).map(({ target, changes, settings }) => {
+      {(open ? more : more.slice(0, 3)).map(({ target, changes, settings, isRenamed }) => {
         const checks = checksOf(changes).length;
         return (
           <span key={target} className="flex flex-wrap items-center gap-x-2 text-xs text-fg-soft">
@@ -282,9 +282,11 @@ export function MoreIn({ more, where = "", onTarget, row = false, isAhead = fals
               <span className="font-semibold text-fg">{target}</span> has {moreWords({ changes, settings }, where, isAhead)}
               {checks > 0 && countEdits(changes, settings) > 0 && `, ${checks} to check ${beforeDeploy(isAhead)}`}
             </span>
-            <button type="button" data-go-to-target={target} className={`ml-auto ${GO}`} onClick={() => onTarget(target)}>
-              Show in {target} ›
-            </button>
+            {!isRenamed && (
+              <button type="button" data-go-to-target={target} className={`ml-auto ${GO}`} onClick={() => onTarget(target)}>
+                Show in {target} ›
+              </button>
+            )}
           </span>
         );
       })}

@@ -49,8 +49,9 @@ function placeSetting(change: InScope<BundleSettingChange>, movesRecord: boolean
 /** What one choice in the target menu shows of them. */
 export function placeSettings(diff: ComparedDiff, target: string | null, hasBox: (id: string) => boolean): PlacedSetting[] {
   // Each target has a record of its own, and can have its own folder for it. The preview has none.
-  const moved = new Set(diff.settings.flatMap((change) => (change.movesRecord ? [placeOf(change)] : [])));
-  const movesRecord = (change: BundleSettingChange) => (target === null && diff.targets.length > 0 ? moved.has(placeOf(change)) : change.movesRecord === true);
+  const inTargets = [...diff.settings, ...(diff.renamedTargets?.settings ?? [])];
+  const moved = new Set(inTargets.flatMap((change) => (change.movesRecord ? [placeOf(change)] : [])));
+  const movesRecord = (change: BundleSettingChange) => (target === null && (diff.targets.length > 0 || diff.renamedTargets) ? moved.has(placeOf(change)) : change.movesRecord === true);
   return joinItems(inScope(diff.settings, diff.preview.settings, target, diff.renamedTargets?.settings)).map((change) => placeSetting(change, movesRecord(change), hasBox));
 }
 
