@@ -11,7 +11,7 @@ import { layerOf } from "./layers.js";
 import { ChangedFiles, changeBehind, fileUses, listedFiles, useKey, type FileUse, type Links, type NotUploaded } from "./fileChanges.js";
 import { Recreations, type OwnChange } from "./recreations.js";
 import { isOnlyReordered } from "./unorderedLists.js";
-import { libraryFolder } from "./uploadedFiles.js";
+import { libraryFolder, uploadsFromBeside } from "./uploadedFiles.js";
 import { RESOURCE_NAMES } from "../resources/resourceNames.js";
 import { isRecord, resolveResources, writtenOut, type Body, type BundleVersion, type ResolvedResources } from "./resolvedResources.js";
 import { isSensitive, SecretNames, secretTexts } from "./secretNames.js";
@@ -400,7 +400,7 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
 
   const told = new Set([...inTargets.changes, ...preview.changes].flatMap(({ content }) => content?.files ?? []));
   const usesIn = (version: DiffVersion) => [previewSides, ...targetSides].flatMap((side) => [...side[version].files.values()].flat());
-  const { named, others: codeFiles } = listedFiles(changedFiles, { old: usesIn("old"), new: usesIn("new") }, told);
+  const { named, others: codeFiles } = listedFiles(changedFiles, { old: usesIn("old"), new: usesIn("new") }, told, uploadsFromBeside(versions.new, [undefined, ...targets]));
   const fromGit = new Set(sides.flatMap((side) => [...(side.new.resources.get("jobs") ?? [])].flatMap(([key, body]) => (body.git_source ? [key] : []))));
 
   return {

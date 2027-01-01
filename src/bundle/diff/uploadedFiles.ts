@@ -1,7 +1,7 @@
 import path from "node:path";
 import { parseBundleYaml } from "../bundleYaml.js";
 import { own } from "../ownKeys.js";
-import { bundleSyncPathFolders, bundleSyncRules, createSyncExclusion, inspectBundleSyncPaths, syncsFromBundleRoot, type SyncExclusion } from "../syncRules.js";
+import { bundleSyncPathFolders, bundleSyncRules, createSyncExclusion, inspectBundleSyncPaths, isInside, syncPathsOutside, syncsFromBundleRoot, type SyncExclusion } from "../syncRules.js";
 import type { NotUploaded } from "./fileChanges.js";
 import { isRecord, type BundleVersion } from "./resolvedResources.js";
 
@@ -39,12 +39,29 @@ export function libraryFolder({ config, written }: BundleVersion): (target: stri
   // Only its name matters here: nothing is read from it.
   const root = path.resolve("bundle");
   let documents: { file: string; doc: unknown }[] | undefined;
-  if (!written.files.some(({ text }) => /\bpaths\b/.test(text))) return () => true;
+  if (!mayHavePaths(written)) return () => true;
   return (target) => {
     documents ??= documentsOf(root, written);
     return inspectBundleSyncPaths(root, config, documents, target ?? null) === undefined;
   };
 }
+
+/** Stands for the bundle folder where only names matter, far enough down that no `../` reaches the top. */
+const SOME_FOLDER = path.resolve("/", ...Array.from({ length: 12 }, () => "_"));
+
+/** Whether a deploy to one of these targets also uploads a file from beside the bundle folder: `sync.paths` can name a folder there. */
+export function uploadsFromBeside({ config, written }: BundleVersion, targets: readonly (string | undefined)[]): (file: string) => boolean {
+  if (!mayHavePaths(written)) return () => false;
+  const documents = documentsOf(SOME_FOLDER, written);
+  const places = targets.flatMap((target) => syncPathsOutside(SOME_FOLDER, config, documents, target ?? null));
+  return (file) => {
+    const at = path.resolve(SOME_FOLDER, file);
+    return places.some((place) => at === place || isInside(at, place));
+  };
+}
+
+/** Most bundles have no `sync.paths`: their files needn't be read again for it. */
+const mayHavePaths = (written: BundleVersion["written"]) => written.files.some(({ text }) => /\bpaths\b/.test(text));
 
 const documentsOf = (bundleRoot: string, written: BundleVersion["written"]) => written.files.map(({ file, text }) => ({ file: path.join(bundleRoot, ...file.split("/")), doc: read(text) }));
 
