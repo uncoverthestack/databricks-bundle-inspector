@@ -70,7 +70,7 @@ import {
   type UploadSyncLimitation,
 } from "../syncRules.js";
 import { resourcePathField } from "../resourcePathChecks.js";
-import { localizeBundleRootPaths, localizeWorkspacePaths, substituted, type MissingUpload, type SourceDocument } from "../workspacePaths.js";
+import { localizeBundleRootPaths, localizeWorkspacePaths, substituted, withFilledWildcards, type MissingUpload, type SourceDocument, type WrittenPositions } from "../workspacePaths.js";
 import {
   findClusterSecretReferences,
   matchSecretScope,
@@ -1260,7 +1260,8 @@ function joinPath(segments: (string | number)[]): string {
 /**
  * A resource's setting, given by its path in the CLI's merged output, as the same path in the
  * resource's own YAML and in the picked target's section (#777). Either is undefined when that
- * side doesn't set it. Lists are matched as the CLI merges them (KEYED_LISTS).
+ * side doesn't set it. Lists are matched as the CLI merges them (KEYED_LISTS). `positions` leads from
+ * a file that a wildcard matches back to the entry that has the wildcard.
  */
 function sidePaths(
   group: string,
@@ -1268,6 +1269,7 @@ function sidePaths(
   base: unknown,
   target: unknown,
   segments: (string | number)[],
+  positions: WrittenPositions,
 ): { base?: (string | number)[]; target?: (string | number)[] } {
   let [cliValue, baseValue, targetValue] = [cliResource, base, target];
   let basePath: (string | number)[] | undefined = [];
@@ -1294,8 +1296,9 @@ function sidePaths(
       cliValue = cliList[segment];
       baseValue = baseIndex === undefined ? undefined : baseList[baseIndex];
       targetValue = targetIndex === undefined ? undefined : targetList[targetIndex];
-      basePath = baseIndex === undefined || !basePath ? undefined : [...basePath, baseIndex];
-      targetPath = targetIndex === undefined || !targetPath ? undefined : [...targetPath, targetIndex];
+      const written = (list: unknown[], at: number) => positions.get(list)?.[at] ?? at;
+      basePath = baseIndex === undefined || !basePath ? undefined : [...basePath, written(baseList, baseIndex)];
+      targetPath = targetIndex === undefined || !targetPath ? undefined : [...targetPath, written(targetList, targetIndex)];
     } else {
       cliValue = toRecord(cliValue)[segment];
       baseValue = toRecord(baseValue)[segment];
@@ -1503,12 +1506,16 @@ async function buildBundleGraph(
     return file ? dirname(file) : bundleRoot!;
   };
   const missingUploads = new Map<string, MissingUpload>();
+  // The lists as long as the CLI's: one entry for each file a pipeline's wildcard matches.
+  const filled = bundleRoot
+    ? withFilledWildcards(sourceIndex.sourceDocuments, cliOutput, bundleRoot)
+    : { sources: sourceIndex.sourceDocuments, positions: new Map() };
   // Real-target paths, read back as the YAML has them: paths the CLI left relative to the
   // bundle root because one of them failed its check, then uploaded paths.
   const localizedBundle = bundleRoot
     ? localizeWorkspacePaths(
-        localizeBundleRootPaths(cliOutput, sourceIndex.sourceDocuments, dirOf, bundleRoot),
-        sourceIndex.sourceDocuments,
+        localizeBundleRootPaths(cliOutput, filled.sources, dirOf, bundleRoot),
+        filled.sources,
         dirOf,
         bundleRoot,
         missingUploads,
@@ -1539,10 +1546,10 @@ async function buildBundleGraph(
   /** The resource as its own file writes it, and as the picked target's section does, with their files (#777). */
   const sidesOf = (group: string, key: string) => {
     const baseFile = resourceSourceMap.get(`${group}.${key}`);
-    const docOf = (file: string | undefined) => sourceIndex.sourceDocuments.find((document) => document.file === file)?.doc;
+    const docOf = (file: string | undefined) => filled.sources.find((document) => document.file === file)?.doc;
     const base = baseFile ? toRecord(toRecord(toRecord(docOf(baseFile)).resources)[group])[key] : undefined;
     if (options.target === undefined) return { baseFile, base };
-    for (const { file, doc } of sourceIndex.sourceDocuments) {
+    for (const { file, doc } of filled.sources) {
       const target = toRecord(toRecord(toRecord(toRecord(toRecord(doc).targets)[options.target]).resources)[group])[key];
       if (target !== undefined) return { baseFile, base, targetFile: file, target };
     }
@@ -1554,7 +1561,7 @@ async function buildBundleGraph(
    */
   const locateSetting = (group: string, key: string, cliResource: unknown, yamlPath: string): YamlLocation | undefined => {
     const sides = sidesOf(group, key);
-    const paths = sidePaths(group, cliResource, sides.base, sides.target, pathSegments(yamlPath));
+    const paths = sidePaths(group, cliResource, sides.base, sides.target, pathSegments(yamlPath), filled.positions);
     if (paths.target && sides.targetFile) {
       const found = yamlLocationMaps.get(sides.targetFile)?.get(`targets.${options.target}.resources.${group}.${key}.${joinPath(paths.target)}`);
       if (found) return found;
