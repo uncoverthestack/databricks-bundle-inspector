@@ -67,6 +67,16 @@ describe("unresolved variables outside tasks", () => {
     expect((await unresolved()).filter((issue) => issue.detail?.startsWith("mail")).map((issue) => issue.detail)).toEqual(["mail"]);
   });
 
+  test("near miss: a variable that a target sets with a lookup gets none, and a misspelled one beside it does", () => {
+    const lookup = { lookup: { warehouse: "main" } };
+    const bundle = {
+      variables: { bare: { description: "set by each target" }, broken: { default: "${var.gone}" } },
+      resources: { dashboards: { a: { warehouse_id: "${var.bare}" }, b: { warehouse_id: "${var.broken}" }, c: { warehouse_id: "${var.baer}" } } },
+      targets: { dev: { variables: { bare: lookup, broken: lookup } }, prod: { variables: { bare: "abc", broken: "abc" } } },
+    } as never;
+    expect(findUnresolvedSettingVariables(bundle, [], undefined).map(({ variable, targets }) => [variable, targets])).toEqual([["baer", []]]);
+  });
+
   test("a CLI older than v1.15.0 doesn't know $${...}, so it reads it as a reference", async () => {
     expect((await unresolved("v1.14.0")).map((issue) => issue.detail)).toContain("kept_as_text");
   });
