@@ -170,6 +170,10 @@ const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name
     await me.git("tag", "v1");
     await me.commit({ "databricks.yml": bundle({ ...START, load: "renamed" }) });
     for (const base of ["main", "origin/main", "v1", first]) expect((await changes(me.root, ["--base", base])).stdout).toMatch(ITS_CHANGE);
+    // A branch of one's own is meant before the server's of that name.
+    await me.git("branch", "mine", "HEAD");
+    await me.git("update-ref", "refs/remotes/origin/mine", first);
+    expect((await changes(me.root, ["--base", "mine"])).stdout).toContain("No settings changed");
     expect(await changes(me.root, ["--base", "gone"])).toMatchObject({ code: 3, stdout: "", stderr: expect.stringContaining('"gone" was not found in this repository.') });
   });
 
@@ -179,19 +183,23 @@ const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name
     await origin.commit({ "databricks.yml": bundle({ ...START, load: "renamed" }) });
     const env = { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/feat", GITHUB_REF_NAME: "feat", GITHUB_SHA: await origin.git("rev-parse", "HEAD") };
     /** What `actions/checkout` does for a push: 0 is the whole history and every branch. */
-    const pushed = async (depth: number) => {
-      const root = path.join(path.dirname(origin.root), `push-${depth}`);
+    const pushed = async (depth: number, ...argv: string[]) => {
+      const root = path.join(path.dirname(origin.root), ["push", depth, ...argv].join("-"));
       await mkdir(root);
       const run = new GitRepository(root);
       await run.git("init", "-q");
       await run.git("remote", "add", "origin", origin.url);
       await run.git("fetch", "-q", "--no-tags", ...(depth === 0 ? ["origin", "+refs/heads/*:refs/remotes/origin/*"] : [`--depth=${depth}`, "origin", "+refs/heads/feat:refs/remotes/origin/feat"]));
       await run.git("checkout", "-q", "--force", "-B", "feat", "refs/remotes/origin/feat");
-      return changes(root, [], env);
+      return changes(root, argv, env);
     };
-    const [one, more, whole] = await Promise.all([1, 50, 0].map(pushed));
+    const [one, more, whole] = await Promise.all([1, 50, 0].map((depth) => pushed(depth)));
     for (const result of [one, more]) expect(result).toMatchObject({ code: 3, stdout: "", stderr: expect.stringMatching(/^Git has no record of the branch this one was made from\. .* fetch-depth: 0 in actions\/checkout\.\n$/) });
     expect(whole).toMatchObject({ code: 0, stdout: expect.stringMatching(ITS_CHANGE) });
+    // `main` is only there as `origin/main` (#1473).
+    const [named, missing] = await Promise.all([pushed(0, "--base", "main"), pushed(1, "--base", "main")]);
+    expect(named).toEqual(whole);
+    expect(missing).toMatchObject({ code: 3, stdout: "", stderr: expect.stringMatching(/^"main" was not found in this repository\. .* fetch-depth: 0 in actions\/checkout\.\n$/) });
   });
 
   test.concurrent("several bundles: changed, new, broken now, broken before and the same", async () => {
@@ -289,6 +297,17 @@ test("no Databricks CLI at the path given: a setup problem", async () => {
   const origin = await server({ "databricks.yml": bundle(START) });
   const missing = path.join(folder, "no-databricks");
   expect(await changes(origin.root, ["--databricks-cli", missing])).toMatchObject({ code: 3, stdout: "", stderr: expect.stringContaining("is not a working Databricks CLI") });
+});
+
+test.each([[["--base", "main"], {}], [[], { GITHUB_EVENT_NAME: "pull_request", GITHUB_BASE_REF: "main", GITHUB_SHA: "x" }]])("no programs on PATH is a setup problem, not a fault of ours: %j %j", async (argv, env) => {
+  const origin = await server({ "databricks.yml": bundle(START) });
+  const saved = process.env.PATH;
+  process.env.PATH = folder;
+  try {
+    expect(await changes(origin.root, argv, env)).toMatchObject({ code: 3, stdout: "" });
+  } finally {
+    process.env.PATH = saved;
+  }
 });
 
 (hasDiff ? describe.skip : describe)(`the report on an older CLI (${databricksCli})`, () => {
