@@ -8,7 +8,7 @@ import { withVisibleDirectionControls } from "../../visibleText.js";
 import type { ParsedBundleConfig } from "../../graph/bundleGraph.js";
 import { resourceGroupWords } from "../../../shared/resourceGroupWords.js";
 import type { DiffLocation } from "../bundleDiff.js";
-import { causeWords, changeAsText, checksOf, countEdits, isEdited, joinedWords, lineWords, onOneLine, onlyWords, type DeployCheck, type Fold, type MoreInTarget, type PlacedChange } from "./bundleChanges.js";
+import { causeWords, changeAsText, checksOf, countEdits, foldWhere, isEdited, joinedWords, lineWords, onOneLine, onlyWords, type DeployCheck, type Fold, type MoreInTarget, type PlacedChange } from "./bundleChanges.js";
 import { settingAsText, type PlacedSetting } from "./bundleSettings.js";
 import { listed, plural } from "./changeWords.js";
 import type { NotComparedNote } from "./compareWords.js";
@@ -124,9 +124,11 @@ export function resourceBullet(changes: readonly PlacedChange[], telling: Tellin
 }
 
 /** One edit that shows in many resources. Each has it on a line of its own, so no line is said. */
-export function foldLine({ list }: Fold, allTargets: number): string {
+export function foldLine(fold: Fold, allTargets: number): string {
+  const { list } = fold;
   const owners = [...new Set(list.map(({ ownerKey }) => ownerKey))];
-  return `- ${plural(owners.length, list[0]!.ownerKind)} (${someOf(owners.map(clean))}): ${changeLine(withoutLines(list[0]!), { allTargets })}`;
+  const where = foldWhere(fold, clean);
+  return `- ${plural(owners.length, list[0]!.ownerKind)} (${someOf(owners.map(clean))})${where && `, ${where}`}: ${changeLine(withoutLines(list[0]!), { allTargets })}`;
 }
 
 export function settingLine(setting: PlacedSetting, allTargets: number): string {

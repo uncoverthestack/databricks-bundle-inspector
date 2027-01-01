@@ -1,6 +1,6 @@
 // @ts-check
 import { useState } from "react";
-import { causeWords, changedFiles, checksOf, countEdits, filesNamed, foldAlike, joinedWords, linesOf, onlyWords, resourceLines, variableWords } from "../../bundle/diff/words/bundleChanges";
+import { causeWords, changedFiles, checksOf, countEdits, filesNamed, foldAlike, foldWhere, joinedWords, linesOf, onlyWords, resourceLines, variableWords } from "../../bundle/diff/words/bundleChanges";
 import { beforeDeploy, moreWords } from "../../bundle/diff/words/changeLines";
 import { KIND_WORDS, plural, sentenceOf } from "../../bundle/diff/words/changeWords";
 import { aheadWords, checkedOut, comparedName } from "../../shared/comparedWith";
@@ -295,12 +295,14 @@ export function MoreIn({ more, where = "", onTarget, row = false, isAhead = fals
 
 /** One edit that shows in many resources: said once, with the resources behind it. */
 /** @param {{ fold: import("../../bundle/diff/words/bundleChanges").Fold, boxLabel: (box: string) => string, onPick: (change: PlacedChange) => void, allTargets: number }} props */
-function FoldedChange({ fold: { list, boxes }, boxLabel, onPick, allTargets }) {
+function FoldedChange({ fold, boxLabel, onPick, allTargets }) {
   const [open, setOpen] = useState(false);
+  const { list, boxes } = fold;
+  const where = foldWhere(fold);
   const first = /** @type {PlacedChange} */ (list[0]);
   return (
     <div className="flex flex-col gap-1 rounded-md px-1.5 py-1" data-change-fold={boxes.length}>
-      <span className="text-xs font-medium text-fg">{`${plural(boxes.length, first.ownerKind)}, same change`}</span>
+      <span className="text-xs font-medium text-fg wrap-anywhere">{`${plural(boxes.length, first.ownerKind)}, same change${where && ` in ${where}`}`}</span>
       <span className="flex flex-wrap items-baseline gap-x-2 text-xs">
         <span className="text-fg-soft"><Words change={first} /></span>
         <Values change={first} />

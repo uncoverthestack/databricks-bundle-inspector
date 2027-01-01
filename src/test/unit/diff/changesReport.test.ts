@@ -154,6 +154,19 @@ flowchart LR
     expect(linesWith(text, "| ")).toEqual([]);
   });
 
+  test("the same edit to a task in three jobs says which task, and never reads as the jobs' own setting", async () => {
+    const at = (seconds: number, last = "load") => bundle(`jobs: { ${["a", "b", "c"].map((key) => `${key}: { name: ${key}, timeout_seconds: 9000, tasks: [${task(key === "c" ? last : "load", `timeout_seconds: ${seconds}`)}] }`).join(", ")} }`);
+    expect(linesWith(await report(at(60), at(120)), "timeout")).toEqual(["- 3 jobs (a, b and c), task load: timeout_seconds changed: ~~60~~ → 120"]);
+    expect(linesWith(await report(at(60, "export"), at(120, "export")), "timeout")).toEqual(["- 3 jobs (a, b and c), 3 tasks: timeout_seconds changed: ~~60~~ → 120"]);
+  });
+
+  test("the same setting of a job and of tasks in other jobs is not one line", async () => {
+    const at = (seconds: number) => bundle(`jobs: { a: { name: a, timeout_seconds: ${seconds} }, b: { name: b, tasks: [${task("load", `timeout_seconds: ${seconds}`)}] }, c: { name: c, tasks: [${task("load", `timeout_seconds: ${seconds}`)}] } }`);
+    const text = await report(at(60), at(120));
+    expect(linesWith(text, " jobs (")).toEqual([]);
+    expect(linesWith(text, "timeout")).toHaveLength(3);
+  });
+
   test("what only some targets have is below their names, once for those with the same", async () => {
     const at = (runs: string) => `bundle: { name: shop }\nresources: { jobs: { a: { name: a } } }\ntargets: { dev: {}, ${["test", "prod"].map((name) => `${name}: { resources: { jobs: { a: { ${runs} } } } }`).join(", ")} }\n`;
     const text = await report(at("max_concurrent_runs: 1"), at("max_concurrent_runs: 4"));
