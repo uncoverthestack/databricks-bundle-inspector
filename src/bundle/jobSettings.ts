@@ -592,12 +592,19 @@ const bothSizes = (cluster: Record<string, unknown>) =>
 const BOTH_SIZES_HINT = "Keep num_workers for a fixed size, or autoscale for a size between min_workers and max_workers. With both, deploy passes and the worker count is dropped.";
 
 /**
- * `${job.parameters.x}`, the old way of writing `{{job.parameters.x}}`. Deploy fails on it in
- * any text of a job, even when the parameter exists: live on CLI v1.28.0 (direct engine, in
- * base_parameters, a task description and the job description) and v1.19.0 and v0.299.0
- * (Terraform engine), two runs each; validate printed nothing (#580).
+ * `${job.run_id}`, `${tasks.load.values.rows}`, `${input.x}`: a value Databricks fills in while the
+ * job runs, in the brackets the CLI fills in at deploy. In a resource the CLI fills in only `bundle`,
+ * `workspace`, `var`, `variables`, `artifacts` and `resources` (resolve_variable_references.go). It
+ * takes the rest for a link to another resource and stops, in any text of a job. Validate prints
+ * nothing. Live, two runs each: `job.parameters` on v1.28.0, v1.19.0 and v0.299.0 (#580), the others
+ * on v1.34.0 and v0.299.0 (#1497).
+ *
+ * These four words are never a bundle setting. `workspace` is both, and any other word, such as the
+ * shell's `${PATH}`, has no sure fix, so neither is here. A name is what the CLI takes for a
+ * reference (libs/dyn/dynvar/ref.go); after another `$` it is text on purpose.
  */
-const DOLLAR_JOB_PARAMETER = /\$\{job\.parameters\.([^}]*)\}/g;
+const SEGMENT = String.raw`_*[\p{L}\p{N}](?:[\p{L}\p{N}_-]*[\p{L}\p{N}])?(?:\[\d+\])*`;
+const DOLLAR_RUN_TIME_REFERENCE = new RegExp(String.raw`(?<!\$)\$\{((?:job|tasks?|input)(?:\[\d+\])*(?:\.${SEGMENT})*)\}`, "gu");
 
 /** Every text value in a job, with its path from the job, in written order. */
 function textValues(value: unknown, path: (string | number)[] = []): { path: (string | number)[]; text: string }[] {
@@ -890,8 +897,10 @@ export function findJobSettingProblems(
     // between the job and a target.
     const reportedDollar = new Set<string>();
     for (const { path, text } of textValues(settings)) {
-      for (const match of text.matchAll(DOLLAR_JOB_PARAMETER)) {
-        const name = match[1]!;
+      for (const match of text.matchAll(DOLLAR_RUN_TIME_REFERENCE)) {
+        const reference = match[1]!;
+        const parameter = /^job\.parameters\.(.+)$/.exec(reference)?.[1];
+        const name = parameter ?? reference;
         const task = path[0] === "tasks" && typeof path[1] === "number" ? record(list(settings.tasks)[path[1]]) : undefined;
         const taskKey = task ? keyOf(task.task_key, target, options) : undefined;
         const at = `${taskKey ?? ""}\u0000${name}`;
@@ -905,8 +914,8 @@ export function findJobSettingProblems(
           jobKey,
           ...(task && typeof task.task_key === "string" ? { taskKey: task.task_key } : {}),
           subject: taskKey !== undefined ? `${taskKey}#${name}` : name,
-          title: `Write {{job.parameters.${name}}} instead of \${job.parameters.${name}}: deploy may fail on the \${...} form.`,
-          fixHint: `Write {{job.parameters.${name}}}. Deploy fails with "invalid dependency \"\${job.parameters.${name}}\", no such node \"\"" (older Databricks CLIs: "Reference to undeclared resource"), even when the job has that parameter. Validate doesn't report it.`,
+          title: `Write {{${reference}}} instead of \${${reference}}: deploy may fail on the \${...} form.`,
+          fixHint: `Write {{${reference}}}. Databricks fills it in when the job runs. Deploy fails with "invalid dependency \"\${${reference}}\", no such node \"\"" (older Databricks CLIs: "Reference to undeclared resource")${parameter === undefined ? "" : ", even when the job has that parameter"}. Validate doesn't report it.`,
           ...located(location),
         });
       }

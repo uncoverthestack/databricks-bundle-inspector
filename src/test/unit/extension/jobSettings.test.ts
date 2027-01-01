@@ -895,6 +895,34 @@ ${task}`;
     ]);
   });
 
+  // Live on CLI v1.34.0, 2027-01-01, two runs each (#1497).
+  test.each(["job.run_id", "job.start_time.iso_date", "tasks.load.values.rows", "tasks.load-all.output.rows[0].id", "task.name", "input", "input.k"])(
+    "${%s} is a value of the run, so it needs {{...}}",
+    (reference) => {
+      const findings = check(JOB(`          notebook_task:\n            notebook_path: ./nb.py\n            base_parameters:\n              p: "a-\${${reference}}"\n`));
+      expect(summary(findings)).toEqual([
+        `dollar_job_parameter_reference @10: Write {{${reference}}} instead of \${${reference}}: deploy may fail on the \${...} form.`,
+      ]);
+      expect(findings[0]!.fixHint).not.toContain("has that parameter");
+    },
+  );
+
+  test("in a condition and in a for-each task's inputs and inner task", () => {
+    const findings = check(JOB(`          condition_task: { op: EQUAL_TO, left: "\${tasks.a.values.x}", right: "1" }
+        - task_key: each
+          for_each_task:
+            inputs: "\${tasks.a.values.list}"
+            task:
+              task_key: one
+              notebook_task: { notebook_path: ./nb.py, base_parameters: { p: "\${input}" } }
+`));
+    expect(findings.filter((f) => f.kind === "dollar_job_parameter_reference").map((f) => [f.subject, f.location?.line])).toEqual([
+      ["t#tasks.a.values.x", 7],
+      ["each#tasks.a.values.list", 10],
+      ["each#input", 13],
+    ]);
+  });
+
   test("one finding per name in a task", () => {
     const findings = check(JOB(`          notebook_task:\n            notebook_path: ./nb.py\n            base_parameters: { a: "\${job.parameters.env}", b: "\${job.parameters.env}" }\n`));
     expect(kinds(findings)).toEqual(["dollar_job_parameter_reference"]);
@@ -904,8 +932,15 @@ ${task}`;
     ["{{job.parameters.env}}", "{{job.parameters.env}}"],
     ["a bundle variable", "${var.env}"],
     ["a resource reference", "${resources.jobs.j.id}"],
+    ["a run-time value", "{{job.run_id}} {{tasks.a.values.x}} {{input}}"],
+    ["text on purpose", "$${job.run_id}"],
+    ["workspace, which is a bundle setting too", "${workspace.file_path}"],
+    ["a word that only starts the same", "${jobs.x} ${tasks_dir} ${input_path} ${job-name}"],
+    ["what the CLI doesn't take for a reference", "${job.} ${input:-x} ${ job.run_id }"],
+    ["the shell's own", "${PATH}"],
   ])("near miss (dollar_job_parameter_reference): %s is not reported", (_case, value) => {
-    expect(kinds(check(JOB(`          notebook_task: { notebook_path: ./nb.py, base_parameters: { p: "${value}" } }\n`)))).toEqual([]);
+    // The made-up task and the input outside a loop are other findings.
+    expect(kinds(check(JOB(`          notebook_task: { notebook_path: ./nb.py, base_parameters: { p: "${value}" } }\n`)))).not.toContain("dollar_job_parameter_reference");
   });
 });
 

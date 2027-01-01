@@ -826,12 +826,14 @@ A job parameter's `default` refers to another job parameter.
 
 ### `dollar_job_parameter_reference`
 
-A job refers to a job parameter as `${job.parameters.<name>}` instead of `{{job.parameters.<name>}}`.
+A job writes a value that Databricks fills in while the job runs as `${...}` instead of `{{...}}`: a job parameter (`${job.parameters.<name>}`), or anything else that starts with `job`, `tasks`, `task` or `input`, such as `${job.run_id}` or `${tasks.load.values.rows}`.
 
 - **Severity:** error.
-- **Example:** `base_parameters: {env: "${job.parameters.env}"}` in a job with an `env` parameter. `bundle validate` prints nothing, and deploy fails with `invalid dependency "${job.parameters.env}", no such node ""`. Older Databricks CLIs fail with `Reference to undeclared resource`. The CLI reads any `${...}` left in the bundle as a link to another bundle resource.
+- **Example:** `base_parameters: {env: "${job.parameters.env}"}` in a job with an `env` parameter. `bundle validate` prints nothing, and deploy fails with `invalid dependency "${job.parameters.env}", no such node ""`. Older Databricks CLIs fail with `Reference to undeclared resource`.
+- **Why:** `${...}` is filled in at deploy, and there the CLI knows only `bundle`, `workspace`, `var`, `variables`, `artifacts` and `resources`. It reads any other `${...}` as a link to another bundle resource.
 - **Fix:** write `{{job.parameters.env}}`.
-- **How it was confirmed:** deployed broken and working with Databricks CLI v1.28.0 (direct engine), v1.19.0 and v0.299.0 (Terraform engine) on 2026-11-29, two runs each. It failed in a task parameter, a task `description` and the job `description`, so every text value in a job is checked. The inspector no longer reads this form as a job parameter's value.
+- **Limits:** `$${job.run_id}` is text on purpose and gets nothing. Any other word the CLI doesn't know, such as `${PATH}`, fails deploy too and isn't reported.
+- **How it was confirmed:** job parameters were deployed broken and working with Databricks CLI v1.28.0 (direct engine), v1.19.0 and v0.299.0 (Terraform engine) on 2026-11-29, two runs each. They failed in a task parameter, a task `description` and the job `description`, so every text value in a job is checked. `${job.run_id}`, `${tasks.load.values.rows}`, `${task.name}`, `${input}` and `${input.k}` failed the same way with v1.34.0 on 2027-01-01, two runs each, and with v0.299.0 ([#1497](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/1497)).
 
 ### `pipeline_selection_not_found`
 
