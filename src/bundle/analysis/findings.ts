@@ -186,4 +186,9 @@ export interface InspectorIssue {
   fix?: IssueFix;
   /** For a rejected `depends_on` entry: the task it names and the outcome written. */
   dependency?: { taskKey: string; outcome?: string };
+  /**
+   * The Databricks CLI's own error for the same mistake, left out because this finding says it.
+   * `applyIgnoreComments` lists it after all when a comment hides this finding, and takes the field off.
+   */
+  cliError?: InspectorIssue;
 }

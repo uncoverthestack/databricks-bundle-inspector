@@ -28,14 +28,15 @@ describe("a path mistake the CLI stops at is listed once (#1420)", () => {
   const notebook = (file: string) => inJob({ notebook_task: { notebook_path: file } });
   const own = (group: string, field: string, file: string) => `resources:\n  ${group}:\n    r:\n      ${field}: ${file}\n`;
 
-  async function kinds(resources: string, message: string, folder = root) {
+  const kinds = async (resources: string, message: string, folder = root) => (await errors(resources, message, folder)).map((issue) => issue.kind);
+
+  async function errors(resources: string, message: string, folder = root) {
     writeFileSync(path.join(root, "databricks.yml"), `bundle:\n  name: shop\ntargets:\n  dev: {}\n${resources}`);
     const bundle = signedOutConfig([`bundle:\n  name: shop\n  target: dev\n${resources}`]);
     const shown = message.replaceAll("<root>", root.split(path.sep).join("/"));
     const validation = [{ message: shown, diagnostics: [{ severity: "error", message: shown }] }] as unknown as Parameters<typeof buildInspectorIssues>[2];
     return buildInspectorIssues(await extractBundleGraph(bundle, folder, { target: "dev" }), bundle, validation, folder, "dev")
-      .filter((issue) => issue.severity === "error")
-      .map((issue) => issue.kind);
+      .filter((issue) => issue.severity === "error");
   }
 
   const CASES: Array<[string, () => string, string]> = [
@@ -55,6 +56,11 @@ describe("a path mistake the CLI stops at is listed once (#1420)", () => {
 
   test.each(CASES)("%s", async (kind, resources, message) => {
     expect(await kinds(resources(), message)).toEqual([kind]);
+  });
+
+  test.each(CASES)("%s keeps the CLI's error, for when a comment hides the finding (#1499)", async (_kind, resources, message) => {
+    const [found] = await errors(resources(), message);
+    expect(found!.cliError).toMatchObject({ kind: "cli_diagnostic", severity: "error", title: message.replaceAll("<root>", root.split(path.sep).join("/")) });
   });
 
   test("also when the bundle is opened through a link, as the CLI prints the folder it leads to", async () => {
