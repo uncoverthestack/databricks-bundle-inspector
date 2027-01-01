@@ -217,6 +217,35 @@ const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name
     expect((await changes(me.root)).code).toBe(0);
   });
 
+  test.concurrent("a bundle that doesn't load fails the run, also when it is new, moved or was broken before (#1472)", async () => {
+    const good = bundle(START);
+    const broken = "bundle:\n  name: t\nresources: [\n";
+    for (const [before, after, moved] of [
+      [{ "README.md": "x" }, { "databricks.yml": broken }, false],
+      [{ "databricks.yml": broken }, { "databricks.yml": `# edited\n${broken}` }, false],
+      [{ "old/databricks.yml": good }, { "old/databricks.yml": null, "databricks.yml": broken }, true],
+    ] as [Files, Files, boolean][]) {
+      const me = await branch(before, after);
+      const { code, stdout } = await changes(me.root);
+      expect(stdout).toMatch(/\nThis bundle can't be loaded\.\n\n.*databricks\.yml.*\n/);
+      expect(stdout).not.toMatch(/is new|old version/);
+      expect(stdout.includes("This bundle may have moved from old/databricks.yml.")).toBe(moved);
+      expect(code).toBe(1);
+      await me.write({ "databricks.yml": good });
+      expect((await changes(me.root)).code).toBe(0);
+    }
+  });
+
+  test.concurrent("a new bundle that only lacks a file a sparse checkout leaves out isn't called broken", async () => {
+    const me = await branch({ "shared/b.yml": "resources: {}\n", "etl/README.md": "x" }, {});
+    const include = (file: string) => me.write({ "etl/databricks.yml": bundle(START, `include: [../shared/${file}]\n`) });
+    await me.git("sparse-checkout", "set", "etl");
+    await include("b.yml");
+    expect(await changes(path.join(me.root, "etl"))).toMatchObject({ code: 0, stdout: expect.stringContaining("This bundle is new: everything in it is added.") });
+    await include("nowhere.yml");
+    expect(await changes(path.join(me.root, "etl"))).toMatchObject({ code: 1, stdout: expect.stringContaining("This bundle can't be loaded.") });
+  });
+
   test.concurrent("a bundle that moved isn't called new, one with another name is (#1261)", async () => {
     const as = (name: string) => bundle(START).replace("name: t", `name: ${name}`);
     const me = await branch({ "etl_v1/databricks.yml": as("shop") }, { "etl_v1/databricks.yml": null, "teams/etl/databricks.yml": as("shop"), "teams/ml/databricks.yml": as("models") });

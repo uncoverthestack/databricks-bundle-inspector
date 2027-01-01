@@ -474,6 +474,22 @@ describe("when there is nothing to compare, the reason", () => {
     expect(names(await compare(await branch(BEFORE, broken)))).toMatchObject({ code: "notLoaded", version: "new" });
   });
 
+  test("the new version's own error is said too when the old one is what stopped the comparison (#1472)", async () => {
+    const [good, broken] = [{ "databricks.yml": bundle({ a: "one" }) }, { "databricks.yml": "bundle: [\n" }];
+    const inEtl = (files: Files): Files => Object.fromEntries(Object.entries(files).map(([name, text]) => [`etl/${name}`, text]));
+    const of = async (before: Files, after: Files) => {
+      const { diff, brokenNow } = await compareToDraw({ bundleRoot: (await branch(before, after)).root });
+      const reason = names(diff);
+      return ["code" in reason && reason.code, brokenNow?.version, brokenNow?.message.split(":")[0]];
+    };
+    const error = ["new", "databricks.yml"];
+    expect(await of({ "README.md": "x" }, broken)).toEqual(["noBundle", ...error]);
+    expect(await of(inEtl(good), { "etl/databricks.yml": null, ...broken })).toEqual(["noBundle", ...error]);
+    expect(await of({ "databricks.yml": "resources: [\n" }, broken)).toEqual(["notLoaded", ...error]);
+    expect(await of({ "README.md": "x" }, good)).toEqual(["noBundle", undefined, undefined]);
+    expect(await of({ "databricks.yml": "resources: [\n" }, good)).toEqual(["notLoaded", undefined, undefined]);
+  });
+
   test("with the commit of the old version, once there is one, so its line can still be opened", async () => {
     const broken = await branch({ "databricks.yml": "resources: [" }, MINE);
     const { diff, oldCommit } = await compareToDraw({ bundleRoot: broken.root });
