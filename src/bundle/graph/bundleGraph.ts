@@ -48,6 +48,7 @@ import { findRuntimeSupportProblems, type RuntimeSupportFinding } from "../runti
 import { BUNDLE_PROBE_TARGET } from "../validateBundle.js";
 import type { NotebookHeaderRule } from "../notebookFiles.js";
 import { findTargetCheckProblems, type TargetCheckFinding } from "../targetChecks.js";
+import { findSettingPaths, type SettingPathFinding } from "../settingPaths.js";
 import { findUnresolvedSettingVariables, type UnresolvedSettingVariable } from "../settingVariables.js";
 import { findUnfilledReferences, type UnfilledReference } from "../referenceBrackets.js";
 import { findMissingResourceReferences, type MissingResourceReference } from "../missingResources.js";
@@ -463,6 +464,8 @@ export interface BundleGraph {
   variableSources?: Record<string, VariableSources>;
   /** Task graph and duplicate key mistakes in jobs (#135), for the issue list. */
   jobStructureFindings?: JobStructureFinding[];
+  /** Settings whose local file isn't there, or can't be known (#1524), for the issue list. */
+  settingPathFindings?: SettingPathFinding[];
   /** Problems the CLI only reports once a target is picked (#389), for the issue list. */
   targetCheckFindings?: TargetCheckFinding[];
   /** Resource keys deploy doesn't accept (#511), for the issue list. */
@@ -1890,8 +1893,11 @@ async function buildBundleGraph(
     (syncPathFolders !== undefined || syncsFromBundleRoot(bundleRoot ?? "", uploadRules.sync));
   const projectExclusion = bundleRoot && canCheckUploads
     ? createSyncExclusion(bundleRoot, uploadRules.sync, undefined, { ...(syncPathFolders ? { syncPathFolders } : {}) }) : () => undefined;
+  const settingPaths = bundleRoot
+    ? findSettingPaths(parsedBundle, sourceFiles, bundleRoot, { target: mergedTarget, byCli: activeTarget !== undefined, outputs, cliVersion: options.cliVersion })
+    : { findings: [], lookedFor: [] };
   // Filled in while the environment checks below read their files.
-  const environmentPaths: string[] = [];
+  const environmentPaths: string[] = [...settingPaths.lookedFor];
   const bundleLabel =
     typeof cliOutput.bundle?.name === "string" && cliOutput.bundle.name.trim()
       ? cliOutput.bundle.name
@@ -1997,6 +2003,7 @@ async function buildBundleGraph(
         },
       }),
     ],
+    settingPathFindings: settingPaths.findings,
     // The CLI's own output, before the paths are mapped back to local files.
     targetCheckFindings: findTargetCheckProblems(cliOutput, sourceFiles, options.cliVersion),
     resourceKeyFindings: findResourceKeyProblems(cliOutput, sourceFiles, options.cliVersion),

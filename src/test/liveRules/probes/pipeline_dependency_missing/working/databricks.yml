@@ -1,0 +1,23 @@
+bundle:
+  name: __NAME__
+artifacts:
+  default:
+    type: whl
+    path: .
+    build: uv build --wheel
+targets:
+  probe:
+    default: true
+resources:
+  pipelines:
+    probe:
+      name: __NAME__
+      catalog: workspace
+      schema: default
+      serverless: true
+      libraries:
+        - file:
+            path: ./a.sql
+      environment:
+        dependencies:
+          - ./dist/*.whl

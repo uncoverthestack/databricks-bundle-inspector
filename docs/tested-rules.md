@@ -4,14 +4,14 @@
 
 [Back to the README](../README.md)
 
-`databricks bundle validate` can pass a bundle that then fails, or quietly does something else. This page lists **155 mistakes we made on purpose**, then deployed or ran on a real Databricks workspace to see what happens. **135 of them get past `validate`.**
+`databricks bundle validate` can pass a bundle that then fails, or quietly does something else. This page lists **157 mistakes we made on purpose**, then deployed or ran on a real Databricks workspace to see what happens. **136 of them get past `validate`.**
 
 | What happens | Mistakes |
 | --- | --- |
 | [Nothing fails, but it does something else](#nothing-fails-but-it-does-something-else-19) | 19 |
 | [The deploy works, then the run fails](#the-run-fails-56) | 56 |
-| [The deploy fails](#the-deploy-fails-60) | 60 |
-| [`validate` stops it](#validate-stops-it-20) | 20 |
+| [The deploy fails](#the-deploy-fails-61) | 61 |
+| [`validate` stops it](#validate-stops-it-21) | 21 |
 
 UncoverTheStack ran these tests for [Databricks Bundle Inspector](../README.md), which warns about nearly all of them before you deploy ([the exceptions](#what-this-doesnt-show)). It is an independent project, not made by Databricks.
 
@@ -23,7 +23,7 @@ UncoverTheStack ran these tests for [Databricks Bundle Inspector](../README.md),
 4. **The error has to be the expected one**, so a failure for another reason doesn't count.
 5. **Each bundle runs at least twice**, under a new name each time. A run that got no compute doesn't count, for or against.
 
-Some mistakes have more than one form, so there are 311 bundles with a mistake and 228 without. All of them are in this repository: the last column links to a pair.
+Some mistakes have more than one form, so there are 315 bundles with a mistake and 232 without. All of them are in this repository: the last column links to a pair.
 
 To run one on a test workspace of your own, which deploys it, runs it and removes it again:
 
@@ -35,8 +35,8 @@ npm run live-rules -- --profile <profile> --probe duplicate_task_key
 
 - **Your bundle.** These are small bundles with one mistake each, not large projects.
 - **Every kind of compute.** Most ran on serverless compute, few on classic. The records don't compare clouds or regions.
-- **Today's behaviour.** Databricks changes. 145 rows were tested on Databricks CLI v1.33.0, the other 10 on another version, on the dates shown. Each week `validate` is repeated for all of them with the newest version, but not the deploy or the run.
-- **That the inspector finds them all.** It says it can't check 2 of them: [A `%run` path leaves the bundle's folder, to a notebook the bundle doesn't deploy](checks.md#run_target_not_found); [A helper creates a notebook's widgets, and the notebook reads one the helper never creates](checks.md#widget_not_set). It misses 2 more of the 311 bundles, another form of a mistake it does find. It finds 1 only once you pick a target: [A variable has no default and no value](checks.md#unresolved_variable).
+- **Today's behaviour.** Databricks changes. 145 rows were tested on Databricks CLI v1.33.0, the other 12 on another version, on the dates shown. Each week `validate` is repeated for all of them with the newest version, but not the deploy or the run.
+- **That the inspector finds them all.** It says it can't check 2 of them: [A `%run` path leaves the bundle's folder, to a notebook the bundle doesn't deploy](checks.md#run_target_not_found); [A helper creates a notebook's widgets, and the notebook reads one the helper never creates](checks.md#widget_not_set). It misses 2 more of the 315 bundles, another form of a mistake it does find. It finds 1 only once you pick a target: [A variable has no default and no value](checks.md#unresolved_variable).
 - **That `validate` was silent.** Getting past it means it reported no error. It prints a warning for a few of these.
 
 **Is a row wrong, or does your workspace do something else?** [Open an issue](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/new) with your Databricks CLI version. We will test it again and correct the row.
@@ -130,12 +130,13 @@ The bundle deploys. The job, pipeline or script fails once it runs.
 | [A notebook that runs on a SQL warehouse has a Python cell](checks.md#warehouse_notebook_not_sql) | SQL warehouses "only support executing SQL cells" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/warehouse_notebook_not_sql/broken), [working](../src/test/liveRules/probes/warehouse_notebook_not_sql/working) |
 | [A pipeline's Python code reads a setting its `configuration` doesn't have](checks.md#pipeline_setting_not_set) | The update fails. In SQL the setting becomes empty text instead | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/pipeline_setting_not_set/broken), [working](../src/test/liveRules/probes/pipeline_setting_not_set/working) |
 
-## The deploy fails (60)
+## The deploy fails (61)
 
 `validate` passes, then Databricks or the Databricks CLI refuses the bundle.
 
 | Mistake | What happens | Tested on | Bundles |
 | --- | --- | --- | --- |
+| [A pipeline's environment installs a local wheel that isn't there](checks.md#missing_library) | "file doesn't exist ./dist/gone-1.0-py3-none-any.whl" | v1.34.0<br>2027-01-01 | [broken](../src/test/liveRules/probes/pipeline_dependency_missing/broken), [working](../src/test/liveRules/probes/pipeline_dependency_missing/working) |
 | [A task installs `./dist/*.whl`, and nothing in the bundle builds it](checks.md#missing_library) | "no files match pattern: ./dist/*.whl" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/wheel_pyproject_no_artifacts/broken), [working](../src/test/liveRules/probes/wheel_pyproject_no_artifacts/working) |
 | [Two notebooks differ only in their extension: `dup.py` and `dup.sql`](checks.md#same_workspace_path) | "both src/dup.py and src/dup.sql point to the same remote file location" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/same_workspace_path/broken), [working](../src/test/liveRules/probes/same_workspace_path/working) |
 | [A task depends on a misspelled task](checks.md#unknown_task_dependency) | "job specification does not contain task with key 'laod'" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/unknown_task_dependency/broken), [working](../src/test/liveRules/probes/unknown_task_dependency/working) |
@@ -197,13 +198,14 @@ The bundle deploys. The job, pipeline or script fails once it runs.
 | [An alert sets `empty_result_state: UNKNOWN`, one of the values the bundle schema lists](checks.md#alert_empty_result_unknown) | Refused: "contains UNKNOWN in evaluation empty result state" | v1.33.0<br>2026-12-27 | [broken](../src/test/liveRules/probes/alert_empty_result_unknown/broken), [working](../src/test/liveRules/probes/alert_empty_result_unknown/working) |
 | [A task has `source: GIT` and its job has no `git_source`](checks.md#git_source_not_recommended) | "source is set to GIT but no git_source settings are provided" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/git_source_not_recommended/broken), [working](../src/test/liveRules/probes/git_source_not_recommended/working) |
 
-## `validate` stops it (20)
+## `validate` stops it (21)
 
 The Databricks CLI reports these itself when it validates a target. The inspector shows most of them before you pick one.
 
 | Mistake | What happens | Tested on | Bundles |
 | --- | --- | --- | --- |
 | [A task points at a notebook that doesn't exist](checks.md#missing_file) | "notebook missing.py not found" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/missing_file/broken), [working](../src/test/liveRules/probes/missing_file/working) |
+| [A job's environment installs from a requirements file that isn't there](checks.md#missing_file) | "file gone.txt not found" | v1.34.0<br>2027-01-01 | [broken](../src/test/liveRules/probes/setting_file_missing/broken), [working](../src/test/liveRules/probes/setting_file_missing/working) |
 | [A notebook's path has no extension: `./nb` for `nb.py`](checks.md#notebook_missing_extension) | `Did you mean "nb.py"?` | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/notebook_missing_extension/broken), [working](../src/test/liveRules/probes/notebook_missing_extension/working) |
 | [A pipeline points at a file that doesn't exist](checks.md#missing_pipeline_source) | "file dlt/order.sql not found" | v1.34.0<br>2027-01-01 | [broken](../src/test/liveRules/probes/missing_pipeline_source/broken), [working](../src/test/liveRules/probes/missing_pipeline_source/working) |
 | [A notebook task points at a plain Python file](checks.md#not_a_notebook) | The file "is not a notebook" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/not_a_notebook/broken), [working](../src/test/liveRules/probes/not_a_notebook/working) |

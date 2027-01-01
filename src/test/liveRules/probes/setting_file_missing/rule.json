@@ -1,0 +1,39 @@
+{
+  "check": "missing_file",
+  "issue": 1524,
+  "mistake": "A job's environment installs from a requirements file that isn't there",
+  "happens": "\"file gone.txt not found\"",
+  "note": "Live, Databricks CLI v1.34.0, 2027-01-01, 2 runs: validate stops: \"file gone.txt not found\". Same for a file in environment_variables, and for a pipeline's root_path: \"stat gone: no such file or directory\". With the file there, each deploys.",
+  "tested": {
+    "cli": "1.34.0",
+    "date": "2027-01-01",
+    "runs": 2
+  },
+  "variants": {
+    "broken": {
+      "validate": "fail",
+      "failsWith": "not found"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "broken_env_file": {
+      "validate": "fail",
+      "failsWith": "not found"
+    },
+    "working_env_file": {
+      "validate": "pass",
+      "deploy": "pass"
+    },
+    "broken_root_path": {
+      "validate": "fail",
+      "failsWith": "no such file or directory"
+    },
+    "working_root_path": {
+      "validate": "pass",
+      "deploy": "pass"
+    }
+  }
+}
