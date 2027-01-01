@@ -169,7 +169,7 @@ const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name
     const first = await me.git("rev-parse", "HEAD");
     await me.git("tag", "v1");
     await me.commit({ "databricks.yml": bundle({ ...START, load: "renamed" }) });
-    for (const base of ["main", "origin/main", "v1", first]) expect((await changes(me.root, ["--base", base])).stdout).toMatch(ITS_CHANGE);
+    for (const base of ["main", "origin/main", "refs/heads/main", "v1", first]) expect((await changes(me.root, ["--base", base])).stdout).toMatch(ITS_CHANGE);
     // A branch of one's own is meant before the server's of that name.
     await me.git("branch", "mine", "HEAD");
     await me.git("update-ref", "refs/remotes/origin/mine", first);
@@ -184,7 +184,7 @@ const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name
     const env = { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/feat", GITHUB_REF_NAME: "feat", GITHUB_SHA: await origin.git("rev-parse", "HEAD") };
     /** What `actions/checkout` does for a push: 0 is the whole history and every branch. */
     const pushed = async (depth: number, ...argv: string[]) => {
-      const root = path.join(path.dirname(origin.root), ["push", depth, ...argv].join("-"));
+      const root = path.join(path.dirname(origin.root), ["push", depth, ...argv].join("-").replaceAll("/", "-"));
       await mkdir(root);
       const run = new GitRepository(root);
       await run.git("init", "-q");
@@ -197,8 +197,9 @@ const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name
     for (const result of [one, more]) expect(result).toMatchObject({ code: 3, stdout: "", stderr: expect.stringMatching(/^Git has no record of the branch this one was made from\. .* fetch-depth: 0 in actions\/checkout\.\n$/) });
     expect(whole).toMatchObject({ code: 0, stdout: expect.stringMatching(ITS_CHANGE) });
     // `main` is only there as `origin/main` (#1473).
-    const [named, missing] = await Promise.all([pushed(0, "--base", "main"), pushed(1, "--base", "main")]);
-    expect(named).toEqual(whole);
+    const [named, fullName, missing] = await Promise.all([pushed(0, "--base", "main"), pushed(0, "--base", "refs/heads/main"), pushed(1, "--base", "main")]);
+    // Azure Pipelines and a merge queue on GitHub have the full name in their variables.
+    expect([named, fullName]).toEqual([whole, whole]);
     expect(missing).toMatchObject({ code: 3, stdout: "", stderr: expect.stringMatching(/^"main" was not found in this repository\. .* fetch-depth: 0 in actions\/checkout\.\n$/) });
   });
 
