@@ -110,6 +110,11 @@ async function changes(options: ChangesOptions, io: CliIo): Promise<number> {
   // The report has names from the bundle in it, so it stays out of a CI log when it has another place.
   if (options.output || summary !== undefined) io.stdout(`Databricks Bundle Inspector: the report on ${outcome.report.bundles.length === 1 ? "1 bundle" : `${outcome.report.bundles.length} bundles`} is ${summary !== undefined ? "on the run's summary page" : "written"}.\n`);
   else io.stdout(text);
+  // Also in the log: the report can be in a file, and the exit code needs its reason.
+  if (outcome.noStart.length > 0) {
+    io.stderr(`Not compared:\n${outcome.noStart.join("\n")}\n`);
+    return EXIT.setup;
+  }
   return outcome.isBroken ? EXIT.findings : EXIT.ok;
 }
 

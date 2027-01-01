@@ -123,7 +123,7 @@ jobs:
 The job needs no secret, no sign-in and no permission to write. Use the `pull_request` event, as above. `pull_request_target` runs with your repository's secrets, so never check out a pull request's code in it.
 
 - **What it compares with.** In a pull request, the branch it is for. Elsewhere, where Git says your branch was made from, with what you saved but didn't commit. `--base main` names another branch, a tag or a commit. On a push, `actions/checkout` gets one commit of one branch, which has nothing to compare with: the command stops with exit code `3` and says so. Set `fetch-depth: 0` there.
-- **It never fails on what it finds.** Changes aren't mistakes: the exit code is `0`, also with a warning in the report. It is `1` when a bundle doesn't load.
+- **It never fails on what it finds.** Changes aren't mistakes: the exit code is `0`, also with a warning in the report. It is `1` when a bundle doesn't load, and `3` when one has no commit to compare with. The report still has the other bundles.
 - **Only bundles that are there now** are in the report. One whose whole folder the branch deletes isn't. One that moved to another folder isn't compared: the report says where it may have moved from.
 - **It fits in a comment.** GitHub refuses comments over 65,536 characters, so the report stays under 65,000. When there is more to say, the details of some resources are left out, and it says so. `--output changes.md` writes it to a file.
 
@@ -197,7 +197,7 @@ Put `# dabi-ignore` (`-- dabi-ignore` in SQL) on the line of a finding you accep
 | `0` | `check`: nothing at or above `--fail-on`. `changes`: the report is written |
 | `1` | `check`: findings at or above `--fail-on`, including errors the Databricks CLI reports. `changes`: a bundle doesn't load, so its changes aren't known |
 | `2` | Wrong usage, no bundle found, an `--output` that can't be written, or a `--target` the bundle doesn't have |
-| `3` | Setup problem: no Databricks CLI, one older than `v0.299.0` (`v1.26.0` for `changes`), no working sign-in for `--target` (missing, expired, refused, or set up wrongly), or no commit to compare with |
+| `3` | Setup problem: no Databricks CLI, one older than `v0.299.0` (`v1.26.0` for `changes`), no working sign-in for `--target` (missing, expired, refused, or set up wrongly), or no commit to compare with. `changes` still writes the report when other bundles have one |
 | `4` | The inspector itself failed |
 
 ## Safety
