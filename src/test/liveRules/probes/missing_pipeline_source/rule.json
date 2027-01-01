@@ -3,8 +3,8 @@
   "issue": 648,
   "mistake": "A pipeline points at a file that doesn't exist",
   "happens": "\"file dlt/order.sql not found\"",
-  "note": "docs/checks.md#missing_pipeline_source: Databricks CLI v1.33.0, 2026-12-24, 2 runs each, serverless. Validate stops at a missing file. It says nothing about a glob: with nothing behind it the bundle deploys and the pipeline fails when it runs, and a single * is refused at deploy. Update retries are off, so a failing pipeline fails once.",
-  "tested": { "cli": "1.33.0", "date": "2026-12-24", "runs": 2 },
+  "note": "docs/checks.md#missing_pipeline_source: Databricks CLI v1.34.0, 2027-01-01, 2 runs each, serverless. Validate stops at a missing file. It says nothing about a glob: with nothing behind it the bundle deploys and the pipeline fails when it runs, and a single * is refused at deploy. A wildcard in file.path is another thing: the CLI puts the matching files in its place, and it runs (#1495). Update retries are off, so a failing pipeline fails once.",
+  "tested": { "cli": "1.34.0", "date": "2027-01-01", "runs": 2 },
   "variants": {
     "broken": {
       "validate": "fail",
@@ -27,6 +27,11 @@
       "run": "pass"
     },
     "working_glob": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "working_path_wildcard": {
       "validate": "pass",
       "deploy": "pass",
       "run": "pass"
