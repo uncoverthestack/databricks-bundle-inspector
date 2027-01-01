@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "@jest/globals";
 import * as vscode from "vscode";
 import path from "node:path";
-import * as inspector from "../../../bundle/inspectBundle.js";
 import * as issues from "../../../bundle/issues.js";
-import type * as validation from "../../../bundle/validateBundle.js";
+import * as validation from "../../../bundle/validateBundle.js";
 import { CLI_SOURCE, INSPECTOR_SOURCE, forgetBundleDiagnostics, shownSource, updateBundleDiagnostics } from "../../../extension/diagnostics.js";
 
 jest.mock("vscode", () => ({
@@ -37,7 +36,7 @@ const finding = (file: string): issues.InspectorIssue => ({ id: file, kind: "mis
 const sources = (file: string) => (shown.get(file) ?? []).map((d) => d.source);
 
 beforeEach(() => {
-  jest.spyOn(inspector, "checkedGraphOf").mockResolvedValue({ nodes: [], edges: [] });
+  jest.spyOn(validation, "extractBundleGraph").mockResolvedValue({ nodes: [], edges: [] });
   jest.spyOn(issues, "buildInspectorIssues").mockImplementation((_graph, data) =>
     data.bundle.name === "alpha" ? [finding(shared), finding(own)] : [finding(shared)]);
 });
