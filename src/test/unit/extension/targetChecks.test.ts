@@ -122,6 +122,24 @@ describe("findTargetCheckProblems", () => {
     expect(check(text)).toEqual([{ kind: "invalid_engine", path: "bundle.engine", line: undefined }]);
   });
 
+  // Live on CLI 0.299.0 and 1.34.0, 2027-01-01 (#1504).
+  test("an empty resource key that every target fills in is fine, and one that some fill in names the others", () => {
+    const titles = (targets: string) => {
+      const text = `resources: { jobs: { nightly: } }\ntargets: ${targets}\n`;
+      return findTargetCheckProblems(parse(text), [sourceFile(text)]).map(({ title }) => title);
+    };
+    const filled = "{ resources: { jobs: { nightly: { name: nightly } } } }";
+    const all = ['jobs "nightly" has no settings. Validate and deploy may fail.'];
+    expect(titles(`{ dev: ${filled}, prod: ${filled} }`)).toEqual([]);
+    expect(titles(`{ dev: ${filled}, qa: {}, prod: }`)).toEqual(['jobs "nightly" has no settings in targets "qa", "prod". Validate and deploy may fail.']);
+    expect(titles(`{ dev: ${filled}, prod: { resources: { jobs: { nightly: } } } }`)).toEqual(['jobs "nightly" has no settings in target "prod". Validate and deploy may fail.']);
+    // Empty braces are enough for the CLI.
+    expect(titles("{ dev: { resources: { jobs: { nightly: {} } } } }")).toEqual([]);
+    // Another job or another kind of resource with the name doesn't count.
+    expect(titles("{ dev: { resources: { jobs: { weekly: { name: w } }, pipelines: { nightly: { name: n } } } } }")).toEqual(all);
+    expect(titles("{}")).toEqual(all);
+  });
+
   test("a key in an included file is found there", () => {
     const root = sourceFile("bundle:\n  name: b\ninclude:\n  - resources/*.yml\n");
     const job = sourceFile("resources:\n  jobs:\n    nightly:\n", "/b/resources/job.yml");
