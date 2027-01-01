@@ -140,6 +140,12 @@ async function serverNames(folder: string): Promise<string[]> {
   return [...names.filter((name) => name === "origin"), ...names.filter((name) => name !== "origin")];
 }
 
+/** The server's copy of a branch, such as `origin/main`. */
+export async function branchOnServer(folder: string, branch: string): Promise<string | undefined> {
+  for (const server of await serverNames(folder)) if (await commitOf(folder, `refs/remotes/${server}/${branch}`)) return `${server}/${branch}`;
+  return undefined;
+}
+
 interface LogEntry {
   /** The commit the branch, or HEAD, was on after it. */
   commit: string;
