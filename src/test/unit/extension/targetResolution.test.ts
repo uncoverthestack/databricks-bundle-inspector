@@ -5,8 +5,10 @@ import {
   resolveExpressionForPreview,
   resolveExpressionForTarget,
   resolveVariableForTarget,
+  unresolvedVariableForTarget,
   splitVariableReference,
 } from "../../../bundle/targetResolution.js";
+import { signedOutConfig } from "../../signedOutCli.js";
 import type { ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 
 function bundle(): ParsedBundleConfig {
@@ -451,5 +453,57 @@ describe("resolveExpressionForPreview: no target shows only values some target d
     expect(resolveExpressionForPreview("${var.region}/${var.max_cu}", mixed)).toBe("eu/${var.max_cu}");
     expect(resolveExpressionForPreview("$${var.region}", mixed)).toBe("$${var.region}");
     expect(resolveExpressionForPreview("${bundle.name}-${var.region}", mixed)).toBe("b-eu");
+  });
+});
+
+// Validated and deployed on CLI 0.299.0 and 1.34.0, 2027-01-01 (#1501).
+describe("a field of a variable that is another variable", () => {
+  const b = signedOutConfig([JSON.stringify({
+    variables: {
+      small: { default: { node: "m5d.large", tags: "${var.team}" } },
+      team: { default: { name: "data" } },
+      broken: { default: { owner: "${var.gone}" } },
+      uses_broken: { default: "${var.broken}" },
+      cluster: { default: "${var.small}" },
+      again: { default: "${var.cluster}" },
+      items: { default: [{ x: "one" }, { x: "two" }] },
+      list: { default: "${var.items}" },
+      picked: { description: "each target picks one" },
+      found: { lookup: { cluster: "shared" } },
+      through_lookup: { default: "${var.found}" },
+      in_variable: { default: "${var.cluster.node}" },
+      way: { default: "${var.cluster.node}" },
+      loop_a: { default: "${var.loop_b}" },
+      loop_b: { default: "${var.loop_a}" },
+      text: { default: "a-${var.small}" },
+    },
+    targets: { dev: { variables: { picked: "${var.small}" } } },
+  })]);
+
+  test.each([
+    ["cluster.node", "m5d.large"],
+    ["again.node", "m5d.large"],
+    ["again.tags.name", "data"],
+    ["list[1].x", "two"],
+  ])("%s in a resource is %s", (name, value) => {
+    expect(resolveVariableForTarget(b, name, null)).toMatchObject({ name, value, status: "resolved", source: "global_default" });
+  });
+
+  test("a target can pick the variable, and a lookup is still a lookup", () => {
+    expect(resolveVariableForTarget(b, "picked.node", "dev")).toMatchObject({ value: "m5d.large", source: "target_override" });
+    expect(resolveVariableForTarget(b, "through_lookup.node", null).status).toBe("lookup");
+  });
+
+  test("what the CLI refuses stays unresolved, and names the variable at fault", () => {
+    const cause = (name: string, inResource?: boolean) => unresolvedVariableForTarget(b, name, null, inResource)?.cause;
+    expect(cause("cluster.nope")).toEqual({ kind: "missing", variable: "cluster.nope" });
+    expect(cause("uses_broken.owner")).toEqual({ kind: "missing", variable: "gone" });
+    expect(cause("text.node")).toEqual({ kind: "missing", variable: "text.node" });
+    expect(cause("loop_a.x")).toEqual({ kind: "loop" });
+    // Read by a variable, by one on the way to the field, or by a setting outside resources.
+    expect(cause("in_variable")).toEqual({ kind: "missing", variable: "cluster.node" });
+    expect(cause("way.x")).toEqual({ kind: "missing", variable: "cluster.node" });
+    expect(cause("cluster.node", false)).toEqual({ kind: "missing", variable: "cluster.node" });
+    expect(cause("small.node", false)).toBeUndefined();
   });
 });

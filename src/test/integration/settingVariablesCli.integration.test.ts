@@ -25,6 +25,21 @@ const TYPO = "${var.typo}";
 const VARIABLES: Section = { ok: { default: "1" }, map: { type: "complex", default: { a: 1 } } };
 const job = (settings: Section = {}): Section => ({ resources: { jobs: { j: { name: "j", ...settings } } } });
 const cluster = (nodeType: string) => [{ job_cluster_key: "m", new_cluster: { spark_version: "16.4.x-scala2.12", node_type_id: nodeType, num_workers: 1 } }];
+/** Variables that are, or hold, another variable (#1501). */
+const THROUGH: Section = {
+  small: { type: "complex", default: { node: "m5d.large" } },
+  cluster: { type: "complex", default: "${var.small}" },
+  again: { type: "complex", default: "${var.cluster}" },
+  team: { type: "complex", default: { name: "data" } },
+  full: { type: "complex", default: { tags: "${var.team}" } },
+  items: { type: "complex", default: [{ x: "one" }, { x: "two" }] },
+  list: { type: "complex", default: "${var.items}" },
+  sizes: { type: "complex", default: { dev: { node: "a" } } },
+  size: { type: "complex", default: "${var.sizes.dev}" },
+  by_target: { type: "complex", default: {} },
+};
+const through = (description: string, config: Section = {}, variables: Section = {}): Section =>
+  ({ ...job({ description }), ...config, variables: { ...THROUGH, ...variables } });
 /** What the `prod` target sets. */
 const prod = (config: Section): Section => ({ targets: { dev: { default: true }, prod: config } });
 
@@ -49,6 +64,15 @@ const CASES: Record<string, Section> = {
   not_a_reference: job({ description: "${ var.typo } ${var.a..b}" }),
   escaped: job({ description: "$${var.typo}" }),
   no_name: job({ description: "run ${var} first" }),
+  // A field read through another variable: filled in for a resource only.
+  through_a_variable: through("${var.cluster.node} ${var.again.node} ${var.full.tags.name} ${var.list[1].x} ${var.size.node}"),
+  through_a_variable_no_such_field: through("${var.cluster.nope}"),
+  through_a_variable_past_a_missing_one: through("${var.size.node}", {}, { sizes: { type: "complex", default: {} } }),
+  through_a_variable_in_a_variable: through("x", {}, { z: { default: "${var.cluster.node}" } }),
+  through_a_part_in_a_variable: through("x", {}, { z: { default: "${var.full.tags.name}" } }),
+  through_a_variable_in_root_path: through("x", { workspace: { root_path: "/Workspace/x/${var.cluster.node}" } }),
+  through_a_variable_on_the_way: through("${var.size.node}", {}, { sizes: { type: "complex", default: "${var.by_size}" }, by_size: { type: "complex", default: { dev: { node: "a" } } } }),
+  through_a_variable_prod_sets: through("${var.by_target.node}", prod({ variables: { by_target: "${var.small}" } })),
   // What a target's own setting replaces.
   prod_replaces_a_value: { ...job({ description: TYPO }), ...prod(job({ description: "fine" })) },
   prod_replaces_a_map_entry: { ...job({ tags: { a: TYPO } }), ...prod(job({ tags: { a: "fine" } })) },

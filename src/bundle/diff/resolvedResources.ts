@@ -2,7 +2,7 @@ import { posix } from "node:path";
 import type { ParsedBundleConfig } from "../graph/bundleGraph.js";
 import { isLocalDependency } from "../localLibraries.js";
 import { emptyRecord, hasOwnKey, own } from "../ownKeys.js";
-import { splitVariableReference, valueAtPath, writtenVariable } from "../targetResolution.js";
+import { referenceThroughVariable, splitVariableReference, valueAtPath, writtenVariable } from "../targetResolution.js";
 import type { DiffResource } from "./bundleDiff.js";
 import { pathKind } from "./pathSettings.js";
 import type { WrittenBundle } from "./writtenBundle.js";
@@ -185,7 +185,7 @@ export class VariableFiller {
   }
 
   /** A variable's value before references in it are filled in; a `lookup` as the block it is written as. */
-  private variable(reference: string): { found: boolean; name: string; value?: unknown } {
+  private variable(reference: string, hops = 0): { found: boolean; name: string; value?: unknown } {
     const { name, path } = splitVariableReference(reference);
     const written = writtenVariable(this.config, name, this.target);
     if (!written) return { found: false, name };
@@ -193,7 +193,10 @@ export class VariableFiller {
       this.onSignIn(`\${var.${name}}`);
       return { found: true, name, value: { lookup: written.lookup } };
     }
-    return { name, ...valueAtPath(written.value, path) };
+    const field = valueAtPath(written.value, path);
+    // A field of a variable that is itself another variable is that one's.
+    const onward = field.found || hops >= 11 ? undefined : referenceThroughVariable(written.value, path);
+    return onward ? this.variable(onward.reference, hops + 1) : { name, ...field };
   }
 
   /** The variable when the whole text is one reference to a block or list: its value goes in as it is. */
