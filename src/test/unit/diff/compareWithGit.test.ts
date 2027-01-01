@@ -235,6 +235,25 @@ describe("the files the resources name", () => {
     expect([files, uses, others]).toEqual([["changed ../shared/n.py +1 -1"], [{ named: "../shared/n.py", files: ["../shared/n.py"] }], []]);
   });
 
+  test("beside the bundle's folder, also what sync.paths uploads from there (#1475)", async () => {
+    const code = (text: string): Files => Object.fromEntries(["a/one/own.py", "a/shared/util.py", "a/shared/notes.md", "a/shared2/x.py", "common/y.py"].map((file) => [file, text]));
+    const others = async (sync: string, more = "", files: Files = {}) => {
+      const text = `${sync && `sync: ${sync}\n`}include: ["resources/*.yml"]\nvariables: { dir: { default: ../shared } }\ntargets: { dev: {}, prod: { ${more} } }\n${jobs({ a: "one" })}`;
+      const repository = await branch({ "a/one/databricks.yml": text, ...files, ...code("1\n") }, code("2\n"));
+      return (await filesIn(repository, { bundleRoot: path.join(repository.root, "a/one") })).others.map((line) => line.split(" ")[1]!).sort();
+    };
+    const own = "own.py";
+    expect(await others("")).toEqual([own]);
+    expect(await others("{ paths: [., ../shared] }")).toEqual(["../shared/util.py", own]);
+    expect(await others("{ paths: [., ../shared/util.py] }")).toEqual(["../shared/util.py", own]);
+    expect(await others("{ paths: [..] }")).toEqual(["../shared/util.py", "../shared2/x.py", own]);
+    expect(await others("{ paths: [., ../../common] }")).toEqual(["../../common/y.py", own]);
+    // In one target only, in an included file, where it counts from that file, and by a variable.
+    expect(await others("", "sync: { paths: [../shared] }")).toEqual(["../shared/util.py", own]);
+    expect(await others("", "", { "a/one/resources/sync.yml": "sync: { paths: [.., ../../shared] }\n" })).toEqual(["../shared/util.py", own]);
+    expect(await others('{ paths: [., "${var.dir}"] }')).toEqual(["../shared/util.py", own]);
+  });
+
   test("a new name for the same file, counted as Git has it on disk", async () => {
     const repository = await branch({ "databricks.yml": notebook("./a.py"), "a.py": "1\n", "[b].py": "1\n" }, { "a.py": "1\n2\n" });
     await repository.git("mv", "[b].py", "c.py");

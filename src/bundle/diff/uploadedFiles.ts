@@ -1,7 +1,7 @@
 import path from "node:path";
 import { parseBundleYaml } from "../bundleYaml.js";
 import { own } from "../ownKeys.js";
-import { bundleSyncPathFolders, bundleSyncRules, createSyncExclusion, inspectBundleSyncPaths, syncsFromBundleRoot, type SyncExclusion } from "../syncRules.js";
+import { bundleSyncPathFolders, bundleSyncRules, createSyncExclusion, inspectBundleSyncPaths, isInside, syncPathsOutside, syncsFromBundleRoot, type SyncExclusion } from "../syncRules.js";
 import type { NotUploaded } from "./fileChanges.js";
 import { isRecord, type BundleVersion } from "./resolvedResources.js";
 
@@ -43,6 +43,19 @@ export function libraryFolder({ config, written }: BundleVersion): (target: stri
   return (target) => {
     documents ??= documentsOf(root, written);
     return inspectBundleSyncPaths(root, config, documents, target ?? null) === undefined;
+  };
+}
+
+/** Stands for the bundle folder where only names matter, far enough down that no `../` reaches the top. */
+const SOME_FOLDER = path.resolve("/", ...Array.from({ length: 12 }, () => "_"));
+
+/** Whether a deploy to one of these targets also uploads a file from beside the bundle folder: `sync.paths` can name a folder there. */
+export function uploadsFromBeside({ config, written }: BundleVersion, targets: readonly (string | undefined)[]): (file: string) => boolean {
+  const documents = documentsOf(SOME_FOLDER, written);
+  const places = targets.flatMap((target) => syncPathsOutside(SOME_FOLDER, config, documents, target ?? null));
+  return (file) => {
+    const at = path.resolve(SOME_FOLDER, file);
+    return places.some((place) => at === place || isInside(at, place));
   };
 }
 

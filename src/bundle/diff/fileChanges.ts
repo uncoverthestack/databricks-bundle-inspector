@@ -174,14 +174,15 @@ const CODE_FILE = /\.(?:py|ipynb|sql|scala|r|sh|lvdash\.json|geniespace\.json)$/
  * resource names, which something may still load. Others, such as a README, are in neither.
  *
  * @param told The files behind a change of their own.
+ * @param isUploaded Whether a file beside the bundle folder is uploaded with it.
  */
-export function listedFiles(changed: ChangedFiles, uses: { old: readonly FileUse[]; new: readonly FileUse[] }, told: ReadonlySet<string>): { named: ChangedFile[]; others: ChangedFile[] } {
+export function listedFiles(changed: ChangedFiles, uses: { old: readonly FileUse[]; new: readonly FileUse[] }, told: ReadonlySet<string>, isUploaded: (file: string) => boolean): { named: ChangedFile[]; others: ChangedFile[] } {
   const behind = (list: readonly FileUse[]) => new Set(list.flatMap((use) => changed.in(use).map(({ file }) => file)));
   const [before, now] = [behind(uses.old), behind(uses.new)];
   // New behind a new setting, or gone with the setting that named it: the setting's own change says it.
   const isNamed = ({ file, change }: ChangedFile) => told.has(file) || (change !== "changed" && (before.has(file) || now.has(file)));
   return {
     named: changed.all.filter(isNamed),
-    others: changed.all.filter((each) => !isNamed(each) && (before.has(each.file) || (CODE_FILE.test(each.file) && !each.file.startsWith("../")))),
+    others: changed.all.filter((each) => !isNamed(each) && (before.has(each.file) || (CODE_FILE.test(each.file) && (!each.file.startsWith("../") || isUploaded(each.file))))),
   };
 }

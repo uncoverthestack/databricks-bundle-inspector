@@ -42,7 +42,7 @@ export type SyncFilter = (absolutePath: string, folder?: boolean) => boolean;
 // The CLI never uploads these, whatever the bundle config says.
 const ALWAYS_SKIPPED = [".git/", ".databricks/"];
 
-function isInside(path: string, dir: string): boolean {
+export function isInside(path: string, dir: string): boolean {
   const rel = relative(dir, path);
   // ".." or "../x" leaves `dir`; a child named "..data" doesn't.
   return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
@@ -313,12 +313,22 @@ export function bundleSyncPathFolders(
   return readSyncPaths(bundleRoot, parsedBundle, sourceDocuments, activeTarget).folders;
 }
 
+/** The folders (or files) outside the bundle folder that `sync.paths` uploads too. None when a variable in the list isn't filled in. */
+export function syncPathsOutside(
+  bundleRoot: string,
+  parsedBundle: ParsedBundleConfig,
+  sourceDocuments: readonly SourceDocument[],
+  activeTarget?: string | null,
+): string[] {
+  return readSyncPaths(bundleRoot, parsedBundle, sourceDocuments, activeTarget).outside ?? [];
+}
+
 function readSyncPaths(
   bundleRoot: string,
   parsedBundle: ParsedBundleConfig,
   sourceDocuments: readonly SourceDocument[],
   activeTarget?: string | null,
-): { limitation?: UploadSyncLimitation; folders?: string[] } {
+): { limitation?: UploadSyncLimitation; outside?: string[]; folders?: string[] } {
   const root = resolve(bundleRoot);
   const rawTarget = activeTarget === undefined ? parsedBundle.bundle?.target : activeTarget;
   const target =
@@ -352,7 +362,8 @@ function readSyncPaths(
   }
 
   const paths = resolvedEntries.map(({ dir, entry }) => resolve(dir, entry));
-  if (paths.some((path) => path !== root && !isInside(path, root))) return { limitation: "outside_bundle_root" };
+  const outside = paths.filter((path) => path !== root && !isInside(path, root));
+  if (outside.length > 0) return { limitation: "outside_bundle_root", outside };
   if (!sourceDefinesPaths || paths.includes(root)) return {};
   return { folders: [...new Set(paths)] };
 }
