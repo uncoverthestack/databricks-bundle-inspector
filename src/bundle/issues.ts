@@ -1462,7 +1462,7 @@ function buildInspectorIssuesIndexed(
   const renamedSchemas = !targetName
     ? schemasRenamedBySomeTarget(parsedBundle)
     : preview ? schemasRenamedByTarget(parsedBundle, preview, targetName) : undefined;
-  if (renamedSchemas) issues.push(...schemaRenameIssues(graph, renamedSchemas, tasks));
+  if (renamedSchemas) issues.push(...schemaRenameIssues(graph, parsedBundle, renamedSchemas, tasks));
   // With a target the CLI runs these checks itself and reports its own errors (#389).
   if (!targetName) issues.push(...targetCheckIssues(graph, bundleRoot));
 
