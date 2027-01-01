@@ -646,6 +646,46 @@ describe("a path from ${workspace.file_path}, end to end (#1465)", () => {
     ]);
   });
 
+  describe("a dbt project's folder and a requirements file (#1520)", () => {
+    const yaml = (folder: string, file: string) =>
+      `resources:\n  jobs:\n    j:\n      tasks:\n        - task_key: t\n          dbt_task:\n            project_directory: ${folder}\n            commands: [dbt run]\n      environments:\n        - environment_key: e\n          spec:\n            environment_version: "4"\n            dependencies:\n              - dbt-databricks\n              - -r ${file}\n`;
+    const resolved = (folder: string, file: string) => ({
+      resources: { jobs: { j: {
+        tasks: [{ task_key: "t", dbt_task: { project_directory: folder, commands: ["dbt run"] } }],
+        environments: [{ environment_key: "e", spec: { environment_version: "4", dependencies: ["dbt-databricks", `-r ${file}`] } }],
+      } } },
+    });
+    const from = (folder: string, file: string) => check(yaml(`\${workspace.file_path}/${folder}`, `\${workspace.file_path}/${file}`), resolved(`${FILES}/${folder}`, `${FILES}/${file}`));
+
+    test("neither is there: a warning for each, without the user's name", async () => {
+      const { findings, notes } = await from("gone", "src/gone.txt");
+      expect(findings).toEqual([
+        ["missing_file", "warning", "No folder in the bundle is uploaded to ${workspace.file_path}/gone, so the run may fail."],
+        ["missing_file", "warning", "No file in the bundle is uploaded to ${workspace.file_path}/src/gone.txt, so the run may fail."],
+      ]);
+      expect(notes.join()).not.toContain("someone@example.com");
+    });
+
+    test("a requirements file that is the only such path: on its own line", async () => {
+      await writeFile(path.join(bundleRoot, "databricks.yml"), `bundle:\n  name: demo\n${yaml("/Workspace/Shared/dbt", "${workspace.file_path}/gone.txt")}`);
+      const cli = output(resolved("/Workspace/Shared/dbt", `${FILES}/gone.txt`));
+      const issues = buildInspectorIssues(await extractBundleGraph(cli, bundleRoot), cli, [], bundleRoot, "dev");
+      expect(issues.map(({ kind, line }) => [kind, line])).toEqual([["missing_file", 17]]);
+      expect(JSON.stringify(issues)).not.toContain("someone@example.com");
+    });
+
+    test("near miss (missing_file): both are there", async () => {
+      await touch("etl/dbt_project.yml", "name: etl\n");
+      await touch("src/reqs.txt", "six\n");
+      expect((await from("etl", "src/reqs.txt")).findings).toEqual([]);
+    });
+
+    test("near miss (missing_file): both are somewhere else in the workspace", async () => {
+      const [folder, file] = ["/Workspace/Shared/dbt", "/Workspace/Shared/gone.txt"] as const;
+      expect((await check(yaml(folder, file), resolved(folder, file))).findings).toEqual([]);
+    });
+  });
+
   test("near miss (missing_file): a file that the build may write", async () => {
     const yaml = `experimental:\n  scripts:\n    prebuild: make notebooks\n${jobYaml("${workspace.file_path}/src/gone")}`;
     expect((await check(yaml, { ...job([notebookTask("t", `${FILES}/src/gone`)]), experimental: { scripts: { prebuild: "make notebooks" } } })).findings).toEqual([]);

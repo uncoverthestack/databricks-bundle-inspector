@@ -1,3 +1,4 @@
+import { missingUploadWords, type MissingUpload } from "./workspacePaths.js";
 import { isAlias, isMap, isNode, isScalar, isSeq, LineCounter, parseDocument, visit } from "yaml";
 import { parse as parseToml } from "smol-toml";
 import type { Document, Node } from "yaml";
@@ -23,6 +24,7 @@ export interface JobStructureFinding {
     | "project_environment_version_missing"
     | "project_environment_version_unsupported"
     | "excluded_from_sync"
+    | "missing_file"
     | "project_environment_conflict"
     | "missing_library"
     | "multiple_job_triggers"
@@ -639,6 +641,8 @@ export interface EnvironmentOptions extends JobStructureOptions {
   readProjectFile?: (jobKey: string, value: string) => string | undefined;
   /** A known local project file is excluded from deploy's upload. */
   projectFileExcluded?: (jobKey: string, value: string) => boolean;
+  /** What is known about a path under the upload folder with no file to upload there. */
+  missingUpload?: (path: string) => MissingUpload | undefined;
   /**
    * A local environment dependency that deploy will fail on: missing, or a glob no file
    * matches, read from the job's YAML folder (#482). Undefined when it is there, or when
@@ -847,6 +851,16 @@ export function findEnvironmentProblems(
           fixHint: "Remove the ignore rule or add the requirements file to sync.include. Environment installation needs this file in the deployed workspace.",
           ...located(environmentDependencyLocation(files, locate, jobKey, key, dependency, options)),
         });}
+        const notUploaded = requirements && options.missingUpload?.(requirements);
+        if (notUploaded) {
+          findings.push({
+            kind: "missing_file",
+            jobKey,
+            subject: `${key}:${notUploaded.shown}`,
+            ...missingUploadWords(notUploaded),
+            ...located(environmentDependencyLocation(files, locate, jobKey, key, `-r ${notUploaded.shown}`, options)),
+          });
+        }
         if (!options.isLocalDependency?.(dependency)) continue;
         const missing = options.missingDependency?.(jobKey, dependency);
         if (!missing) continue;
