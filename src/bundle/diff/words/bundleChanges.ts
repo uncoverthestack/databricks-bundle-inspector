@@ -138,11 +138,22 @@ export function inScope<Item extends Edit & { resource?: DiffResource }>(inTarge
 }
 
 /**
+ * A deploy is always to a target. What no target has, such as a default that each one replaces, is a
+ * change to the files and nothing the next deploy does, so there is nothing to check before it.
+ */
+function onlyWhatDeploys(change: ScopedChange, targets: readonly string[]): ScopedChange {
+  if (targets.length === 0 || change.targets.length > 0 || change.differsIn.length > 0) return change;
+  const { warning: _warning, contents: _contents, oldNameIn: _oldNameIn, ...rest } = change;
+  return rest;
+}
+
+/**
  * What one choice in the target menu shows: that target's own changes, or, without one, the
  * structural preview compared with itself. The list and the drawing are always of the same bundle.
  */
 export function scopeOf(diff: ComparedDiff, target: string | null): Scope {
-  return { changes: inScope(diff.changes, diff.preview.changes, target), files: diff.files, wires: target === null ? diff.preview.wires : diff.wires };
+  const changes = inScope(diff.changes, diff.preview.changes, target).map((change) => onlyWhatDeploys(change, diff.targets));
+  return { changes, files: diff.files, wires: target === null ? diff.preview.wires : diff.wires };
 }
 
 /** What the next deploy may do, with the words on the box and the sentence about some resources. */

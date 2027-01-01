@@ -117,6 +117,36 @@ flowchart LR
     expect(linesWith(text, "| ")).toEqual([]);
   });
 
+  describe("a deploy is always to a target, so what no target has is nothing to check before one", () => {
+    const volume = "volumes: { raw: { name: raw, catalog_name: c, schema_name: s } }";
+    const setIn = (catalog: string, targets: string) => `bundle: { name: shop }\nvariables: { catalog: { default: ${catalog} } }\nresources: { volumes: { raw: { name: raw, catalog_name: "\${var.catalog}", schema_name: s } } }\ntargets: ${targets}\n`;
+    const own = (catalog: string) => `{ variables: { catalog: ${catalog} } }`;
+    const warnings = (text: string) => linesWith(text, "The next deploy may");
+
+    test("a variable's default that every target replaces", async () => {
+      const targets = `{ dev: ${own("d")}, prod: ${own("p")} }`;
+      const text = await report(setIn("one", targets), setIn("two", targets));
+      expect(text).not.toContain("Check before you deploy");
+      expect(warnings(text)).toEqual([]);
+      expect(text).toContain("- variable catalog changed: ~~one~~ → two (in no target), used by 1 resource");
+    });
+
+    test("a resource that moved from the top into every target", async () => {
+      const text = await report(`bundle: { name: shop }\nresources: { ${volume} }\n${TARGETS}`, `bundle: { name: shop }\ntargets: { ${["dev", "prod"].map((name) => `${name}: { resources: { ${volume} } }`).join(", ")} }\n`);
+      expect(warnings(text)).toEqual([]);
+      expect(text).toContain("| volume raw | removed (in no target) (was at `databricks.yml:2`) |");
+    });
+
+    test.each([
+      ["one target uses the default", `{ dev: {}, prod: ${own("p")} }`, `{ dev: {}, prod: ${own("p")} }`, "(dev only)"],
+      ["one target's own value changed too", `{ dev: ${own("d")}, prod: ${own("p")} }`, `{ dev: ${own("e")}, prod: ${own("p")} }`, "(differs in dev)"],
+      ["the versions share no target", `{ old: ${own("o")} }`, `{ new: ${own("n")} }`, ""],
+    ])("still warned: %s", async (_, before, after, words) => {
+      const text = await report(setIn("one", before), setIn("two", after));
+      expect(warnings(text)).toEqual([expect.stringContaining(`catalog_name changed: ~~one~~ → two${words ? ` ${words}` : ""}, from variable catalog`)]);
+    });
+  });
+
   test("the same edit in three resources is one line, not three rows", async () => {
     const at = (more: string) => bundle(`jobs: { ${["a", "b", "c"].map((key) => `${key}: { name: ${key}${more} }`).join(", ")} }`);
     const text = await report(at(""), at(", max_concurrent_runs: 2"));
