@@ -1399,7 +1399,7 @@ function buildInspectorIssuesIndexed(
   }
 
   issues.push(...secretScopeNameIssues(graph));
-  issues.push(...pipelineSelectionIssues(graph));
+  issues.push(...pipelineSelectionIssues(graph, parsedBundle));
   issues.push(...continuousPipelineTaskIssues(graph, parsedBundle, targetName));
   issues.push(...pipelineSettingIssues(graph, parsedBundle, bundleRoot));
   // An older CLI doesn't know `parameters` there: it says so and drops them, so no value is seen (#1341).

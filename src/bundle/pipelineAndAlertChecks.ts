@@ -6,11 +6,21 @@ import type { InspectorIssue } from "./analysis/findings.js";
 import { closestName } from "./closestName.js";
 import type { BundleGraph, BundleGraphNode, ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { issueLocation } from "./issueParts.js";
+import { own } from "./ownKeys.js";
 import { splitName } from "./pipelineDataFlow.js";
 import { queryOutputColumns } from "./sqlColumns.js";
 import { resolveExpressionForTarget } from "./targetResolution.js";
 
 const SELECTION_PIPELINE = /^\$\{resources\.pipelines\.([^.}]+)\.id\}$/;
+
+/** Whether every target has libraries of its own for this pipeline. With a target picked, the CLI's output lists no targets. */
+function everyTargetAddsSources(bundle: ParsedBundleConfig, key: string): boolean {
+  const targets = Object.values(bundle.targets ?? {}) as WrittenTarget[];
+  return targets.length > 0 && targets.every((target) => {
+    const libraries = own(target?.resources?.pipelines ?? {}, key)?.libraries;
+    return Array.isArray(libraries) && libraries.length > 0;
+  });
+}
 
 /**
  * Warns where a pipeline task selects a table or flow its pipeline doesn't create (issue 539).
@@ -18,9 +28,10 @@ const SELECTION_PIPELINE = /^\$\{resources\.pipelines\.([^.}]+)\.id\}$/;
  * INVALID_REFRESH_SELECTION, and letter case counts (live, CLI v1.27.0, 2026-11-24). Only
  * checked when the pipeline's data flow lists every name: all its sources are local SQL the
  * inspector read, and no name was left unread. Never with Python sources, whose data flow is
- * only the best the code shows (#437).
+ * only the best the code shows (#437). Nor where every target adds sources of its own: the CLI
+ * joins them to the bundle's, and a check with the target reads them all.
  */
-export function pipelineSelectionIssues(graph: BundleGraph): InspectorIssue[] {
+export function pipelineSelectionIssues(graph: BundleGraph, bundle?: ParsedBundleConfig): InspectorIssue[] {
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
   const issues: InspectorIssue[] = [];
   const text = (value: unknown) => (typeof value === "string" && value && !value.includes("${") ? value : undefined);
@@ -47,7 +58,7 @@ export function pipelineSelectionIssues(graph: BundleGraph): InspectorIssue[] {
         flow.unread.length === 0 &&
         !flow.incomplete &&
         (pipeline.pipelineLibraries ?? []).every((library) => library.checked && library.exists);
-      if (!pipeline || !complete) continue;
+      if (!pipeline || !complete || (bundle && everyTargetAddsSources(bundle, key))) continue;
 
       const datasets = flow.nodes.filter((node) => node.kind !== "outside" && node.kind !== "files").map((node) => node.name);
       // A table's own flow has its name; CREATE FLOW and AUTO CDC name theirs.
@@ -116,7 +127,7 @@ export function pipelineSelectionIssues(graph: BundleGraph): InspectorIssue[] {
 type WrittenTarget = {
   mode?: unknown;
   presets?: { trigger_pause_status?: unknown } | null;
-  resources?: { pipelines?: Record<string, { continuous?: unknown } | null> | null } | null;
+  resources?: { pipelines?: Record<string, { continuous?: unknown; libraries?: unknown } | null> | null } | null;
 } | null;
 
 /**
