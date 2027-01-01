@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "@jest/globals";
 import * as vscode from "vscode";
 import path from "node:path";
-import * as inspector from "../../../bundle/inspectBundle.js";
 import * as issues from "../../../bundle/issues.js";
-import type * as validation from "../../../bundle/validateBundle.js";
+import * as validation from "../../../bundle/validateBundle.js";
 import { GENERIC_FIX_HINT, messageWithFix } from "../../../bundle/issueMessage.js";
 import { bundleProblems, forgetBundleDiagnostics, updateBundleDiagnostics } from "../../../extension/diagnostics.js";
 
@@ -44,7 +43,7 @@ const check = async (root: string, found: issues.InspectorIssue[], cliIssues: va
 const messages = () => (shown.get(shared) ?? []).map((diagnostic) => diagnostic.message);
 
 beforeEach(() => {
-  jest.spyOn(inspector, "checkedGraphOf").mockResolvedValue({ nodes: [], edges: [] });
+  jest.spyOn(validation, "extractBundleGraph").mockResolvedValue({ nodes: [], edges: [] });
   jest.spyOn(console, "warn").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -86,7 +85,7 @@ describe("the fix in the editor (#1189)", () => {
 
   test("after a check that stopped part way, the old finding is marked once and still listed on one line", async () => {
     await check(one, [finding("Add it.")]);
-    jest.spyOn(inspector, "checkedGraphOf").mockRejectedValue(new Error("failed"));
+    jest.spyOn(validation, "extractBundleGraph").mockRejectedValue(new Error("failed"));
     await check(one, []);
     await check(one, []);
     expect(messages()).toEqual(['Out of date: Job parameter "evn" may not exist.\nFix: Add it.']);
@@ -99,7 +98,7 @@ describe("the fix in the editor (#1189)", () => {
     };
     await check(one, [field]);
     expect(messages()).toEqual(["Unknown or deprecated field: bogus\nFix: Remove the field."]);
-    jest.spyOn(inspector, "checkedGraphOf").mockRejectedValue(new Error("failed"));
+    jest.spyOn(validation, "extractBundleGraph").mockRejectedValue(new Error("failed"));
     await check(one, [], [{ severity: "warning", message: "unknown field: bogus", path: path.relative(one, shared), line: 4, column: 1 }]);
     expect(messages()).toEqual(["unknown field: bogus"]);
   });

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "@jest/globals";
 import * as vscode from "vscode";
 import path from "node:path";
-import * as inspector from "../../../bundle/inspectBundle.js";
 import * as issues from "../../../bundle/issues.js";
 import * as validation from "../../../bundle/validateBundle.js";
 import {
@@ -42,7 +41,7 @@ const deferred = <T>() => {
 };
 
 beforeEach(() => {
-  jest.spyOn(inspector, "checkedGraphOf").mockResolvedValue({ nodes: [], edges: [] });
+  jest.spyOn(validation, "extractBundleGraph").mockResolvedValue({ nodes: [], edges: [] });
   jest.spyOn(issues, "buildInspectorIssues").mockImplementation((_graph, data) => [warning(data.bundle.name ?? "warning")]);
   jest.spyOn(console, "warn").mockImplementation(() => {});
 });
@@ -67,14 +66,14 @@ describe("incomplete findings do not become a clean check", () => {
     expect(messages().filter((m) => m.startsWith("Out of date: Out of date:"))).toHaveLength(0);
   });
   test("a first failed scan is visible even without any earlier findings", async () => {
-    jest.mocked(inspector.checkedGraphOf).mockRejectedValue(new Error("failed"));
+    jest.mocked(validation.extractBundleGraph).mockRejectedValue(new Error("failed"));
     await updateBundleDiagnostics(result(), root, collection);
     expect(messages()).toHaveLength(1);
     expect(bundleProblemCount(root).errors).toBe(1);
   });
   test("near miss (inspector_check_failed): a successful retry replaces stale findings and restores complete results", async () => {
     await updateBundleDiagnostics(result("old"), root, collection);
-    jest.mocked(inspector.checkedGraphOf).mockRejectedValueOnce(new Error("failed"));
+    jest.mocked(validation.extractBundleGraph).mockRejectedValueOnce(new Error("failed"));
     await updateBundleDiagnostics(result(), root, collection);
     await updateBundleDiagnostics(result("fixed"), root, collection);
     expect(messages()).toEqual(["fixed"]);
@@ -109,8 +108,8 @@ describe("a Databricks CLI that can't be used is not a problem in the bundle's f
 
 describe("the newest requested check owns findings", () => {
   test("a slow earlier file scan cannot overwrite newer findings or loaded files", async () => {
-    const slow = deferred<Awaited<ReturnType<typeof inspector.checkedGraphOf>>>();
-    jest.mocked(inspector.checkedGraphOf).mockReturnValueOnce(slow.promise);
+    const slow = deferred<Awaited<ReturnType<typeof validation.extractBundleGraph>>>();
+    jest.mocked(validation.extractBundleGraph).mockReturnValueOnce(slow.promise);
     const old = updateBundleDiagnostics(result("old"), root, collection);
     await updateBundleDiagnostics(result("new"), root, collection);
     slow.resolve({ nodes: [], edges: [] });
@@ -129,8 +128,8 @@ describe("the newest requested check owns findings", () => {
     expect(messages()).toEqual(["new"]);
   });
   test("a late exception from an older scan does not stale newer findings", async () => {
-    const slow = deferred<Awaited<ReturnType<typeof inspector.checkedGraphOf>>>();
-    jest.mocked(inspector.checkedGraphOf).mockReturnValueOnce(slow.promise);
+    const slow = deferred<Awaited<ReturnType<typeof validation.extractBundleGraph>>>();
+    jest.mocked(validation.extractBundleGraph).mockReturnValueOnce(slow.promise);
     const old = updateBundleDiagnostics(result("old"), root, collection);
     await updateBundleDiagnostics(result("new"), root, collection);
     slow.resolve({ nodes: [], edges: [] });
@@ -147,8 +146,8 @@ describe("the newest requested check owns findings", () => {
     expect(bundleLoadedFiles().has(root)).toBe(false);
   });
   test("a forgotten scan cannot replace findings for a bundle re-added at the same path", async () => {
-    const slow = deferred<Awaited<ReturnType<typeof inspector.checkedGraphOf>>>();
-    jest.mocked(inspector.checkedGraphOf).mockReturnValueOnce(slow.promise);
+    const slow = deferred<Awaited<ReturnType<typeof validation.extractBundleGraph>>>();
+    jest.mocked(validation.extractBundleGraph).mockReturnValueOnce(slow.promise);
     const old = updateBundleDiagnostics(result("removed bundle"), root, collection);
     forgetBundleDiagnostics(root, collection);
     await updateBundleDiagnostics(result("re-added bundle"), root, collection);

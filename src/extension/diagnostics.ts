@@ -4,10 +4,10 @@ import { existsSync } from "node:fs";
 import { BUNDLE_FILE_NAMES } from "../bundle/includeFiles.js";
 import { validateBundle } from "../bundle/validateBundle.js";
 import type { BundleDiagnostic } from "../bundle/validateBundle.js";
-import { checkedGraphOf, cliDiagnosticsOf } from "../bundle/inspectBundle.js";
+import { cliDiagnosticsOf, inspectorFindings } from "../bundle/inspectBundle.js";
 import { countNotChecked, isNotChecked, type NotCheckedCount } from "../bundle/notCheckedFindings.js";
-import { applyIgnoreComments, canBeIgnored } from "../bundle/ignoredFindings.js";
-import { buildInspectorIssues, issueHighlight, issueMessage, type InspectorIssue } from "../bundle/issues.js";
+import { canBeIgnored } from "../bundle/ignoredFindings.js";
+import { issueHighlight, issueMessage, type InspectorIssue } from "../bundle/issues.js";
 import { messageWithFix } from "../bundle/issueMessage.js";
 import type { BundleGraph } from "../bundle/graph/bundleGraph.js";
 import { forgetBundleFixes, setBundleFixes, type IgnorableFinding, type StoredFix } from "./quickFixes.js";
@@ -402,14 +402,8 @@ export async function updateBundleDiagnostics(
     try {
       // Read file contents as the inspector panel does, so issues found in code
       // (e.g. a secret scope named by its resource key) also reach the Problems panel.
-      graph = await checkedGraphOf(result, bundleRoot);
-      const found = buildInspectorIssues(
-        graph,
-        result.data,
-        result.issues ?? [],
-        bundleRoot,
-      );
-      ({ issues: inspectorIssues, ignored: ignoredFindings } = await applyIgnoreComments(found, { bundleRoot, graph, bundle: result.data }));
+      // The command-line tool takes the same steps, so the two list the same findings.
+      ({ graph, issues: inspectorIssues, ignored: ignoredFindings } = await inspectorFindings(result, bundleRoot));
       // What wasn't checked is not a problem in the bundle: no row in the Problems panel (#979).
       const problems = oncePerNotebookLine(inspectorIssues.filter((issue) => !isNotChecked(issue)));
       // The structural preview: a job only a target writes is in no finding, as in the graph.

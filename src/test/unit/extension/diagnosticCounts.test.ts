@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "@jest/globals";
 import * as vscode from "vscode";
 import path from "node:path";
-import * as inspector from "../../../bundle/inspectBundle.js";
 import * as issues from "../../../bundle/issues.js";
-import type * as validation from "../../../bundle/validateBundle.js";
+import * as validation from "../../../bundle/validateBundle.js";
 import { splitNotes } from "../../../bundle/issueSeverity.js";
 import { isNotChecked } from "../../../bundle/notCheckedFindings.js";
 import { bundleNotChecked, bundleProblemCount, bundleProblems, folderProblemCount, forgetBundleDiagnostics, updateBundleDiagnostics } from "../../../extension/diagnostics.js";
@@ -42,7 +41,7 @@ const check = async (found: issues.InspectorIssue[]) => {
 };
 
 beforeEach(() => {
-  jest.spyOn(inspector, "checkedGraphOf").mockResolvedValue({ nodes: [], edges: [] });
+  jest.spyOn(validation, "extractBundleGraph").mockResolvedValue({ nodes: [], edges: [] });
 });
 afterEach(() => {
   forgetBundleDiagnostics(root, collection);
@@ -94,7 +93,7 @@ describe("what wasn't checked is in no count and not in the Problems panel (#979
   });
 
   test("a job only a target writes counts as one a target would check", async () => {
-    jest.spyOn(inspector, "checkedGraphOf").mockResolvedValue({ nodes: [], edges: [], targetOnlyJobs: [{ jobKey: "nightly", targets: ["prod"] }] });
+    jest.spyOn(validation, "extractBundleGraph").mockResolvedValue({ nodes: [], edges: [], targetOnlyJobs: [{ jobKey: "nightly", targets: ["prod"] }] });
     await check([]);
     expect(bundleNotChecked(root)).toEqual({ pickTarget: 1, other: 0 });
     expect(folderProblemCount([root], collection).notChecked).toEqual({ pickTarget: 1, other: 0 });
