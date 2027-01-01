@@ -119,6 +119,22 @@ export function valueAtPath(value: unknown, path: (string | number)[]): { found:
 }
 
 /**
+ * The reference that leads on when a path runs into a variable: with `cluster: ${var.small}`,
+ * the path `node_type_id` in `cluster` is `small.node_type_id`. `through` is the variable it runs into.
+ */
+export function referenceThroughVariable(value: unknown, path: (string | number)[]): { through: string; reference: string } | undefined {
+  for (let read = 0; read < path.length; read++) {
+    const at = valueAtPath(value, path.slice(0, read));
+    if (!at.found) return undefined;
+    const through = typeof at.value === "string" ? ONE_VARIABLE.exec(at.value)?.[0].slice(6, -1) : undefined;
+    if (through === undefined) continue;
+    const rest = path.slice(read).map((part) => (typeof part === "number" ? `[${part}]` : `.${part}`)).join("");
+    return { through, reference: through + rest };
+  }
+  return undefined;
+}
+
+/**
  * What the files set a variable to for one target, before references in it are filled in: the
  * target's own value or `lookup`, else the variable's. Nothing when neither sets one.
  */
@@ -143,18 +159,25 @@ export function writtenVariable(
   return isRecord(definition) ? read(definition) : undefined;
 }
 
+/**
+ * @param inResource Whether a resource's setting uses the variable. The CLI fills in variables
+ * first and resources after that, so only a resource can read a field of a variable that is itself
+ * another variable. In a variable or any other setting the CLI stops: "expected a map to index"
+ * (live on CLI 0.299.0 and 1.34.0).
+ */
 export function resolveVariableForTarget(
   parsedBundle: ParsedBundleConfig | null | undefined,
   variableName: string,
   targetName?: string | null,
   visited: ReadonlySet<string> = new Set(),
+  inResource = visited.size === 0,
 ): VariableResolution {
   const expression = `\${var.${variableName}}`;
   if (variableName.includes("${")) {
     // `catalog_${bundle.target}`: the name itself is filled in first. With no target it may not be
     // known, or be another one than any target uses, so a missing variable is only sure with one.
     const filled = resolveExpressionForTarget(variableName, parsedBundle, targetName, visited).value;
-    const outer = filled.includes("${") ? undefined : resolveVariableForTarget(parsedBundle, filled, targetName, visited);
+    const outer = filled.includes("${") ? undefined : resolveVariableForTarget(parsedBundle, filled, targetName, visited, inResource);
     if (!outer || (!targetName && outer.status === "unresolved")) {
       return { name: variableName, expression, value: undefined, source: "no_default", status: "unset" };
     }
@@ -173,15 +196,26 @@ export function resolveVariableForTarget(
   ): VariableResolution => {
     // A field or item the value doesn't have: the CLI says "reference does not exist".
     const field = valueAtPath(raw.value, path);
+    const nextVisited = new Set(visited).add(visitKey);
     if (!field.found) {
-      return { name: variableName, expression, value: undefined, source: "unresolved", status: "unresolved", cause: missing };
+      const unresolved = (cause: UnresolvedCause = missing): VariableResolution =>
+        ({ name: variableName, expression, value: undefined, source: "unresolved", status: "unresolved", cause });
+      const onward = inResource ? referenceThroughVariable(raw.value, path) : undefined;
+      if (!onward) return unresolved();
+      // The variable it runs into is used in a variable, so it has to have a value there first.
+      const through = resolveVariableForTarget(parsedBundle, onward.through, targetName, nextVisited);
+      if (through.status === "unresolved") return unresolved(through.cause);
+      const end = resolveVariableForTarget(parsedBundle, onward.reference, targetName, nextVisited, true);
+      if (end.status === "unresolved") {
+        const noSuchField = end.cause?.kind === "missing" && end.cause.variable === onward.reference;
+        return unresolved(noSuchField ? missing : end.cause);
+      }
+      return { ...end, name: variableName, expression, source: end.status === "resolved" ? source : end.source };
     }
     const rawStr = stringifyValue(field.value);
     if (rawStr === undefined) {
       return { name: variableName, expression, value: undefined, source, status: "resolved" };
     }
-    const nextVisited = new Set(visited);
-    nextVisited.add(visitKey);
     const inner = resolveExpressionWithDetails(rawStr, parsedBundle, targetName, nextVisited);
     if (inner.hasUnresolved) {
       return {
@@ -400,11 +434,12 @@ export function unresolvedVariableForTarget(
   parsedBundle: ParsedBundleConfig | null | undefined,
   variableName: string,
   targetName?: string | null,
+  inResource = true,
 ): VariableResolution | undefined {
-  const resolution = resolveVariableForTarget(parsedBundle, variableName, targetName);
+  const resolution = resolveVariableForTarget(parsedBundle, variableName, targetName, undefined, inResource);
   if (!targetName && resolution.status === "unresolved" && defaultUnusedByTargets(parsedBundle, variableName)) {
     for (const target of Object.keys(parsedBundle?.targets ?? {})) {
-      const perTarget = resolveVariableForTarget(parsedBundle, variableName, target);
+      const perTarget = resolveVariableForTarget(parsedBundle, variableName, target, undefined, inResource);
       if (perTarget.status === "unresolved") return perTarget;
     }
     return undefined;

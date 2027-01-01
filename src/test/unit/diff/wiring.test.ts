@@ -363,3 +363,12 @@ test("a bundle with 1,000 jobs and 10,000 tasks stays fast", () => {
   expect(found).toHaveLength(10_000);
   expect(performance.now() - start).toBeLessThan(5_000);
 });
+
+test("a field of a variable that is another variable is filled in, and a loop ends", () => {
+  const config = signedOutConfig(["variables: { small: { default: { node: m5d.large, tags: { team: data } } }, cluster: { default: '${var.small}' }, a: { default: '${var.b}' }, b: { default: '${var.a}' } }"]);
+  const filler = new VariableFiller(config, undefined);
+  expect(filler.text("${var.cluster.node}!")).toBe("m5d.large!");
+  expect(filler.value("${var.cluster.tags}")).toEqual({ team: "data" });
+  expect(filler.text("${var.cluster.nope}")).toBe("${var.cluster.nope}");
+  expect(filler.text("${var.a.x}")).toBe("${var.a.x}");
+});

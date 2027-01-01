@@ -235,8 +235,8 @@ export function findUnresolvedSettingVariables(
   const found: UnresolvedSettingVariable[] = [];
 
   /** The targets among `among` in which the variable has no value; `undefined` stands for none picked. */
-  const failing = (variable: string, among: (string | undefined)[]) => among.flatMap((name) => {
-    const unresolved = unresolvedVariableForTarget(cliOutput, variable, name ?? null);
+  const failing = (variable: string, among: (string | undefined)[], inResource: boolean) => among.flatMap((name) => {
+    const unresolved = unresolvedVariableForTarget(cliOutput, variable, name ?? null, inResource);
     // Values that refer to each other have variable_reference_loop.
     if (!unresolved || unresolved.cause?.kind === "loop") return [];
     const missing = unresolved.cause?.kind === "missing" ? unresolved.cause.variable : variable;
@@ -269,7 +269,7 @@ export function findUnresolvedSettingVariables(
     if (checkedWithTask) continue;
     const variables = variableReferences(text, honourEscapes).filter((name) => name.startsWith("var.")).map((name) => name.slice(4));
     for (const variable of new Set(variables)) {
-      const failures = failing(variable, reaching);
+      const failures = failing(variable, reaching, local[0] === "resources");
       if (failures.length > 0) add(variable, failures.map(({ name }) => name), failures[0]!.missing);
     }
   }
