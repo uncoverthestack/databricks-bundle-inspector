@@ -7,6 +7,9 @@ import type { BundleGraph, BundleGraphNode, ParsedBundleConfig } from "./graph/b
 import { issueLocation, sourceFileForTask } from "./issueParts.js";
 import { FILE_EXTENSIONS } from "./taskFileDetections.js";
 import { jobParameterReferences } from "./jobSettings.js";
+import { isRecord, VariableFiller } from "./diff/resolvedResources.js";
+import { hasOwnKey, own } from "./ownKeys.js";
+import { resolveExpressionForTarget } from "./targetResolution.js";
 
 function parentJobHasGitSource(graph: BundleGraph, task: BundleGraphNode): boolean {
   const parentId = task.parentId ?? task.taskData?.parentJobId;
@@ -23,7 +26,8 @@ function nodeWithId(graph: BundleGraph, id: string): BundleGraphNode | undefined
 /**
  * Targets that rename schemas: a target's `presets.name_prefix`, else the bundle's, and in
  * development mode `[dev <user>] ` when there is none, shown as `dev_<user>_`. Not when
- * `experimental.skip_name_prefix_for_schema` is set, which targets can't change.
+ * `experimental.skip_name_prefix_for_schema` is set, which targets can't change, or when the
+ * files don't say what the prefix comes to: a check with that target does.
  */
 function targetsRenamingSchemas(parsedBundle: ParsedBundleConfig): Array<{ name: string; development: boolean; prefix: string }> {
   const root = parsedBundle as unknown as {
@@ -35,10 +39,14 @@ function targetsRenamingSchemas(parsedBundle: ParsedBundleConfig): Array<{ name:
   const renaming: Array<{ name: string; development: boolean; prefix: string }> = [];
   for (const [name, target] of Object.entries(root.targets ?? {})) {
     const own = target?.presets?.name_prefix;
-    const prefix = typeof own === "string" ? own : typeof root.presets?.name_prefix === "string" ? root.presets.name_prefix : "";
+    const written = typeof own === "string" ? own : typeof root.presets?.name_prefix === "string" ? root.presets.name_prefix : "";
+    // Who signs in always has a name; no other reference left here is known to add anything.
+    const prefix = resolveExpressionForTarget(written, parsedBundle, name).value.replace(/\$\{workspace\.current_user\.[^}]+\}/g, "user");
+    const known = prefix.replace(/\$\{(?:[^{}]|\$\{[^{}]*\})*\}/g, "");
+    if (known !== prefix && !/[\p{L}\p{N}]/u.test(known)) continue;
     const development = target?.mode === "development";
     // The CLI keeps letters and numbers of the prefix; one with neither adds nothing.
-    if ((development && prefix === "") || /[\p{L}\p{N}]/u.test(prefix)) renaming.push({ name, development: development && prefix === "", prefix });
+    if ((development && prefix === "") || /[\p{L}\p{N}]/u.test(known)) renaming.push({ name, development: development && prefix === "", prefix });
   }
   return renaming;
 }
@@ -50,28 +58,34 @@ export interface RenamedSchema {
   name: string;
   /** The schema's catalog; undefined when it can't be known from here. */
   catalog?: string;
-  /** "is created as ..." */
-  becomes: string;
+  /** The targets that rename it. */
+  targets: string[];
+  /** "is created as ...", in these targets. */
+  becomes: (targets: string[]) => string;
 }
 
 type SchemaMap = Record<string, { name?: unknown; catalog_name?: unknown } | null> | undefined;
 
-function renamedSchema(key: string, name: string, catalog: unknown, becomes: string): RenamedSchema {
+function renamedSchema(key: string, name: string, catalog: unknown, targets: string[], becomes: RenamedSchema["becomes"]): RenamedSchema {
   const known = typeof catalog === "string" && !catalog.includes("${");
-  return { key, name, ...(known ? { catalog } : {}), becomes };
+  return { key, name, ...(known ? { catalog } : {}), targets, becomes };
 }
 
-/** In the structural preview names are as written: the targets that would rename them. */
-export function schemasRenamedBySomeTarget(parsedBundle: ParsedBundleConfig): { targets: string[]; schemas: RenamedSchema[] } {
+/** In the structural preview names are as written: the schemas that some target would rename. */
+export function schemasRenamedBySomeTarget(parsedBundle: ParsedBundleConfig): RenamedSchema[] {
   const renaming = targetsRenamingSchemas(parsedBundle);
-  const development = renaming.length === 1 && renaming[0]!.development;
-  const schemas = renaming.length === 0 ? [] : Object.entries((parsedBundle.resources?.schemas ?? {}) as NonNullable<SchemaMap>)
-    .flatMap(([key, schema]) => {
-      const name = schema?.name;
-      if (typeof name !== "string" || name === "" || name.includes("${")) return [];
-      return [renamedSchema(key, name, schema?.catalog_name, development ? `is created as "dev_<you>_${name}"` : "gets a name prefix")];
+  const usesUserName = (targets: string[]) => targets.length === 1 && renaming.some(({ name, development }) => name === targets[0] && development);
+  return Object.entries((parsedBundle.resources?.schemas ?? {}) as NonNullable<SchemaMap>).flatMap(([key, schema]) => {
+    const name = schema?.name;
+    if (typeof name !== "string" || name === "" || name.includes("${")) return [];
+    // A target that gives the schema another name itself doesn't deploy the written one.
+    const targets = renaming.map((target) => target.name).filter((target) => {
+      const set = (own(parsedBundle.targets, target)?.resources as { schemas?: SchemaMap } | undefined)?.schemas;
+      return (own(set ?? {}, key)?.name ?? name) === name;
     });
-  return { targets: renaming.map((target) => target.name), schemas };
+    if (targets.length === 0) return [];
+    return [renamedSchema(key, name, schema?.catalog_name, targets, (among) => (usesUserName(among) ? `is created as "dev_<you>_${name}"` : "gets a name prefix"))];
+  });
 }
 
 /**
@@ -79,18 +93,48 @@ export function schemasRenamedBySomeTarget(parsedBundle: ParsedBundleConfig): { 
  * structural preview (#603). A schema counts when the target deploys it with something in
  * front of its written name. The CLI's own result is compared: its prefix rules aren't copied.
  */
-export function schemasRenamedByTarget(parsedBundle: ParsedBundleConfig, preview: ParsedBundleConfig, target: string): { targets: string[]; schemas: RenamedSchema[] } {
+export function schemasRenamedByTarget(parsedBundle: ParsedBundleConfig, preview: ParsedBundleConfig, target: string): RenamedSchema[] {
   const inTarget = (preview as unknown as { targets?: Record<string, { resources?: { schemas?: SchemaMap } } | null> })
     .targets?.[target]?.resources?.schemas;
   const everywhere = preview.resources?.schemas as SchemaMap;
-  const schemas = Object.entries((parsedBundle.resources?.schemas ?? {}) as NonNullable<SchemaMap>).flatMap(([key, schema]) => {
+  return Object.entries((parsedBundle.resources?.schemas ?? {}) as NonNullable<SchemaMap>).flatMap(([key, schema]) => {
     const written = inTarget?.[key]?.name ?? everywhere?.[key]?.name;
     const deployed = schema?.name;
     if (typeof written !== "string" || written === "" || written.includes("${") || typeof deployed !== "string") return [];
     if (deployed === written || !deployed.endsWith(written)) return [];
-    return [renamedSchema(key, written, schema?.catalog_name, `is created as "${deployed}"`)];
+    return [renamedSchema(key, written, schema?.catalog_name, [target], () => `is created as "${deployed}"`)];
   });
-  return { targets: [target], schemas };
+}
+
+/** What a target writes for one of a job's parameters in place of the bundle's value; undefined when it leaves it as it is. */
+function jobParameterIn(bundle: ParsedBundleConfig, target: string, jobId: string, name: string): string | undefined {
+  const parameter = jobItemIn(bundle, target, jobId, "parameters", "name", name);
+  return parameter?.default === undefined || parameter.default === null ? undefined : String(parameter.default);
+}
+
+/** The same for a parameter of a task, or of the task a `for_each_task` repeats. */
+function taskParameterIn(bundle: ParsedBundleConfig, target: string, task: BundleGraphNode, nested: boolean, name: string): string | undefined {
+  const { task_key: key } = task.data as { task_key?: unknown };
+  const item = jobItemIn(bundle, target, task.taskData?.parentJobId ?? "", "tasks", "task_key", String(key));
+  const settings = nested ? (item?.for_each_task as { task?: unknown } | undefined)?.task : item;
+  for (const payload of isRecord(settings) ? Object.values(settings) : []) {
+    for (const field of ["base_parameters", "parameters", "named_parameters"]) {
+      const values = isRecord(payload) ? payload[field] : undefined;
+      if (isRecord(values) && hasOwnKey(values, name) && values[name] !== null) return String(values[name]);
+    }
+  }
+  return undefined;
+}
+
+/** A target's own version of an item in a job's list. The CLI merges these by name, with the variables in it filled in. */
+function jobItemIn(bundle: ParsedBundleConfig, target: string, jobId: string, list: "parameters" | "tasks", by: string, name: string): Record<string, unknown> | undefined {
+  const jobs = (own(bundle.targets, target)?.resources as { jobs?: Record<string, unknown> } | undefined)?.jobs;
+  const job = own(jobs ?? {}, jobId.replace(/^resources\.jobs\./, ""));
+  const items = isRecord(job) ? job[list] : undefined;
+  if (!Array.isArray(items)) return undefined;
+  const filler = new VariableFiller(bundle, target);
+  // The last one wins when a target has the same item twice.
+  return items.findLast((item): item is Record<string, unknown> => isRecord(item) && filler.text(String(item[by])) === filler.text(name));
 }
 
 /** A value with no dot outside `${...}` and `{{...}}`: a schema's name alone, or a label. */
@@ -154,14 +198,15 @@ function schemaNamedIn(
  */
 export function schemaRenameIssues(
   graph: BundleGraph,
-  { targets, schemas }: { targets: string[]; schemas: RenamedSchema[] },
+  parsedBundle: ParsedBundleConfig,
+  schemas: RenamedSchema[],
   tasks: BundleGraphNode[],
 ): InspectorIssue[] {
   if (schemas.length === 0) return [];
 
   const list = (names: string[]) => (names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
-  const renamed = (reader: string, schema: RenamedSchema) =>
-    `${reader} reads "${schema.name}", but in ${list(targets)}, the bundle's "${schema.name}" schema ${schema.becomes}.`;
+  const renamed = (reader: string, schema: RenamedSchema, targets = schema.targets) =>
+    `${reader} reads "${schema.name}", but in ${list(targets)}, the bundle's "${schema.name}" schema ${schema.becomes(targets)}.`;
   const matching = (text: string, options?: { nonSqlString?: boolean }) => schemaNamedIn(text, schemas, options);
   const issues: InspectorIssue[] = [];
   const add = (issue: InspectorIssue) => {
@@ -181,6 +226,16 @@ export function schemaRenameIssues(
     );
     const parameterMatching = (name: string, value: string) =>
       isBare(value) && !schemaParameters.has(name) ? undefined : matching(value, { nonSqlString: true });
+    /** The schema a parameter names, with the targets that rename it and don't give the parameter another value. */
+    const stillWritten = (name: string, value: string | undefined, valueIn: (target: string) => string | undefined) => {
+      const schema = value ? parameterMatching(name, value) : undefined;
+      if (!schema) return undefined;
+      const targets = schema.targets.filter((target) => {
+        const own = valueIn(target);
+        return own === undefined || parameterMatching(name, resolveExpressionForTarget(own, parsedBundle, target).value)?.key === schema.key;
+      });
+      return targets.length > 0 ? { schema, targets } : undefined;
+    };
     for (const data of taskData.nestedTask ? [taskData, taskData.nestedTask] : [taskData]) {
       for (const ref of data.fileReferences) {
         if (ref.source === "GIT" || !ref.exists) continue;
@@ -203,13 +258,14 @@ export function schemaRenameIssues(
         }
       }
       for (const parameter of data.taskParameterReferences) {
-        const schema = parameter.value ? parameterMatching(parameter.name, parameter.value) : undefined;
-        if (!schema) continue;
+        const found = stillWritten(parameter.name, parameter.value, (target) => taskParameterIn(parsedBundle, target, task, data !== taskData, parameter.name));
+        if (!found) continue;
+        const { schema, targets } = found;
         add({
           id: `schema-renamed-parameter:${task.id}:${parameter.yamlPath}`,
           severity: "warning",
           kind: "schema_renamed_in_target",
-          title: renamed(`Parameter "${parameter.name}"`, schema),
+          title: renamed(`Parameter "${parameter.name}"`, schema, targets),
           taskId: task.id,
           taskName: task.displayName,
           yamlPath: parameter.yamlPath,
@@ -224,13 +280,14 @@ export function schemaRenameIssues(
         .filter((taskParameter) => jobParameterReferences(taskParameter.value ?? "").includes(parameter.name))
         .map((taskParameter) => taskParameter.name);
       const usedAs = [parameter.name, ...passedAs].find((name) => schemaParameters.has(name)) ?? parameter.name;
-      const schema = parameter.default ? parameterMatching(usedAs, parameter.default) : undefined;
-      if (!schema) continue;
+      const found = stillWritten(usedAs, parameter.default, (target) => jobParameterIn(parsedBundle, target, taskData.parentJobId, parameter.name));
+      if (!found) continue;
+      const { schema, targets } = found;
       add({
         id: `schema-renamed-job-parameter:${taskData.parentJobId}:${parameter.name}`,
         severity: "warning",
         kind: "schema_renamed_in_target",
-        title: renamed(`Job parameter "${parameter.name}"`, schema),
+        title: renamed(`Job parameter "${parameter.name}"`, schema, targets),
         resourceId: taskData.parentJobId,
         fixHint: `Use \${resources.schemas.${schema.key}.name} as the default, if you meant the bundle's schema.`,
         ...issueLocation(parameter.sourceFile || sourceFileForTask(task), parameter.sourceLine || undefined, parameter.sourceColumn),

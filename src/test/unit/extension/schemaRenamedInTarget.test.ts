@@ -79,6 +79,64 @@ describe("schema names a target renames (issue 235)", () => {
     expect(both?.title).toContain('in dev and qa, the bundle\'s "dbi_sales" schema gets a name prefix.');
   });
 
+  test("a target that gives the parameter the schema's own reference isn't named", async () => {
+    const withTable = (table: unknown, taskKey = "literal_parameter") =>
+      ({ jobs: { uses_schema: { tasks: [{ task_key: taskKey, notebook_task: { base_parameters: { table } } }] } } });
+    const parameter = async (targets: Record<string, unknown>, extra = {}) =>
+      (await findings(fixtureConfig(targets, extra))).filter((issue) => issue.taskName === "literal_parameter").map((issue) => issue.title);
+    const fixed = "workspace.${resources.schemas.sales.name}.orders";
+    const dev = { mode: "development" };
+    expect(await parameter({ dev: { ...dev, resources: withTable(fixed) }, prod: {} })).toEqual([]);
+    // Only the target that still has the written name is named, and with what it creates.
+    expect(await parameter({ dev, qa: { presets: { name_prefix: "qa_" }, resources: withTable(fixed) } })).toEqual([`Parameter "table" ${IN_DEV}`]);
+    // Controls: another task, another wrong value, or nothing where the target has a setting of its own.
+    expect(await parameter({ dev: { ...dev, resources: withTable(fixed, "sql_code") } })).toHaveLength(1);
+    expect(await parameter({ dev: { ...dev, resources: withTable("dbi_sales.customers") } })).toHaveLength(1);
+    expect(await parameter({ dev: { ...dev, resources: withTable(null) } })).toHaveLength(1);
+    // Names and values with variables are filled in first, as the CLI does.
+    const variables = { which: { default: "literal" }, good: { default: "other.orders" }, bad: { default: "dbi_sales.orders" } };
+    expect(await parameter({ dev: { ...dev, resources: withTable("${var.good}", "${var.which}_parameter") } }, { variables })).toEqual([]);
+    expect(await parameter({ dev: { ...dev, resources: withTable("${var.bad}") } }, { variables })).toHaveLength(1);
+  });
+
+  test("the same for a job parameter, and for the task of a for_each_task", async () => {
+    const config = (targets: Record<string, unknown>, jobValue: string, taskValue: string) => {
+      const inner = (table: string) => ({ task_key: "inner", notebook_task: { notebook_path: "../src/reads_widget.py", base_parameters: { table } } });
+      return fixtureConfig(targets, { resources: {
+        schemas: schemasOf(fixtureConfig({})),
+        jobs: { j: { name: "j", parameters: [{ name: "t", default: jobValue }], tasks: [{ task_key: "each", for_each_task: { inputs: "[1]", task: inner(taskValue) } }] } },
+      } });
+    };
+    const wrong = "dbi_sales.orders";
+    const fixed = "${resources.schemas.sales.name}.orders";
+    const job = { parameters: [{ name: "t", default: fixed }], tasks: [{ task_key: "each", for_each_task: { task: { notebook_task: { base_parameters: { table: fixed } } } } }] };
+    expect(await findings(config({ dev: { mode: "development" } }, wrong, wrong))).toHaveLength(2);
+    expect(await findings(config({ dev: { mode: "development", resources: { jobs: { j: job } } } }, wrong, wrong))).toEqual([]);
+  });
+
+  test("a target that gives the schema another name doesn't rename the written one", async () => {
+    const named = (name: string) => ({ dev: { mode: "development", resources: { schemas: { sales: { name } } } } });
+    expect(await findings(fixtureConfig(named("dev_sales")))).toEqual([]);
+    expect(await findings(fixtureConfig(named("dbi_sales")))).toHaveLength(2);
+  });
+
+  // Live on CLI 0.299.0 and 1.34.0, 2027-01-01 (#1506).
+  test("a prefix from a variable counts only in the targets where it adds something", async () => {
+    const titled = async (targets: Record<string, unknown>, prefix: string) =>
+      (await findings(fixtureConfig(targets, { presets: { name_prefix: prefix }, variables: { prefix: { default: "" }, unset: { description: "d" } } })))
+        .filter((issue) => issue.taskName === "sql_code").map((issue) => issue.title.replace(/^.* but in /, ""));
+    const set = { variables: { prefix: "test_" } };
+    expect(await titled({ prod: {} }, "${var.prefix}")).toEqual([]);
+    expect(await titled({ test: set, prod: {} }, "${var.prefix}")).toEqual(['test, the bundle\'s "dbi_sales" schema gets a name prefix.']);
+    // An empty one in development mode gives dev_<you>_.
+    expect(await titled({ dev: { mode: "development" } }, "${var.prefix}")).toEqual(['dev, the bundle\'s "dbi_sales" schema is created as "dev_<you>_dbi_sales".']);
+    expect(await titled({ prod: {} }, "${workspace.current_user.short_name}")).toHaveLength(1);
+    expect(await titled({ prod: {} }, "${bundle.target}_")).toHaveLength(1);
+    expect(await titled({ prod: {} }, "x_${var.unset}")).toHaveLength(1);
+    // Not known from the files: nothing is said without the target.
+    expect(await titled({ prod: {}, dev: { mode: "development" } }, "${var.unset}")).toEqual([]);
+  });
+
   test("a schema named by a variable is skipped", async () => {
     const config = fixtureConfig(FIXTURE_TARGETS);
     (config.resources!.schemas as Record<string, { name: string }>).sales!.name = "${var.schema}";
