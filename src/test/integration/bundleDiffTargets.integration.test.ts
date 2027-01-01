@@ -84,7 +84,7 @@ function askCli(root: string, target: string): Promise<{ config?: ParsedBundleCo
   });
 }
 
-const readSignedOut = (version: "old" | "new", root: string) => loadVersion(version, root, { ok: true, candidate: databricksCli, versionOutput: undefined }, folder);
+const readSignedOut = (version: "old" | "new", root: string) => loadVersion(version, root, root, { ok: true, candidate: databricksCli, versionOutput: undefined }, folder);
 
 /** The CLI's own answer for one target, as a bundle with nothing left to resolve. */
 function asVersion(version: "old" | "new", config: ParsedBundleConfig, target: string): VersionToCompare {

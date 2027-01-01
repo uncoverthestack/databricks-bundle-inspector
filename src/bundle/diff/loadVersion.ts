@@ -14,10 +14,10 @@ export const rootFileIn = (has: (name: string) => boolean): string | undefined =
 
 export type Loaded = { ok: true; version: VersionToCompare; files: string[] } | { ok: false; reason: CannotCompare };
 
-/** Reads one version the way both are read: without signing in, and with the bundle's own code blocked. */
-export async function loadVersion(version: DiffVersion, folder: string, cli: VerifiedDatabricksCli, tempDir: string): Promise<Loaded> {
+/** Reads one version the way both are read: without signing in, and with the bundle's own code blocked. `root` is the top of its repository, or of our copy of it. */
+export async function loadVersion(version: DiffVersion, folder: string, root: string, cli: VerifiedDatabricksCli, tempDir: string): Promise<Loaded> {
   const result = await validateBundleWithDependencies(folder, undefined, { execFileAsync, resolveDatabricksCli: async () => cli, tempDir });
-  if (!result.ok) return { ok: false, reason: notLoaded(version, folder, result) };
+  if (!result.ok) return { ok: false, reason: notLoaded(version, folder, root, result) };
   const { data: printed } = result;
   if (stoppedByPreinit(printed)) return { ok: false, reason: { code: "preinitScript", version } };
 
@@ -50,9 +50,19 @@ function fromFolder(folder: string, file: string): string {
   return (paths.find((name) => name !== ".." && !name.startsWith(`..${path.sep}`) && !path.isAbsolute(name)) ?? paths[0]!).split(path.sep).join("/");
 }
 
-function notLoaded(version: DiffVersion, folder: string, { error }: Extract<BundleResult, { ok: false }>): CannotCompare {
+/** The CLI's words with each file of the repository named from the bundle folder, such as `../shared/jobs.yml`: a whole path is of this machine, or of a copy that is gone by then. */
+function withoutFolders(text: string, folder: string, root: string): string {
+  const up = path.relative(realpathSync(folder), realpathSync(root));
+  // The folder can be open through a link, and the top is named as it is then.
+  const names = new Map([path.resolve(folder, up), realpathSync(root)].map((base) => [`${base}${path.sep}`, up && `${up}${path.sep}`]));
+  for (const base of [folder, realpathSync(folder)]) names.set(`${base}${path.sep}`, "");
+  // The longest first: the others can be a part of it.
+  return [...names].sort(([a], [b]) => b.length - a.length).reduce((rest, [base, name]) => rest.replaceAll(base, () => name), text);
+}
+
+function notLoaded(version: DiffVersion, folder: string, root: string, { error }: Extract<BundleResult, { ok: false }>): CannotCompare {
   const first = error.diagnostics?.find(({ severity }) => severity === "error");
-  const message = withoutValues(first?.message ?? error.details ?? error.error).replaceAll(`${folder}${path.sep}`, "");
+  const message = withoutFolders(withoutValues(first?.message ?? error.details ?? error.error), folder, root);
   const location = first?.path && first.line
     ? { version, file: fromFolder(folder, first.path), line: first.line, column: first.column || 1 }
     : undefined;

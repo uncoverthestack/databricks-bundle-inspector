@@ -175,7 +175,7 @@ async function compare(options: CompareOptions, temp: string, onOldCommit: (comm
   const [oldFiles, tracked, onDisk] = await Promise.all([
     readOldFiles(root, base.commit, folder, temp),
     trackedOffLimits(root).then((found) => new Map([...found].map(([file, reason]) => [file, notWritten.get(file) ?? reason] as const))),
-    loadVersion("new", bundleRoot, cli, temp),
+    loadVersion("new", bundleRoot, root, cli, temp),
   ]);
   const usedNow = onDisk.ok ? onDisk.files.map((file) => fromTop(folder, file)) : [fromTop(folder, rootFile)];
   // A file the comparison can't have both versions of is left out of both: on one side only, its
@@ -187,27 +187,37 @@ async function compare(options: CompareOptions, temp: string, onOldCommit: (comm
     const stop = oldFiles.stoppedAt.find((name) => isBehind(file, name));
     if (stop !== undefined && !offLimits.has(file)) offLimits.set(file, oldFiles.offLimits.get(stop)!);
   }
-  for (const name of BUNDLE_FILE_NAMES) {
-    const file = fromTop(folder, name);
-    const reason = offLimits.get(file);
-    if (reason) throw new Stop({ code: "file", file, reason });
-  }
+  const loadWithout = async (leftOut: Iterable<string>, name: string): Promise<Loaded> => {
+    const copy = await copyFolder(temp, name);
+    await copyFilesOnDisk(root, onDisk.ok ? usedNow : await bundleFilesOnDisk(root), leftOut, copy);
+    return loadVersion("new", path.join(copy, folder), copy, cli, temp);
+  };
   /**
    * The new version. The files on disk are read where they are, unless one is left out. A sparse
    * checkout can also fail there only because a file isn't on disk.
    */
   const loadNow = async (used: ReadonlySet<string>): Promise<Loaded> => {
     const needsCopy = [...used].some((file) => offLimits.has(file)) || (!onDisk.ok && (notWritten.size > 0 || [...tracked.values()].includes("notOnDisk")));
-    if (!needsCopy) return onDisk;
-    const copy = await copyFolder(temp, "new");
-    await copyFilesOnDisk(root, onDisk.ok ? usedNow : await bundleFilesOnDisk(root), offLimits.keys(), copy);
-    return loadVersion("new", path.join(copy, folder), cli, temp);
+    return needsCopy ? loadWithout(offLimits.keys(), "new") : onDisk;
   };
-  /** There is no old version to compare with. That the bundle doesn't load now is still said. */
-  const stopAtOld = async (reason: CannotCompare): Promise<Stop> => {
-    const now = onDisk.ok ? onDisk : await loadNow(new Set(usedNow));
-    return new Stop(reason, !now.ok && now.reason.code === "notLoaded" ? now.reason : undefined);
+  /**
+   * Why the bundle doesn't load now, whatever its old version is. No reason when that is only for a
+   * file that isn't on disk as it really is: not in this checkout, or stored through a filter.
+   */
+  const whyBrokenNow = async (): Promise<NotLoaded | undefined> => {
+    if (onDisk.ok) return undefined;
+    const notWhole = [...offLimits].flatMap(([file, reason]) => (notWritten.has(file) || reason === "notOnDisk" || reason === "gitFilter" ? [file] : []));
+    if (notWhole.includes(fromTop(folder, rootFile))) return undefined;
+    const now = notWhole.length > 0 ? await loadWithout(notWhole, "whole") : onDisk;
+    return !now.ok && now.reason.code === "notLoaded" ? now.reason : undefined;
   };
+  /** Stops before the new version is looked at. That the bundle doesn't load now is still said. */
+  const stopAtOld = async (reason: CannotCompare): Promise<Stop> => new Stop(reason, await whyBrokenNow());
+  for (const name of BUNDLE_FILE_NAMES) {
+    const file = fromTop(folder, name);
+    const reason = offLimits.get(file);
+    if (reason) throw await stopAtOld({ code: "file", file, reason });
+  }
   if (!rootFileIn((name) => oldFiles.files.has(fromTop(folder, name)))) {
     const movedFrom = await goneBundles(root, oldFiles, tracked, onDisk.ok ? onDisk.version.config.bundle?.name : undefined);
     throw await stopAtOld({ code: "noBundle", version: "old", ...(movedFrom.length > 0 ? { movedFrom } : {}) });
@@ -215,12 +225,15 @@ async function compare(options: CompareOptions, temp: string, onOldCommit: (comm
 
   const oldCopy = await copyFolder(temp, "old");
   await writeOldFiles(oldFiles, offLimits.keys(), oldCopy);
-  const old = await loadVersion("old", path.join(oldCopy, folder), cli, temp);
+  const old = await loadVersion("old", path.join(oldCopy, folder), oldCopy, cli, temp);
   if (!old.ok) throw await stopAtOld(old.reason);
 
   const used = new Set([...usedNow, ...old.files.map((file) => fromTop(folder, file))]);
   const now = await loadNow(used);
   if (!now.ok) throw new Stop(now.reason);
+  // It can load without the files that are left out, and not as it is.
+  const broken = await whyBrokenNow();
+  if (broken) throw new Stop(broken);
   for (const file of now.files) used.add(fromTop(folder, file));
 
   // Such a folder is named itself when none of the files behind it is.

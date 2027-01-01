@@ -35,7 +35,7 @@ async function readBundle(version: "old" | "new", bundle: object): Promise<Versi
   const root = path.join(folder, String(made++));
   await mkdir(root);
   await writeFile(path.join(root, "databricks.yml"), JSON.stringify(bundle));
-  const loaded = await loadVersion(version, root, { ok: true, candidate: databricksCli, versionOutput: undefined }, folder);
+  const loaded = await loadVersion(version, root, root, { ok: true, candidate: databricksCli, versionOutput: undefined }, folder);
   return loaded.ok ? loaded.version : undefined;
 }
 
