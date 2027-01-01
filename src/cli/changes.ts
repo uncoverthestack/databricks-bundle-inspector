@@ -14,8 +14,11 @@ import { displayPath } from "./discover.js";
 import { removeWhenStopped } from "./stopped.js";
 
 export type ChangesOutcome =
-  /** `isBroken`: a bundle doesn't load as it is now, so there is no report on it. */
-  | { ok: true; report: ChangesReport; isBroken: boolean }
+  /**
+   * `isBroken`: a bundle doesn't load as it is now, so there is no report on it. `noStart`: the bundles
+   * with no commit to compare with in their checkout, each with why, when others have one.
+   */
+  | { ok: true; report: ChangesReport; isBroken: boolean; noStart: string[] }
   | { ok: false; message: string };
 
 /** What to compare with, and what to do when it isn't there. */
@@ -64,7 +67,7 @@ async function compareOne(root: string, base: string | undefined, env: NodeJS.Pr
   }
 }
 
-/** Reasons that are about the machine or the checkout, so every bundle has them. */
+/** Reasons that are about the machine or the checkout: mostly every bundle has them, but one can be in a repository of its own. */
 function setupProblem(reason: CannotCompare, start: Start): string | undefined {
   switch (reason.code) {
     case "noBranch":
@@ -111,6 +114,16 @@ export async function changesIn(
     }),
   ).finally(done);
 
+  const setupProblems = new Map<string, string>();
+  for (const root of roots) {
+    const { result: { diff }, start } = compared.get(root)!;
+    const problem = diff.status === "cannotCompare" ? setupProblem(diff.reason, start) : undefined;
+    if (problem !== undefined) setupProblems.set(root, problem);
+  }
+  const withPath = [...setupProblems].map(([root, problem]) => `${displayPath(root, cwd)}: ${problem}`);
+  // Nothing to report on. Said once when it is the same for all.
+  if (setupProblems.size === roots.length) return { ok: false, message: new Set(setupProblems.values()).size === 1 ? [...setupProblems.values()][0]! : withPath.join("\n") };
+
   const bundles: BundleChanges[] = [];
   let cliVersion: string | undefined;
   let isBroken = false;
@@ -121,8 +134,11 @@ export async function changesIn(
     const shown = displayPath(root, cwd);
     if (diff.status === "cannotCompare") {
       const { reason } = diff;
-      const setup = setupProblem(reason, start);
-      if (setup !== undefined) return { ok: false, message: setup };
+      const setup = setupProblems.get(root);
+      if (setup !== undefined) {
+        bundles.push({ path: shown, notCompared: [setup] });
+        continue;
+      }
       const broken = result.brokenNow ?? (reason.code === "notLoaded" && reason.version === "new" ? reason : undefined);
       if (broken) isBroken = true;
       // What a move may delete is worth saying beside the error. That it is new, or that the old version was broken too, isn't.
@@ -142,7 +158,7 @@ export async function changesIn(
       versions: { old: versionToDraw(versions!.old, undefined, secrets), now: versionToDraw(versions!.new, undefined, secrets) },
     });
   }
-  return { ok: true, isBroken, report: { version, ...(cliVersion !== undefined ? { databricksCli: cliVersion } : {}), bundles } };
+  return { ok: true, isBroken, noStart: withPath, report: { version, ...(cliVersion !== undefined ? { databricksCli: cliVersion } : {}), bundles } };
 }
 
 /** The file a run's summary page is made from, when there is one. */

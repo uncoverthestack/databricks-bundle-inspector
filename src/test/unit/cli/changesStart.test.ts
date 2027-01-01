@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, jest, test } from "@jest/globals";
+import type { CannotCompare } from "../../../bundle/diff/bundleDiff.js";
 import type * as CompareModule from "../../../bundle/diff/compareWithGit.js";
 import type * as GitModule from "../../../bundle/diff/gitVersions.js";
 
@@ -33,4 +34,18 @@ describe("the branch --base names, when Git can't be asked for it", () => {
     await changes();
     expect(mockCompare).toHaveBeenCalledWith(expect.objectContaining({ bundleRoot: "/repo/shop", branch: "release", cliPath: "databricks" }));
   });
+});
+
+test("no bundle can be compared: one reason is said once, different ones with the bundle each is about", async () => {
+  mockCommitOf.mockReset().mockResolvedValue("c0ffee");
+  const reasonFor = (reasons: Record<string, CannotCompare>) =>
+    mockCompare.mockReset().mockImplementation(async ({ bundleRoot }) => ({ diff: { schemaVersion: 1, status: "cannotCompare", reason: reasons[bundleRoot]! } }));
+  const both = () => changesIn(["/repo/a", "/repo/b"], { base: "release", databricksCli: "databricks" }, "/repo", {}, "1.0.0");
+  const noCommits = "This repository has no commits yet. Commit the bundle once. Later changes are compared with that.";
+
+  reasonFor({ "/repo/a": { code: "noCommits" }, "/repo/b": { code: "noCommits" } });
+  expect(await both()).toEqual({ ok: false, message: noCommits });
+
+  reasonFor({ "/repo/a": { code: "noCommits" }, "/repo/b": { code: "noCommonCommit", branch: "release", lastCommit: "c0ffee" } });
+  expect(await both()).toEqual({ ok: false, message: expect.stringMatching(/^a: This repository has no commits yet\. .*\nb: This branch and release have no commit in common/) });
 });

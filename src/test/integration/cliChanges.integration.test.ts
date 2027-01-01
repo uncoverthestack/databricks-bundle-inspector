@@ -204,6 +204,19 @@ const ITS_CHANGE = /\*\*1 change\*\* in 1 resource\.[\s\S]*\n\| job load \| name
     expect(missing).toMatchObject({ code: 3, stdout: "", stderr: expect.stringMatching(/^"main" was not found in this repository\. .* fetch-depth: 0 in actions\/checkout\.\n$/) });
   });
 
+  test.concurrent("one bundle in a repository without commits: the others are still in the report", async () => {
+    const me = await branch({ "a/databricks.yml": bundle(START) }, { "a/databricks.yml": bundle({ ...START, load: "renamed" }), "b/databricks.yml": bundle(START) });
+    const own = new GitRepository(path.join(me.root, "b"));
+    await own.git("init", "-q");
+    const { code, stdout, stderr } = await changes(me.root);
+    expect(stdout).toMatch(ITS_CHANGE);
+    expect(stdout).toContain("This repository has no commits yet.");
+    expect(stderr).toBe("Not compared:\nb: This repository has no commits yet. Commit the bundle once. Later changes are compared with that.\n");
+    expect(code).toBe(3);
+    // Alone, it is the setup problem it always was.
+    expect(await changes(path.join(me.root, "b"))).toMatchObject({ code: 3, stdout: "", stderr: expect.stringMatching(/^This repository has no commits yet\./) });
+  });
+
   test.concurrent("several bundles: changed, new, broken now, broken before and the same", async () => {
     const same = bundle(START);
     const broken = "bundle:\n  name: t\nresources: [\n";
