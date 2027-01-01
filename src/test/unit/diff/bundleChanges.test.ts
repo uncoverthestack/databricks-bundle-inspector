@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { boxMark, changeAsText, changedFiles, changesOn, checksOf, countEdits, editedFirst, filesNamed, foldAlike, joinedWords, markOf, onlyWords, reachOf, resourceLines, scopeOf, tasksFirst, type JoinedCheck, type PlacedChange } from "../../../bundle/diff/words/bundleChanges.js";
+import { boxMark, changeAsText, changedFiles, changesOn, checksOf, countEdits, editedFirst, filesNamed, foldAlike, joinedWords, markOf, onlyWords, reachOf, resourceLines, scopeOf, sharedFiles, tasksFirst, type JoinedCheck, type PlacedChange } from "../../../bundle/diff/words/bundleChanges.js";
 import { settingAsText } from "../../../bundle/diff/words/bundleSettings.js";
 import { listed, plural, shortened, valueText } from "../../../bundle/diff/words/changeWords.js";
 import { goneSentence, resourceGroupWords } from "../../../webview/lib/overviewView.js";
@@ -418,6 +418,18 @@ ${TARGETS}`;
     expect(boxMark(changes, changes, "resources.jobs.weekly").count).toBe(1);
     expect(boxMark(changes, changes, "resources.apps.shop").count).toBe(0);
     expect(resourceLines(changes).map(({ owner, words }) => [owner, words])).toEqual([["resources.jobs.nightly", "2 changes"], ["resources.jobs.weekly", "src/load.py changed"]]);
+  });
+
+  test("a file several resources use is named as counted once, and one that only tasks of the same job use isn't", async () => {
+    const { changes } = await changedBundle(bundle(), bundle(), { changedFiles: [load] });
+    expect(sharedFiles(changes)).toEqual({ names: ["src/load.py"], words: "1 shared file is counted once." });
+    expect(sharedFiles(changes.filter(({ owner }) => owner === "resources.jobs.nightly"))).toBeUndefined();
+    expect(sharedFiles([])).toBeUndefined();
+
+    const named = (name: string, inside = "") => changes.map((change) => ({ ...change, name, inside }));
+    expect(sharedFiles([...changes, ...named("src/clean.py")])).toEqual({ names: ["src/clean.py", "src/load.py"], words: "2 shared files are each counted once." });
+    expect(sharedFiles(named("dbt/", "has 2 changed files"))?.words).toBe("1 shared folder is counted once.");
+    expect(sharedFiles([...changes, ...named("dbt/", "has 2 changed files")])?.words).toBe("2 shared files or folders are each counted once.");
   });
 
   test("the same file in three resources is one row", async () => {

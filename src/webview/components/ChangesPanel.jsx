@@ -1,6 +1,6 @@
 // @ts-check
 import { useState } from "react";
-import { causeWords, changedFiles, checksOf, countEdits, filesNamed, foldAlike, foldWhere, joinedWords, linesOf, onlyWords, resourceLines, variableWords } from "../../bundle/diff/words/bundleChanges";
+import { causeWords, changedFiles, checksOf, countEdits, filesNamed, foldAlike, foldWhere, joinedWords, linesOf, onlyWords, resourceLines, sharedFiles, variableWords } from "../../bundle/diff/words/bundleChanges";
 import { beforeDeploy, moreWords } from "../../bundle/diff/words/changeLines";
 import { KIND_WORDS, plural, sentenceOf } from "../../bundle/diff/words/changeWords";
 import { aheadWords, checkedOut, comparedName } from "../../shared/comparedWith";
@@ -548,6 +548,7 @@ function IsAhead({ comparedWith, cameBack, onShow }) {
  */
 export function ChangesPanel({ bundle, comparedWith, comparing, cameBack, changes, settings, total, noChanges, target, targets, more, notes, bundleFiles, otherFiles, boxLabel, onPick, onPickBox, onTarget, onOpenLocation, onOpenDiff, openLists, onSwitchBranch, onPickBranch, onShowAhead }) {
   const count = countEdits(changes, settings);
+  const shared = sharedFiles(changes);
   const allTargets = targets.length;
   const others = targets.filter((name) => name !== target);
   const checks = checksOf(changes);
@@ -578,6 +579,7 @@ export function ChangesPanel({ bundle, comparedWith, comparing, cameBack, change
           </span>
           {comparing && <span className="text-[11px] text-muted"> Comparing again…</span>}
         </div>
+        {shared && <div data-shared-files={shared.names.length} className="text-[11px] text-muted" title={shared.names.join("\n")}>{shared.words}</div>}
         <IsAhead comparedWith={comparedWith} cameBack={cameBack} onShow={onShowAhead} />
       </div>
       <MoreIn more={more} onTarget={onTarget} isAhead={isAhead} />
