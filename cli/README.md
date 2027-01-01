@@ -150,7 +150,7 @@ Each finding names its check, such as `[missing_file]`. [Every check, and what c
 
 ## Targets
 
-By default it checks the structural preview, which needs no sign-in. Paths and values that use variables are then reported as "Not checked".
+By default it checks the bundle as each of its targets deploys it, without signing in. A problem that only some targets have names them: `Target "prod": File not found`. What a sign-in is needed for, such as a variable with a `lookup`, is reported as "Not checked".
 
 With `--target`, it checks the target as the Databricks CLI resolves it for a deploy: each target's own paths, variables and overrides. That needs a sign-in to the target's workspace (`databricks auth login`, or the usual `DATABRICKS_HOST` and token or OAuth variables in CI):
 

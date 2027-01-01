@@ -46,6 +46,9 @@ export function includeEntriesOf(text: string): string[] {
   return Array.isArray(include) ? include.filter((value): value is string => typeof value === "string") : [];
 }
 
+/** Many checks ask for the same file in a row, so the last answer is kept while its text is the same. */
+let lastRead: RootIncludeEntries | undefined;
+
 /** The `include` entries written in the bundle's own `databricks.yml`, with their lines. */
 export function readIncludeEntries(bundleRoot: string): RootIncludeEntries {
   for (const name of BUNDLE_FILE_NAMES) {
@@ -55,6 +58,7 @@ export function readIncludeEntries(bundleRoot: string): RootIncludeEntries {
     } catch {
       continue;
     }
+    if (lastRead?.file === name && lastRead.text === text) return lastRead;
     let parsed: unknown;
     try {
       parsed = parseBundleYaml(text);
@@ -62,7 +66,7 @@ export function readIncludeEntries(bundleRoot: string): RootIncludeEntries {
       return { file: name, text, entries: [] };
     }
     const include = (parsed as { include?: unknown } | null)?.include;
-    if (!Array.isArray(include)) return { file: name, text, entries: [] };
+    if (!Array.isArray(include)) return (lastRead = { file: name, text, entries: [] });
 
     const lines = text.split("\n");
     const entries = include
@@ -71,7 +75,7 @@ export function readIncludeEntries(bundleRoot: string): RootIncludeEntries {
         const index = lines.findIndex((line) => bareListItem(line) === entry);
         return index === -1 ? { entry } : { entry, line: index + 1 };
       });
-    return { file: name, text, entries };
+    return (lastRead = { file: name, text, entries });
   }
   return { entries: [] };
 }

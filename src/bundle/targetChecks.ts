@@ -109,6 +109,9 @@ const record = (value: unknown): Record<string, unknown> =>
 
 const has = (value: Record<string, unknown>, key: string) => Object.prototype.hasOwnProperty.call(value, key);
 
+/** Each file is read again at most once, however many checks and targets ask for a line in it. */
+const parsed = new WeakMap<SourceFile, { doc: ReturnType<typeof parseDocument>; lines: LineCounter }>();
+
 /**
  * Where a key is written, the first file that has it: the line of `host:`, not of its
  * value, so a missing or empty value still has a line. Keys reached through `<<` merges or
@@ -118,7 +121,6 @@ const has = (value: Record<string, unknown>, key: string) => Object.prototype.ha
  * nothing when the value is empty, an alias, a map or a list.
  */
 export function keyLocator(files: SourceFile[]): (path: string[], at?: "key" | "value") => YamlLocation | undefined {
-  const parsed = new Map<SourceFile, { doc: ReturnType<typeof parseDocument>; lines: LineCounter }>();
   return (path, at = "key") => {
     for (const file of files) {
       if (file.text === undefined) continue;

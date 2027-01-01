@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import type { ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { inspectorFindings, inspectorFindingsAt } from "../../../bundle/inspectBundle.js";
-import { REPLACED_BY_TARGETS } from "../../../bundle/targetSupplied.js";
 import { signedOutConfig } from "../../signedOutCli.js";
 
 const ROOT = path.resolve("src/test/fixtures/target-supplied");
@@ -188,7 +187,7 @@ targets:
     warehouse_notebook_not_sql: ["tasks: [{task_key: a, notebook_task: {notebook_path: ./plain.py, warehouse_id: abc}}]", "tasks: [{task_key: a, notebook_task: {notebook_path: ./query.sql}}]"],
   };
 
-  test.each([...REPLACED_BY_TARGETS])("near miss (%s): not reported when every target corrects it, and still is when one leaves it", async (kind) => {
+  test.each(Object.keys(CASES))("near miss (%s): not reported when every target corrects it, and still is when one leaves it", async (kind) => {
     const [wrong, corrected] = CASES[kind]!;
     expect(await kindsFound(wrong)).toContain(kind);
     expect(await kindsFound(wrong, corrected, corrected)).not.toContain(kind);
@@ -225,5 +224,139 @@ targets:
     const job = `tasks: [${CONDITION}{task_key: a, depends_on: [{task_key: c, outcome: "yes"}], notebook_task: {notebook_path: ./plain.py}}]`;
     const target = 'tasks: [{task_key: a, depends_on: [{task_key: c, outcome: "true"}]}]';
     expect(await kindsFound(job, target, target)).toContain("invalid_outcome");
+  });
+});
+
+// Found by running each of these with no target picked (bug hunt, 2027-01-01).
+describe("every check reads each target's own version of the bundle", () => {
+  const NOTEBOOK = "# Databricks notebook source\nprint(1)\n";
+  async function found(yaml: string, files: Record<string, string> = {}): Promise<string[]> {
+    const root = mkdtempSync(path.join(os.tmpdir(), "dbi-each-"));
+    try {
+      for (const [file, text] of Object.entries({ "nb.py": NOTEBOOK, ...files, "databricks.yml": yaml })) {
+        mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+        writeFileSync(path.join(root, file), text);
+      }
+      const { issues } = await inspectorFindings({ ok: true, data: signedOutConfig([yaml]) }, root);
+      return issues.map(({ kind, line, title, detail }) => `${line} ${kind}: ${title}${detail ? ` ${detail}` : ""}`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+  const of = (issues: string[], kind: string) => issues.filter((issue) => issue.includes(` ${kind}: `));
+  const notebook = (path_: string) => `bundle: {name: shop}
+variables: {nb: {default: ${path_}}}
+targets:
+  dev:
+  staging:
+    variables: {nb: ./gone_in_staging.py}
+  prod: {}
+resources:
+  jobs:
+    nightly:
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: \${var.nb}
+`;
+
+  test("a mistake some targets have names them, one they all have names none, and a good value is quiet", async () => {
+    expect(of(await found(notebook("./nb.py")), "missing_file")).toEqual(['14 missing_file: Target "staging": File not found ./gone_in_staging.py']);
+    expect(of(await found(notebook("./gone.py")), "missing_file")).toEqual([
+      '14 missing_file: Targets "dev" and "prod": File not found ./gone.py',
+      '14 missing_file: Target "staging": File not found ./gone_in_staging.py',
+    ]);
+    const same = (await found(notebook("./gone.py").replace("./gone_in_staging.py", "./gone.py")));
+    expect(of(same, "missing_file")).toEqual(["14 missing_file: File not found ./gone.py"]);
+  });
+
+  test("a value set outside the files isn't judged by the one in them", async () => {
+    process.env.BUNDLE_VAR_nb = "./nb.py";
+    try {
+      const issues = await found(notebook("./gone.py"));
+      expect(of(issues, "missing_file")).toEqual([]);
+      expect(of(issues, "path_not_checked")).toHaveLength(1);
+    } finally {
+      delete process.env.BUNDLE_VAR_nb;
+    }
+    for (const overrides of ['{"nb": "./nb.py"}', "not JSON"]) {
+      const issues = await found(notebook("./gone.py"), { ".databricks/bundle/dev/variable-overrides.json": overrides });
+      expect(of(issues, "missing_file").map((issue) => issue.split(":")[1])).toEqual([' Target "staging"', ' Target "prod"']);
+      expect(of(issues, "path_not_checked")).toHaveLength(1);
+    }
+  });
+
+  test("a path from a lookup, which only a sign-in answers, is not checked", async () => {
+    const issues = await found(notebook("./nb.py").replace("{nb: {default: ./nb.py}}", "{nb: {lookup: {cluster: shared}}}").replace("${var.nb}", "${var.nb}/load.py"));
+    expect(of(issues, "missing_file").map((issue) => issue.split(": ")[1])).toEqual(['Target "staging"']);
+    expect(of(issues, "path_not_checked")[0]).toContain('Targets "dev" and "prod": ');
+  });
+
+  test("a dashboard's, alert's or app's file from a variable is checked with each target's value", async () => {
+    const yaml = (path_: string) => `bundle: {name: shop}
+variables: {file: {default: ${path_}}}
+targets: {dev: , prod: {variables: {file: ./gone}}}
+resources:
+  dashboards: {a: {display_name: a, warehouse_id: w, file_path: "\${var.file}"}}
+`;
+    expect(of(await found(yaml("./nb.py")), "missing_file")).toEqual(['5 missing_file: Target "prod": File not found ./gone']);
+    expect(of(await found(yaml("./gone")), "missing_file")).toEqual(["5 missing_file: File not found ./gone"]);
+  });
+
+  test("the same mistake on two lines of one target is two findings", async () => {
+    const tags = 'targets: {prod: {resources: {jobs: {nightly: {tags: {\n  a: "{{bundle.target}}",\n  b: "{{bundle.target}}"}}}}}}\n';
+    const issues = await found(`bundle: {name: shop}\nresources: {jobs: {nightly: {tasks: [{task_key: a, notebook_task: {notebook_path: ./nb.py}}]}}}\n${tags}`);
+    expect(of(issues, "bundle_reference_not_filled_in").map((issue) => issue.split(" ")[0])).toEqual(["4", "5"]);
+  });
+
+  const schema = (catalog: string) => `bundle: {name: shop}
+targets:
+  dev: {mode: development, resources: {schemas: {sales: {catalog_name: ${catalog}}}}}
+  prod:
+resources:
+  schemas: {sales: {name: sales, catalog_name: main}}
+  jobs: {nightly: {tasks: [{task_key: a, notebook_task: {notebook_path: ./read.sql}}]}}
+`;
+  const READ = { "read.sql": "-- Databricks notebook source\nSELECT * FROM main.sales.orders\n" };
+  test("a renamed schema is looked for in the target's own catalog", async () => {
+    expect(of(await found(schema("main"), READ), "schema_renamed_in_target")).toEqual([
+      '2 schema_renamed_in_target: Target "dev": This code reads "sales", but the bundle\'s "sales" schema is created as "dev_<you>_sales".',
+    ]);
+    expect(of(await found(schema("other"), READ), "schema_renamed_in_target")).toEqual([]);
+  });
+
+  const wheel = (artifacts: string) => `bundle: {name: shop}
+targets: {prod: {artifacts: ${artifacts}}}
+resources: {jobs: {nightly: {tasks: [{task_key: a, python_wheel_task: {package_name: p, entry_point: m}, libraries: [{whl: ./dist/p-1.0-py3-none-any.whl}]}]}}}
+`;
+  test("a wheel that a target's own artifact builds isn't missing", async () => {
+    expect(of(await found(wheel("{}")), "missing_library")).toHaveLength(1);
+    expect(of(await found(wheel("{p: {type: whl, path: .}}"), { "setup.py": "" }), "missing_library")).toEqual([]);
+  });
+
+  const environment = (base: string, prod: string) => `bundle: {name: shop}
+variables: {version: {default: "${base}"}}
+targets:
+  dev:
+  prod: {variables: {version: "${prod}"}}
+resources:
+  jobs:
+    nightly:
+      tasks: [{task_key: a, environment_key: e, spark_python_task: {python_file: ./nb.py}}]
+      environments: [{environment_key: e, spec: {environment_version: "\${var.version}"}}]
+`;
+  test("an old serverless version only one target sets is reported for that target", async () => {
+    const saved = process.env.DATABRICKS_BUNDLE_INSPECTOR_TODAY;
+    process.env.DATABRICKS_BUNDLE_INSPECTOR_TODAY = "2027-04-01";
+    expect(of(await found(environment("4", "1")), "runtime_end_of_support").map((issue) => issue.slice(0, 42))).toEqual(['10 runtime_end_of_support: Target "prod": ']);
+    expect(of(await found(environment("4", "4")), "runtime_end_of_support")).toEqual([]);
+    process.env.DATABRICKS_BUNDLE_INSPECTOR_TODAY = saved;
+  });
+
+  test("a finding that names its target itself isn't given the name twice", async () => {
+    const twice = environment("4", "4").replace("prod: {", 'prod: {resources: {jobs: {nightly: {environments: [{environment_key: e, spec: {environment_version: "4"}}]}}}, ');
+    const [found_, ...others] = of(await found(twice), "duplicate_environment_key");
+    expect(found_).toMatch(/^5 duplicate_environment_key: Target "prod" lists environment "e" again/);
+    expect(others).toEqual([]);
   });
 });
