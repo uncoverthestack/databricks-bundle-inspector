@@ -1,5 +1,6 @@
 import { readdirSync, statSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
+import { globSync, hasGlobCharacters } from "../goGlob.js";
 import {
   checkNotebookPath,
   notebookStartsWithByteOrderMark,
@@ -99,6 +100,17 @@ function checkGlob(
 }
 
 /**
+ * The files a wildcard in `notebook.path` or `file.path` stands for. The CLI puts one library per
+ * match in its place, by Go's `filepath.Glob` (expand_pipeline_glob_paths.go, v0.299.0 and v1.34.0;
+ * deployed and run, v1.34.0, 2027-01-01, #1495). With no match it keeps the path as written and stops at it
+ * as a missing file, so it stays one path here too. Not the rules of `glob.include`.
+ */
+function expandWildcard(path: string, sourceFileDir: string): string[] {
+  const matches = hasGlobCharacters(path) ? globSync(sourceFileDir, path) : undefined;
+  return matches?.length ? matches : [path];
+}
+
+/**
  * Local notebook, file and glob sources in a pipeline's `libraries`, resolved
  * relative to the YAML file that declares the pipeline, as the CLI reads them (#518).
  */
@@ -122,42 +134,44 @@ export function getPipelineLibraryReferences(
       ["file", entry.file?.path, "file.path"],
       ["glob", entry.glob?.include, "glob.include"],
     ];
-    for (const [kind, rawPath, subPath] of candidates) {
-      if (typeof rawPath !== "string" || !rawPath) continue;
+    for (const [kind, written, subPath] of candidates) {
+      if (typeof written !== "string" || !written) continue;
       const yamlPath = `libraries[${index}].${subPath}`;
       const location = resolveSourceLocation?.(yamlPath);
-      const local = !isRemotePath(rawPath) && !containsTemplate(rawPath);
-      const result = !local
-        ? { resolvedPath: undefined, exists: false, checked: false }
-        : kind === "glob"
-          ? checkGlob(rawPath, sourceFileDir, bundleRoot)
-          : {
-              // No extension guessing: the CLI requires a notebook path's extension.
-              ...resolveLocalPath(rawPath, sourceFileDir, bundleRoot),
-              checked: true,
-            };
-      const notebookProblem =
-        kind !== "glob" && result.resolvedPath && !foundOnlyIgnoringCase(result.resolvedPath, result.exists)
-          ? checkNotebookPath(rawPath, result.resolvedPath, kind === "notebook" ? "notebook" : "file", notebookRule, bundleRoot)
-          : undefined;
-      // Set by a target in another file (#777): shown as written from that file's folder.
-      const shownPath =
-        location?.file && location.file !== sourceFile && kind !== "glob" && result.resolvedPath
-          ? relativeFrom(dirname(location.file), result.resolvedPath)
-          : rawPath;
-      refs.push({
-        kind,
-        path: shownPath,
-        ...result,
-        ...(notebookProblem ? { notebookProblem } : {}),
-        ...(kind === "notebook" && result.resolvedPath && !notebookProblem && notebookStartsWithByteOrderMark(result.resolvedPath, notebookRule)
-          ? { startsWithByteOrderMark: true as const }
-          : {}),
-        sourceFile: location?.file ?? sourceFile,
-        sourceLine: location?.line ?? 0,
-        ...(location ? { sourceColumn: location.column } : {}),
-        yamlPath,
-      });
+      const local = !isRemotePath(written) && !containsTemplate(written);
+      for (const rawPath of local && kind !== "glob" ? expandWildcard(written, sourceFileDir) : [written]) {
+        const result = !local
+          ? { resolvedPath: undefined, exists: false, checked: false }
+          : kind === "glob"
+            ? checkGlob(rawPath, sourceFileDir, bundleRoot)
+            : {
+                // No extension guessing: the CLI requires a notebook path's extension.
+                ...resolveLocalPath(rawPath, sourceFileDir, bundleRoot),
+                checked: true,
+              };
+        const notebookProblem =
+          kind !== "glob" && result.resolvedPath && !foundOnlyIgnoringCase(result.resolvedPath, result.exists)
+            ? checkNotebookPath(rawPath, result.resolvedPath, kind === "notebook" ? "notebook" : "file", notebookRule, bundleRoot)
+            : undefined;
+        // Set by a target in another file (#777): shown as written from that file's folder.
+        const shownPath =
+          location?.file && location.file !== sourceFile && kind !== "glob" && result.resolvedPath
+            ? relativeFrom(dirname(location.file), result.resolvedPath)
+            : rawPath;
+        refs.push({
+          kind,
+          path: shownPath,
+          ...result,
+          ...(notebookProblem ? { notebookProblem } : {}),
+          ...(kind === "notebook" && result.resolvedPath && !notebookProblem && notebookStartsWithByteOrderMark(result.resolvedPath, notebookRule)
+            ? { startsWithByteOrderMark: true as const }
+            : {}),
+          sourceFile: location?.file ?? sourceFile,
+          sourceLine: location?.line ?? 0,
+          ...(location ? { sourceColumn: location.column } : {}),
+          yamlPath,
+        });
+      }
     }
   });
 

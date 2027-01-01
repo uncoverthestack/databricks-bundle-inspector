@@ -23,7 +23,7 @@ UncoverTheStack ran these tests for [Databricks Bundle Inspector](../README.md),
 4. **The error has to be the expected one**, so a failure for another reason doesn't count.
 5. **Each bundle runs at least twice**, under a new name each time. A run that got no compute doesn't count, for or against.
 
-Some mistakes have more than one form, so there are 311 bundles with a mistake and 227 without. All of them are in this repository: the last column links to a pair.
+Some mistakes have more than one form, so there are 311 bundles with a mistake and 228 without. All of them are in this repository: the last column links to a pair.
 
 To run one on a test workspace of your own, which deploys it, runs it and removes it again:
 
@@ -35,7 +35,7 @@ npm run live-rules -- --profile <profile> --probe duplicate_task_key
 
 - **Your bundle.** These are small bundles with one mistake each, not large projects.
 - **Every kind of compute.** Most ran on serverless compute, few on classic. The records don't compare clouds or regions.
-- **Today's behaviour.** Databricks changes. 146 rows were tested on Databricks CLI v1.33.0, the other 9 on another version, on the dates shown. Each week `validate` is repeated for all of them with the newest version, but not the deploy or the run.
+- **Today's behaviour.** Databricks changes. 145 rows were tested on Databricks CLI v1.33.0, the other 10 on another version, on the dates shown. Each week `validate` is repeated for all of them with the newest version, but not the deploy or the run.
 - **That the inspector finds them all.** It says it can't check 2 of them: [A `%run` path leaves the bundle's folder, to a notebook the bundle doesn't deploy](checks.md#run_target_not_found); [A helper creates a notebook's widgets, and the notebook reads one the helper never creates](checks.md#widget_not_set). It misses 2 more of the 311 bundles, another form of a mistake it does find. It finds 3 only once you pick a target: [A task's `environment_key` is misspelled, and the job's environments come from a variable](checks.md#unknown_environment_key); [A target gives a task a `notebook_task` when it already has a `spark_python_task`](checks.md#multiple_task_types); [A variable has no default and no value](checks.md#unresolved_variable).
 - **That `validate` was silent.** Getting past it means it reported no error. It prints a warning for a few of these.
 
@@ -205,7 +205,7 @@ The Databricks CLI reports these itself when it validates a target. The inspecto
 | --- | --- | --- | --- |
 | [A task points at a notebook that doesn't exist](checks.md#missing_file) | "notebook missing.py not found" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/missing_file/broken), [working](../src/test/liveRules/probes/missing_file/working) |
 | [A notebook's path has no extension: `./nb` for `nb.py`](checks.md#notebook_missing_extension) | `Did you mean "nb.py"?` | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/notebook_missing_extension/broken), [working](../src/test/liveRules/probes/notebook_missing_extension/working) |
-| [A pipeline points at a file that doesn't exist](checks.md#missing_pipeline_source) | "file dlt/order.sql not found" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/missing_pipeline_source/broken), [working](../src/test/liveRules/probes/missing_pipeline_source/working) |
+| [A pipeline points at a file that doesn't exist](checks.md#missing_pipeline_source) | "file dlt/order.sql not found" | v1.34.0<br>2027-01-01 | [broken](../src/test/liveRules/probes/missing_pipeline_source/broken), [working](../src/test/liveRules/probes/missing_pipeline_source/working) |
 | [A notebook task points at a plain Python file](checks.md#not_a_notebook) | The file "is not a notebook" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/not_a_notebook/broken), [working](../src/test/liveRules/probes/not_a_notebook/working) |
 | [A Python file task points at a notebook](checks.md#file_is_a_notebook) | The file "is a notebook" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/file_is_a_notebook/broken), [working](../src/test/liveRules/probes/file_is_a_notebook/working) |
 | [A notebook task points at a folder](checks.md#path_is_a_folder) | The path "is a directory" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/path_is_a_folder/broken), [working](../src/test/liveRules/probes/path_is_a_folder/working) |
