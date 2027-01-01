@@ -4,7 +4,7 @@
  */
 import path from "node:path";
 import { cannotCompareWords } from "../bundle/diff/words/compareWords.js";
-import type { CannotCompare } from "../bundle/diff/bundleDiff.js";
+import { BUNDLE_DIFF_SCHEMA_VERSION, type CannotCompare } from "../bundle/diff/bundleDiff.js";
 import { compareToDraw, type Compared, type CompareOptions } from "../bundle/diff/compareWithGit.js";
 import { versionToDraw } from "../bundle/diff/drawnVersion.js";
 import { branchOnServer, commitOf, GitError, lastCommit } from "../bundle/diff/gitVersions.js";
@@ -34,9 +34,11 @@ const FULL_HISTORY = "In CI, check out the whole history, such as fetch-depth: 0
  */
 export async function startOf(folder: string, base: string | undefined, env: NodeJS.ProcessEnv): Promise<Start> {
   if (base !== undefined) {
+    // Azure Pipelines and a GitHub merge queue give a branch by its full name.
+    const name = base.replace(/^refs\/heads\//, "");
     // A CI checkout has every branch as the server's, and one of its own only for what it runs on.
-    const branch = (await commitOf(folder, base)) === undefined ? await branchOnServer(folder, base) : undefined;
-    return { branch: branch ?? base, name: base, missing: `"${base}" was not found in this repository. ${FULL_HISTORY}` };
+    const branch = (await commitOf(folder, base)) === undefined ? await branchOnServer(folder, name) : undefined;
+    return { branch: branch ?? base, name, missing: `"${base}" was not found in this repository. ${FULL_HISTORY}` };
   }
   // `pull_request_target` checks out the base itself, which has nothing of the pull request.
   if (env.GITHUB_EVENT_NAME === "pull_request" && env.GITHUB_BASE_REF) {
@@ -47,6 +49,19 @@ export async function startOf(folder: string, base: string | undefined, env: Nod
     return { branch: `origin/${name}`, name, missing: `Branch ${name}, which this pull request is for, isn't in this checkout. Set fetch-depth: 0 in actions/checkout.` };
   }
   return { missing: `Git has no record of the branch this one was made from. Name it with --base, such as --base main. ${FULL_HISTORY}` };
+}
+
+/** One bundle compared with its start. Without the start that was asked for, never with another one. */
+async function compareOne(root: string, base: string | undefined, env: NodeJS.ProcessEnv, options: Omit<CompareOptions, "bundleRoot">): Promise<{ result: Compared; start: Start }> {
+  try {
+    const start = await startOf(root, base, env);
+    const { branch, commit } = start;
+    return { start, result: await compareToDraw({ ...options, bundleRoot: root, ...(branch !== undefined ? { branch } : {}), ...(commit !== undefined ? { commit } : {}) }) };
+  } catch (error) {
+    if (!(error instanceof GitError)) throw error;
+    const { message } = error;
+    return { start: { missing: message }, result: { diff: { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "cannotCompare", reason: { code: "noGit", message } } } };
+  }
 }
 
 /** Reasons that are about the machine or the checkout, so every bundle has them. */
@@ -91,13 +106,7 @@ export async function changesIn(
   await Promise.all(
     Array.from({ length: Math.min(AT_ONCE, roots.length) }, async () => {
       for (let root = waiting.shift(); root !== undefined; root = waiting.shift()) {
-        const start = await startOf(root, base, env).catch((error: unknown): Start => {
-          // The comparison needs Git too, and says what is wrong with it.
-          if (error instanceof GitError) return { missing: error.message };
-          throw error;
-        });
-        const { branch, commit } = start;
-        compared.set(root, { start, result: await compareToDraw({ bundleRoot: root, cliPath: databricksCli, onTempFolder: remember, ...(branch !== undefined ? { branch } : {}), ...(commit !== undefined ? { commit } : {}) }) });
+        compared.set(root, await compareOne(root, base, env, { cliPath: databricksCli, onTempFolder: remember }));
       }
     }),
   ).finally(done);
