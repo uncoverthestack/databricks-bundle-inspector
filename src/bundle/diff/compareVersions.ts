@@ -2,7 +2,7 @@ import type { ParsedBundleConfig } from "../graph/bundleGraph.js";
 import type { BundleDiagnostic } from "../parseBundleDiagnostics.js";
 import { own } from "../ownKeys.js";
 import type { BundleChange, BundleSettingChange, ChangedFile, DiffResource, DiffVersion, Edit, FileReason, JobPart, NotAnalyzed, PathPart, Wire } from "./bundleDiff.js";
-import { bundleSettingChanges, editedName, isSensitive } from "./bundleSettingChanges.js";
+import { bundleSettingChanges, editedName } from "./bundleSettingChanges.js";
 import { isCliDefault, withNewServingNames, withOldServingNames } from "./cliRewrites.js";
 import { compareValues, sameValue, type SameValue, type ValueChange } from "./compareValues.js";
 import { editOf, withLocation } from "./edits.js";
@@ -14,7 +14,7 @@ import { isOnlyReordered } from "./unorderedLists.js";
 import { libraryFolder } from "./uploadedFiles.js";
 import { RESOURCE_NAMES } from "../resources/resourceNames.js";
 import { isRecord, resolveResources, writtenOut, type Body, type BundleVersion, type ResolvedResources } from "./resolvedResources.js";
-import { SecretNames, secretTexts } from "./secretNames.js";
+import { isSensitive, SecretNames, secretTexts } from "./secretNames.js";
 import { joinWires, lostItsName, stillOnOldName, wiringOf, type Wiring } from "./wiring.js";
 
 /** One version to compare, with the values the CLI hides put back (`withHiddenValues`), and what it said while loading it. */

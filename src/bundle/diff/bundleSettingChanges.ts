@@ -7,6 +7,7 @@ import type { VersionsToCompare, VersionToCompare } from "./compareVersions.js";
 import { bundleNameOf, editOf, usedIn, variableEdit, withLocation } from "./edits.js";
 import { BUNDLE_NAME } from "./ownNames.js";
 import { isRecord, resolveResources, VariableFiller, withOverride, type Body } from "./resolvedResources.js";
+import { isSensitive } from "./secretNames.js";
 
 /**
  * What changed in the bundle's own settings, for one target (#1136): every section outside
@@ -125,14 +126,6 @@ function variableChanges(versions: VersionsToCompare, target: string | undefined
       ...(isSecret && values.length > 0 ? [{ change: "changed" as const, path: ["variables", name, "default"], ...location }] : values),
       ...compareValues(about(before), about(after), never, ["variables", name]).map((value) => editOf(versions, undefined, "bundle", value)),
     ];
-  });
-}
-
-/** Whether either version calls a variable a secret. */
-export function isSensitive({ old, new: now }: VersionsToCompare, name: string): boolean {
-  return [old, now].some(({ config }) => {
-    const definition = own((config.variables ?? {}) as Body, name);
-    return isRecord(definition) && definition.sensitive === true;
   });
 }
 
