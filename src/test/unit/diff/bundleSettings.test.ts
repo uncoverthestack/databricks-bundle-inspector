@@ -95,6 +95,23 @@ describe("a setting and the targets", () => {
     expect(await said(jobs(1), jobs(2), { target: "prod" })).toEqual(["variable size changed: ~~1~~ → 2, used by 2 resources"]);
   });
 
+  test("the preview says a deploy may create a second copy when a target's own record moves, and only then", async () => {
+    const at = (name: string, top: string, prod: string) => `bundle: { name: ${name} }\nworkspace: { root_path: "${top}" }\ntargets: { dev: {}, prod: { workspace: { root_path: "${prod}" } } }\n`;
+    const everyOwn = (name: string, top: string) => at(name, top, "/Shared/p").replace("dev: {}", "dev: { workspace: { root_path: /Shared/d } }");
+    const note = ". A deploy may create a second copy.";
+    for (const [old, now, expected] of [
+      [everyOwn("shop", "/Shared/a"), everyOwn("shop", "/Shared/b"), ["workspace.root_path changed: ~~/Shared/a~~ → /Shared/b (in no target)"]],
+      [everyOwn("shop", "/Shared/${bundle.name}"), everyOwn("store", "/Shared/${bundle.name}"), ["bundle.name changed: ~~shop~~ → store"]],
+      [at("shop", "/Shared/a", "/Shared/p"), at("shop", "/Shared/b", "/Shared/p"), [`workspace.root_path changed: ~~/Shared/a~~ → /Shared/b (dev only)${note}`]],
+      // The folder at the top doesn't have the name in it, and the one of a target does.
+      [at("shop", "/Shared/a", "/Shared/${bundle.name}"), at("store", "/Shared/a", "/Shared/${bundle.name}"), [`bundle.name changed: ~~shop~~ → store${note}`]],
+      // No target to ask.
+      [at("shop", "/Shared/a", "/Shared/p").replace(/targets.*/, "targets: { x: {} }"), at("shop", "/Shared/b", "/Shared/p").replace(/targets.*/, "targets: { y: {} }"), ["target ~~x~~ removed", "target y added", `workspace.root_path changed: ~~/Shared/a~~ → /Shared/b${note}`]],
+    ] as const) {
+      expect(await said(old, now, { target: null })).toEqual(expected);
+    }
+  });
+
   test("what only another target has is counted there", async () => {
     const { settings, more } = await changedBundle(bundle("1", "5"), bundle("1", "6"), { target: "dev" });
     expect(settings).toEqual([]);

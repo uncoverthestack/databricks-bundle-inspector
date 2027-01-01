@@ -2,7 +2,7 @@
 import { BUNDLE_NAME } from "../ownNames.js";
 import type { BundleSettingChange, PathPart } from "../bundleDiff.js";
 import type { ComparedDiff } from "../../../shared/changesMessages.js";
-import { boxOf, changeAsText, inScope, joinItems, toldValues, toldWhere, variableWords, type CleanText, type InScope, type PlacedChange, type ToldChange } from "./bundleChanges.js";
+import { boxOf, changeAsText, inScope, joinItems, placeOf, toldValues, toldWhere, variableWords, type CleanText, type InScope, type PlacedChange, type ToldChange } from "./bundleChanges.js";
 import { plural, type SettingWords } from "./changeWords.js";
 
 export interface PlacedSetting extends ToldChange {
@@ -27,7 +27,7 @@ function wordsOf({ path, change, listItem }: BundleSettingChange): SettingWords 
   return { kind, name: dotted([name]), inside: dotted(isValue ? rest.slice(1) : rest) };
 }
 
-function placeSetting(change: InScope<BundleSettingChange>, hasBox: (id: string) => boolean): PlacedSetting {
+function placeSetting(change: InScope<BundleSettingChange>, movesRecord: boolean, hasBox: (id: string) => boolean): PlacedSetting {
   const { path, usedBy = [] } = change;
   const { subject, ...values } = toldValues(change);
   const words = wordsOf(change);
@@ -38,7 +38,7 @@ function placeSetting(change: InScope<BundleSettingChange>, hasBox: (id: string)
     ...toldWhere(change),
     ...(variable !== undefined ? { variable } : {}),
     usedBy: usedBy.map((resource) => ({ box: boxOf(resource), label: resource.key })).filter(({ box }) => hasBox(box)),
-    ...(change.movesRecord ? { note: "A deploy may create a second copy." } : {}),
+    ...(movesRecord ? { note: "A deploy may create a second copy." } : {}),
   };
   if (path[0] === "targets" && path.length === 2) return { ...placed, form: "whole", kind: "target", name: "", [change.change === "removed" ? "before" : "after"]: dotted(path.slice(1)) };
   // "Added to variable regions": the list has no name of its own to say.
@@ -48,7 +48,10 @@ function placeSetting(change: InScope<BundleSettingChange>, hasBox: (id: string)
 
 /** What one choice in the target menu shows of them. */
 export function placeSettings(diff: ComparedDiff, target: string | null, hasBox: (id: string) => boolean): PlacedSetting[] {
-  return joinItems(inScope(diff.settings, diff.preview.settings, target)).map((change) => placeSetting(change, hasBox));
+  // Each target has a record of its own, and can have its own folder for it. The preview has none.
+  const moved = new Set(diff.settings.flatMap((change) => (change.movesRecord ? [placeOf(change)] : [])));
+  const movesRecord = (change: BundleSettingChange) => (target === null && diff.targets.length > 0 ? moved.has(placeOf(change)) : change.movesRecord === true);
+  return joinItems(inScope(diff.settings, diff.preview.settings, target, diff.renamedTargets?.settings)).map((change) => placeSetting(change, movesRecord(change), hasBox));
 }
 
 /** The settings to show with one kind of change picked: the variables those changes use. */

@@ -144,6 +144,9 @@ ${job("max_concurrent_runs: 2, tasks: [{ task_key: t, max_retries: 2 }]", "targe
     expect(onlyWords({ targets: ["dev", "prod"], differsIn: [] }, 2)).toBe("");
     // Every target has its own value for it.
     expect(onlyWords({ targets: [], differsIn: [] }, 2)).toBe("in no target");
+    // One target to pick, which doesn't have it: as many names as targets, and not all of them.
+    expect(onlyWords({ targets: ["stage"], differsIn: [], onlyRenamed: true }, 1)).toBe("stage only");
+    expect(onlyWords({ targets: ["stage"], differsIn: [], onlyRenamed: true }, 0)).toBe("");
     // A bundle without targets in common has only the preview.
     expect(onlyWords({ targets: [], differsIn: [] }, 0)).toBe("");
   });

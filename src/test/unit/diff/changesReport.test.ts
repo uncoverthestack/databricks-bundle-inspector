@@ -137,6 +137,52 @@ flowchart LR
       expect(text).toContain("| volume raw | removed (in no target) (was at `databricks.yml:2`) |");
     });
 
+    test("what only follows a resource that no target changes isn't told or counted", async () => {
+      const at = (catalog: string) => `bundle: { name: shop }\nresources: { schemas: { raw: { name: raw, catalog_name: ${catalog} } }, volumes: { v: { name: v, catalog_name: "\${resources.schemas.raw.catalog_name}", schema_name: s } } }\ntargets: { dev: { resources: { schemas: { raw: { catalog_name: d } } } } }\n`;
+      const text = await report(at("one"), at("two"));
+      expect(text).toContain("**1 change** in 1 resource. No changes found in 1 other resource.");
+      expect(linesWith(text, "volume")).toEqual([]);
+      // With a target that has it, both are told and the volume has its warning.
+      const inTarget = (catalog: string) => at(catalog).replace("resources: { schemas: { raw: { catalog_name: d } } }", "");
+      expect(linesWith(await report(inTarget("one"), inTarget("two")), "this volume")).toHaveLength(1);
+    });
+
+    describe("a target that got another name", () => {
+      const root = (folder: string, more = "") => `{ workspace: { root_path: ${folder} }${more} }`;
+      const renamed = (before: string, after: string, others = own("d")) => report(setIn("one", `{ dev: ${others}, staging: ${before} }`), setIn("two", `{ dev: ${others}, stage: ${after} }`));
+
+      test("still deploys over what the old name created when its folder is the same", async () => {
+        const text = await renamed(root("/Shared/shop"), root("/Shared/shop"));
+        expect(warnings(text)).toEqual(["- volume raw: catalog_name changed: ~~one~~ → two (stage only), from variable catalog (`databricks.yml:3`). The next deploy may delete and recreate this volume. Everything in it may be lost."]);
+        expect(linesWith(text, "- variable catalog")).toEqual(["- variable catalog changed: ~~one~~ → two (stage only), used by 1 resource (`databricks.yml:2`)"]);
+        expect(text).not.toContain("in no target");
+      });
+
+      test("and when the same folder is written in another way", async () => {
+        expect(warnings(await renamed(root("/Workspace/Shared/shop"), root('"/Shared/${bundle.name}"')))).toHaveLength(1);
+      });
+
+      test("says so when its own value changed to others", async () => {
+        const own = (catalog: string) => root("/Shared/shop", `, variables: { catalog: ${catalog} }`);
+        expect(warnings(await renamed(own("x"), own("y")))).toEqual([expect.stringContaining("~~one~~ → two (differs in stage)")]);
+      });
+
+      test.each([
+        ["its folder has its name in it, so nothing is deployed under the new one", "{}", "{}"],
+        ["it has another folder", root("/Shared/a"), root("/Shared/b")],
+        ["it is in another workspace", "{ workspace: { root_path: /Shared/shop, host: https://a.example.com } }", "{ workspace: { root_path: /Shared/shop, host: https://b.example.com } }"],
+        ["it has a value of its own, which is the same", root("/Shared/shop", ", variables: { catalog: x }"), root("/Shared/shop", ", variables: { catalog: x }")],
+      ])("no warning when %s", async (_, before, after) => {
+        const text = await renamed(before, after);
+        expect(warnings(text)).toEqual([]);
+        expect(text).toContain("- variable catalog changed: ~~one~~ → two (in no target)");
+      });
+
+      test("isn't named beside a target with the old name that has the change too", async () => {
+        expect(warnings(await renamed(root("/Shared/shop"), root("/Shared/shop"), "{}"))).toEqual([expect.stringMatching(/~~one~~ → two, from variable catalog/)]);
+      });
+    });
+
     test.each([
       ["one target uses the default", `{ dev: {}, prod: ${own("p")} }`, `{ dev: {}, prod: ${own("p")} }`, "(dev only)"],
       ["one target's own value changed too", `{ dev: ${own("d")}, prod: ${own("p")} }`, `{ dev: ${own("e")}, prod: ${own("p")} }`, "(differs in dev)"],
