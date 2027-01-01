@@ -446,7 +446,7 @@ describe("localizeBundleRootPaths", () => {
     ]);
   });
 
-  // What validate prints and which files `bundle plan` finds: CLI v0.299.2, v1.17.0 and v1.34.0, 2026-12-31.
+  // What validate prints: CLI v0.299.2, v1.17.0 and v1.34.0, 2026-12-31. Which files deploy finds: v0.299.0 and v1.34.0, 2027-01-01.
   describe("libraries when sync.paths reaches above the bundle, or a variable holds them (#1464)", () => {
     const task = (libraries: unknown, notebook?: string) => ({ task_key: "t", ...(notebook ? { notebook_task: { notebook_path: notebook } } : {}), libraries });
     const mapped = (reported: unknown, written: unknown, sync?: unknown, notebook: [string, string] | [] = []) => {

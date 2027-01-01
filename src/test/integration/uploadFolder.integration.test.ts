@@ -10,13 +10,14 @@ import { startFakeWorkspace, type FakeWorkspace } from "./fakeWorkspace.js";
 /**
  * With a target, the Databricks CLI counts paths from the folder it uploads from, which `sync.paths`
  * can put above the bundle (#1464), or gives them as a workspace path (#1465). Each case has the bundle
- * in `sales/`, next to a folder `common/`. `bundle plan` looks for libraries as deploy does, so it says
- * what is right.
+ * in `sales/`, next to a folder `common/`. `bundle deploy` against a pretend workspace says what is
+ * right: it stops at a library that isn't there. The library cases were also
+ * deployed to a real workspace, and the wheels ran (CLI v0.299.0 and v1.34.0, 2027-01-01).
  */
 
 const cli = process.env.SEMANTIC_CLI_COMMAND?.trim() || "databricks";
 /** Older ones ask a workspace for more than the pretend one has. */
-const canPlan = cliIsAtLeast(1, 28, 0);
+const canDeploy = cliIsAtLeast(1, 28, 0);
 
 const WHEEL = "a-1.0-py3-none-any.whl";
 const NOTEBOOK = '# Databricks notebook source\nday = dbutils.widgets.get("day")\n';
@@ -75,9 +76,9 @@ let workspace: FakeWorkspace;
 const found = new Map<string, { code: string; message: string }[]>();
 const bundleOf = (name: string) => `${Object.keys(CASES).indexOf(name)}/sales`;
 
-function plan(bundle: string): Promise<string> {
+function deploy(bundle: string): Promise<string> {
   const env = { ...process.env, DATABRICKS_HOST: workspace.host, DATABRICKS_TOKEN: "not-a-real-token" };
-  return new Promise((resolve) => execFile(cli, ["bundle", "plan", "-t", "dev"], { cwd: path.join(folder, bundle), env, timeout: 60_000 }, (_error, stdout, stderr) => resolve(`${stdout}${stderr}`)));
+  return new Promise((resolve) => execFile(cli, ["bundle", "deploy", "-t", "dev", "--auto-approve"], { cwd: path.join(folder, bundle), env, timeout: 60_000 }, (_error, stdout, stderr) => resolve(`${stdout}${stderr}`)));
 }
 
 describe(`paths counted from the folder deploy uploads from (${cli})`, () => {
@@ -121,8 +122,8 @@ describe(`paths counted from the folder deploy uploads from (${cli})`, () => {
 
   test.concurrent.each(Object.keys(CASES))("%s", async (name) => {
     expect(found.get(bundleOf(name))!.map(({ code }) => code)).toEqual(CASES[name]!.findings);
-    if (!canPlan) return;
-    const missing = (await plan(bundleOf(name))).match(/file doesn't exist/g) ?? [];
+    if (!canDeploy) return;
+    const missing = (await deploy(bundleOf(name))).match(/file doesn't exist/g) ?? [];
     expect(missing).toHaveLength(CASES[name]!.findings.filter((code) => code === "missing_library").length);
   });
 });
