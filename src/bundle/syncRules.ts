@@ -421,6 +421,19 @@ function syncList(patterns: readonly string[]): CliGitignore {
   return cliGitignore(patterns.map((pattern) => goJoin("", pattern)));
 }
 
+/**
+ * Whether `sync.exclude` leaves out a file beside the bundle folder, when `sync.paths` uploads these
+ * folders there. The CLI then counts from the folder above all of them, and puts the way from there
+ * to the bundle folder before each pattern (`bundle sync --dry-run`, CLI v1.34.0), so `*.py` is only about
+ * the bundle's own files. `sync.include` doesn't bring back what is excluded.
+ */
+export function syncExcludeBeside(bundleRoot: string, folders: readonly string[], exclude: readonly string[]): (absolutePath: string) => boolean {
+  let top = resolve(bundleRoot);
+  while (dirname(top) !== top && !folders.every((folder) => folder === top || isInside(folder, top))) top = dirname(top);
+  const excluded = syncList(exclude.map((pattern) => goJoin(toPosix(relative(top, bundleRoot)), pattern)));
+  return (absolutePath) => excluded.ignores(toPosix(relative(top, absolutePath)));
+}
+
 export function createSyncFilter(bundleRoot: string, sync?: Sync): SyncFilter {
   const exclusionOf = createSyncExclusion(bundleRoot, sync);
   return (absolutePath, folder) => exclusionOf(absolutePath, folder) === undefined;

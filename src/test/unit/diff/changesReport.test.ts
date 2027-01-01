@@ -291,9 +291,27 @@ targets: { dev: {}, prod: { variables: { catalog: ${catalog} }, resources: { job
       expect(foldsIn(text)).toEqual([1, 1]);
     });
 
+    test("bundles without changes that have the same to say are one part, after those with changes", async () => {
+      const shared = changed(...Array.from({ length: 300 }, (_, index) => `../shared/file_${index}.py`));
+      const sync = "sync: { paths: [., ../shared] }\n";
+      const [job, volume] = ["jobs: { a: { name: a } }", "volumes: { raw: { name: r, catalog_name: c, schema_name: s } }"].map((resources) => bundle(resources, sync)) as [string, string];
+      const quiet = (path: string, files = shared) => compared(job, job, files, { path });
+      const others = await Promise.all(Array.from({ length: 50 }, (_, index) => quiet(`etl_${index}`)));
+      const text = written(...others, await quiet("ml", changed("own.py")), await compared(volume, job, shared, { path: "zoo" }), { path: "late", notCompared: ["This bundle is new: everything in it is added."] });
+      const titles = linesWith(text, "## Bundle changes");
+      expect(titles).toEqual(["## Bundle changes: `zoo`", "## Bundle changes: `late`", `## Bundle changes: ${Array.from({ length: 10 }, (_, index) => `\`etl_${index}\``).join(", ")} and 40 more`, "## Bundle changes: `ml`"]);
+      expect(text.slice(0, 400)).toContain("The next deploy may delete this volume and everything in it.");
+      expect(text).not.toContain("stops here");
+      // Once for the one with a change, and once for all 50.
+      expect(linesWith(text, "300 code files changed")).toHaveLength(2);
+      expect(linesWith(text, "No settings changed")).toEqual(Array.from({ length: 2 }, () => "Compared with `main` (c): No settings changed."));
+      const withPython = `${job}python: { resources: [resources:load_resources] }\n`;
+      expect(linesWith(await report(withPython, withPython), "No changes found")).toEqual(["Compared with `main` (c): No changes found in what was compared."]);
+    });
+
     test("the lists of several bundles share the room: those that fit are whole, the others counted", async () => {
-      const one = await compared(same, same, changed(...Array.from({ length: 600 }, (_, index) => `src/file_${index}.py`)), { path: "x" });
-      const text = written(one, one, one, one);
+      const files = changed(...Array.from({ length: 600 }, (_, index) => `src/file_${index}.py`));
+      const text = written(...(await Promise.all(["a", "b", "c", "d"].map((key) => compared(same, bundle(`jobs: { a: { name: ${key} } }`), files, { path: key })))));
       expect(text.length).toBeLessThanOrEqual(LONGEST_TEXT);
       expect(foldsIn(text)).toEqual([2, 2]);
       expect(linesWith(text, "    - `file_")).toHaveLength(1200);
