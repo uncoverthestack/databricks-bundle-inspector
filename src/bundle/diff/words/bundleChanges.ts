@@ -594,12 +594,19 @@ export function foldAlike(changes: readonly PlacedChange[]): { folds: Fold[]; re
   const groups = new Map<string, PlacedChange[]>();
   for (const change of listed) {
     // A whole resource is always a row of its own.
-    const alike = change.whole ? [change.id] : [change.variables?.map(({ name }) => name), change.change, change.form, change.kind, change.name, change.inside, change.before, change.after, change.files, change.targets, change.ownerKind];
+    const alike = change.whole ? [change.id] : [change.variables?.map(({ name }) => name), change.change, change.form, change.kind, change.name, change.inside, change.before, change.after, change.files, change.targets, change.ownerKind, change.whereKind];
     groups.set(JSON.stringify(alike), [...(groups.get(JSON.stringify(alike)) ?? []), change]);
   }
   const folds = [...groups.values()].map(foldOf).filter(({ boxes }) => boxes.length >= 3);
   const folded = new Set(folds.flatMap(({ list }) => list.map(({ id }) => id)));
   return { folds, rest: listed.filter(({ id }) => !folded.has(id)) };
+}
+
+/** Where in its resources one edit is, such as `task load`, or `4 tasks` when they go by other names. Empty for the resources' own settings. */
+export function foldWhere({ list }: Fold, nameWords: (name: string) => string = (name) => name): string {
+  const { where, whereKind } = list[0]!;
+  if (list.every((change) => change.where === where)) return where && `${whereKind} ${nameWords(where)}`;
+  return plural(new Set(list.map((change) => JSON.stringify([change.owner, change.where]))).size, whereKind);
 }
 
 export interface ChangedFile {

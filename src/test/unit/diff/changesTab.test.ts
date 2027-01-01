@@ -92,7 +92,7 @@ ${many(7, (index) => `  t${index}: { resources: { jobs: { own_${index}: { name: 
     expect(boxes).toContain("jobs.job_40");
     expect(words).toContain("Compared with main 1 change.");
     expect(words).toContain("Changed files a.py +12 −3 Open diff");
-    expect(words).toContain("40 jobs, same change a.py changed +12 −3 job_1 job_2 job_3 and 37 more");
+    expect(words).toContain("40 jobs, same change in task t a.py changed +12 −3 job_1 job_2 job_3 and 37 more");
     expect(words).toContain("Not compared 1 code file changed that no resource names. Code that runs may still use it: lib/x.py + new +5");
     expect(html).toContain('aria-label="12 lines added, 3 removed"');
     expect(html.match(/data-open-diff="a\.py"/g)).toHaveLength(1);
