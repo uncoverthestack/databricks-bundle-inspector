@@ -39,7 +39,7 @@ import {
   writeOldFiles,
   type OldFiles,
 } from "./gitVersions.js";
-import { loadVersion, rootFileIn } from "./loadVersion.js";
+import { loadVersion, rootFileIn, type Loaded } from "./loadVersion.js";
 import { isRecord, type BundleVersion } from "./resolvedResources.js";
 import { uploadRules } from "./uploadedFiles.js";
 
@@ -74,11 +74,18 @@ export interface Compared {
   oldCommit?: string;
   /** The commit the new version is from, when it isn't the files on disk. */
   newCommit?: string;
+  /** Why the new version doesn't load, when the comparison had already stopped at the old one. */
+  brokenNow?: NotLoaded;
 }
+
+type NotLoaded = Extract<CannotCompare, { code: "notLoaded" }>;
 
 /** Stops the comparison with the reason, from any depth. */
 class Stop extends Error {
-  constructor(readonly reason: CannotCompare) {
+  constructor(
+    readonly reason: CannotCompare,
+    readonly brokenNow?: NotLoaded,
+  ) {
     super(reason.code);
   }
 }
@@ -185,27 +192,36 @@ async function compare(options: CompareOptions, temp: string, onOldCommit: (comm
     const reason = offLimits.get(file);
     if (reason) throw new Stop({ code: "file", file, reason });
   }
+  /**
+   * The new version. The files on disk are read where they are, unless one is left out. A sparse
+   * checkout can also fail there only because a file isn't on disk.
+   */
+  const loadNow = async (used: ReadonlySet<string>): Promise<Loaded> => {
+    const needsCopy = [...used].some((file) => offLimits.has(file)) || (!onDisk.ok && (notWritten.size > 0 || [...tracked.values()].includes("notOnDisk")));
+    if (!needsCopy) return onDisk;
+    const copy = await copyFolder(temp, "new");
+    await copyFilesOnDisk(root, onDisk.ok ? usedNow : await bundleFilesOnDisk(root), offLimits.keys(), copy);
+    return loadVersion("new", path.join(copy, folder), cli, temp);
+  };
+  /** There is no old version to compare with. That the bundle doesn't load now is still said. */
+  const stopAtOld = async (reason: CannotCompare): Promise<Stop> => {
+    const now = onDisk.ok ? onDisk : await loadNow(new Set(usedNow));
+    return new Stop(reason, !now.ok && now.reason.code === "notLoaded" ? now.reason : undefined);
+  };
   if (!rootFileIn((name) => oldFiles.files.has(fromTop(folder, name)))) {
     const movedFrom = await goneBundles(root, oldFiles, tracked, onDisk.ok ? onDisk.version.config.bundle?.name : undefined);
-    throw new Stop({ code: "noBundle", version: "old", ...(movedFrom.length > 0 ? { movedFrom } : {}) });
+    throw await stopAtOld({ code: "noBundle", version: "old", ...(movedFrom.length > 0 ? { movedFrom } : {}) });
   }
 
   const oldCopy = await copyFolder(temp, "old");
   await writeOldFiles(oldFiles, offLimits.keys(), oldCopy);
   const old = await loadVersion("old", path.join(oldCopy, folder), cli, temp);
-  if (!old.ok) throw new Stop(old.reason);
+  if (!old.ok) throw await stopAtOld(old.reason);
 
-  let now = onDisk;
-  let used = new Set([...usedNow, ...old.files.map((file) => fromTop(folder, file))]);
-  // The files on disk are read where they are, unless one is left out. A sparse checkout can also
-  // fail there only because a file isn't on disk.
-  if ([...used].some((file) => offLimits.has(file)) || (!onDisk.ok && (notWritten.size > 0 || [...tracked.values()].includes("notOnDisk")))) {
-    const copy = await copyFolder(temp, "new");
-    await copyFilesOnDisk(root, onDisk.ok ? usedNow : await bundleFilesOnDisk(root), offLimits.keys(), copy);
-    now = await loadVersion("new", path.join(copy, folder), cli, temp);
-    if (now.ok) used = new Set([...used, ...now.files.map((file) => fromTop(folder, file))]);
-  }
+  const used = new Set([...usedNow, ...old.files.map((file) => fromTop(folder, file))]);
+  const now = await loadNow(used);
   if (!now.ok) throw new Stop(now.reason);
+  for (const file of now.files) used.add(fromTop(folder, file));
 
   // Such a folder is named itself when none of the files behind it is.
   const isHidden = (name: string) => oldFiles.stoppedAt.includes(name) && ![...offLimits.keys()].some((file) => used.has(file) && isBehind(file, name));
@@ -299,9 +315,10 @@ async function realPlaceIn(root: string, name: string): Promise<string | undefin
 /** The same, with the two versions a view needs to draw what changed (`versionToDraw`). They hold secrets: never send them on. */
 export async function compareToDraw(options: CompareOptions): Promise<Compared> {
   let oldCommit: string | undefined;
-  const cannotCompare = (reason: CannotCompare): Compared => ({
+  const cannotCompare = (reason: CannotCompare, brokenNow?: NotLoaded): Compared => ({
     diff: { schemaVersion: BUNDLE_DIFF_SCHEMA_VERSION, status: "cannotCompare", reason },
     ...(oldCommit !== undefined ? { oldCommit } : {}),
+    ...(brokenNow ? { brokenNow } : {}),
   });
   const { newCommit, ...asked } = options;
   const temp = await mkdtemp(path.join(os.tmpdir(), "databricks-bundle-inspector-diff-"));
@@ -315,7 +332,7 @@ export async function compareToDraw(options: CompareOptions): Promise<Compared> 
     }
     return { ...(await compare({ ...asked, bundleRoot }, temp, (commit) => (oldCommit = commit), notWritten)), newCommit };
   } catch (error) {
-    if (error instanceof Stop) return cannotCompare(error.reason);
+    if (error instanceof Stop) return cannotCompare(error.reason, error.brokenNow);
     if (error instanceof GitError) return cannotCompare({ code: "noGit", message: error.message });
     throw error;
   } finally {

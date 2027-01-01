@@ -103,10 +103,15 @@ export async function changesIn(
     cliVersion ??= result.cliVersion;
     const shown = displayPath(root, cwd);
     if (diff.status === "cannotCompare") {
-      const setup = setupProblem(diff.reason, start);
+      const { reason } = diff;
+      const setup = setupProblem(reason, start);
       if (setup !== undefined) return { ok: false, message: setup };
-      if (diff.reason.code === "notLoaded" && diff.reason.version === "new") isBroken = true;
-      bundles.push({ path: shown, notCompared: bundleProblem(diff.reason, start.name) });
+      const broken = result.brokenNow ?? (reason.code === "notLoaded" && reason.version === "new" ? reason : undefined);
+      if (broken) isBroken = true;
+      // What a move may delete is worth saying beside the error. That it is new, or that the old version was broken too, isn't.
+      const isMoved = reason.code === "noBundle" && reason.movedFrom !== undefined;
+      const problems = broken ? [...(isMoved ? [reason] : []), broken] : [reason];
+      bundles.push({ path: shown, notCompared: problems.flatMap((problem, index) => [...(index > 0 ? [""] : []), ...bundleProblem(problem, start.name)]) });
       continue;
     }
     const secrets = new SecretNames(secretTexts(versions!));
