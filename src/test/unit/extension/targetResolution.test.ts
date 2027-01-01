@@ -93,6 +93,21 @@ describe("target resolution", () => {
       status: "lookup",
     });
   });
+
+  test("a target's own lookup is what it uses, also in place of a default", () => {
+    const lookup = { lookup: { warehouse: "main" } };
+    const withLookup: ParsedBundleConfig = {
+      bundle: { name: "demo" },
+      variables: { bare: { description: "set by each target" }, filled: { default: "abc" }, broken: { default: "${var.gone}" }, found: lookup },
+      targets: { dev: { variables: { bare: lookup, filled: lookup, broken: lookup, found: "own" } }, prod: {} },
+    };
+    const inTarget = (name: string, target: string) => resolveVariableForTarget(withLookup, name, target);
+    for (const name of ["bare", "filled", "broken"]) expect(inTarget(name, "dev")).toMatchObject({ source: "lookup", status: "lookup", value: undefined });
+    expect(inTarget("found", "dev")).toMatchObject({ source: "target_override", value: "own" });
+    expect(inTarget("bare", "prod").status).toBe("unresolved");
+    expect(inTarget("filled", "prod")).toMatchObject({ source: "global_default", value: "abc" });
+    expect(inTarget("broken", "prod").status).toBe("unresolved");
+  });
 });
 
 // Values the CLI gives for the same references, with a workspace to resolve

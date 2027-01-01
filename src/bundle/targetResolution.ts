@@ -223,10 +223,12 @@ export function resolveVariableForTarget(
 
   if (cliResolved.found) return result("cli_resolved", cliResolved);
 
+  // The target's own `lookup` comes before the variable's default. The CLI finds its value with a sign-in only.
+  const isLookup = parsedBundle && writtenVariable(parsedBundle, name, targetName ?? undefined)?.lookup !== undefined;
   const globalDefault = rawValue(variableDefinition, "default");
-  if (globalDefault.found) return result("global_default", globalDefault);
+  if (globalDefault.found && !isLookup) return result("global_default", globalDefault);
 
-  if (isRecord(variableDefinition) && isRecord(variableDefinition.lookup)) {
+  if (isLookup) {
     return {
       name: variableName,
       expression,
