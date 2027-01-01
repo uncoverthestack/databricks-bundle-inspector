@@ -435,6 +435,22 @@ export function countEdits(changes: readonly PlacedChange[], settings: readonly 
   return countOwn([...changes, ...settings.filter(({ variable }) => variable === undefined)]) + variables.size;
 }
 
+/** The files several resources use. Each of them counts such a file, and the total counts it once, so the boxes add up to more. */
+export function sharedFiles(changes: readonly PlacedChange[]): { names: string[]; words: string } | undefined {
+  const users = new Map<string, Set<string>>();
+  const groups = new Set<string>();
+  for (const change of changes) {
+    if (change.form !== "files" || !isEdited(change)) continue;
+    users.set(change.name, (users.get(change.name) ?? new Set()).add(change.owner));
+    if (change.inside) groups.add(change.name);
+  }
+  const names = [...users].flatMap(([name, { size }]) => (size > 1 ? [name] : [])).sort((a, b) => a.localeCompare(b));
+  if (names.length === 0) return undefined;
+  const hasFolder = names.some((name) => groups.has(name));
+  const what = hasFolder ? (names.length === 1 ? "folder" : "files or folders") : names.length === 1 ? "file" : "files";
+  return { names, words: `${names.length} shared ${what} ${names.length === 1 ? "is" : "are each"} counted once.` };
+}
+
 /**
  * The changes to look at first: without those that only came with a variable or another resource,
  * unless there are no others, or a deploy needs a look at them.
