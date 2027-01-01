@@ -411,7 +411,7 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
 
   const told = new Set([...inTargets.changes, ...preview.changes].flatMap(({ content }) => content?.files ?? []));
   const usesIn = (version: DiffVersion) => [previewSides, ...targetSides].flatMap((side) => [...side[version].files.values()].flat());
-  const { named, others: codeFiles } = listedFiles(changedFiles, { old: usesIn("old"), new: usesIn("new") }, told, uploadsFromBeside(versions.new, [undefined, ...targets]));
+  const { named, others: codeFiles } = listedFiles(changedFiles, { old: usesIn("old"), new: usesIn("new") }, told, uploadsFromBeside(versions.new, newTargets.length > 0 ? newTargets : [undefined]));
   const fromGit = new Set(sides.flatMap((side) => [...(side.new.resources.get("jobs") ?? [])].flatMap(([key, body]) => (body.git_source ? [key] : []))));
 
   return {

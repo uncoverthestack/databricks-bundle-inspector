@@ -252,6 +252,30 @@ describe("the files the resources name", () => {
     expect(await others("", "sync: { paths: [../shared] }")).toEqual(["../shared/util.py", own]);
     expect(await others("", "", { "a/one/resources/sync.yml": "sync: { paths: [.., ../../shared] }\n" })).toEqual(["../shared/util.py", own]);
     expect(await others('{ paths: [., "${var.dir}"] }')).toEqual(["../shared/util.py", own]);
+    // A target that is new, or has another name now, uploads it too.
+    const renamed = { "a/one/databricks.yml": `targets: { stage: { sync: { paths: [., ../shared] } } }\n${jobs({ a: "one" })}` };
+    const repository = await branch({ "a/one/databricks.yml": `targets: { dev: {} }\n${jobs({ a: "one" })}`, ...code("1\n") }, { ...renamed, ...code("2\n") });
+    expect((await filesIn(repository, { bundleRoot: path.join(repository.root, "a/one") })).others.map((line) => line.split(" ")[1]!).sort()).toEqual(["../shared/util.py", own]);
+    // What sync.exclude leaves out beside the bundle, unless a target uploads it all the same.
+    const paths = "paths: [., ../shared, ../../common]";
+    for (const [exclude, expected] of [
+      ["../shared/**", ["../../common/y.py"]],
+      ["../shared", ["../../common/y.py"]],
+      ["../../common/*.py", ["../shared/util.py"]],
+      // Counted from the bundle's own folder.
+      ["util.py", ["../../common/y.py", "../shared/util.py"]],
+      ["**/*.py", ["../../common/y.py", "../shared/util.py"]],
+      // The CLI puts the way to the bundle's folder before the `!` too, so this brings nothing back.
+      ['../shared/**", "!../shared/util.py', ["../../common/y.py"]],
+      // Not known.
+      ["../${var.dir}/**", ["../../common/y.py", "../shared/util.py"]],
+    ] as const) {
+      const all = await others(`{ ${paths}, exclude: ["${exclude}"] }`);
+      expect([exclude, all.filter((file) => file !== own)]).toEqual([exclude, expected]);
+    }
+    expect(await others(`{ ${paths} }`, 'sync: { exclude: ["../shared/**"] }')).toContain("../shared/util.py");
+    expect(await others("", 'sync: { paths: [., ../shared], exclude: ["../shared/**"] }')).toEqual([own]);
+    expect(await others("", "", { "a/one/resources/sync.yml": 'sync: { paths: [.., ../../shared], exclude: ["../../shared/*.py"] }\n' })).toEqual([own]);
   });
 
   test("a new name for the same file, counted as Git has it on disk", async () => {

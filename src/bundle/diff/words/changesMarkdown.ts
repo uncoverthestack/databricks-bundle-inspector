@@ -81,6 +81,30 @@ const startOf = ({ diff, comparedWith }: ComparedBundle): string => {
   return comparedWith !== undefined ? `${markdownCode(comparedWith, { tableCell: false })} (${commit})` : `commit ${commit}`;
 };
 
+/** Such as `Compared with main (1234567)`. */
+const comparedWords = (bundle: ComparedBundle): string => `${bundle.onBranch !== undefined ? `Changes on ${markdownCode(bundle.onBranch, { tableCell: false })}, compared with` : "Compared with"} ${startOf(bundle)}`;
+
+/** What wasn't compared, with every file in it or with the files counted by folder. */
+const notComparedPart = ({ notAnalyzed }: ComparedDiff, longLists: "counted" | "folded"): string[] => part("Not compared", noteLines(notComparedNotes(notAnalyzed), longLists), MOST_ROWS);
+
+/** In one line with others. */
+const shortName = ({ path, name }: ReportedBundle): string => markdownCode(path === "." && name ? name : path, { tableCell: false });
+
+/** Bundles without changes that have the same to say of what wasn't compared, such as after an edit to code they share: it is said once. */
+function unchangedText(bundles: readonly ComparedBundle[]): BundleText {
+  const bundle = bundles[0]!;
+  return {
+    head: [
+      bundles.length === 1 ? titleOf(bundle) : `## Bundle changes: ${someOf(bundles.map(shortName))}`,
+      "",
+      `${comparedWords(bundle)}: ${noChangesWords(bundle.diff.notAnalyzed, false)}.`,
+    ],
+    details: [],
+    foot: notComparedPart(bundle.diff, "counted"),
+    longFoot: notComparedPart(bundle.diff, "folded"),
+  };
+}
+
 function bundleText(bundle: ComparedBundle, room: { boxes: number }): BundleText {
   const { diff, versions, onBranch, outdated } = bundle;
   const isAhead = onBranch !== undefined;
@@ -121,7 +145,6 @@ function bundleText(bundle: ComparedBundle, room: { boxes: number }): BundleText
   const touched = new Set(changes.map(({ owner }) => owner)).size;
   const gone = changes.filter((change) => isWholeResource(change) && change.change === "removed").length;
   const others = countResources(versions.now) - (touched - gone);
-  const start = `${isAhead ? `Changes on ${markdownCode(onBranch, { tableCell: false })}, compared with` : "Compared with"} ${startOf(bundle)}`;
   const said = changes.length + settings.length === 0 ? `${noChangesWords(diff.notAnalyzed, more.length > 0)}.` : `**${plural(countEdits(changes, settings) || changes.length, "change")}**${touched > 0 ? ` in ${plural(touched, "resource")}` : ""}.${others > 0 ? ` No changes found in ${touched > 0 ? plural(others, "other resource") : plural(others, "resource")}.` : ""}`;
   // A cell can't hold a line as it is in a list: a `|` in a file name would end it.
   const table = resources.map(({ list, first, lines }) => {
@@ -130,14 +153,13 @@ function bundleText(bundle: ComparedBundle, room: { boxes: number }): BundleText
     return `| ${first.ownerKind} ${clean(first.ownerKey)} | ${words} |`;
   });
 
-  const notes = notComparedNotes(diff.notAnalyzed);
-  const foot = (longLists: "counted" | "folded") => [...targetParts(more, MOST_ROWS, isAhead), ...part("Not compared", noteLines(notes, longLists), MOST_ROWS)];
+  const foot = (longLists: "counted" | "folded") => [...targetParts(more, MOST_ROWS, isAhead), ...notComparedPart(diff, longLists)];
   return {
     head: [
       titleOf(bundle),
       "",
       ...(outdated !== undefined ? [cleanSentence(outdated), ""] : []),
-      `${start}: ${said}`,
+      `${comparedWords(bundle)}: ${said}`,
       ...part(`Check ${beforeDeploy(isAhead)}`, checkLines(changes, telling), MOST_ROWS),
       ...part("Bundle settings", settings.map((setting) => settingLine(setting, allTargets)), MOST_ROWS),
       ...part("The same change in several resources", folds.map((fold) => foldLine(fold, allTargets)), MOST_ROWS),
@@ -152,14 +174,20 @@ function bundleText(bundle: ComparedBundle, room: { boxes: number }): BundleText
 /** The whole report. Too long for a comment, long lists of files are counted by folder first. Then the parts for single resources go, and that is said. */
 export function changesMarkdown({ version, databricksCli, bundles }: ChangesReport): string {
   const room = { boxes: MOST_BOXES };
-  const isQuiet = (bundle: BundleChanges): bundle is ComparedBundle => "diff" in bundle && bundle.outdated === undefined && [bundle.diff, bundle.diff.preview].every(({ changes, settings }) => changes.length + settings.length === 0) && bundle.diff.notAnalyzed.length === 0;
-  const quiet = bundles.filter(isQuiet);
+  const isUnchanged = (bundle: BundleChanges): bundle is ComparedBundle => "diff" in bundle && bundle.outdated === undefined && [bundle.diff, bundle.diff.preview].every(({ changes, settings }) => changes.length + settings.length === 0);
+  const unchanged = bundles.filter(isUnchanged);
+  const [quiet, noted] = [unchanged.filter(({ diff }) => diff.notAnalyzed.length === 0), unchanged.filter(({ diff }) => diff.notAnalyzed.length > 0)];
   // One line for all of them: bundles of one repository are compared with the same commit.
   const quietByStart = Map.groupBy(quiet, startOf);
-  const texts = bundles.filter((bundle) => !isQuiet(bundle)).map((bundle): BundleText => ("diff" in bundle ? bundleText(bundle, room) : { head: [titleOf(bundle), "", ...bundle.notCompared.map(cleanSentence)], details: [], foot: [] }));
+  const notedAlike = Map.groupBy(noted, (bundle) => JSON.stringify([comparedWords(bundle), notComparedNotes(bundle.diff.notAnalyzed)]));
+  // What there is to check before a deploy comes before what nobody changed.
+  const texts = [
+    ...bundles.filter((bundle) => !isUnchanged(bundle)).map((bundle): BundleText => ("diff" in bundle ? bundleText(bundle, room) : { head: [titleOf(bundle), "", ...bundle.notCompared.map(cleanSentence)], details: [], foot: [] })),
+    ...[...notedAlike.values()].map(unchangedText),
+  ];
   const end = [
     ...(texts.length === 0 ? ["## Bundle changes", ""] : [""]),
-    ...[...quietByStart].flatMap(([start, same]) => [`No settings changed in ${someOf(same.map(({ path, name }) => markdownCode(path === "." && name ? name : path, { tableCell: false })))}, compared with ${start}.`, ""]),
+    ...[...quietByStart].flatMap(([start, same]) => [`No settings changed in ${someOf(same.map(shortName))}, compared with ${start}.`, ""]),
     `<sub>Values are shown with no target applied, except below a target's name. Databricks Bundle Inspector ${escapeMarkdown(version)}${databricksCli ? `, Databricks CLI ${escapeMarkdown(databricksCli)}` : ""}.</sub>`,
   ];
   const NOTE = 200;
