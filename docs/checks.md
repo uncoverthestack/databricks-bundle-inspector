@@ -1267,6 +1267,7 @@ A resource key has nothing under it, so `bundle validate` and deploy stop with "
 - **Severity:** error.
 - **Example:** `resources: jobs: nightly:` with nothing after `nightly:`, often a half-written resource.
 - **Fix:** add the resource's settings under the key, or remove the key.
+- **Targets:** a target can supply the settings, so with no target picked the finding names the targets that don't, and there is none when they all do (checked by deploying, Databricks CLI v0.299.0 and v1.34.0, 2027-01-01).
 - **Limits:** only resources the bundle itself defines; a target that overrides a resource with nothing is not checked.
 
 ### `variable_in_auth_field`

@@ -231,16 +231,21 @@ export function findTargetCheckProblems(
     }
   }
 
-  // A resource key with nothing under it (validate: AllResourcesHaveValues).
+  // A resource key with nothing under it (validate: AllResourcesHaveValues). The CLI looks after it
+  // has merged the target's settings, so a target that has some for the key passes.
+  const targets = Object.entries(record(bundle.targets));
   for (const [group, entries] of Object.entries(resources)) {
     for (const [key, value] of Object.entries(record(entries))) {
       if (value !== null) continue;
+      const stopped = targets.filter(([, target]) => (record(record(record(target).resources)[group])[key] ?? null) === null).map(([name]) => name);
+      if (targets.length > 0 && stopped.length === 0) continue;
+      const only = stopped.length < targets.length ? ` in target${stopped.length > 1 ? "s" : ""} ${stopped.map((name) => `"${name}"`).join(", ")}` : "";
       const type = group.replace(/s$/, "");
       add(
         {
           kind: "resource_not_defined",
           severity: "error",
-          title: `${group} "${key}" has no settings. Validate and deploy may fail.`,
+          title: `${group} "${key}" has no settings${only}. Validate and deploy may fail.`,
           fixHint: `Add its settings under the key, or remove the key. The CLI stops with "${type} ${key} is not defined".`,
           yamlPath: `resources.${group}.${key}`,
           resourceId: `resources.${group}.${key}`,
