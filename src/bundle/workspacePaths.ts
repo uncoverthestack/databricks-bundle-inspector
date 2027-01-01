@@ -317,9 +317,9 @@ function localTarget(root: string, rest: string, kind: PathKind): string | undef
   }
 }
 
-/** Where a file under the upload folder would be, when nothing is there: no such file, nor a notebook of that name. */
+/** Where a file or folder under the upload folder would be, when nothing is there: no such file, nor a notebook of that name. */
 function missingTarget(root: string, rest: string, kind: PathKind): string | undefined {
-  if ((kind !== "file" && kind !== "notebook") || rest === "" || !staysInside(rest)) return undefined;
+  if (kind === "glob" || rest === "" || !staysInside(rest)) return undefined;
   const exact = path.join(root, ...rest.split("/"));
   return ["", ...(kind === "notebook" ? CLI_NOTEBOOK_EXTENSIONS : [])].some((extension) => existsSync(exact + extension)) ? undefined : exact;
 }
@@ -340,6 +340,17 @@ export interface MissingUpload {
   shown: string;
   /** Where the file would be. */
   file: string;
+  /** A dbt project's folder, not a file. */
+  isFolder?: true;
+}
+
+/** What to say about one. */
+export function missingUploadWords({ shown, isFolder }: MissingUpload): { title: string; fixHint: string } {
+  const [what, example] = isFolder ? ["folder", "../dbt"] : ["file", "../src/etl.py"];
+  return {
+    title: `No ${what} in the bundle is uploaded to ${shown}, so the run may fail.`,
+    fixHint: `Point it at a ${what} in the bundle, or add the ${what}. Deploy checks a relative path, such as ${example}, but not one that starts with \${workspace.file_path}.`,
+  };
 }
 
 /**
@@ -380,7 +391,15 @@ export function localizeWorkspacePaths(
       .filter((slot) => baseFor(slot.holder[slot.key] as string) !== undefined)
       .map((slot) => [slot.id, slot]),
   );
-  if (rewritten.size === 0) return config;
+  // A requirements file can be the only path of the bundle under the upload folder.
+  const hasRequirements = Object.values(record(record(copy)?.resources)?.jobs ?? {}).some((job) => {
+    const environments = record(job)?.environments;
+    return Array.isArray(environments) && environments.some((environment) => {
+      const dependencies = record(record(environment)?.spec)?.dependencies;
+      return Array.isArray(dependencies) && dependencies.some((dependency) => typeof dependency === "string" && baseFor(requirementsFile(dependency) ?? "") !== undefined);
+    });
+  });
+  if (rewritten.size === 0 && !hasRequirements) return config;
   const rest = (slot: PathSlot) => {
     const value = slot.holder[slot.key] as string;
     return value.slice(baseFor(value)!.length + 1);
@@ -417,7 +436,11 @@ export function localizeWorkspacePaths(
     const local = written.length === 1 ? written[0] : localTarget(root, rest(slot), slot.kind);
     if (!local) {
       const wanted = root === uploadedFrom ? missingTarget(root, rest(slot), slot.kind) : undefined;
-      if (wanted) missing?.set(slot.holder[slot.key] as string, { shown: `\${workspace.file_path}/${rest(slot)}`, file: wanted });
+      if (wanted) {
+        missing?.set(slot.holder[slot.key] as string, {
+          shown: `\${workspace.file_path}/${rest(slot)}`, file: wanted, ...(slot.kind === "directory" ? { isFolder: true as const } : {}),
+        });
+      }
       continue;
     }
     const [group, key] = slot.id.split(".");
@@ -436,8 +459,13 @@ export function localizeWorkspacePaths(
         const file = typeof dependency === "string" ? requirementsFile(dependency) : undefined;
         const folder = file && baseFor(file);
         if (!file || !folder) return;
-        const local = localTarget(root, file.slice(folder.length + 1), "file");
-        if (!local) return;
+        const inFolder = file.slice(folder.length + 1);
+        const local = localTarget(root, inFolder, "file");
+        if (!local) {
+          const wanted = root === uploadedFrom ? missingTarget(root, inFolder, "file") : undefined;
+          if (wanted) missing?.set(file, { shown: `\${workspace.file_path}/${inFolder}`, file: wanted });
+          return;
+        }
         dependencies[index] = `-r ${writtenFrom(dirOf("jobs", jobKey), local)}`;
         mapped = true;
       });

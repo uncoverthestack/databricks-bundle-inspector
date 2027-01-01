@@ -1,3 +1,4 @@
+import { missingUploadWords } from "./workspacePaths.js";
 import { rootIncludedFiles } from "./includeFiles.js";
 import { GENERIC_FIX_HINT, issueMessage } from "./issueMessage.js";
 import type { CodeLanguage } from "./code/notebookViews.js";
@@ -80,11 +81,7 @@ export const CHECK_WITH_TARGET_CLI = "Use --target to check it.";
 /** Deploy passes, as the CLI checks only relative paths, and the run then finds no file there (#1465). */
 function missingUploadIssue(graph: BundleGraph, value: string): Pick<InspectorIssue, "severity" | "title" | "fixHint"> | undefined {
   const missing = graph.missingUploads?.[value];
-  return missing && {
-    severity: "warning",
-    title: `No file in the bundle is uploaded to ${missing.shown}, so the run may fail.`,
-    fixHint: "Point it at a file in the bundle, or add the file. Deploy checks a relative path, such as ../src/etl.py, but not one that starts with ${workspace.file_path}.",
-  };
+  return missing && { severity: "warning", ...missingUploadWords(missing) };
 }
 
 function pathNotCheckedIssue(
@@ -1843,6 +1840,8 @@ function jobStructureIssues(graph: BundleGraph): InspectorIssue[] {
               finding.kind === "task_key_case_mismatch" ||
               finding.kind === "duplicate_job_parameter" ||
               finding.kind === "excluded_from_sync" ||
+              // Only for a path from ${workspace.file_path}: another one stops validate (#1520).
+              finding.kind === "missing_file" ||
               // The job runs, on other compute than written (#752).
               finding.kind === "cluster_setting_dropped" ||
               // It deploys and the run succeeds, but the task never runs (#918).

@@ -1965,6 +1965,7 @@ async function buildBundleGraph(
             ...(hint ? { hint } : {}),
           };
         },
+        missingUpload: (value) => missing.find(([uploaded]) => uploaded === value)?.[1],
         projectFileExcluded: (jobKey, value) => {
           if (!bundleRoot) return false;
           const { resolvedPath, exists } = resolveLocalPath(value, dirOf("jobs", jobKey), bundleRoot);
