@@ -154,6 +154,15 @@ flowchart LR
     expect(linesWith(text, "| ")).toEqual([]);
   });
 
+  test("three hidden values are three lines: whether they are the same isn't known", async () => {
+    const keys = ["a", "b", "c"];
+    const at = (value: (key: string) => string, more: string) => bundle(`jobs: { ${keys.map((key) => `${key}: { name: ${key}, description: "${value(key)}" }`).join(", ")} }`, `variables: { ${keys.map((key) => `pw_${key}: { ${more}${key} }`).join(", ")} }\n`);
+    const text = await report(at((key) => `\${var.pw_${key}}`, "default: hunter_"), at((key) => `{{secrets/app/${key}}}`, "sensitive: true, description: "));
+    expect(text).not.toContain("The same change in several resources");
+    expect(text).not.toContain("hunter");
+    expect(linesWith(text, "description changed: \\*\\*\\*\\*")).toEqual(keys.map((key) => expect.stringContaining(`| job ${key} |`)));
+  });
+
   test("the same edit to a task in three jobs says which task, and never reads as the jobs' own setting", async () => {
     const at = (seconds: number, last = "load") => bundle(`jobs: { ${["a", "b", "c"].map((key) => `${key}: { name: ${key}, timeout_seconds: 9000, tasks: [${task(key === "c" ? last : "load", `timeout_seconds: ${seconds}`)}] }`).join(", ")} }`);
     expect(linesWith(await report(at(60), at(120)), "timeout")).toEqual(["- 3 jobs (a, b and c), task load: timeout_seconds changed: ~~60~~ → 120"]);

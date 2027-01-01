@@ -1,10 +1,14 @@
 import type { ParsedBundleConfig } from "../graph/bundleGraph.js";
 import { own } from "../ownKeys.js";
+import { writtenVariable } from "../targetResolution.js";
 import { eachEntry, withSecretsHidden } from "./hiddenValues.js";
 import { OWN_NAMES } from "./ownNames.js";
 import { isRecord, VariableFiller, type BundleVersion } from "./resolvedResources.js";
 
 const REFERENCE = /\$\{[^}]*\}/g;
+
+/** A yes or no is no secret, and hiding it would hide every other one. */
+const YES_OR_NO = /^(?:true|false)$/;
 
 /** Whether a text has something of its own beside its references. `${workspace.x}` alone is no secret: it is written in the open elsewhere too. */
 const hasOwnText = (text: string) => (text.includes("${") ? /[\p{L}\p{N}]/u.test(text.replace(REFERENCE, "")) : text !== "");
@@ -24,15 +28,17 @@ export function isSensitive({ old, new: now }: Versions, name: string): boolean 
 
 /**
  * Every value a secret or a sensitive variable has in either version, for the targets both have and
- * for none. A variable that only one version calls a secret is one in both. The order is always the
- * same, so a secret gets the same stand-in in the answer and in the drawing.
+ * for none, and in each way a comparison can show it: as it is written, and with the variables in it
+ * filled in, with the bundle's name or without. A variable that only one version calls a secret is
+ * one in both. The order is always the same, so a secret gets the same stand-in in the answer and in
+ * the drawing.
  */
 export function secretTexts(versions: Versions): string[] {
   const texts = new Set<string>();
   const add = (value: unknown): void => {
     if (Array.isArray(value)) value.forEach(add);
     else if (isRecord(value)) Object.values(value).forEach(add);
-    else if (value !== undefined && value !== null && hasOwnText(String(value))) texts.add(String(value));
+    else if (value !== undefined && value !== null && hasOwnText(String(value)) && !YES_OR_NO.test(String(value))) texts.add(String(value));
   };
   const targetsOf = ({ config }: BundleVersion) => Object.keys(config.targets ?? {});
   const targets = targetsOf(versions.new).filter((target) => targetsOf(versions.old).includes(target));
@@ -40,11 +46,14 @@ export function secretTexts(versions: Versions): string[] {
   const sensitive = [...new Set([versions.old, versions.new].flatMap(({ config }) => Object.keys(config.variables ?? {})))].filter((name) => isSensitive(versions, name));
   for (const { config } of [versions.old, versions.new]) {
     for (const target of [undefined, ...targets]) {
-      const filler = new VariableFiller(config, target);
-      const filled = (value: unknown): unknown => (typeof value === "string" ? (filler.block(value)?.value ?? filler.text(value)) : value);
+      const fillers = [new VariableFiller(config, target), new VariableFiller(config, target, undefined, false)];
+      const addEach = (written: unknown) => [written, ...fillers.map((filler) => filler.value(written))].forEach(add);
       const inTarget = target === undefined ? undefined : own(config.targets, target)?.resources;
-      for (const secret of [...secretsIn(config.resources), ...secretsIn(inTarget)]) if (isRecord(secret)) add(filled(secret.value));
-      for (const name of sensitive) add(filled(`\${var.${name}}`));
+      for (const secret of [...secretsIn(config.resources), ...secretsIn(inTarget)]) if (isRecord(secret)) addEach(secret.value);
+      for (const name of sensitive) {
+        const written = writtenVariable(config, name, target);
+        addEach(written?.lookup ?? written?.value);
+      }
     }
   }
   return [...texts];

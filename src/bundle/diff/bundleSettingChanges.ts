@@ -37,15 +37,7 @@ function sectionsOf({ config }: VersionToCompare, target: string | undefined): B
   }
   // The bundle's name stays as written in other settings: its change is told on the name itself.
   const filler = new VariableFiller(config, target, undefined, false);
-  const fill = (value: unknown, depth = 0): unknown => {
-    if (typeof value === "string") {
-      const block = depth < 11 ? filler.block(value) : undefined;
-      return block ? fill(block.value, depth + 1) : filler.text(value);
-    }
-    if (Array.isArray(value)) return value.map((item) => fill(item, depth));
-    return isRecord(value) ? Object.fromEntries(Object.entries(value).flatMap(([name, item]) => (item === null ? [] : [[name, fill(item, depth)]]))) : value;
-  };
-  return Object.fromEntries(Object.entries(merged).flatMap(([name, value]) => (COMPARED_ELSEWHERE.has(name) || (value ?? null) === null ? [] : [[name, fill(value)]])));
+  return Object.fromEntries(Object.entries(merged).flatMap(([name, value]) => (COMPARED_ELSEWHERE.has(name) || (value ?? null) === null ? [] : [[name, filler.value(value)]])));
 }
 
 /** What decides the folder where the CLI keeps its record of what it deployed. */

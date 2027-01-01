@@ -211,6 +211,16 @@ export class VariableFiller {
     return undefined;
   }
 
+  /** A value of any kind with the variables in it filled in, all the way down. An empty setting is left out. */
+  value(value: unknown, depth = 0): unknown {
+    if (typeof value === "string") {
+      const block = depth < 11 ? this.block(value) : undefined;
+      return block ? this.value(block.value, depth + 1) : this.text(value);
+    }
+    if (Array.isArray(value)) return value.map((item) => this.value(item, depth));
+    return isRecord(value) ? Object.fromEntries(Object.entries(value).flatMap(([name, item]) => (item === null ? [] : [[name, this.value(item, depth)]]))) : value;
+  }
+
   /** The text with its variables filled in. A text that is one reference keeps the value's own kind. */
   text(text: string, inside: readonly string[] = []): unknown {
     if (!text.includes("${")) return text;
