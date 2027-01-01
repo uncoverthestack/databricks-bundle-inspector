@@ -612,6 +612,50 @@ describe("localizeBundleRootPaths", () => {
   });
 });
 
+describe("a wildcard in a pipeline's path, which the CLI replaces with the files it matches (#1516)", () => {
+  const OWN = "resources:\n  pipelines:\n    p:\n      libraries:\n        - file:\n            path: ../dlt/*.sql\n        - file:\n            path: ../src/y.sql\n";
+  const TARGET = "bundle:\n  name: demo\ninclude: [resources/*.yml]\ntargets:\n  dev:\n    resources:\n      pipelines:\n        p:\n          libraries:\n            - file:\n                path: ./${var.area}/[bc].sql\n            - file:\n                path: ./src/gone.sql\n";
+
+  /** Each source as the checks see it: the file, whether it is there, and where it is written. */
+  async function sources(paths: string[]) {
+    for (const file of ["dlt/a.sql", "dlt/b.sql", "dlt/c.sql", "src/y.sql"]) await touch(file);
+    await touch("resources/p.yml", OWN);
+    await touch("databricks.yml", TARGET);
+    const config = output(
+      { resources: { pipelines: { p: { libraries: paths.map((file) => ({ file: { path: file } })) } } } },
+      { include: ["resources/p.yml"], variables: { area: { value: "dlt" } } },
+    );
+    const graph = await extractBundleGraph(config, bundleRoot, { target: "dev" });
+    return graph.nodes.find(({ id }) => id === "resources.pipelines.p")!.pipelineLibraries!.map(
+      ({ resolvedPath, exists, sourceFile, sourceLine }) => `${resolvedPath ? path.relative(bundleRoot, resolvedPath) : "unknown"} ${exists} ${path.relative(bundleRoot, sourceFile)}:${sourceLine}`.replaceAll("\\", "/"),
+    );
+  }
+  const FILLED = ["dlt/a.sql", "dlt/b.sql", "dlt/c.sql", "src/y.sql", "dlt/b.sql", "dlt/c.sql", "src/gone.sql"];
+  const EXPECTED = [
+    "dlt/a.sql true resources/p.yml:6",
+    "dlt/b.sql true resources/p.yml:6",
+    "dlt/c.sql true resources/p.yml:6",
+    "src/y.sql true resources/p.yml:8",
+    "dlt/b.sql true databricks.yml:11",
+    "dlt/c.sql true databricks.yml:11",
+    "src/gone.sql false databricks.yml:13",
+  ];
+
+  test("the CLI stopped at a missing file: the others are found, each on the line that writes it", async () => {
+    expect(await sources(FILLED)).toEqual(EXPECTED);
+  });
+
+  test("the paths as uploaded", async () => {
+    const found = await sources(FILLED.map((file) => (file === "src/gone.sql" ? file : `${FILES}/${file}`)));
+    expect(found).toEqual(EXPECTED);
+  });
+
+  test("an error stopped the CLI before it filled them in: the same files and lines", async () => {
+    const found = await sources(["../dlt/*.sql", "../src/y.sql", "./${var.area}/[bc].sql", "./src/gone.sql"]);
+    expect(found).toEqual([...EXPECTED.slice(0, 4), "unknown false databricks.yml:11", "src/gone.sql false databricks.yml:13"]);
+  });
+});
+
 describe("a path from ${workspace.file_path}, end to end (#1465)", () => {
   /** What is found for a target, from the bundle's YAML and what the CLI prints for it. */
   async function check(yaml: string, resources: unknown) {

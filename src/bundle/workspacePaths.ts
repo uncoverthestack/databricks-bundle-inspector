@@ -6,6 +6,8 @@ import { isLocalDependency, localLibrary, requirementsFile, withoutWheelExtras }
 import { BUNDLE_PROBE_TARGET } from "./validateBundle.js";
 import { own } from "./ownKeys.js";
 import { uploadRoot } from "./syncRules.js";
+import { expandWildcard } from "./resources/pipeline.js";
+import { isRemotePath } from "./fileStatus.js";
 import { splitVariableReference, valueAtPath } from "./targetResolution.js";
 
 /**
@@ -207,6 +209,58 @@ export function substituted(value: string, output: Record<string, unknown> | und
     return typeof resolved === "string" ? resolved : match;
   });
   return filled.includes("${") ? undefined : filled;
+}
+
+/** Where each entry of a pipeline's list stood in the YAML, by the list with its wildcards filled in. */
+export type WrittenPositions = ReadonlyMap<unknown, readonly number[]>;
+
+/**
+ * The YAML files with each wildcard in a pipeline's `file.path` or `notebook.path` replaced by the
+ * files it matches, as the CLI does with a real target (#1516). One entry becomes several, so without
+ * this every later entry is compared with another one's path and shown on another one's line.
+ * A wildcard the CLI's output still has stays as it is: an error stopped the CLI before it got there.
+ */
+export function withFilledWildcards(
+  sources: SourceDocument[],
+  config: ParsedBundleConfig,
+  bundleRoot: string,
+): { sources: SourceDocument[]; positions: WrittenPositions } {
+  const output = record(config);
+  const target = record(output?.bundle)?.target;
+  const positions = new Map<unknown, number[]>();
+  const fill = (resources: unknown, folder: string) => {
+    for (const [key, pipeline] of Object.entries(record(record(resources)?.pipelines) ?? {})) {
+      const libraries = record(pipeline)?.libraries;
+      if (!Array.isArray(libraries)) continue;
+      const listed = record(record(record(output?.resources)?.pipelines)?.[key])?.libraries;
+      const given = Array.isArray(listed) ? listed.flatMap((library) => [record(library)?.notebook, record(library)?.file].map((part) => record(part)?.path)) : [];
+      const isLeft = (value: string) =>
+        given.some((reported) => typeof reported === "string" && path.resolve(bundleRoot, reported) === path.resolve(folder, value));
+      const filled: unknown[] = [];
+      const from: number[] = [];
+      libraries.forEach((library, index) => {
+        const field = (["notebook", "file"] as const).find((name) => typeof record(record(library)?.[name])?.path === "string");
+        const written = field && (record(record(library)![field])!.path as string);
+        const value = written && !given.includes(written) ? substituted(written, output) : undefined;
+        const matches = value && !isRemotePath(value) && !isLeft(value) ? expandWildcard(value, folder) : [];
+        // Nothing to fill in: the entry itself, with its path as written.
+        const entries = !field || matches.length === 0 || matches[0] === value ? [library] : matches.map((match) => ({ [field]: { path: match } }));
+        filled.push(...entries);
+        from.push(...entries.map(() => index));
+      });
+      if (filled.every((entry, index) => entry === libraries[index])) continue;
+      record(pipeline)!.libraries = filled;
+      positions.set(filled, from);
+    }
+  };
+  const filledSources = sources.map(({ file, doc }) => {
+    const copy = structuredClone(doc);
+    const before = positions.size;
+    fill(record(copy)?.resources, path.dirname(file));
+    if (typeof target === "string") fill(record(record(record(copy)?.targets)?.[target])?.resources, path.dirname(file));
+    return positions.size > before ? { file, doc: copy } : { file, doc };
+  });
+  return { sources: filledSources, positions };
 }
 
 /**

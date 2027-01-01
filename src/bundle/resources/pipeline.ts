@@ -105,7 +105,7 @@ function checkGlob(
  * deployed and run, v1.34.0, 2027-01-01, #1495). With no match it keeps the path as written and stops at it
  * as a missing file, so it stays one path here too. Not the rules of `glob.include`.
  */
-function expandWildcard(path: string, sourceFileDir: string): string[] {
+export function expandWildcard(path: string, sourceFileDir: string): string[] {
   const matches = hasGlobCharacters(path) ? globSync(sourceFileDir, path) : undefined;
   return matches?.length ? matches : [path];
 }
