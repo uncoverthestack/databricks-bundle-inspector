@@ -107,6 +107,28 @@ describe("getPipelineLibraryReferences", () => {
     ]);
   });
 
+  test("reads a wildcard in a file or notebook path as the files it matches, as the CLI does (#1495)", () => {
+    expect(
+      refsFor([
+        { file: { path: "../src/dlt/*.py" } },
+        { file: { path: "../src/*/transforms/nested/?.sql" } },
+        { notebook: { path: "../src/dlt/[a-c]*.py" } },
+      ]),
+    ).toEqual([
+      { kind: "file", path: "../src/dlt/bronze.py", exists: true, checked: true },
+      { kind: "file", path: "../src/dlt/helpers.py", exists: true, checked: true },
+      { kind: "file", path: "../src/dlt/transforms/nested/a.sql", exists: true, checked: true },
+      { kind: "notebook", path: "../src/dlt/bronze.py", exists: true, checked: true },
+    ]);
+  });
+
+  test("a wildcard that matches nothing is a missing file, and ** is one folder level (#1495)", () => {
+    expect(refsFor([{ file: { path: "../src/dlt/*.scala" } }, { file: { path: "../src/**/a.sql" } }])).toEqual([
+      { kind: "file", path: "../src/dlt/*.scala", exists: false, checked: true },
+      { kind: "file", path: "../src/**/a.sql", exists: false, checked: true },
+    ]);
+  });
+
   test("leaves workspace paths, variables and complex globs unchecked", () => {
     expect(
       refsFor([
