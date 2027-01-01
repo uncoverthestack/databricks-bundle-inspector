@@ -207,3 +207,16 @@ test("a very long list still fits in a comment, and says where it stops", async 
   expect(text).toContain("400 changes in 400 resources");
   expect(text.split("\n").slice(-2)).toEqual(["", "The list was too long and stops here."]);
 }, 30_000);
+
+test("a target that got another name is listed beside the others, and marked as one the tab can't show by itself", async () => {
+  const at = (target: string, catalog: string) => `resources: { schemas: { raw: { name: raw, catalog_name: "\${var.c}" } } }\nvariables: { c: { default: one } }\ntargets: { dev: {}, ${target}: { workspace: { root_path: /Shared/shop }, variables: { c: ${catalog} } } }\n`;
+  for (const target of [null, "dev"]) {
+    const changed = await changedBundle(at("prod", "x"), at("production", "y"), { target });
+    expect(changed.diff.targets).toEqual(["dev"]);
+    expect(changed.more).toEqual([expect.objectContaining({ target: "production", isRenamed: true })]);
+    expect(moreOfKind(changed.more, "settings")[0]?.isRenamed).toBe(true);
+    expect(copiedText(changed, { target })).toMatch(/Target production: 1 more change[\s\S]*~~x~~ → y/);
+  }
+  const kept = await changedBundle(at("prod", "x"), at("prod", "y"));
+  expect(kept.more.map(({ target, isRenamed }) => [target, isRenamed])).toEqual([["prod", undefined]]);
+});

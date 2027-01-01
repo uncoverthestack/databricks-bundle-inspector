@@ -178,6 +178,25 @@ flowchart LR
         expect(text).toContain("- variable catalog changed: ~~one~~ → two (in no target)");
       });
 
+      test("what only it has is below its new name, with what the next deploy may delete", async () => {
+        const own = (catalog: string) => root("/Shared/shop", `, variables: { catalog: ${catalog} }`);
+        const at = (targets: string) => setIn("one", `{ ${targets} }`);
+        for (const others of ["", "dev: {}, "]) {
+          const text = await report(at(`${others}prod: ${own("x")}`), at(`${others}production: ${own("y")}`));
+          expect(text).toContain("**Target production: 1 more change**");
+          expect(warnings(text)).toEqual([expect.stringMatching(/catalog_name changed: ~~x~~ → y.*may delete and recreate this volume/)]);
+        }
+        // In another folder it is a new target, which changes nothing the old one created.
+        const moved = await report(at(`prod: ${own("x")}`), at(`production: ${own("y").replace("/Shared/shop", "/Shared/other")}`));
+        expect(moved).not.toContain("**Target production");
+        expect(warnings(moved)).toEqual([]);
+      });
+
+      test.each([["the folder stays the same", "/Shared/shop", 0], ["the folder has the bundle's name in it", '"/Shared/${bundle.name}"', 1]])("with a new name for the bundle too, a second copy is named only when the record moves: %s", async (_, folder, count) => {
+        const at = (name: string, target: string) => `bundle: { name: ${name} }\nresources: { schemas: { raw: { name: raw, catalog_name: c } } }\ntargets: { ${target}: ${root(folder)} }\n`;
+        expect(linesWith(await report(at("shop", "prod"), at("store", "production")), "second copy")).toHaveLength(count);
+      });
+
       test("isn't named beside a target with the old name that has the change too", async () => {
         expect(warnings(await renamed(root("/Shared/shop"), root("/Shared/shop"), "{}"))).toEqual([expect.stringMatching(/~~one~~ → two, from variable catalog/)]);
       });

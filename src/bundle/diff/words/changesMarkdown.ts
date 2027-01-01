@@ -6,7 +6,7 @@ import type { ComparedDiff } from "../../../shared/changesMessages.js";
 import type { ParsedBundleConfig } from "../../graph/bundleGraph.js";
 import { escapeMarkdown, markdownCode, withoutAutolinks, withoutFormulas, withoutIssueReferences, withoutMentions } from "../../markdownText.js";
 import { withVisibleDirectionControls } from "../../visibleText.js";
-import { countEdits, foldAlike, isEdited, moreIn, onOneLine, placeChanges, scopeOf, type PlacedChange } from "./bundleChanges.js";
+import { countEdits, foldAlike, inRenamedTargets, isEdited, moreIn, onOneLine, placeChanges, scopeOf, type PlacedChange } from "./bundleChanges.js";
 import { placeSettings } from "./bundleSettings.js";
 import { beforeDeploy, checkLines, clean, cleanSentence, cut, cutToFit, foldLine, isWholeResource, lengthOf, linesOfResource, LONGEST_TEXT, noteLines, part, rows, settingLine, someOf, targetParts, wholeWords } from "./changeLines.js";
 import { jobGraph } from "./changesGraph.js";
@@ -111,10 +111,11 @@ function bundleText(bundle: ComparedBundle, room: { boxes: number }): BundleText
   const always = () => true;
   const allTargets = diff.targets.length;
   const telling = { allTargets, now: versions.now };
-  const at = (target: string | null) => ({ changes: placeChanges(scopeOf(diff, target), always, versions.now), settings: placeSettings(diff, target, always) });
+  const at = (target: string | null, among = diff) => ({ changes: placeChanges(scopeOf(among, target), always, versions.now), settings: placeSettings(among, target, always) });
   const here = at(null);
   const { changes, settings } = here;
-  const more = moreIn(here, diff.targets.map((target) => ({ target, ...at(target) })));
+  const renamed = inRenamedTargets(diff);
+  const more = moreIn(here, [diff, ...(renamed ? [renamed] : [])].flatMap((among) => among.targets.map((target) => ({ target, ...at(target, among) }))));
   const { folds } = foldAlike(changes);
   const folded = new Set(folds.flatMap(({ list }) => list.map(({ id }) => id)));
 

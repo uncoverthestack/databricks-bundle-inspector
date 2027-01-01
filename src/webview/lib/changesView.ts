@@ -5,7 +5,7 @@ import type { BundleGraph, ParsedBundleConfig } from "../../bundle/graph/bundleG
 import { resolveExpressionForPreview } from "../../bundle/targetResolution.js";
 import type { ChangesMessage } from "../../shared/changesMessages.js";
 import { needsBranch } from "../../shared/comparedWith.js";
-import { moreIn, placeChanges, scopeOf, type MoreInTarget, type PlacedChange } from "../../bundle/diff/words/bundleChanges.js";
+import { inRenamedTargets, moreIn, placeChanges, scopeOf, type MoreInTarget, type PlacedChange } from "../../bundle/diff/words/bundleChanges.js";
 import { placeSettings, settingsBehind, type PlacedSetting } from "../../bundle/diff/words/bundleSettings.js";
 import type { ChangeKind } from "../../bundle/diff/words/changeWords.js";
 import { mergeGraphs, mergeOverviews, type ChangedGraph, type ChangedOverview } from "./changedDrawing.js";
@@ -77,7 +77,7 @@ export function ofKind({ changes, settings }: Omit<MoreInTarget, "target">, kind
 
 /** The same for what the other targets have on top, without the targets that have none of that kind. */
 export function moreOfKind(more: readonly MoreInTarget[], kind: ChangeKind | "all"): MoreInTarget[] {
-  return more.map((item) => ({ target: item.target, ...ofKind(item, kind) })).filter(({ changes, settings }) => changes.length + settings.length > 0);
+  return more.map((item) => ({ ...item, ...ofKind(item, kind) })).filter(({ changes, settings }) => changes.length + settings.length > 0);
 }
 
 /** The changes of one target on the drawing of both versions. */
@@ -89,14 +89,18 @@ export function placeOnDrawing({ diff, target, drawn: { now, settingsOnly, old }
   const today = overviewOf(now.graph, now.config);
   const boxes = new Set([today, drawnFrom.old].flatMap(({ groups }) => groups.flatMap(({ items }) => items.map(({ id }) => id))));
   const hasBox = (id: string) => boxes.has(id);
-  const place = (name: string | null) => ({ changes: placeChanges(scopeOf(diff, name), hasBox, now.config), settings: placeSettings(diff, name, hasBox) });
+  const place = (name: string | null, among = diff) => ({ changes: placeChanges(scopeOf(among, name), hasBox, now.config), settings: placeSettings(among, name, hasBox) });
   const here = place(target);
   const all = here.changes;
   const others = diff.targets.filter((name) => name !== target);
+  const renamed = inRenamedTargets(diff);
   return {
     all,
     settings: here.settings,
-    more: moreIn(here, others.map((name) => ({ target: name, ...place(name) }))),
+    more: moreIn(here, [
+      ...others.map((name) => ({ target: name, ...place(name) })),
+      ...(renamed?.targets ?? []).map((name) => ({ target: name, ...place(name, renamed), isRenamed: true as const })),
+    ]),
     wires: scopeOf(diff, target).wires,
     changed: mergeOverviews(today, drawnFrom, all),
     merged: mergeGraphs(now.graph, settingsOnly),
