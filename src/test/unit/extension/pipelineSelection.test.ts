@@ -20,13 +20,14 @@ function swap(from: string, to: string): (text: string) => string {
   };
 }
 
-async function findings(edit: (text: string) => string = (text) => text): Promise<string[]> {
+async function findings(edit: (text: string) => string = (text) => text, targets?: Record<string, unknown>): Promise<string[]> {
   // Windows checks the fixture out with \r\n line endings; the edits below are written with \n.
   const text = edit(readFileSync(path.join(bundleRoot, "resources/selection.yml"), "utf8").replace(/\r\n/g, "\n"));
   const config = {
     bundle: { name: "pipeline_selection" },
     include: ["resources/selection.yml"],
     resources: (parse(text) as { resources: ParsedBundleConfig["resources"] }).resources,
+    ...(targets ? { targets } : {}),
   } as ParsedBundleConfig;
   const graph = await enrichGraphWithFileContent(await extractBundleGraph(config, bundleRoot));
   return buildInspectorIssues(graph, config, [], bundleRoot)
@@ -55,6 +56,22 @@ describe("pipeline task selections (issue 539)", () => {
   test("no warning when the names can't all be known: a selection written as a variable", async () => {
     const found = await findings(swap('refresh_selection: ["t_nope"]\n        - task_key: c3_case', 'refresh_selection: "${var.tables}"\n        - task_key: c3_case'));
     expect(found.some((line) => line.startsWith("c2_unknown"))).toBe(false);
+  });
+
+  // Live on CLI 1.34.0, 2027-01-01 (#1507): a target's file is added to the bundle's, and its table can be selected.
+  test("no warning when every target adds files to the pipeline", async () => {
+    const adds = (pipeline: string, libraries: unknown[] = [{ file: { path: "./src/extra.sql" } }]) => ({ resources: { pipelines: { [pipeline]: { libraries } } } });
+    const warned = async (targets: Record<string, unknown>) => new Set((await findings(undefined, targets)).map((line) => line.split(":")[0]));
+    const all = await warned({ dev: {} });
+    expect(all).toContain("c2_unknown");
+    const both = await warned({ dev: adds("p"), prod: adds("p") });
+    expect(both).not.toContain("c2_unknown");
+    // The other pipeline gets no files, so its selection is still judged.
+    expect(both).toContain("c8_plain_full");
+    // A target that adds nothing runs with the bundle's files only.
+    expect(await warned({ dev: adds("p"), prod: {} })).toEqual(all);
+    expect(await warned({ dev: adds("p"), prod: null })).toEqual(all);
+    expect(await warned({ dev: adds("p", []) })).toEqual(all);
   });
 
   test("a table's own flow also needs its full name (#607)", async () => {
