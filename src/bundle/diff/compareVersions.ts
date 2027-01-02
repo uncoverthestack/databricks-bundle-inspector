@@ -377,7 +377,7 @@ export function compareVersions(versions: VersionsToCompare): { targets: string[
   const scopeOf = (compared: readonly (typeof previewSides)[]): ComparedScope => ({
     changes: joinTargets<BundleChange>(
       compared.map((side) => ({ target: side.target, changes: resourceChanges(versions, side.target, side.old, side.new, changedFiles) })),
-      ({ resource, change, path, before, after, warning, follows, oldNameIn, content }) => [resource.type, resource.key, change, path, before, after, warning, follows, oldNameIn, content],
+      ({ resource, change, path, before, after, warning, contents, follows, oldNameIn, content }) => [resource.type, resource.key, change, path, before, after, warning, contents, follows, oldNameIn, content],
     ).map((change) => withoutSecrets(change, secrets, names)),
     settings: joinTargets<BundleSettingChange>(
       compared.map(({ target }) => ({ target, changes: bundleSettingChanges(versions, target) })),
