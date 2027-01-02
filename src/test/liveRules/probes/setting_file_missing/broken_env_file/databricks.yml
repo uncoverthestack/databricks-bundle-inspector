@@ -1,0 +1,23 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    default: true
+resources:
+  jobs:
+    probe:
+      name: __NAME__
+      environments:
+        - environment_key: e
+          spec:
+            environment_version: "5"
+      environment_variables:
+        - environment_variables_key: shared
+          spec:
+            files:
+              - ./gone.env
+      tasks:
+        - task_key: t
+          environment_key: e
+          spark_python_task:
+            python_file: ./main.py

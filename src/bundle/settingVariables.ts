@@ -145,9 +145,9 @@ export function writtenPaths(path: Path, target: string | undefined): Path[] {
  * Where a reference is written, given its setting's path in the CLI's output. The text itself can
  * differ from the file's: with a target, the CLI has filled some of its variables in.
  */
-export function findWritten(files: SourceFile[], places: Path[], reference: string): { path: Path; text: string; location: YamlLocation; throughAlias: boolean } | undefined {
+export function findWritten(files: SourceFile[], places: Path[], reference: string | ((text: string) => boolean)): { path: Path; text: string; location: YamlLocation; throughAlias: boolean } | undefined {
   const at = (file: SourceFile, path: Path, text: unknown) => {
-    if (typeof text !== "string" || !text.includes(reference)) return undefined;
+    if (typeof text !== "string" || !(typeof reference === "string" ? text.includes(reference) : reference(text))) return undefined;
     // What an alias brings in has no lines of its own: the nearest setting above it has one.
     for (let length = path.length; length > 0; length--) {
       const location = file.locations?.get(joinPath(path.slice(0, length)));

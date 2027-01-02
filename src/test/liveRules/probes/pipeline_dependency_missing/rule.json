@@ -1,0 +1,27 @@
+{
+  "check": "missing_library",
+  "issue": 1524,
+  "mistake": "A pipeline's environment installs a local wheel that isn't there",
+  "happens": "\"file doesn't exist ./dist/gone-1.0-py3-none-any.whl\"",
+  "note": "Live, Databricks CLI v1.34.0, 2027-01-01, 2 runs: validate passes, deploy stops: \"file doesn't exist ./dist/gone-1.0-py3-none-any.whl\". With a wheel the bundle builds, it deploys and the pipeline runs.",
+  "tested": {
+    "cli": "1.34.0",
+    "date": "2027-01-01",
+    "runs": 2
+  },
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "file doesn't exist"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  },
+  "tables": [
+    "workspace.default.__NAME__"
+  ]
+}

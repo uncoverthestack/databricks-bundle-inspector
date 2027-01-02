@@ -1,0 +1,18 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    default: true
+resources:
+  pipelines:
+    probe:
+      name: __NAME__
+      catalog: workspace
+      schema: default
+      serverless: true
+      libraries:
+        - file:
+            path: ./a.sql
+      environment:
+        dependencies:
+          - ./dist/gone-1.0-py3-none-any.whl

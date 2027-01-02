@@ -1,0 +1,16 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    default: true
+resources:
+  pipelines:
+    probe:
+      name: __NAME__
+      catalog: workspace
+      schema: default
+      serverless: true
+      root_path: ./gone
+      libraries:
+        - file:
+            path: ./src/a.sql
