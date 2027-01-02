@@ -13,6 +13,7 @@ import { isRecord, VariableFiller, withOverride } from "./diff/resolvedResources
 import { WrittenBundle } from "./diff/writtenBundle.js";
 import type { ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { BUNDLE_FILE_NAMES, rootIncludedFiles } from "./includeFiles.js";
+import type { NotChecked } from "./notChecked.js";
 import { own } from "./ownKeys.js";
 import { outsideReportVariables } from "./reportVariableSources.js";
 import { TARGET_CHECK_KINDS } from "./targetChecks.js";
@@ -79,32 +80,63 @@ function onlyTarget(config: ParsedBundleConfig, known: { config: ParsedBundleCon
   return { ...config, ...merged, resources: withEmptyOnes(resourcesOnTarget(known, name), config.resources, overrides), targets: { [name]: rest } } as unknown as ParsedBundleConfig;
 }
 
+/** Such as `Targets "dev" and "prod": `. */
+function targetWords(names: readonly string[]): string {
+  const quoted = names.map((name) => `"${name}"`);
+  const listed = quoted.length < 2 ? quoted.join() : `${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)}`;
+  return `Target${names.length > 1 ? "s" : ""} ${listed}: `;
+}
+
 /** Says which targets a finding is about, when the others don't have it. */
 function inTargets(issue: InspectorIssue, names: readonly string[]): InspectorIssue {
-  const quoted = names.map((name) => `"${name}"`);
   // Some already say it themselves: `Target "prod" lists environment "e" again`.
-  if (/\btargets?\b/i.test(issue.title) && quoted.every((name) => issue.title.includes(name))) return issue;
-  const listed = quoted.length < 2 ? quoted.join() : `${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)}`;
-  return { ...issue, id: `${issue.id}:in:${names.join()}`, title: `Target${names.length > 1 ? "s" : ""} ${listed}: ${issue.title}` };
+  if (/\btargets?\b/i.test(issue.title) && names.every((name) => issue.title.includes(`"${name}"`))) return issue;
+  return { ...issue, id: `${issue.id}:in:${names.join()}`, title: `${targetWords(names)}${issue.title}` };
 }
 
 /**
- * What at least one target has. If a target's version can't be worked out, the findings on the
- * bundle as written stay: an extra warning is better than a silent gap. `targetsChecked` is false
- * then, as a job that only a target writes was not checked.
+ * What the checks couldn't look at in a target's version and the bundle as written doesn't say: a job
+ * only a target has, or a path that is a workspace one once its variable is filled in (#1535).
+ */
+function notCheckedOnTargets(asWritten: readonly NotChecked[], found: ReadonlyMap<string, readonly NotChecked[]>): NotChecked[] {
+  const said = new Set(asWritten.map(({ text }) => text));
+  const kept = new Map<string, { item: NotChecked; names: string[] }>();
+  for (const [target, items] of found) {
+    for (const item of items) {
+      if (said.has(item.text)) continue;
+      const same = kept.get(item.text);
+      if (same) same.names.push(target);
+      else kept.set(item.text, { item, names: [target] });
+    }
+  }
+  return [...kept.values()].map(({ item, names }) => (names.length === found.size ? item : { ...item, text: `${targetWords(names)}${item.text}` }));
+}
+
+/** The findings on one version of the bundle, and what the checks couldn't look at in it. */
+export interface Checked {
+  issues: InspectorIssue[];
+  notChecked: NotChecked[];
+}
+
+/**
+ * What at least one target has, and in `notChecked` only what the bundle as written doesn't say
+ * already. If a target's version can't be worked out, the findings on the bundle as written stay: an
+ * extra warning is better than a silent gap. `targetsChecked` is false then, as a job that only a
+ * target writes was not checked.
  *
  * @param asWritten The findings on the bundle as written.
  * @param findingsOf The findings for one target's version, made the same way.
  */
 export async function findingsOnTargets(
-  asWritten: InspectorIssue[],
+  asWritten: Checked,
   config: ParsedBundleConfig,
   bundleRoot: string,
-  findingsOf: (config: ParsedBundleConfig, target: string) => Promise<InspectorIssue[]>,
-): Promise<{ issues: InspectorIssue[]; targetsChecked: boolean }> {
+  findingsOf: (config: ParsedBundleConfig, target: string) => Promise<Checked>,
+): Promise<Checked & { targetsChecked: boolean }> {
   const targets = Object.keys(config.targets ?? {});
-  if (targets.length === 0) return { issues: asWritten, targetsChecked: false };
-  const found = new Map<string, InspectorIssue[]>();
+  const unchanged = { issues: asWritten.issues, notChecked: [], targetsChecked: false };
+  if (targets.length === 0) return unchanged;
+  const found = new Map<string, Checked>();
   try {
     const files = [BUNDLE_FILE_NAMES.find((name) => existsSync(path.join(bundleRoot, name))) ?? BUNDLE_FILE_NAMES[0]!, ...rootIncludedFiles(bundleRoot, config.include)];
     const texts = await Promise.all(files.map(async (file) => ({ file: file.split(path.sep).join("/"), text: await readFile(path.join(bundleRoot, file), "utf8") })));
@@ -114,11 +146,11 @@ export async function findingsOnTargets(
       found.set(target, await findingsOf(onlyTarget(config, { config: known, written }, target), target));
     }
   } catch {
-    return { issues: asWritten, targetsChecked: false };
+    return unchanged;
   }
 
   const kept = new Map<string, { issue: InspectorIssue; names: string[] }>();
-  for (const [target, issues] of found) {
+  for (const [target, { issues }] of found) {
     for (const issue of issues) {
       if (LOOKS_AT_EACH_TARGET.has(issue.kind)) continue;
       // A finding's id holds its line, so the same mistake in two places is two findings.
@@ -129,8 +161,9 @@ export async function findingsOnTargets(
     }
   }
   const issues = [
-    ...asWritten.filter(({ kind }) => LOOKS_AT_EACH_TARGET.has(kind)),
+    ...asWritten.issues.filter(({ kind }) => LOOKS_AT_EACH_TARGET.has(kind)),
     ...[...kept.values()].map(({ issue, names }) => (names.length === targets.length ? issue : inTargets(issue, names))),
   ];
-  return { issues, targetsChecked: true };
+  const notChecked = notCheckedOnTargets(asWritten.notChecked, new Map([...found].map(([target, checked]) => [target, checked.notChecked])));
+  return { issues, notChecked, targetsChecked: true };
 }

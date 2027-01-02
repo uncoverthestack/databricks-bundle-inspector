@@ -61,6 +61,7 @@ import { checkAlertEmptyResults, type AlertEmptyResultFinding } from "../alertEm
 import { checkedParts } from "../checkedParts.js";
 import { resourcePath } from "../resourcePathChecks.js";
 import { findResourceKeyProblems, type ResourceKeyFinding } from "../resourceKeys.js";
+import type { NotChecked } from "../notChecked.js";
 import { findTargetOnlyJobs, findTargetOnlyResources, type TargetOnlyJob, type TargetOnlyResources } from "../targetOnlyJobs.js";
 import {
   bundleSyncRules,
@@ -490,6 +491,8 @@ export interface BundleGraph {
   missingResourceReferences?: MissingResourceReference[];
   /** Jobs only a target writes, which the structural preview doesn't check: a note in the panel's Issues list only. */
   targetOnlyJobs?: TargetOnlyJob[];
+  /** What the checks couldn't look at in a target's own version, when no target is picked. See perTarget.ts. */
+  notCheckedInTargets?: NotChecked[];
   /** How many resources of any type only targets write, for the status bar's count (#1192). */
   targetOnlyResources?: TargetOnlyResources;
   /** Clusters on a Databricks Runtime near or past end of support (#485), for the issue list. */

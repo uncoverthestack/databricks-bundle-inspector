@@ -161,13 +161,12 @@ function cliBundleSettings(settings: BundleSettings | undefined, cwd: string): B
 }
 
 function notCheckedEntries(graph: BundleGraph, cwd: string): NotCheckedEntry[] {
-  const taskNames = new Map(graph.nodes.map((node) => [node.id, node.taskKey ?? node.displayName]));
   return notCheckedIn(graph).map((item: NotChecked) => ({
     reason: item.reason,
     message: item.text,
     ...(item.file ? { file: displayPath(item.file, cwd) } : {}),
     ...(item.file && item.line !== undefined ? { line: item.line } : {}),
-    ...(item.taskId ? { task: taskNames.get(item.taskId) ?? item.taskId } : {}),
+    ...(item.taskKey !== undefined ? { task: item.taskKey } : {}),
     ...(item.resourceId ? { resource: item.resourceId } : {}),
   }));
 }

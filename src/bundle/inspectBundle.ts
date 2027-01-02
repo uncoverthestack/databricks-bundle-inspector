@@ -11,6 +11,7 @@ import type { BundleGraph, FilesRead, ParsedBundleConfig } from "./graph/bundleG
 import { enrichGraphWithFileContent } from "./graph/enrichGraph.js";
 import { applyIgnoreComments } from "./ignoredFindings.js";
 import { buildInspectorIssues, type InspectorIssue } from "./issues.js";
+import { notCheckedIn } from "./notChecked.js";
 import { notebookHeaderRuleFor } from "./notebookFiles.js";
 import type { BundleDiagnostic } from "./parseBundleDiagnostics.js";
 import { isAuthDiagnostic } from "./authDiagnostics.js";
@@ -135,11 +136,18 @@ export async function inspectBundleAnalysis(
 ): Promise<InspectedBundle & { analysis: AnalysisSnapshot }> {
   const filesRead: FilesRead = {};
   const { graph: drawn, analysis, found } = await checkedBundle(result, bundleRoot, { ...options, filesRead });
-  const { issues: kept, targetsChecked } = options.target !== undefined
-    ? { issues: found, targetsChecked: false }
-    : await findingsOnTargets(found, result.data, bundleRoot, async (data, target) => (await checkedBundle({ ...result, data }, bundleRoot, { locateIn: target, filesRead })).found);
-  // A job only a target writes isn't drawn, but it was checked: no "pick prod to check it" (#1522).
-  const graph = targetsChecked && drawn.targetOnlyJobs?.length ? { ...drawn, targetOnlyJobs: [] } : drawn;
+  const { issues: kept, notChecked, targetsChecked } = options.target !== undefined
+    ? { issues: found, notChecked: [], targetsChecked: false }
+    : await findingsOnTargets({ issues: found, notChecked: notCheckedIn(drawn) }, result.data, bundleRoot, async (data, target) => {
+        const checked = await checkedBundle({ ...result, data }, bundleRoot, { locateIn: target, filesRead });
+        return { issues: checked.found, notChecked: notCheckedIn(checked.graph) };
+      });
+  const graph: BundleGraph = {
+    ...drawn,
+    // A job only a target writes isn't drawn, but it was checked: no "pick prod to check it" (#1522).
+    ...(targetsChecked && drawn.targetOnlyJobs?.length ? { targetOnlyJobs: [] } : {}),
+    ...(notChecked.length > 0 ? { notCheckedInTargets: notChecked } : {}),
+  };
   const { issues: listed, ignored } = await applyIgnoreComments(kept, { bundleRoot, graph, bundle: result.data, target: options.target });
   const issues = withoutMutatorAdded(listed, result.data, (file) => path.relative(bundleRoot, file).split(path.sep).join("/"));
   return { analysis: { ...analysis, findings: issues }, graph, issues, ignored };

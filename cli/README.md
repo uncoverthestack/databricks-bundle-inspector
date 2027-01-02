@@ -146,7 +146,7 @@ Problems `validate` stops too, once it checks a target. The inspector shows them
 - **Notebook and file mix-ups**: a path without its extension, or a notebook where a file is expected.
 - **Unresolved variables**: a name the bundle doesn't declare.
 
-Each finding names its check, such as `[missing_file]`. [Every check, and what code is read](https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/docs/checks.md). Checks on code read Python and SQL. Scala and R files are read for `dbutils` calls only. Under each bundle, `not checked` lines say what the checks couldn't look at, such as a notebook in the workspace or jobs defined in Python. A job written only under a target gets a note: check it with `--target`.
+Each finding names its check, such as `[missing_file]`. [Every check, and what code is read](https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/docs/checks.md). Checks on code read Python and SQL. Scala and R files are read for `dbutils` calls only. Under each bundle, `not checked` lines say what the checks couldn't look at, such as a notebook in the workspace or jobs defined in Python. Without `--target`, each target's own version of the bundle is checked, and a finding or a `not checked` line that only some targets have names them.
 
 ## Targets
 
