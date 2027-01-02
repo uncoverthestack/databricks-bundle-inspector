@@ -90,7 +90,8 @@ function inTargets(issue: InspectorIssue, names: readonly string[]): InspectorIs
 
 /**
  * What at least one target has. If a target's version can't be worked out, the findings on the
- * bundle as written stay: an extra warning is better than a silent gap.
+ * bundle as written stay: an extra warning is better than a silent gap. `targetsChecked` is false
+ * then, as a job that only a target writes was not checked.
  *
  * @param asWritten The findings on the bundle as written.
  * @param findingsOf The findings for one target's version, made the same way.
@@ -100,9 +101,9 @@ export async function findingsOnTargets(
   config: ParsedBundleConfig,
   bundleRoot: string,
   findingsOf: (config: ParsedBundleConfig, target: string) => Promise<InspectorIssue[]>,
-): Promise<InspectorIssue[]> {
+): Promise<{ issues: InspectorIssue[]; targetsChecked: boolean }> {
   const targets = Object.keys(config.targets ?? {});
-  if (targets.length === 0) return asWritten;
+  if (targets.length === 0) return { issues: asWritten, targetsChecked: false };
   const found = new Map<string, InspectorIssue[]>();
   try {
     const files = [BUNDLE_FILE_NAMES.find((name) => existsSync(path.join(bundleRoot, name))) ?? BUNDLE_FILE_NAMES[0]!, ...rootIncludedFiles(bundleRoot, config.include)];
@@ -113,7 +114,7 @@ export async function findingsOnTargets(
       found.set(target, await findingsOf(onlyTarget(config, { config: known, written }, target), target));
     }
   } catch {
-    return asWritten;
+    return { issues: asWritten, targetsChecked: false };
   }
 
   const kept = new Map<string, { issue: InspectorIssue; names: string[] }>();
@@ -127,8 +128,9 @@ export async function findingsOnTargets(
       else if (same.names.at(-1) !== target) same.names.push(target);
     }
   }
-  return [
+  const issues = [
     ...asWritten.filter(({ kind }) => LOOKS_AT_EACH_TARGET.has(kind)),
     ...[...kept.values()].map(({ issue, names }) => (names.length === targets.length ? issue : inTargets(issue, names))),
   ];
+  return { issues, targetsChecked: true };
 }
