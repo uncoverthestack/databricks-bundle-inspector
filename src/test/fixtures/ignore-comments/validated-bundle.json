@@ -76,7 +76,6 @@
   },
   "variables": {
     "notebook": {
-      "default": "../src/healthy.py",
       "description": "The notebook each target runs"
     }
   }

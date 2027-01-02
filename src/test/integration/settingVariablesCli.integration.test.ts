@@ -219,7 +219,7 @@ describe(`references to a missing resource match what the CLI deploys (${cli})`,
     const [preview, dev, inProd] = await Promise.all([validateBundle(dir, undefined, cli), deploysIt("dev"), deploysIt("prod")]);
     if (!preview.ok) throw new Error(JSON.stringify(preview.error));
     const found = (await inspectorFindings(preview, dir)).issues.filter((issue) => issue.kind === "resource_reference_not_found");
-    const says = (target: string) => found.some(({ title }) => !/ that targets? "/.test(title) || title.includes(`"${target}"`));
+    const says = (target: string) => found.some(({ title }) => !/^Targets? "/.test(title) || title.includes(`"${target}"`));
     // [target, the CLI deploys it, the inspector says so]
     expect([["dev", dev, says("dev")], ["prod", inProd, says("prod")]].filter(([, deploys, said]) => deploys !== said)).toEqual([]);
     expect(dev).toBe(true);

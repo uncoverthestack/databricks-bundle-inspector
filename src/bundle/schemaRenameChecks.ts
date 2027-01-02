@@ -204,9 +204,11 @@ export function schemaRenameIssues(
 ): InspectorIssue[] {
   if (schemas.length === 0) return [];
 
+  // With one target there is nothing to tell apart. Its name is added where others don't have the mistake (perTarget.ts).
+  const onlyTarget = Object.keys(parsedBundle.targets ?? {}).length === 1;
   const list = (names: string[]) => (names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
   const renamed = (reader: string, schema: RenamedSchema, targets = schema.targets) =>
-    `${reader} reads "${schema.name}", but in ${list(targets)}, the bundle's "${schema.name}" schema ${schema.becomes(targets)}.`;
+    `${reader} reads "${schema.name}", but ${onlyTarget ? "" : `in ${list(targets)}, `}the bundle's "${schema.name}" schema ${schema.becomes(targets)}.`;
   const matching = (text: string, options?: { nonSqlString?: boolean }) => schemaNamedIn(text, schemas, options);
   const issues: InspectorIssue[] = [];
   const add = (issue: InspectorIssue) => {

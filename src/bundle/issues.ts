@@ -52,6 +52,8 @@ import { alertFileNote } from "./alertFileNote.js";
 import { resourcePath, resourcePathIssues } from "./resourcePathChecks.js";
 import { rejectedResourceKey } from "./resourceKeys.js";
 import { lakebaseEndpointIssues } from "./lakebaseEndpointChecks.js";
+import { appResourceNameIssues } from "./appResourceNames.js";
+import { resourceNameIssues } from "./namesInResource.js";
 import { schemaRenameIssues, schemasRenamedBySomeTarget, schemasRenamedByTarget } from "./schemaRenameChecks.js";
 
 import { type InspectorIssue } from "./analysis/findings.js";
@@ -68,8 +70,8 @@ function usesVariable(rawPath: string): boolean {
 
 /**
  * Says a file was not checked, so that "not checked" never looks like "no problems".
- * The variable's value can come from places the preview doesn't see (target, overrides,
- * BUNDLE_VAR_, --var), so the inspector doesn't resolve it itself.
+ * With no target picked, the variables that the files give a value are filled in first (perTarget.ts),
+ * so this is one they don't, or one that is set outside them.
  */
 /**
  * How the Problems panel and graph say to check a path that uses a variable. The command-line
@@ -95,7 +97,7 @@ function pathNotCheckedIssue(
       ? `Not checked: "${rawPath}" still uses a variable for target "${targetName}", so the file isn't known.`
       : `Not checked: "${rawPath}" uses a variable, so the file isn't known yet. ${PICK_TARGET_IN_GRAPH}`,
     fixHint:
-      "The structural preview leaves variables in paths unresolved, so the missing file, notebook and code checks don't run on this file.",
+      "The bundle's files don't give the variable a value, so the missing file, notebook and code checks don't run on this file.",
   };
 }
 
@@ -1367,6 +1369,8 @@ function buildInspectorIssuesIndexed(
     if (local) ownPathMistakes.add(local, id);
   }
 
+  issues.push(...settingPathIssues(graph, targetName));
+
   // Errors of the CLI left out below, with the findings that say them.
   const leftOut: { error: InspectorIssue; saidBy: readonly string[] }[] = [];
   for (const [issueIndex, issue] of validationIssues.entries()) {
@@ -1424,6 +1428,8 @@ function buildInspectorIssuesIndexed(
   issues.push(...alertColumnIssues(graph));
   issues.push(...alertEmptyResultIssues(graph.alertEmptyResultFindings ?? []));
   issues.push(...lakebaseEndpointIssues(graph.lakebaseEndpointFindings ?? []));
+  issues.push(...resourceNameIssues(graph.resourceNameFindings ?? []));
+  issues.push(...appResourceNameIssues(graph.appResourceNameFindings ?? []));
   issues.push(...resourcePaths);
   issues.push(...passedParameterIssues(graph, parsedBundle));
   issues.push(...taskValueIssues(graph));
@@ -1821,6 +1827,42 @@ function runtimeSupportIssues(graph: BundleGraph): InspectorIssue[] {
         : { resourceId: finding.resourceId }),
       fixHint: finding.fixHint,
       ...issueLocation(file, line, column),
+    };
+  });
+}
+
+/** The file or folder each setting names, for the settings no other check looks at. See settingPaths.ts. */
+function settingPathIssues(graph: BundleGraph, targetName: string | null | undefined): InspectorIssue[] {
+  return (graph.settingPathFindings ?? []).map((finding): InspectorIssue => {
+    const { problem, expects, resourceId, setting, taskKey } = finding;
+    const where = {
+      ...(taskKey === undefined ? { resourceId } : { taskId: `${resourceId}.tasks.${taskKey}`, taskName: taskKey }),
+      yamlPath: `${resourceId}.${setting}`,
+      ...issueLocation(finding.file, finding.line, finding.column),
+    };
+    if (problem === "not_checked") return { id: `path-not-checked:${resourceId}:${setting}`, ...pathNotCheckedIssue(finding.path, targetName), ...where };
+    // `dependencies[0]` is known by its list's name.
+    const field = setting.replace(/(\[\d+\])+$/, "").split(".").at(-1)!;
+    if (expects === "library") {
+      return {
+        id: `missing-library:${resourceId}:${setting}`,
+        severity: "error",
+        kind: "missing_library",
+        title: problem === "wrong_kind" ? "Local library path must name a file" : "Missing local library",
+        detail: problem === "wrong_kind" ? `${finding.path} (contains a path that is not a regular file)` : finding.glob ? `${finding.path} (no file matches)` : finding.path,
+        fixHint: `Create the local library artifact or update ${field}.${wheelBuildHint(finding.path, graph.buildOutputs)}`,
+        ...where,
+      };
+    }
+    const noun = expects === "folder" ? "folder" : "file";
+    return {
+      id: `missing-file:${resourceId}:${setting}`,
+      severity: "error",
+      kind: "missing_file",
+      title: problem === "wrong_kind" ? `Not a ${noun}` : `${noun === "folder" ? "Folder" : "File"} not found`,
+      detail: finding.path,
+      fixHint: `Create the ${noun} or update ${field}.`,
+      ...where,
     };
   });
 }

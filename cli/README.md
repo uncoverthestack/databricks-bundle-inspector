@@ -138,7 +138,7 @@ Problems that get past `databricks bundle validate`. Most fail when you deploy o
 - **Task values** read from a task that isn't upstream, or that never sets them.
 - **Secret scopes** named by their resource key instead of their name.
 
-We made 155 mistakes on purpose and tested them on a real Databricks workspace: 135 got past `validate` without an error. [What each one does](https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/docs/tested-rules.md)
+We made 160 mistakes on purpose and tested them on a real Databricks workspace: 139 got past `validate` without an error. [What each one does](https://github.com/uncoverthestack/databricks-bundle-inspector/blob/main/docs/tested-rules.md)
 
 Problems `validate` stops too, once it checks a target. The inspector shows them before that, with no sign-in:
 
@@ -150,7 +150,7 @@ Each finding names its check, such as `[missing_file]`. [Every check, and what c
 
 ## Targets
 
-By default it checks the structural preview, which needs no sign-in. Paths and values that use variables are then reported as "Not checked".
+By default it checks the bundle as each of its targets deploys it, without signing in. A problem that only some targets have names them: `Target "prod": File not found`. What a sign-in is needed for, such as a variable with a `lookup`, is reported as "Not checked".
 
 With `--target`, it checks the target as the Databricks CLI resolves it for a deploy: each target's own paths, variables and overrides. That needs a sign-in to the target's workspace (`databricks auth login`, or the usual `DATABRICKS_HOST` and token or OAuth variables in CI):
 

@@ -33,8 +33,9 @@ export const PAIRS: Partial<Record<InspectorIssueKind, Pair>> = {
     nearMiss: only(`${NAME}${DEV}resources: { pipelines: { p: { name: p, catalog: main, schema: s, serverless: true, libraries: [{ glob: { include: ./etl/** } }] } } }\n`, { "etl/load.sql": "CREATE OR REFRESH MATERIALIZED VIEW a AS SELECT 1\n" }),
   },
   path_not_checked: {
-    mistake: job("tasks: [{ task_key: load, notebook_task: { notebook_path: '${var.dir}/load.py' } }]", { more: "variables: { dir: { default: . } }\n" }),
-    nearMiss: job("tags: { dir: '${var.dir}' }, tasks: [{ task_key: load, notebook_task: { notebook_path: ./load.py } }]", { more: "variables: { dir: { default: . } }\n" }),
+    // A lookup is only known once signed in; a default is filled in.
+    mistake: job("tasks: [{ task_key: load, notebook_task: { notebook_path: '${var.dir}/load.py' } }]", { more: "variables: { dir: { lookup: { cluster: shared } } }\n" }),
+    nearMiss: job("tasks: [{ task_key: load, notebook_task: { notebook_path: '${var.dir}/load.py' } }]", { more: "variables: { dir: { default: . } }\n" }),
   },
   same_workspace_path: {
     mistake: job(`tasks: [${task("load")}]`, { files: { "load.py": NOTEBOOK, "src/dup.py": NOTEBOOK, "src/dup.sql": SQL_NOTEBOOK } }),

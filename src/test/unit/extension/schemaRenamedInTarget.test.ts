@@ -68,10 +68,10 @@ describe("schema names a target renames (issue 235)", () => {
 
   test("names the targets that rename, and doesn't guess a custom prefix's result", async () => {
     const qa = (await findings(fixtureConfig({ qa: { presets: { name_prefix: "qa_" } } }))).find((issue) => issue.taskName === "sql_code");
-    expect(qa?.title).toBe('This code reads "dbi_sales", but in qa, the bundle\'s "dbi_sales" schema gets a name prefix.');
+    expect(qa?.title).toBe('This code reads "dbi_sales", but the bundle\'s "dbi_sales" schema gets a name prefix.');
     // Development mode with the bundle's prefix uses that prefix, not dev_<you>_ (CLI v1.25.0).
     const [devRoot] = await findings(fixtureConfig({ dev: { mode: "development" } }, { presets: { name_prefix: "root_" } }));
-    expect(devRoot?.title).toContain('in dev, the bundle\'s "dbi_sales" schema gets a name prefix.');
+    expect(devRoot?.title).toContain('but the bundle\'s "dbi_sales" schema gets a name prefix.');
     // An empty prefix in development mode still gives dev_<you>_ (CLI v1.24.0, issue 235).
     const [devEmpty] = await findings(fixtureConfig({ dev: { mode: "development", presets: { name_prefix: "" } } }));
     expect(devEmpty?.title).toContain('"dev_<you>_dbi_sales"');
@@ -129,7 +129,7 @@ describe("schema names a target renames (issue 235)", () => {
     expect(await titled({ prod: {} }, "${var.prefix}")).toEqual([]);
     expect(await titled({ test: set, prod: {} }, "${var.prefix}")).toEqual(['test, the bundle\'s "dbi_sales" schema gets a name prefix.']);
     // An empty one in development mode gives dev_<you>_.
-    expect(await titled({ dev: { mode: "development" } }, "${var.prefix}")).toEqual(['dev, the bundle\'s "dbi_sales" schema is created as "dev_<you>_dbi_sales".']);
+    expect(await titled({ dev: { mode: "development" } }, "${var.prefix}")).toEqual(['This code reads "dbi_sales", but the bundle\'s "dbi_sales" schema is created as "dev_<you>_dbi_sales".']);
     expect(await titled({ prod: {} }, "${workspace.current_user.short_name}")).toHaveLength(1);
     expect(await titled({ prod: {} }, "${bundle.target}_")).toHaveLength(1);
     expect(await titled({ prod: {} }, "x_${var.unset}")).toHaveLength(1);

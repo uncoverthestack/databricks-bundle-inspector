@@ -7,7 +7,7 @@ import type { AnalysisSnapshot } from "./analysis/snapshot.js";
  */
 
 import path from "node:path";
-import type { BundleGraph, ParsedBundleConfig } from "./graph/bundleGraph.js";
+import type { BundleGraph, FilesRead, ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { enrichGraphWithFileContent } from "./graph/enrichGraph.js";
 import { applyIgnoreComments } from "./ignoredFindings.js";
 import { buildInspectorIssues, type InspectorIssue } from "./issues.js";
@@ -15,7 +15,7 @@ import { notebookHeaderRuleFor } from "./notebookFiles.js";
 import type { BundleDiagnostic } from "./parseBundleDiagnostics.js";
 import { isAuthDiagnostic } from "./authDiagnostics.js";
 import { withoutMutatorAdded } from "./pythonMutators.js";
-import { withoutTargetSupplied } from "./targetSupplied.js";
+import { findingsOnTargets } from "./perTarget.js";
 import { extractBundleGraph, type BundleResult } from "./validateBundle.js";
 
 export type ValidatedBundle = Extract<BundleResult, { ok: true }>;
@@ -40,12 +40,13 @@ export function cliDiagnosticsOf(result: BundleResult): BundleDiagnostic[] {
  *
  * @param target The real target the CLI applied, so a setting it changes is located in its own section (#777).
  */
-export async function checkedGraphOf(result: ValidatedBundle, bundleRoot: string, target?: string): Promise<BundleGraph> {
+export async function checkedGraphOf(result: ValidatedBundle, bundleRoot: string, target?: string, filesRead?: FilesRead): Promise<BundleGraph> {
   const notebookRule = notebookHeaderRuleFor(result.cliVersion);
   const baseGraph = await extractBundleGraph(result.data, bundleRoot, {
     notebookRule,
     ...(result.cliVersion ? { cliVersion: result.cliVersion } : {}),
     ...(target ? { target } : {}),
+    ...(filesRead ? { filesRead } : {}),
   });
   return enrichGraphWithFileContent(baseGraph);
 }
@@ -132,10 +133,13 @@ export async function inspectBundleAnalysis(
   bundleRoot: string,
   options: { resolutionBundle?: ParsedBundleConfig; target?: string; preview?: ParsedBundleConfig } = {},
 ): Promise<InspectedBundle & { analysis: AnalysisSnapshot }> {
-  const { graph, analysis, found } = await checkedBundle(result, bundleRoot, options);
-  const kept = options.target !== undefined
-    ? found
-    : await withoutTargetSupplied(found, result.data, bundleRoot, async (data) => (await checkedBundle({ ...result, data, issues: [] }, bundleRoot)).found);
+  const filesRead: FilesRead = {};
+  const { graph: drawn, analysis, found } = await checkedBundle(result, bundleRoot, { ...options, filesRead });
+  const { issues: kept, targetsChecked } = options.target !== undefined
+    ? { issues: found, targetsChecked: false }
+    : await findingsOnTargets(found, result.data, bundleRoot, async (data, target) => (await checkedBundle({ ...result, data }, bundleRoot, { locateIn: target, filesRead })).found);
+  // A job only a target writes isn't drawn, but it was checked: no "pick prod to check it" (#1522).
+  const graph = targetsChecked && drawn.targetOnlyJobs?.length ? { ...drawn, targetOnlyJobs: [] } : drawn;
   const { issues: listed, ignored } = await applyIgnoreComments(kept, { bundleRoot, graph, bundle: result.data, target: options.target });
   const issues = withoutMutatorAdded(listed, result.data, (file) => path.relative(bundleRoot, file).split(path.sep).join("/"));
   return { analysis: { ...analysis, findings: issues }, graph, issues, ignored };
@@ -145,9 +149,9 @@ export async function inspectBundleAnalysis(
 async function checkedBundle(
   result: ValidatedBundle,
   bundleRoot: string,
-  options: { resolutionBundle?: ParsedBundleConfig; target?: string; preview?: ParsedBundleConfig } = {},
+  options: { resolutionBundle?: ParsedBundleConfig; target?: string; preview?: ParsedBundleConfig; locateIn?: string; filesRead?: FilesRead } = {},
 ) {
-  const graph = await checkedGraphOf(result, bundleRoot, options.target);
+  const graph = await checkedGraphOf(result, bundleRoot, options.target ?? options.locateIn, options.filesRead);
   const analysis = prepareAnalysis(analysisFactsFromGraph(graph, { bundleRoot, ...(options.target !== undefined ? { target: options.target } : {}), ...(result.cliVersion ? { cliVersion: result.cliVersion } : {}) }));
   const found = buildInspectorIssues(
     graph,

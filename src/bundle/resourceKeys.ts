@@ -47,12 +47,17 @@ export function rejectedResourceKey(message: string): string | undefined {
 const PATH_CHARACTERS = [".", "["] as const;
 const CHARACTER_NAMES: Record<(typeof PATH_CHARACTERS)[number], string> = { ".": "a dot", "[": 'a "["' };
 
+/** One answer per file as read, for the checks of every target. */
+const keysIn = new WeakMap<SourceFile, string[]>();
+
 /**
  * Every key under any `resources.<group>` in a file, read without resolving YAML merges, so a
  * merge entry the CLI resolves differently (a key repeated across `<<` sources) still counts as
  * taken. Too many names only makes a suggestion skip a few more.
  */
 function resourceKeysAnywhere(file: SourceFile): string[] {
+  const known = keysIn.get(file);
+  if (known) return known;
   let raw: unknown = file.doc;
   if (file.text !== undefined) {
     try {
@@ -71,6 +76,7 @@ function resourceKeysAnywhere(file: SourceFile): string[] {
     }
   };
   walk(raw, 0);
+  keysIn.set(file, found);
   return found;
 }
 

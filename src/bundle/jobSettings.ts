@@ -1343,7 +1343,7 @@ export function findJobSettingProblems(
         // The CLI's own warnings for these need a real target (#916), so the preview checks them.
         // Live, CLI 1.31.0, 2026-12-14, 2 deploys each: any other op fails deploy; a missing
         // side deploys and runs as "" (a == missing took the false branch).
-        if (prefix.length === 0 && options.activeTarget === undefined && isMap(task.condition_task) && !someTargetSetsJob(options, jobKey)) {
+        if (prefix.length === 0 && (options.activeTarget === undefined || options.notCheckedByCli) && isMap(task.condition_task) && !someTargetSetsJob(options, jobKey)) {
           const op = condition.op;
           // A variable is checked as it resolves; one that can't be resolved offline is left alone.
           const opText = op === undefined || op === null ? undefined : String(op);

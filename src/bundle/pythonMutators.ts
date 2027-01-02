@@ -17,6 +17,7 @@ const ADDED_BY_MUTATORS: ReadonlySet<InspectorIssueKind> = new Set<InspectorIssu
   "task_value_not_upstream",
   "task_value_unknown_task",
   "unknown_environment_key",
+  "unknown_environment_variables_key",
   "unknown_job_parameter",
   "unknown_task_dependency",
   "unknown_task_reference",

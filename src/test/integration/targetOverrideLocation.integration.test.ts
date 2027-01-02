@@ -176,13 +176,13 @@ describe(`a setting a target changes is found where the target writes it (#777, 
     expect(missing).toContain(`missing_file resources/jobs.yml:${lineOf(jobFile, "../src/gone.py")} File not found`);
   });
 
-  test("without a target, the job file's lines: the target's section isn't applied", async () => {
+  test("without a target, the same line, as its settings are merged in first (#1522)", async () => {
     const dir = await bundle("preview", {
       "databricks.yml": databricksYml(OVERRIDE),
       "resources/jobs.yml": JOB_FILE,
       "src/load.py": NOTEBOOK,
     });
-    expect(shown(dir, await findings(dir, undefined))).toEqual([]);
+    expect(shown(dir, await findings(dir, undefined))).toEqual(["missing_file databricks.yml:15 File not found"]);
   });
 
   test("the CLI's own \"not found\" line is dropped when missing_file names the same file, and kept otherwise", async () => {

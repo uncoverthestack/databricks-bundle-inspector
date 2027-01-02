@@ -37,7 +37,8 @@ describe("a bundle with ignore comments (#760)", () => {
   test("near miss (unused_ignore_comment): with a real target no comment is called unneeded, as another target may need it", async () => {
     const { issues, ignored } = await inspectorFindingsAt({ ok: true, data: recorded() }, bundleRoot, recorded(), "prod");
     expect(issues.map((issue) => issue.kind)).not.toContain("unused_ignore_comment");
-    expect(ignored).toHaveLength(5);
+    // The sixth is the variable with no value, which the real CLI would have filled in.
+    expect(ignored).toHaveLength(6);
   });
 });
 
