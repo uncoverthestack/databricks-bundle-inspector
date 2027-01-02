@@ -38,7 +38,7 @@ export type TargetCheckKind = (typeof TARGET_CHECK_KINDS)[number];
 
 export interface TargetCheckFinding {
   kind: TargetCheckKind;
-  severity: "error" | "warning";
+  severity: "error" | "warning" | "info";
   title: string;
   fixHint: string;
   /** The YAML path the finding is about, e.g. `targets.dev.workspace.host`. */
@@ -109,6 +109,9 @@ const record = (value: unknown): Record<string, unknown> =>
 
 const has = (value: Record<string, unknown>, key: string) => Object.prototype.hasOwnProperty.call(value, key);
 
+/** Each file is read again at most once, however many checks and targets ask for a line in it. */
+const parsed = new WeakMap<SourceFile, { doc: ReturnType<typeof parseDocument>; lines: LineCounter }>();
+
 /**
  * Where a key is written, the first file that has it: the line of `host:`, not of its
  * value, so a missing or empty value still has a line. Keys reached through `<<` merges or
@@ -118,7 +121,6 @@ const has = (value: Record<string, unknown>, key: string) => Object.prototype.ha
  * nothing when the value is empty, an alias, a map or a list.
  */
 export function keyLocator(files: SourceFile[]): (path: string[], at?: "key" | "value") => YamlLocation | undefined {
-  const parsed = new Map<SourceFile, { doc: ReturnType<typeof parseDocument>; lines: LineCounter }>();
   return (path, at = "key") => {
     for (const file of files) {
       if (file.text === undefined) continue;
@@ -400,6 +402,11 @@ export function findTargetCheckProblems(
         }
       }
       const secretId = `resources.secrets.${key}`;
+      // The CLI checks the value a target ends up with, so one that every target replaces never
+      // stops it (#1530; live, v1.34.0, 2027-01-02, two runs). It is still in the file.
+      const targets = Object.keys(record(bundle.targets));
+      const everyTargetReplaces = targets.length > 0 && targets.every((target) =>
+        written.some(({ path, value }) => path[0] === "targets" && path[1] === target && value !== null && value !== undefined));
       if (written.length === 0) {
         const place = places(bundle).find((place) => has(record(record(place.config.resources).secrets), key))!;
         const secretPath = [...place.prefix, "resources", "secrets", key];
@@ -418,6 +425,21 @@ export function findTargetCheckProblems(
       }
       for (const { path, value } of written) {
         if (typeof value !== "string" || !isPureReference(value)) {
+          if (path[0] === "resources" && everyTargetReplaces) {
+            if (value === null || value === undefined || value === "") continue;
+            add(
+              {
+                kind: "secret_value_not_variable",
+                severity: "info",
+                title: `Secret "${key}" has a value written in the file, which every target replaces.`,
+                fixHint: "Remove this value, or use value: ${var.my_secret} with no default. No target deploys it, but if it is a real secret, it is stored in the file as plain text.",
+                yamlPath: path.join("."),
+                resourceId: secretId,
+              },
+              path,
+            );
+            continue;
+          }
           add(
             {
               kind: "secret_value_not_variable",

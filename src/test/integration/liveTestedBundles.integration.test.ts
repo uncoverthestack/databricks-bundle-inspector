@@ -34,6 +34,12 @@ const WARNED: Record<string, string> = {
   "unused_parameter_run_job/working_read_not_declared": "widget_not_set",
 };
 
+/** Worked on a workspace, and its own check still has a note on it, in the preview. */
+const NOTED: Record<string, string> = {
+  // No target deploys the plain text, but it is in the file (#1530).
+  "secret_value_not_variable/working_replaced_by_target": "info",
+};
+
 const probes = loadProbes(path.resolve(__dirname, "../liveRules/probes"));
 const bundles = probes.flatMap((probe) =>
   Object.entries(probe.variants).map(([variant, expected]) => {
@@ -104,13 +110,18 @@ async function findingsOf(mode: keyof typeof NOT_FOUND): Promise<Map<string, Fin
   });
 
   test("one that worked gets no error, and not the finding its rule is about", () => {
-    const falseAlarms = working.flatMap(({ id, check }) => found.get(id)!.filter(({ severity, code }) => severity === "error" || code === check).map(({ severity, code, message }) => `${id}: ${severity} ${code}: ${message}`));
+    const falseAlarms = working.flatMap(({ id, check }) => found.get(id)!.filter(({ severity, code }) => severity === "error" || (code === check && NOTED[id] !== severity)).map(({ severity, code, message }) => `${id}: ${severity} ${code}: ${message}`));
     expect(falseAlarms).toEqual([]);
   });
 
   test("one that worked gets a warning of the inspector's own only where one is listed above", () => {
     const warned = working.flatMap(({ id }) => found.get(id)!.filter(({ severity, code }) => severity === "warning" && !FROM_THE_CLI.includes(code)).map(({ code }) => [id, code]));
     expect(Object.fromEntries(warned)).toEqual(WARNED);
+  });
+
+  test("one that worked gets a note of its own check only where one is listed above", () => {
+    const noted = working.flatMap(({ id, check }) => found.get(id)!.filter(({ severity, code }) => severity === "info" && code === check).map(({ severity }) => [id, severity]));
+    expect(Object.fromEntries(noted)).toEqual(mode === "preview" ? NOTED : {});
   });
 
   test("one that failed gets the finding its rule is about, or is listed in notFound.ts with the reason", () => {

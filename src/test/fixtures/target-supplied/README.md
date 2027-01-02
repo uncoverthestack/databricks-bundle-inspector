@@ -1,6 +1,6 @@
 # target-supplied (#1291)
 
-What targets add to a job, read with no target picked. The bundle is never deployed: only the findings are tested, in `targetSupplied.test.ts`.
+What targets add to a job, read with no target picked. The bundle is never deployed: only the findings are tested, in `perTarget.test.ts`.
 
 | Job | What the targets do | Finding |
 |---|---|---|

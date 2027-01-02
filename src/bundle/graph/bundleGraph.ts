@@ -40,6 +40,7 @@ import {
   findTaskKeyCaseMismatches,
   findEnvironmentProblems,
   type JobStructureFinding,
+  type SourceFile,
 } from "../jobStructure.js";
 import { findJobSettingProblems } from "../jobSettings.js";
 import { resolveExpressionForPreview, resolveExpressionForTarget, resolveParameterContainers, defaultUnusedByTargets } from "../targetResolution.js";
@@ -47,11 +48,14 @@ import { findRuntimeSupportProblems, type RuntimeSupportFinding } from "../runti
 import { BUNDLE_PROBE_TARGET } from "../validateBundle.js";
 import type { NotebookHeaderRule } from "../notebookFiles.js";
 import { findTargetCheckProblems, type TargetCheckFinding } from "../targetChecks.js";
+import { findSettingPaths, type SettingPathFinding } from "../settingPaths.js";
 import { findUnresolvedSettingVariables, type UnresolvedSettingVariable } from "../settingVariables.js";
 import { findUnfilledReferences, type UnfilledReference } from "../referenceBrackets.js";
 import { findMissingResourceReferences, type MissingResourceReference } from "../missingResources.js";
 import { findRejectedSettings, resourcesWithJudgedName, type RejectedSetting } from "../rejectedSettings.js";
 import { findScheduleProblems } from "../scheduleChecks.js";
+import { findAppResourceNames, type AppResourceNameFinding } from "../appResourceNames.js";
+import { findResourceNameProblems, type ResourceNameFinding } from "../namesInResource.js";
 import { findLakebaseEndpointProblems, type LakebaseEndpointFinding } from "../lakebaseEndpointChecks.js";
 import { checkAlertEmptyResults, type AlertEmptyResultFinding } from "../alertEmptyResultChecks.js";
 import { checkedParts } from "../checkedParts.js";
@@ -462,6 +466,8 @@ export interface BundleGraph {
   variableSources?: Record<string, VariableSources>;
   /** Task graph and duplicate key mistakes in jobs (#135), for the issue list. */
   jobStructureFindings?: JobStructureFinding[];
+  /** Settings whose local file isn't there, or can't be known (#1524), for the issue list. */
+  settingPathFindings?: SettingPathFinding[];
   /** Problems the CLI only reports once a target is picked (#389), for the issue list. */
   targetCheckFindings?: TargetCheckFinding[];
   /** Resource keys deploy doesn't accept (#511), for the issue list. */
@@ -470,6 +476,10 @@ export interface BundleGraph {
   rejectedSettings?: RejectedSetting[];
   /** Lakebase endpoints deploy may refuse (#1251), for the issue list. */
   lakebaseEndpointFindings?: LakebaseEndpointFinding[];
+  /** Names a resource uses that its own list doesn't have (#1525), for the issue list. */
+  resourceNameFindings?: ResourceNameFinding[];
+  /** App variables that name a resource the app doesn't have (#1528), for the issue list. */
+  appResourceNameFindings?: AppResourceNameFinding[];
   /** Alerts deploy refuses for their empty result (#1250), for the issue list. */
   alertEmptyResultFindings?: AlertEmptyResultFinding[];
   /** Variable references outside tasks that name no declared variable (#229), for the issue list. */
@@ -519,6 +529,16 @@ export interface ExtractBundleGraphOptions {
    * `targets.<target>` section, where it is written, before the job's own (#777).
    */
   target?: string;
+  /** What the first graph of a check read from the bundle's files, for its other graphs: one is made per target. */
+  filesRead?: FilesRead;
+}
+
+/** The bundle's YAML files as read for one check. Starts empty, and never outlives the check. */
+export interface FilesRead {
+  include?: string[];
+  sourceIndex?: SourceIndex;
+  sourceFiles?: SourceFile[];
+  variableSources?: Record<string, VariableSources>;
 }
 
 // --- helpers ---
@@ -1466,7 +1486,8 @@ async function buildBundleGraph(
   options: ExtractBundleGraphOptions,
 ): Promise<BundleGraph> {
   const notebookRule = options.notebookRule ?? "contains";
-  if (bundleRoot) cliOutput = { ...cliOutput, include: rootIncludedFiles(bundleRoot, cliOutput.include) };
+  const filesRead = options.filesRead ?? {};
+  if (bundleRoot) cliOutput = { ...cliOutput, include: (filesRead.include ??= rootIncludedFiles(bundleRoot, cliOutput.include)) };
   const nodeMap = new Map<string, BundleGraphNode>();
   const edgeIds = new Set<string>();
   const edges: BundleEdge[] = [];
@@ -1483,10 +1504,10 @@ async function buildBundleGraph(
   }
 
   const sourceIndex = bundleRoot
-    ? await buildSourceIndex(
+    ? (filesRead.sourceIndex ??= await buildSourceIndex(
         bundleRoot,
         (cliOutput.include ?? []).filter((p): p is string => typeof p === "string"),
-      )
+      ))
     : {
         resourceSourceMap: new Map<string, string>(),
         yamlLocationMaps: new Map<string, YamlLocationMap>(),
@@ -1585,9 +1606,17 @@ async function buildBundleGraph(
       ...(Object.keys(fieldFiles).length > 0 ? { fieldFiles } : {}),
     };
   };
+  // The CLI's output names the target it resolved; the structural preview's names none.
+  const activeTarget =
+    typeof parsedBundle.bundle?.target === "string" && parsedBundle.bundle.target !== BUNDLE_PROBE_TARGET
+      ? parsedBundle.bundle.target
+      : undefined;
+  // Also a target whose settings we merged in ourselves (perTarget.ts): a line is looked for there first.
+  const mergedTarget = activeTarget ?? options.target;
   const writtenPathFor = ({ resourceGroup, resourceKey }: ResourceNode): Pick<BundleGraphNode, "writtenPath"> => {
     const field = resourcePathField(resourceGroup);
-    if (!field || options.target === undefined) return {};
+    // Merged by us, the path is still as written: only the CLI counts it from another folder.
+    if (!field || activeTarget === undefined) return {};
     const { base, baseFile } = sidesOf(resourceGroup, resourceKey);
     const inTarget = sourceIndex.sourceDocuments
       .map(({ file, doc }) => ({ file, value: toRecord(toRecord(toRecord(toRecord(toRecord(toRecord(doc).targets)[options.target!]).resources)[resourceGroup])[resourceKey])[field] }))
@@ -1808,17 +1837,12 @@ async function buildBundleGraph(
   addResourceReferences(parsedBundle, sourceIndex, addEdge);
   addNamedOutside(parsedBundle, sourceIndex, addNode, addEdge);
 
-  const sourceFiles = sourceIndex.sourceDocuments.map(({ file, doc }) => ({
+  const sourceFiles = filesRead.sourceFiles ??= sourceIndex.sourceDocuments.map(({ file, doc }) => ({
     file,
     doc,
     text: sourceIndex.sourceTexts.get(file),
     locations: yamlLocationMaps.get(file),
   }));
-  // The CLI's output names the target it resolved; the structural preview's names none.
-  const activeTarget =
-    typeof parsedBundle.bundle?.target === "string" && parsedBundle.bundle.target !== BUNDLE_PROBE_TARGET
-      ? parsedBundle.bundle.target
-      : undefined;
   // A BUNDLE_VAR_ environment variable wins over a variable's default and target value (docs,
   // precedence order), so a value that uses one is not judged by the value in the files.
   const hasUnescapedVar = (value: string, pattern: RegExp, check: (match: RegExpMatchArray) => boolean) =>
@@ -1828,7 +1852,8 @@ async function buildBundleGraph(
   const setOutsideFiles = (value: string) =>
     hasUnescapedVar(value, /\$\{var\.([A-Za-z0-9_-]+)/g, (match) => process.env[`BUNDLE_VAR_${match[1]}`] !== undefined);
   const jobStructureOptions = {
-    ...(activeTarget ? { activeTarget } : {}),
+    ...(mergedTarget ? { activeTarget: mergedTarget } : {}),
+    ...(mergedTarget && !activeTarget ? { notCheckedByCli: true } : {}),
     ...(cliOutput.python || toRecord(toRecord(cliOutput)?.experimental)?.python ? { pythonResources: true } : {}),
     ...(parsedBundle.targets ? { targets: parsedBundle.targets as Record<string, unknown> } : {}),
     ...(toRecord(parsedBundle).presets ? { presets: toRecord(toRecord(parsedBundle).presets) } : {}),
@@ -1874,8 +1899,15 @@ async function buildBundleGraph(
     (syncPathFolders !== undefined || syncsFromBundleRoot(bundleRoot ?? "", uploadRules.sync));
   const projectExclusion = bundleRoot && canCheckUploads
     ? createSyncExclusion(bundleRoot, uploadRules.sync, undefined, { ...(syncPathFolders ? { syncPathFolders } : {}) }) : () => undefined;
+  const settingPaths = bundleRoot
+    ? findSettingPaths(parsedBundle, sourceFiles, bundleRoot, { target: mergedTarget, byCli: activeTarget !== undefined, outputs, cliVersion: options.cliVersion })
+    : { findings: [], lookedFor: [] };
+  const appResourceNames = findAppResourceNames(parsedBundle, sourceFiles, mergedTarget, (key) => {
+    const node = nodeMap.get(`resources.apps.${key}`);
+    return node && resourcePath(node)?.resolvedPath;
+  }, smallFileText);
   // Filled in while the environment checks below read their files.
-  const environmentPaths: string[] = [];
+  const environmentPaths: string[] = [...settingPaths.lookedFor, ...appResourceNames.lookedFor];
   const bundleLabel =
     typeof cliOutput.bundle?.name === "string" && cliOutput.bundle.name.trim()
       ? cliOutput.bundle.name
@@ -1897,8 +1929,8 @@ async function buildBundleGraph(
   };
   const settings = bundleSettings(bundleSource, { ...(bundleFile ? { file: bundleFile } : {}) });
   const targetOnlyResources = findTargetOnlyResources(cliOutput);
-  const judgedNames = resourcesWithJudgedName(cliOutput, activeTarget);
-  const alertEmptyResults = checkAlertEmptyResults(cliOutput, sourceFiles, activeTarget, (key) => {
+  const judgedNames = resourcesWithJudgedName(cliOutput, mergedTarget);
+  const alertEmptyResults = checkAlertEmptyResults(cliOutput, sourceFiles, mergedTarget, (key) => {
     const node = nodeMap.get(`resources.alerts.${key}`);
     const file = node && resourcePath(node)?.resolvedPath;
     return file ? smallFileText(file) : undefined;
@@ -1927,7 +1959,7 @@ async function buildBundleGraph(
     ...(wheelArtifactChecks.length ? { wheelArtifactChecks } : {}),
     ...(bundleRoot && canCheckUploads
       ? { sourceUpload: { root: bundleRoot, sync: uploadRules.sync } } : {}),
-    variableSources: findVariableSources(
+    variableSources: filesRead.variableSources ??= findVariableSources(
       loadOrder(bundleRoot, cliOutput.include).flatMap((file) => {
         const text = sourceIndex.sourceTexts.get(file);
         return text === undefined ? [] : [{ file, text }];
@@ -1981,15 +2013,18 @@ async function buildBundleGraph(
         },
       }),
     ],
+    settingPathFindings: settingPaths.findings,
     // The CLI's own output, before the paths are mapped back to local files.
     targetCheckFindings: findTargetCheckProblems(cliOutput, sourceFiles, options.cliVersion),
     resourceKeyFindings: findResourceKeyProblems(cliOutput, sourceFiles, options.cliVersion),
-    rejectedSettings: [...findRejectedSettings(cliOutput, sourceFiles, activeTarget), ...findScheduleProblems(cliOutput, sourceFiles, activeTarget)],
-    lakebaseEndpointFindings: findLakebaseEndpointProblems(cliOutput, sourceFiles, activeTarget),
+    rejectedSettings: [...findRejectedSettings(cliOutput, sourceFiles, mergedTarget), ...findScheduleProblems(cliOutput, sourceFiles, mergedTarget)],
+    appResourceNameFindings: appResourceNames.findings,
+    resourceNameFindings: findResourceNameProblems(parsedBundle, sourceFiles, mergedTarget),
+    lakebaseEndpointFindings: findLakebaseEndpointProblems(cliOutput, sourceFiles, mergedTarget),
     alertEmptyResultFindings: alertEmptyResults.findings,
     unresolvedSettingVariables: findUnresolvedSettingVariables(cliOutput, sourceFiles, activeTarget, options.cliVersion),
-    unfilledReferences: findUnfilledReferences(cliOutput, sourceFiles, activeTarget),
-    missingResourceReferences: findMissingResourceReferences(cliOutput, sourceFiles, activeTarget),
+    unfilledReferences: findUnfilledReferences(cliOutput, sourceFiles, mergedTarget),
+    missingResourceReferences: findMissingResourceReferences(cliOutput, sourceFiles, mergedTarget),
     targetOnlyJobs: findTargetOnlyJobs(cliOutput, sourceIndex.keyLocationMaps),
     ...(targetOnlyResources ? { targetOnlyResources } : {}),
   };

@@ -108,6 +108,8 @@ export interface SourceFile {
 export interface JobStructureOptions {
   /** The target picked in the graph; none in the structural preview. */
   activeTarget?: string;
+  /** We merged that target's settings in ourselves, so the CLI hasn't checked them. */
+  notCheckedByCli?: boolean;
   /**
    * A key with `${...}` in it as the CLI would read it for a target, or undefined when
    * that can't be told offline. The CLI resolves variables before it merges tasks.
@@ -177,13 +179,17 @@ export function* jobLists(doc: unknown, field: "tasks" | "parameters" | "environ
 const pathKey = (path: (string | number)[]) =>
   path.map((part, i) => (typeof part === "number" ? `[${part}]` : i === 0 ? part : `.${part}`)).join("");
 
+interface ReadFile { doc: Document; lineCounter: LineCounter; anchors: Map<string, Node[]> }
+/** Each file is read again at most once, however many checks and targets ask for a line in it. */
+const readFiles = new WeakMap<SourceFile, ReadFile>();
+
 /**
  * Where a YAML path is written in a file. Paths through an alias or a `<<` merge are
  * not in the location map, so the file is read again following them, and the location
  * is where the anchor writes the value.
  */
 export function locator(file: SourceFile): (path: (string | number)[], at?: "value" | "key") => YamlLocation | undefined {
-  let parsed: { doc: Document; lineCounter: LineCounter; anchors: Map<string, Node[]> } | undefined;
+  let parsed = readFiles.get(file);
   return (path, at = "value") => {
     const mapped = at === "value" ? file.locations?.get(pathKey(path)) : undefined;
     if (mapped) return mapped;
@@ -196,6 +202,7 @@ export function locator(file: SourceFile): (path: (string | number)[], at?: "val
         if (isNode(node) && node.anchor) anchors.set(node.anchor, [...(anchors.get(node.anchor) ?? []), node]);
       });
       parsed = { doc, lineCounter, anchors };
+      readFiles.set(file, parsed);
     }
     const { doc, lineCounter, anchors } = parsed;
     const resolve = (node: unknown): unknown => {
