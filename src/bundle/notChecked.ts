@@ -47,6 +47,8 @@ export interface NotChecked {
   line?: number;
   /** The task it belongs to (its graph id), for a job's review. */
   taskId?: string;
+  /** That task's key: one only a target has isn't in the drawn graph. */
+  taskKey?: string;
   /** The pipeline it belongs to (its graph id). */
   resourceId?: string;
 }
@@ -71,7 +73,7 @@ function fileNodeOf(graph: BundleGraph, ref: FileReference): BundleGraphNode | u
 
 function forTask(graph: BundleGraph, task: BundleGraphNode, data: TaskNodeData, key: string): NotChecked[] {
   const items: NotChecked[] = [];
-  const at = { taskId: task.id };
+  const at = { taskId: task.id, taskKey: key };
   if (data.parameterNamesUnknown) items.push({ reason: "parameter_names", text: `Parameter reads aren't checked: a variable sets the parameters (task ${key}).`, ...at });
   const packaged = PACKAGED[data.taskType];
   if (packaged) items.push({ reason: "packaged_code", text: `${packaged} code isn't read (task ${key}).`, ...at });
@@ -153,6 +155,7 @@ export function notCheckedIn(graph: BundleGraph): NotChecked[] {
       if (node.taskData.nestedTask) items.push(...forTask(graph, node, node.taskData.nestedTask, key));
     }
   }
+  items.push(...(graph.notCheckedInTargets ?? []));
   const seen = new Set<string>();
   return items.filter((item) => !seen.has(item.text) && Boolean(seen.add(item.text)));
 }

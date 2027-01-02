@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import type { ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
 import { inspectorFindings, inspectorFindingsAt } from "../../../bundle/inspectBundle.js";
-import { signedOutConfig } from "../../signedOutCli.js";
+import { notCheckedIn } from "../../../bundle/notChecked.js";
+import { signedOutConfig, signedOutConfigIn } from "../../signedOutCli.js";
 
 const ROOT = path.resolve("src/test/fixtures/target-supplied");
 // What the CLI prints for the structural preview.
@@ -358,5 +359,37 @@ resources:
     const [found_, ...others] = of(await found(twice), "duplicate_environment_key");
     expect(found_).toMatch(/^5 duplicate_environment_key: Target "prod" lists environment "e" again/);
     expect(others).toEqual([]);
+  });
+});
+
+describe("what the checks can't look at, with no target picked (#1535)", () => {
+  const load = (notebook: string) => `{ nightly: { tasks: [{ task_key: load, notebook_task: { notebook_path: "${notebook}" } }] } }`;
+  async function notChecked(yaml: string) {
+    const root = mkdtempSync(path.join(os.tmpdir(), "not-checked-"));
+    try {
+      writeFileSync(path.join(root, "databricks.yml"), `bundle: { name: shop }\n${yaml}\n`);
+      const { graph } = await inspectorFindings({ ok: true, data: signedOutConfigIn(root) }, root);
+      return notCheckedIn(graph).map(({ text, taskId, taskKey }) => ({ text, taskId, taskKey }));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+  const outside = "Code outside the bundle isn't read: /Workspace/Shared/load (task load).";
+  const task = { taskId: "resources.jobs.nightly.tasks.load", taskKey: "load" };
+
+  test("a job only some targets have is said with their names, and one they all have without", async () => {
+    const jobs = `resources: { jobs: ${load("/Workspace/Shared/load")} }`;
+    expect(await notChecked(`targets: { dev: {}, prod: { ${jobs} } }`)).toEqual([{ text: `Target "prod": ${outside}`, ...task }]);
+    expect(await notChecked(`targets: { dev: { ${jobs} }, prod: { ${jobs} } }`)).toEqual([{ text: outside, ...task }]);
+  });
+
+  test("a path that is a workspace one once its variable is filled in", async () => {
+    expect(await notChecked(`variables: { nb: { default: /Workspace/Shared/load } }\nresources: { jobs: ${load("${var.nb}")} }\ntargets: { dev: {}, prod: {} }`)).toEqual([{ text: outside, ...task }]);
+  });
+
+  test("what the bundle as written says already is said once, also without targets", async () => {
+    const jobs = `resources: { jobs: ${load("/Workspace/Shared/load")} }`;
+    expect(await notChecked(`${jobs}\ntargets: { dev: {}, prod: {} }`)).toEqual([{ text: outside, ...task }]);
+    expect(await notChecked(jobs)).toEqual([{ text: outside, ...task }]);
   });
 });
