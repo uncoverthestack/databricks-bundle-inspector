@@ -156,11 +156,29 @@ function onlyWhatDeploys(change: ScopedChange, targets: readonly string[]): Scop
 }
 
 /**
+ * Without a target, a warning is about the bundle as written, such as one that `prevent_destroy`
+ * doesn't protect at the top while every target does. When no target has that warning for the change,
+ * and those that have the change agree on another, theirs is the true one (#1536).
+ */
+function asDeployed(change: ScopedChange, inTargets: ReadonlyMap<string, readonly BundleChange[]>): ScopedChange {
+  const deployed = inTargets.get(placeOf(change)) ?? [];
+  const warningOf = (one: BundleChange) => JSON.stringify([one.warning, one.contents]);
+  const [first, ...others] = new Set(deployed.map(warningOf));
+  if (first === undefined || others.length > 0 || first === warningOf(change)) return change;
+  const { warning: _warning, contents: _contents, sameSettingsAs: _sameSettingsAs, ...rest } = change;
+  const { warning, contents, sameSettingsAs } = deployed[0]!;
+  return { ...rest, ...(warning ? { warning } : {}), ...(contents ? { contents } : {}), ...(sameSettingsAs !== undefined ? { sameSettingsAs } : {}) };
+}
+
+/**
  * What one choice in the target menu shows: that target's own changes, or, without one, the
  * structural preview compared with itself. The list and the drawing are always of the same bundle.
  */
 export function scopeOf(diff: ComparedDiff, target: string | null): Scope {
-  const changes = inScope(diff.changes, diff.preview.changes, target, diff.renamedTargets?.changes).flatMap((change) => onlyWhatDeploys(change, diff.targets));
+  const inTargets = Map.groupBy(target === null ? diff.changes : [], placeOf);
+  const changes = inScope(diff.changes, diff.preview.changes, target, diff.renamedTargets?.changes)
+    .map((change) => asDeployed(change, inTargets))
+    .flatMap((change) => onlyWhatDeploys(change, diff.targets));
   return { changes, files: diff.files, wires: target === null ? diff.preview.wires : diff.wires };
 }
 
@@ -238,6 +256,8 @@ export interface PlacedChange extends ToldChange {
   /** The resource got another name. */
   renames: boolean;
   check?: DeployCheck;
+  /** Among another target's changes: the edit itself is in view already, and only what a deploy to that target does is new. */
+  onlyCheck?: true;
   /** Where to start following the wires, and in which version: what used an old name is joined to it only there. */
   start: WireEnd;
   version: DiffVersion;
@@ -415,12 +435,23 @@ export interface MoreInTarget {
   isRenamed?: true;
 }
 
-/** Changes other targets have and this view does not. Another value for the same setting is said on the change itself. */
+/**
+ * Changes other targets have and this view does not. Another value for the same setting is said on the
+ * change itself. Another warning is not: a deploy to that target may delete what this one keeps (#1536).
+ */
 export function moreIn(here: Omit<MoreInTarget, "target">, others: readonly MoreInTarget[]): MoreInTarget[] {
   const places = new Set([...here.changes, ...here.settings].map(({ place }) => place));
   const isMore = ({ place }: ToldChange) => !places.has(place);
+  const checksHere = Map.groupBy(here.changes.filter(({ check }) => check), ({ place }) => place);
+  const warnsMore = ({ place, check }: PlacedChange) => {
+    if (!check) return false;
+    const said = (checksHere.get(place) ?? []).map((change) => change.check!);
+    const boxes = new Set(said.flatMap((one) => one.places.map(({ box }) => box)));
+    return (check.warns !== "" && !said.some(({ warns }) => warns === check.warns)) || check.places.some(({ box }) => !boxes.has(box));
+  };
+  const more = (change: PlacedChange): PlacedChange[] => (isMore(change) ? [change] : warnsMore(change) ? [{ ...change, onlyCheck: true }] : []);
   return others
-    .map((other) => ({ ...other, changes: other.changes.filter(isMore), settings: other.settings.filter(isMore) }))
+    .map((other) => ({ ...other, changes: other.changes.flatMap(more), settings: other.settings.filter(isMore) }))
     .filter(({ changes, settings }) => changes.length + settings.length > 0);
 }
 
@@ -443,7 +474,8 @@ function countOwn(changes: readonly ToldChange[]): number {
 }
 
 /** The changes someone made: an edited variable is one, however many settings use it. */
-export function countEdits(changes: readonly PlacedChange[], settings: readonly PlacedSetting[] = []): number {
+export function countEdits(all: readonly PlacedChange[], settings: readonly PlacedSetting[] = []): number {
+  const changes = all.filter(({ onlyCheck }) => !onlyCheck);
   const variables = new Set([...variablesOf(changes), ...variablesOf(settings), ...settings.flatMap(({ variable }) => variable ?? [])]);
   return countOwn([...changes, ...settings.filter(({ variable }) => variable === undefined)]) + variables.size;
 }

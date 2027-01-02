@@ -269,6 +269,45 @@ targets: { dev: {}, prod: { variables: { catalog: ${catalog} }, resources: { job
     expect(linesWith(await report(at("old"), at("new")), "catalog")).toEqual(["- schema raw: catalog_name changed: ~~old~~ → new (`databricks.yml:3`). The next deploy may delete and recreate this schema. Everything in it may be lost."]);
   });
 
+  // Which warning is right for which target, not whether a deploy does it: that was run for #1213 and #1290.
+  describe("a deploy does something else to another target (#1536)", () => {
+    /** At the top, in dev and in prod. */
+    type Guards = [top: boolean | undefined, dev?: boolean | undefined, prod?: boolean | undefined];
+    const guard = (on: boolean | undefined) => (on === undefined ? "" : `lifecycle: { prevent_destroy: ${on} }`);
+    const volume = (schema: string, top: boolean | undefined, dev?: boolean, prod?: boolean) => {
+      const inTarget = (on: boolean | undefined) => (on === undefined ? "{}" : `{ resources: { volumes: { files: { ${guard(on)} } } } }`);
+      return `bundle: { name: shop }\nresources: { volumes: { files: { name: f, catalog_name: c, schema_name: ${schema}, ${guard(top)} } } }\ntargets: { dev: ${inTarget(dev)}, prod: ${inTarget(prod)} }\n`;
+    };
+    const warnings = async (...guards: Guards) =>
+      (await report(volume("raw", ...guards), volume("landing", ...guards))).split("\n").filter((line) => /^\*\*(Check|Target)|The next deploy/.test(line)).map((line) => line.replace(/^- .*?\)\. /, ""));
+    const RECREATES = "The next deploy may delete and recreate this volume. Everything in it may be lost.";
+    const STOPS = "The next deploy may stop: prevent_destroy protects this volume from being deleted and recreated.";
+
+    const cases: { what: string; guards: Guards; expected: string[] }[] = [
+      { what: "not protected in dev", guards: [true, false], expected: ["**Check before you deploy**", STOPS, "**Target dev: 1 to check before you deploy**", RECREATES] },
+      { what: "protected in prod only", guards: [undefined, undefined, true], expected: ["**Check before you deploy**", RECREATES, "**Target prod: 1 to check before you deploy**", STOPS] },
+      { what: "protected in every target, not at the top", guards: [undefined, true, true], expected: ["**Check before you deploy**", STOPS] },
+      { what: "the same in all of them is said once", guards: [true], expected: ["**Check before you deploy**", STOPS] },
+    ];
+    test.each(cases)("$what", async ({ guards, expected }) => {
+      expect(await warnings(...guards)).toEqual(expected);
+    });
+
+    test("a removed pipeline takes its tables along in one target only", async () => {
+      const at = (cascades: string, pipelines: string) => `bundle: { name: shop }\nresources: { jobs: { a: { name: a } }, ${pipelines} }\ntargets: { dev: {}, prod: ${cascades} }\n`;
+      const text = await report(at("{ resources: { pipelines: { ing: { cascade_on_destroy: true } } } }", "pipelines: { ing: { name: ing } }"), at("{}", ""));
+      expect(text).toMatch(/\*\*Check before you deploy\*\*\n\n.*The next deploy may delete this pipeline\.\n/);
+      expect(text).toMatch(/\*\*Target prod: 1 to check before you deploy\*\*\n\n.*The next deploy may delete this pipeline and its tables\.\n/);
+    });
+
+    test("an old name that only one target still uses", async () => {
+      const at = (name: string) => `bundle: { name: shop }\nresources: { schemas: { raw: { name: ${name}, catalog_name: c } } }\ntargets: { dev: {}, prod: { resources: { pipelines: { ing: { name: ing, catalog: c, schema: raw } } } } }\n`;
+      const text = await report(at("raw"), at("landing"));
+      expect(text).not.toContain("**Check before you deploy**");
+      expect(text).toMatch(/\*\*Target prod: 1 to check before you deploy\*\*\n\n.*pipeline ing.* still uses the old name/);
+    });
+  });
+
   test("text from a bundle stays text", async () => {
     const evil = "<img src=x onerror=alert(1)> [a](https://example.com) @someone #12 | `x` **b** https://example.com";
     const resources = (comment: string) => bundle(`schemas: { a: { name: a, catalog_name: c, comment: ${JSON.stringify(comment)}, properties: { ${JSON.stringify("</summary>")}: x${comment.length} } } }, ${job([`{ task_key: ${JSON.stringify(`</details>\n::error::${evil}`)}, max_retries: ${comment.length} }`])}`);
