@@ -1,0 +1,34 @@
+{
+  "check": "unknown_served_entity",
+  "issue": 1525,
+  "mistake": "A serving endpoint's traffic route names a served entity the endpoint doesn't have",
+  "happens": "\"Traffic Config needs to include traffic for all served entities in the served entities list\"",
+  "note": "Live, Databricks CLI v1.34.0, 2027-01-01, 2 runs: validate passes, deploy is refused (400 BAD_REQUEST), with served_entity_name and with the older served_model_name. With the right name it deploys. The endpoint is for an external model with a made-up key, so nothing is called; the job is there so that the control has something to run.",
+  "variants": {
+    "broken": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Traffic Config needs to include traffic for all served entities"
+    },
+    "working": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    },
+    "broken_model": {
+      "validate": "pass",
+      "deploy": "fail",
+      "failsWith": "Traffic Config needs to include traffic for all served entities"
+    },
+    "working_model": {
+      "validate": "pass",
+      "deploy": "pass",
+      "run": "pass"
+    }
+  },
+  "tested": {
+    "cli": "1.34.0",
+    "date": "2027-01-01",
+    "runs": 2
+  }
+}

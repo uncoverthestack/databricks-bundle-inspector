@@ -36,7 +36,7 @@ type Block = Record<string, unknown>;
 const isBlock = (value: unknown): value is Block => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Every text a pattern reaches, with its path. */
-function* textsAt(value: unknown, parts: readonly string[], at: Path): Generator<{ at: Path; text: string }> {
+export function* textsAt(value: unknown, parts: readonly string[], at: Path): Generator<{ at: Path; text: string }> {
   const [part, ...rest] = parts;
   if (part === undefined) {
     if (typeof value === "string" && value !== "") yield { at, text: value };

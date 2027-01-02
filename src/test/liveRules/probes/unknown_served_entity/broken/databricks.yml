@@ -1,0 +1,34 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    default: true
+resources:
+  model_serving_endpoints:
+    chat:
+      name: __NAME__
+      config:
+        served_entities:
+          - name: first
+            external_model:
+              name: gpt-4o-mini
+              provider: openai
+              task: llm/v1/chat
+              openai_config:
+                openai_api_key_plaintext: not-a-key
+        traffic_config:
+          routes:
+            - served_entity_name: frist
+              traffic_percentage: 100
+  jobs:
+    probe:
+      name: __NAME__
+      environments:
+        - environment_key: e
+          spec:
+            environment_version: "5"
+      tasks:
+        - task_key: t
+          environment_key: e
+          spark_python_task:
+            python_file: ./main.py
