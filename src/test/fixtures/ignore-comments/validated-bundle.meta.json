@@ -1,9 +1,9 @@
 {
   "source": "databricks bundle validate --output json",
-  "databricksCliVersion": "v1.33.0",
-  "generatedAt": "2026-12-24T09:45:51.209Z",
+  "databricksCliVersion": "v1.34.0",
+  "generatedAt": "2027-01-01T22:33:41.018Z",
   "bundleTarget": "__bundle_inspector_probe__",
-  "validatedBundleCanonicalSha256": "4269f21669b3140a73fd51ef0593c8e68e1e313a8483e0ee5c366a2281d8e53e",
+  "validatedBundleCanonicalSha256": "9c92740f9370b53914d9c22d264c6cbdbd68e2359f5dd4b382b3f1945f1af207",
   "notes": [
     "This file records the source of validated-bundle.json for semantic graph baseline tests.",
     "Normal tests must not overwrite validated-bundle.json. Regenerate it only through this explicit fixture update workflow.",

@@ -27,7 +27,7 @@ How a new check is confirmed before it ships: [Adding a check](adding-a-check.md
 
 ### `missing_file`
 
-A task points at a local notebook or file that doesn't exist, including the inner task of a `for_each` task. Also a dashboard's or alert's `file_path`, or an app's `source_code_path`, that doesn't exist, or an app's `source_code_path` that is a file, not a folder (#960): `bundle validate` with a target stops on these too, with "failed to read serialized dashboard from file_path", "failed to read .dbalert.json file" or "stat src/no_app: no such file or directory" (checked live, Databricks CLI v1.30.0). And an alert step's `alert_task.workspace_path` written as a file in the bundle, such as `./sales.dbalert.json` (#573): `bundle validate` stops with "file sales.dbalert.json not found" (checked live, Databricks CLI v1.33.0). Each path is counted from the YAML file it is written in, with a target picked too (#1184). Workspace paths aren't checked for these, and in the structural preview neither are paths from a variable.
+A task points at a local notebook or file that doesn't exist, including the inner task of a `for_each` task. Also a dashboard's or alert's `file_path`, or an app's `source_code_path`, that doesn't exist, or an app's `source_code_path` that is a file, not a folder (#960): `bundle validate` with a target stops on these too, with "failed to read serialized dashboard from file_path", "failed to read .dbalert.json file" or "stat src/no_app: no such file or directory" (checked live, Databricks CLI v1.30.0). And an alert step's `alert_task.workspace_path` written as a file in the bundle, such as `./sales.dbalert.json` (#573): `bundle validate` stops with "file sales.dbalert.json not found" (checked live, Databricks CLI v1.33.0). Each path is counted from the YAML file it is written in, with a target picked too (#1184). Workspace paths aren't checked for these. A path from a variable is checked with the value each target gives it (see [`path_not_checked`](#path_not_checked)).
 
 - **Severity:** error; warning for a path from `${workspace.file_path}`.
 - **When it fails:** `bundle validate` with a target stops: "notebook missing.py not found" (checked by deploying, Databricks CLI v1.28.0). A path wrong only in letter case gets further on macOS and Windows: see **Letter case**.
@@ -38,7 +38,7 @@ A task points at a local notebook or file that doesn't exist, including the inne
 - **Quick fix:** yes, from the light bulb: **Change to "../src/train.py"**, and **Open "../src/train.py" to the side** to look at it first, without leaving the YAML. Only offered while the file still holds that value, so a path from a variable gets none.
 - **With a target picked:** when one path is wrong, the Databricks CLI leaves every path counted from the bundle folder. They are matched to the paths as written, so only the wrong one is reported, also for a path or `task_key` that uses a variable. The CLI's own message about that path is left out, as this finding has its line (#1420).
 - **A path from `${workspace.file_path}`** (#1465), such as `${workspace.file_path}/src/etl`: that is the folder deploy uploads to, so with a target picked the file is looked for in the bundle. `bundle validate` and deploy don't check such a path. When no file would be uploaded there, the warning says so: `No file in the bundle is uploaded to ${workspace.file_path}/src/etl, so the run may fail.` This also covers a dbt project's folder and a `-r` requirements file in a job's environment: both deploy, and the run fails (#1520; deployed and run twice, Databricks CLI v1.34.0, serverless, 2027-01-01). No finding for a file that the build may write, a path that leaves the folder with `..`, or a name that two files share, such as `etl.py` and `etl.sql`.
-- **Limits:** a path built from a variable isn't checked in the structural preview. Folders and dbt projects get no suggestion.
+- **Limits:** a path whose variable has no value in the bundle's files isn't checked with no target picked. Folders and dbt projects get no suggestion.
 
 ### `notebook_missing_extension`
 
@@ -158,12 +158,12 @@ A module that several files import is listed once in the Problems panel.
 
 ### `path_not_checked`
 
-A task or pipeline path uses a variable, such as `${var.nb_dir}/load.py`, so the structural preview doesn't know which file it is, and none of the checks that read the file ran: missing file, notebook rules, widgets, secrets, task values and files `bundle deploy` would skip. This note says so, so that "not checked" never looks like "no problems".
+A task or pipeline path uses a variable that the bundle's files give no value, so with no target picked it isn't known which file it is, and none of the checks that read the file ran: missing file, notebook rules, widgets, secrets, task values and files `bundle deploy` would skip. This note says so, so that "not checked" never looks like "no problems".
 
 - **Severity:** note. Listed under **Not checked** in the graph, the sidebar and the status bar, apart from problems; it is not in VS Code's Problems panel.
-- **Example:** `notebook_path: ${var.nb_dir}/load.py`.
+- **Example:** `notebook_path: ${var.nb_dir}/load.py`, where `nb_dir` has no default and the target sets none.
 - **Fix:** pick a target in the graph. The Databricks CLI then resolves the variable, with its value from the target, overrides or environment, and the file is checked. Nothing needs to change in the bundle.
-- **Limits:** the inspector doesn't resolve variables itself, as their values can come from places the preview doesn't see (`BUNDLE_VAR_<name>`, `--var`, `.databricks/bundle/<target>/variable-overrides.json`). Remote paths (`/Workspace/...`, `dbfs:/`) and paths in a job with `git_source` get no note. With `workspace.sync_mode: immutable`, a target's paths point at the snapshot deploy will upload; they are read from the local files as for any other target.
+- **Limits:** a variable set outside the files, by `BUNDLE_VAR_<name>` or `.databricks/bundle/<target>/variable-overrides.json`, isn't judged by the value in them: its path gets this note. One given with `--var` when deploying can't be seen, so the path is checked with the value in the files. A `lookup` is only known with a target picked. Remote paths (`/Workspace/...`, `dbfs:/`) and paths in a job with `git_source` get no note. With `workspace.sync_mode: immutable`, a target's paths point at the snapshot deploy will upload; they are read from the local files as for any other target.
 
 ### `same_workspace_path`
 
@@ -288,7 +288,7 @@ A task's `environment_key` names an environment the job doesn't have.
 - **Severity:** error.
 - **Example:** `environment_key: defualt` in a job whose environment is `default`. Deploy fails with `Job environment 'defualt' used by task script is not defined in field 'environments'`.
 - **Fix:** use the `environment_key` of one of the job's environments. The finding suggests a close match.
-- **Limits:** a for-each task's inner task is checked too. When an environment key can't be resolved offline, or the job's whole `environments` list is a variable (`environments: ${var.envs}`), the job's tasks aren't judged in the structural preview, and `environments_not_checked` says so. Pick a target to check them.
+- **Limits:** a for-each task's inner task is checked too. When an environment key can't be resolved offline, or the job's whole `environments` list is a variable with no value in the files, the job's tasks aren't judged with no target picked, and `environments_not_checked` says so. Pick a target to check them.
 
 ### `duplicate_environment_key`
 
@@ -304,7 +304,7 @@ A job has the same `environment_key` twice: in one list, or in the job's `enviro
 
 ### `environments_not_checked`
 
-A job's `environments` list is a variable, such as `environments: ${var.envs}`, or one of its environment keys is, and no target is picked. The structural preview keeps the variable as text, so it doesn't know the job's environments, and `unknown_environment_key` didn't run on its tasks. This note says so, so that "not checked" never looks like "no problems".
+A job's `environments` list is a variable, such as `environments: ${var.envs}`, or one of its environment keys is, the bundle's files give it no value, and no target is picked. The job's environments aren't known then, and `unknown_environment_key` didn't run on its tasks. This note says so, so that "not checked" never looks like "no problems".
 
 An environment whose `spec` is a variable, such as `spec: ${var.env_spec}`, gets a note of its own: whether it has a version isn't known, so `environment_version_missing` didn't run on it (#1370). A job like this, with the version in the variable, deployed and ran twice (Databricks CLI v1.34.0, serverless, 2026-12-30).
 
@@ -497,7 +497,7 @@ A task has more than one task type, such as `notebook_task` and `spark_python_ta
 - **Example:** the base task has `spark_python_task`, and target `prod` gives the same `task_key` a `notebook_task`. `bundle validate` and `bundle deploy` pass, the job runs and succeeds, and Databricks runs the Python file: the target's notebook never runs. Every redeploy reports the job as changed.
 - **Fix:** keep one task type. Set the type in each target, or remove one.
 - **Checked:** deployed and read back with `databricks jobs get`, Databricks CLI v1.28.0, 2026-11-27, with a control target that only changes the notebook path. Databricks kept one type and dropped `notebook_task` beside each of `spark_python_task`, `sql_task`, `condition_task` and `run_job_task`, whichever side it was on. Two types written in one task with no target deploy the same way. A `notebook_task` beside a `for_each_task` on the same task deploys too, and only the `for_each_task` is kept. `spark_python_task` beside `sql_task` failed deploy instead, with `A task environment can only be provided for task a using serverless compute ...`.
-- **Limits:** a swap in a target shows only once that target is picked; the structural preview doesn't apply a target's settings. Which type is kept was checked for the pairs above only, so the finding doesn't say which one runs. A for-each inner task is checked too.
+- **Limits:** which type is kept was checked for the pairs above only, so the finding doesn't say which one runs. A for-each inner task is checked too.
 
 ### `serverless_task_libraries`
 
@@ -543,7 +543,7 @@ A task has no task type: none of `notebook_task`, `sql_task`, `spark_python_task
 - **Severity:** error.
 - **Example:** `notebook_path` indented one level too little, so it sits beside an empty `notebook_task:` in place of under it. `bundle validate` passes, with a warning about an unknown field at most. `bundle deploy` fails with `No task defined for load`. A task with only a `task_key` fails the same way. Checked live on Databricks CLI v1.31.0 (2026-12-10, two runs each); the same job with the path indented under `notebook_task` deploys and runs.
 - **Fix:** give the task one task type, with its settings indented under it.
-- **Limits:** in the structural preview, a task that some target gives a type is not reported; pick the target to check it. A for-each task's inner task is not checked. A task type written with nothing under it (`run_job_task: {}`) counts as a type, and so does a `*_task` key the inspector does not know yet (see [`unknown_task_type`](#unknown_task_type)).
+- **Limits:** a for-each task's inner task is not checked. A task type written with nothing under it (`run_job_task: {}`) counts as a type, and so does a `*_task` key the inspector does not know yet (see [`unknown_task_type`](#unknown_task_type)).
 
 ### `task_reference_not_upstream`
 
@@ -554,7 +554,7 @@ A task reads how another task ran, such as `{{tasks.ingest.result_state}}`, or t
 - **Fix:** add the task to `depends_on`. An indirect dependency is enough.
 - **Checked:** CLI v1.31.0, 2026-12-11, twice each: `result_state` in `base_parameters`, a condition, loop inputs, Spark Python parameters and a loop's inner task; `error_code` and `run_id` in `base_parameters`. Direct and indirect dependencies, and an inner task whose loop depends on the task, deploy.
 - **AI Function tasks (#1214):** `output.table_name` in an AI Function task's `delta_table` and in a notebook's `base_parameters`, and a task's own table, fail deploy with the same messages; a direct and an indirect dependency deploy (CLI v1.33.0, 2026-12-24, twice each).
-- **Limits:** only `result_state`, `error_code`, `run_id`, and `output.table_name` of an AI Function task; task values are `task_value_not_upstream`'s. The same task fields as `unknown_job_parameter` are read. A reference to a loop's inner task, and an unquoted hyphenated key, get no finding. In the structural preview, a job whose targets set `depends_on` is left alone.
+- **Limits:** only `result_state`, `error_code`, `run_id`, and `output.table_name` of an AI Function task; task values are `task_value_not_upstream`'s. The same task fields as `unknown_job_parameter` are read. A reference to a loop's inner task, and an unquoted hyphenated key, get no finding.
 
 ### `input_outside_for_each`
 
@@ -859,14 +859,14 @@ A job task runs a pipeline of the bundle that has `continuous: true`.
 
 ### `job_only_in_target`
 
-A job is written only under a target, such as `targets.prod.resources.jobs.nightly`, and no target is picked. The structural preview leaves that job out, so it isn't in the graph and none of the job checks ran on it. This note says so, so that "not checked" never looks like "no problems".
+A job is written only under a target, such as `targets.prod.resources.jobs.nightly`, no target is picked, and the inspector couldn't work out what each target deploys, for example because a bundle file couldn't be read. None of the job checks ran on that job. This note says so, so that "not checked" never looks like "no problems". Normally there is no note: the job is checked as its target deploys it, though the graph only draws it once you pick the target.
 
 - **Severity:** note, in the graph's **Not checked** list, the sidebar, the status bar and the command-line tool's output. It is not in VS Code's Problems panel, the YAML file or the review report.
 - **Example:** `Job "nightly" is only in target "prod": pick prod to check it.` A job written under several targets gets one note naming them all. The command-line tool says "check it with --target prod." instead.
 - **Fix:** pick the target in the graph, or pass `--target` to the command-line tool. The Databricks CLI then adds the job to the bundle and every check runs on it. Nothing needs to change in the bundle.
 - **Limits:** a job also written in the bundle's own `resources` gets no note, as it is checked already.
 
-Tasks added only by targets to a job that also exists in the preview receive the same coverage note. Select a target to check those tasks.
+Tasks added only by targets to a job that also exists in the preview get the same note in the same case.
 
 ### `alert_column_not_found`
 
@@ -907,7 +907,7 @@ A job's alert step names an alert file in the bundle, so the job may not find it
 - **Why a note:** the bundle doesn't say whether someone has already opened the alert in the workspace, and then the job runs.
 - **Suggested name:** from the file's name. When another resource of the bundle already uses it, `_alert` is added, because the Databricks CLI wants each key used once.
 - **Checked:** by deploying and running, Databricks CLI v1.33.0, serverless SQL warehouse, 2026-12-24, in two workspaces. Naming the file failed in 8 of 8 new deploys, and in 8 of 8 with the alert defined too. Using the ID ran in 8 of 8. Reading the alert with `databricks alerts-v2 get-alert` made the job run in 7 of 7. Not tested: whether opening it in the browser does the same.
-- **Limits:** only a file in the bundle, and not in a job with a `git_source`. In the structural preview, a path from a variable isn't judged; with a target picked it is.
+- **Limits:** only a file in the bundle, and not in a job with a `git_source`. A path whose variable has no value in the files isn't judged with no target picked.
 
 ## Compute
 
@@ -1000,7 +1000,7 @@ A SQL file run by a SQL file task (`sql_task.file`) uses a parameter that neithe
 - **Fix:** add the name to one of those three. A value under the pipeline's `configuration` fills `${region}`, not `:region`. Letter case counts: `Region` doesn't fill `:region`.
 - **Where it shows:** on the first line that reads the name, once per pipeline. When several jobs run the pipeline, one that doesn't pass the name is enough.
 - **When no job in the bundle runs it:** whoever starts the pipeline can pass a value, which the files don't show. This is a note then ([`parameters_not_checked`](#parameters_not_checked)), not a warning.
-- **Targets:** with no target picked, a name that any target gives counts. Pick a target to check that one.
+- **Targets:** with no target picked, each target is checked with the names it gives.
 - **Checked:** by deploying and running serverless pipelines, Databricks CLI v1.33.0 on 2026-12-28, two runs per case: SQL files and SQL notebooks, and a value from each of the three places.
 - **Limits:** SQL in Jupyter notebooks and in Python isn't read. A name in another letter case on the job or its task wasn't tested and isn't reported. Classic compute wasn't tested. An older Databricks CLI doesn't know `parameters` on a pipeline and drops them. It says "unknown field: parameters", and nothing more is reported then.
 
@@ -1190,7 +1190,7 @@ A pipeline's code reads a setting that its `configuration` doesn't have.
 - **Not reported in Python:** a read with a default, in a `try`, a branch, a loop or a `with`, or in any other function, such as a helper that a table calls. The inspector doesn't follow which functions call each other, so it says nothing there, though the run may fail (#1446). A name built at run time.
 - **Not reported in either language:** names Databricks sets itself, such as `pipelines.id` and anything under `spark.`. A name that any source of the pipeline, or a local module it imports, sets with `spark.conf.set`.
 - **Not judged at all:** a pipeline with its own `clusters`, whose `spark_conf` may set names. One with a source the inspector can't read, such as a workspace path. One whose code sets a name built at run time. One whose `configuration` isn't fully written in the files. One whose code imports a package that neither the bundle nor Databricks compute has, as that package may set any name (#1395). One whose code uses `spark.conf` in any way other than calling it, such as `c = spark.conf`.
-- **Targets:** with no target picked, a name that any target sets counts as set. Pick a target to check that one.
+- **Targets:** with no target picked, each target is checked with the names it sets.
 - **Limits:** `${name}` inside `spark.sql("...")` isn't read. A setting that a package on Databricks compute makes isn't seen. Classic compute wasn't tested.
 
 ## Bundle configuration
@@ -1574,12 +1574,9 @@ A path set by a variable and a file that couldn't be read are findings already (
 
 ## Inspection coverage notes
 
-- In the structural preview, a cluster's runtime is judged as each target deploys it, so a version or a variable's default that every target replaces isn't used (#1407). A complex variable field supplied by every target is not reported as missing merely because the unused root default lacks it.
-- With no target picked, a job that every target changes is also checked the way each target deploys it, and a finding stays only if at least one target has the problem too. If a target leaves the job alone, or its version can't be worked out, the finding stays. This covers:
-  - something the job lacks, such as a job parameter, a task, an environment or a widget's value (#1291);
-  - a wrong value every target replaces: a path, a `{{...}}` or `${...}` reference, a condition's `left` or `right`, a loop's `inputs`, a job parameter's `default`, the job a task runs, or a trigger's time (#1436). If a target replaces it with another mistake of the same kind, such as 30 seconds with 45, the finding stays.
-
-  It doesn't cover a `depends_on`, an environment that is there or a name: a target adds to these and can't correct them. What is wrong in a file's own code stays too.
+- With no target picked, every check runs on the bundle as each of its targets deploys it, with the target's own settings merged in and the variables the files give a value filled in, without signing in. A finding shows if at least one target has the problem. One that only some targets have starts with their names: `Target "prod": File not found`. So a mistake that only `prod` has is found, and a wrong value that every target replaces isn't reported.
+  - If a target's version can't be worked out, for example because a file can't be read, the bundle is checked as it is written.
+  - What only a sign-in tells, such as a `lookup` or your user name, isn't filled in. Pick a target to check what depends on it.
 - Parameter lists and maps supplied by complex variables are resolved when their value is known. If parameter names depend on an unresolved value or target, parameter-read checks are listed as not checked; pick a target to check them.
 - Sync patterns are joined to the folder of the YAML file defining them, as the CLI does once a target is picked. A `!` pattern in a file below the bundle root becomes, for example, `resources/!../src/a.py`, which no longer re-includes the file (checked with a deploy and a job run on CLI v1.30.0, 2026-12-06), so it is read that way. If target sections change sync settings, excluded files are listed as not checked in the preview; pick a target to check them.
 - Passing `dbutils` or its task-values API to an external helper leaves the helper's task-value keys unknown; missing-key checks are listed as not checked rather than guessing that no key is set.

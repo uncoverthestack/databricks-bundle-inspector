@@ -7,4 +7,3 @@ include:
 variables:
   notebook:
     description: The notebook each target runs
-    default: ../src/healthy.py

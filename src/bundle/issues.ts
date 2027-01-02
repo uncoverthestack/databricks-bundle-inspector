@@ -68,8 +68,8 @@ function usesVariable(rawPath: string): boolean {
 
 /**
  * Says a file was not checked, so that "not checked" never looks like "no problems".
- * The variable's value can come from places the preview doesn't see (target, overrides,
- * BUNDLE_VAR_, --var), so the inspector doesn't resolve it itself.
+ * With no target picked, the variables that the files give a value are filled in first (perTarget.ts),
+ * so this is one they don't, or one that is set outside them.
  */
 /**
  * How the Problems panel and graph say to check a path that uses a variable. The command-line
@@ -95,7 +95,7 @@ function pathNotCheckedIssue(
       ? `Not checked: "${rawPath}" still uses a variable for target "${targetName}", so the file isn't known.`
       : `Not checked: "${rawPath}" uses a variable, so the file isn't known yet. ${PICK_TARGET_IN_GRAPH}`,
     fixHint:
-      "The structural preview leaves variables in paths unresolved, so the missing file, notebook and code checks don't run on this file.",
+      "The bundle's files don't give the variable a value, so the missing file, notebook and code checks don't run on this file.",
   };
 }
 
