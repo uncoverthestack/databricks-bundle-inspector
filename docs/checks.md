@@ -1482,7 +1482,7 @@ An alert with `empty_result_state: UNKNOWN`, which says what the alert becomes w
 
 A secret under `resources: secrets:` has its value written in the file, a value that isn't text, or no value. The CLI only accepts a variable reference, so the secret is never stored in plain text, and stops with "Secret value must be a variable reference" or "Secret value must be a string".
 
-- **Severity:** error.
+- **Severity:** error. A note when every target sets a `value` of its own: the CLI checks only the value a target ends up with, so nothing fails, but the text is still in the file (checked by deploying, Databricks CLI v1.34.0, 2027-01-02, two runs, [#1530](https://github.com/uncoverthestack/databricks-bundle-inspector/issues/1530)).
 - **Example:** `value: my-api-key`, or no `value:` at all.
 - **Fix:** use `value: ${var.my_secret}` with a variable that has no default, and pass it at deploy with `--var` or `BUNDLE_VAR_my_secret`.
 - **Limits:** Databricks CLI v1.12.0 and later. An older CLI doesn't know secrets: it warns "unknown field" and drops them. The CLI hides secret values in its output, so the value is read from the YAML as written, in the bundle and in each target.
