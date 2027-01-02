@@ -1,9 +1,10 @@
 /**
  * Settings Databricks rejects when `bundle deploy` creates the resource, though `bundle validate`
  * passes (#238): app, schema and volume names it doesn't accept, a pipeline with both `schema`
- * and `target`, and a serverless pipeline with `clusters` or a lower `edition` (#1416). Each is
- * decided by the bundle's own files, and each was deployed broken and working (live, serverless,
- * CLI v1.33.0, 2026-12-24, the edition on v1.34.0, 2026-12-30, 2 runs per case).
+ * and `target`, a serverless pipeline with `clusters` or a lower `edition` (#1416), and a value of
+ * a job's run, such as `${job.run_id}`, in a pipeline's `configuration` (#1531). Each is by the bundle's own files, and each was deployed broken and working (live, serverless, CLI
+ * v1.33.0, 2026-12-24, the edition on v1.34.0, 2026-12-30, `configuration` on v1.34.0,
+ * 2027-01-02, 2 runs per case).
  *
  * With no target picked, each target's own settings and variables are worked out, and the finding
  * names the targets it holds for. A value the files don't settle is not judged.
@@ -11,6 +12,7 @@
 import type { InspectorIssue, InspectorIssueKind } from "./analysis/findings.js";
 import type { ParsedBundleConfig } from "./graph/bundleGraph.js";
 import { issueLocation, replacementFix } from "./issueParts.js";
+import { DOLLAR_RUN_TIME_REFERENCE } from "./jobSettings.js";
 import type { SourceFile } from "./jobStructure.js";
 import { hasOwnKey } from "./ownKeys.js";
 import type { YamlLocation } from "./sourceLocations.js";
@@ -21,7 +23,7 @@ import { resolveExpressionForTarget } from "./targetResolution.js";
 export interface RejectedSetting {
   kind: Extract<InspectorIssueKind,
     "invalid_app_name" | "invalid_schema_name" | "invalid_volume_name" | "pipeline_schema_and_target" | "serverless_pipeline_clusters"
-    | "serverless_pipeline_edition" | "invalid_schedule">;
+    | "serverless_pipeline_edition" | "invalid_schedule" | "dollar_job_parameter_reference">;
   /** `resources.<group>.<key>`. */
   resourceId: string;
   field: string;
@@ -184,11 +186,15 @@ export function findRejectedSettings(cliOutput: unknown, files: SourceFile[], ac
   /**
    * One finding per mistake in each place that writes the field, however many targets it is wrong
    * on. A place that some targets deploy without the problem names the ones that have it.
+   *
+   * @param within The setting that holds the field, when the resource doesn't itself.
    */
   const report = (
     kind: RejectedSetting["kind"], group: string, key: string, field: string, deployed: Deployed[],
-    problemOf: (deployed: Deployed) => Problem | undefined,
+    problemOf: (deployed: Deployed) => Problem | undefined, within: string[] = [],
   ) => {
+    const isName = field === "name" && within.length === 0;
+    const fieldPath = [...within, field];
     const mistakes = new Map<string, Array<{ problem: Problem; at: Deployed; inOverride: boolean }>>();
     for (const at of deployed) {
       const problem = problemOf(at);
@@ -208,7 +214,7 @@ export function findRejectedSettings(cliOutput: unknown, files: SourceFile[], ac
       const same = values.length === 1;
       const suggestion = same ? problem.suggestion : undefined;
       const text = typeof written === "string" ? written : "";
-      const refilled = field === "name" ? withBundleBrackets(text, bundle) : text;
+      const refilled = isName ? withBundleBrackets(text, bundle) : text;
       const rename = suggestion && !text.includes("${") ? suggestion : refilled !== text && !refilled.includes("{{") ? refilled : undefined;
       const quoted = (list: Array<string | undefined>) => list.map((text) => `"${text}"`).join(", ");
       // A target's own line says which target it is. Two mistakes on one line need telling apart.
@@ -218,15 +224,15 @@ export function findRejectedSettings(cliOutput: unknown, files: SourceFile[], ac
       const inTarget = inOverride ? at.target : resolved ? (activeTarget ?? undefined) : undefined;
       const locateField = (path: string[]) =>
         // A wrong name is the value itself, which is also the only place a quick fix may edit.
-        (field === "name" ? locate(path, "value") : undefined) ?? locate(path);
+        (isName ? locate(path, "value") : undefined) ?? locate(path);
       const location =
-        (inTarget ? locateField(["targets", inTarget, "resources", group, key, field]) : undefined) ??
-        locateField(["resources", group, key, field]) ?? locate(["resources", group, key]) ??
+        (inTarget ? locateField(["targets", inTarget, "resources", group, key, ...fieldPath]) : undefined) ??
+        locateField(["resources", group, key, ...fieldPath]) ?? locate(["resources", group, key]) ??
         (inTarget ? locate(["targets", inTarget, "resources", group, key]) : undefined);
       findings.push({
         kind,
         resourceId: `resources.${group}.${key}`,
-        field: inOverride || ownReported ? `${field}@${at.target}` : field,
+        field: inOverride || ownReported ? `${fieldPath.join(".")}@${at.target}` : fieldPath.join("."),
         title: `${problem.subject} "${same ? problem.name : String(written)}" ${problem.what}${where}, so deploy may fail.`,
         fixHint: suggestion ? `${problem.rule} Try "${suggestion}".` : same ? problem.rule : `${problem.rule} It is ${quoted(values)} there.`,
         ...(rename ? { rename: { from: text, to: rename } } : {}),
@@ -282,6 +288,32 @@ export function findRejectedSettings(cliOutput: unknown, files: SourceFile[], ac
           }
         : undefined;
     });
+    // The same pipelines, as if their `configuration` were all there is.
+    const settings = deployed.map((at): Deployed => {
+      const own = record(entry(at.own, "configuration"));
+      const override = record(entry(at.override, "configuration"));
+      return {
+        target: at.target, own, override,
+        value: (name) => {
+          const written = entry(override, name) ?? entry(own, name);
+          return typeof written === "string" ? resolveExpressionForTarget(written, bundle, at.target).value : written;
+        },
+      };
+    });
+    for (const name of new Set(settings.flatMap(({ own, override }) => [...Object.keys(own ?? {}), ...Object.keys(override ?? {})]))) {
+      report("dollar_job_parameter_reference", "pipelines", key, name, settings, (at) => {
+        const value = at.value(name);
+        const found = typeof value === "string" ? [...value.matchAll(DOLLAR_RUN_TIME_REFERENCE)][0] : undefined;
+        return found
+          ? {
+              subject: "Pipeline",
+              name: key,
+              what: `has ${found[0]} in configuration "${name}"`,
+              rule: `Write the value itself, or remove "${name}". Only a job's own settings can use a value of its run: here, {{${found[1]}}} stays as text.`,
+            }
+          : undefined;
+      }, ["configuration"]);
+    }
   }
   return findings;
 }

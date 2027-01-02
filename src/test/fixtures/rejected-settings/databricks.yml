@@ -122,3 +122,15 @@ resources:
     edition_advanced:
       serverless: true
       edition: ADVANCED
+    # Refused.
+    run_time_value:
+      configuration:
+        run: "nightly-${job.run_id}"
+        name: "${tasks.load.values.rows}"
+    # Accepted.
+    run_time_text:
+      configuration:
+        run: "{{job.run_id}}"
+        escaped: "$${job.run_id}"
+        target: "${bundle.target}"
+        shell: "${PATH}"

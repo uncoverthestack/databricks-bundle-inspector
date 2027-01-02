@@ -80,6 +80,20 @@
         ],
         "serverless": false
       },
+      "run_time_text": {
+        "configuration": {
+          "escaped": "$${job.run_id}",
+          "run": "{{job.run_id}}",
+          "shell": "${PATH}",
+          "target": "${bundle.target}"
+        }
+      },
+      "run_time_value": {
+        "configuration": {
+          "name": "${tasks.load.values.rows}",
+          "run": "nightly-${job.run_id}"
+        }
+      },
       "schema_only": {
         "catalog": "main",
         "schema": "sales"

@@ -1,0 +1,28 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+resources:
+  schemas:
+    s:
+      catalog_name: workspace
+      name: dbi_probe___ID__
+  pipelines:
+    p:
+      name: __NAME__
+      serverless: true
+      catalog: workspace
+      schema: ${resources.schemas.s.name}
+      configuration:
+        pipelines.numUpdateRetryAttempts: "0"
+        run: "${job.run_id}"
+      libraries:
+        - file: { path: ./p.py }
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: refresh
+          pipeline_task: { pipeline_id: "${resources.pipelines.p.id}" }

@@ -604,7 +604,7 @@ const BOTH_SIZES_HINT = "Keep num_workers for a fixed size, or autoscale for a s
  * reference (libs/dyn/dynvar/ref.go); after another `$` it is text on purpose.
  */
 const SEGMENT = String.raw`_*[\p{L}\p{N}](?:[\p{L}\p{N}_-]*[\p{L}\p{N}])?(?:\[\d+\])*`;
-const DOLLAR_RUN_TIME_REFERENCE = new RegExp(String.raw`(?<!\$)\$\{((?:job|tasks?|input)(?:\[\d+\])*(?:\.${SEGMENT})*)\}`, "gu");
+export const DOLLAR_RUN_TIME_REFERENCE = new RegExp(String.raw`(?<!\$)\$\{((?:job|tasks?|input)(?:\[\d+\])*(?:\.${SEGMENT})*)\}`, "gu");
 
 /** Every text value in a job, with its path from the job, in written order. */
 function textValues(value: unknown, path: (string | number)[] = []): { path: (string | number)[]; text: string }[] {

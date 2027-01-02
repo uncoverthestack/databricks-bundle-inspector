@@ -236,3 +236,49 @@ describe("settings deploy rejects though validate passes", () => {
     expect(new Set(only.map((issue) => issue.id)).size).toBe(2);
   });
 });
+
+// Deployed on CLI v1.34.0, serverless, 2027-01-02, two runs each (#1531).
+describe("a value of a job's run in a pipeline's configuration", () => {
+  const inConfiguration = async (edit?: (pipelines: Groups[string], bundle: ParsedBundleConfig) => void, target?: string) => {
+    const bundle = JSON.parse(readFileSync(path.join(bundleRoot, "validated-bundle.json"), "utf8")) as ParsedBundleConfig;
+    edit?.((bundle.resources as unknown as Groups).pipelines!, bundle);
+    const graph = await extractBundleGraph(bundle, bundleRoot, target ? { target } : {});
+    return buildInspectorIssues(graph, bundle, [], bundleRoot, target).filter((issue) => issue.kind === "dollar_job_parameter_reference");
+  };
+
+  test("is an error on its line, and {{...}} isn't offered as the fix", async () => {
+    const issues = await inConfiguration();
+    expect(issues.map(({ line, severity, title }) => `${line} ${severity} ${title}`)).toEqual([
+      '129 error Pipeline "run_time_value" has ${tasks.load.values.rows} in configuration "name", so deploy may fail.',
+      '128 error Pipeline "run_time_value" has ${job.run_id} in configuration "run", so deploy may fail.',
+    ]);
+    expect(issues[1]!.fixHint).toBe('Write the value itself, or remove "run". Only a job\'s own settings can use a value of its run: here, {{job.run_id}} stays as text.');
+    // `name` here isn't the pipeline's name, so no rename is offered.
+    expect(issues.map(({ fix }) => fix)).toEqual([undefined, undefined]);
+    expect(new Set(issues.map(({ id }) => id)).size).toBe(2);
+  });
+
+  test("is found through a variable, and names the target that sets it", async () => {
+    const issues = await inConfiguration((pipelines, bundle) => {
+      pipelines.run_time_value!.configuration = { run: "${var.run}" };
+      Object.assign(bundle.variables!, { run: { default: "nightly" } });
+      const prod = bundle.targets!.prod as unknown as { variables: Record<string, unknown> };
+      prod.variables.run = { value: "${job.run_id}", default: "${job.run_id}" };
+    });
+    expect(issues.map(({ title }) => title)).toEqual(['Pipeline "run_time_value" has ${job.run_id} in configuration "run" on target "prod", so deploy may fail.']);
+  });
+
+  test("is found with a target picked", async () => {
+    const issues = await inConfiguration((_pipelines, bundle) => { delete (bundle as { targets?: unknown }).targets; }, "dev");
+    expect(issues.map(({ line }) => line)).toEqual([129, 128]);
+  });
+
+  test("near miss (dollar_job_parameter_reference): every target replaces it, or it is text", async () => {
+    const issues = await inConfiguration((_pipelines, bundle) => {
+      for (const target of Object.values(bundle.targets as unknown as Record<string, { resources?: Record<string, Record<string, unknown>> }>)) {
+        target.resources = { pipelines: { run_time_value: { configuration: { run: "nightly", name: "load" } } } };
+      }
+    });
+    expect(issues).toEqual([]);
+  });
+});
