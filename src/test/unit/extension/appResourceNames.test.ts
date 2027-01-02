@@ -28,7 +28,8 @@ const APP_YAML = 'command: ["python", "app.py"]\nenv:\n  - name: WH\n    valueFr
 
 describe("an app's variable from a resource it doesn't have (#1528)", () => {
   test("is found in the bundle, and in app.yaml on its own line", async () => {
-    expect(await findings({ resources: [WAREHOUSE], ...config("my-warehous") })).toEqual([expect.stringMatching(new RegExp(`^warning databricks\\.yml:\\d+: ${SAYS.replace(/[?.]/g, "\\$&")}$`))]);
+    const inBundle = await findings({ resources: [WAREHOUSE], ...config("my-warehous") });
+    expect(inBundle.map((text) => text.replace(/:\d+:/, ":<line>:"))).toEqual([`warning databricks.yml:<line>: ${SAYS}`]);
     expect(await findings({ resources: [WAREHOUSE] }, APP_YAML)).toEqual([`warning app.yaml:4: ${SAYS}`]);
   });
 
