@@ -871,14 +871,14 @@ A job task runs a pipeline of the bundle that has `continuous: true`.
 
 ### `job_only_in_target`
 
-A job is written only under a target, such as `targets.prod.resources.jobs.nightly`, and no target is picked. The structural preview leaves that job out, so it isn't in the graph and none of the job checks ran on it. This note says so, so that "not checked" never looks like "no problems".
+A job is written only under a target, such as `targets.prod.resources.jobs.nightly`, no target is picked, and the inspector couldn't work out what each target deploys, for example because a bundle file couldn't be read. None of the job checks ran on that job. This note says so, so that "not checked" never looks like "no problems". Normally there is no note: the job is checked as its target deploys it, though the graph only draws it once you pick the target.
 
 - **Severity:** note, in the graph's **Not checked** list, the sidebar, the status bar and the command-line tool's output. It is not in VS Code's Problems panel, the YAML file or the review report.
 - **Example:** `Job "nightly" is only in target "prod": pick prod to check it.` A job written under several targets gets one note naming them all. The command-line tool says "check it with --target prod." instead.
 - **Fix:** pick the target in the graph, or pass `--target` to the command-line tool. The Databricks CLI then adds the job to the bundle and every check runs on it. Nothing needs to change in the bundle.
 - **Limits:** a job also written in the bundle's own `resources` gets no note, as it is checked already.
 
-Tasks added only by targets to a job that also exists in the preview receive the same coverage note. Select a target to check those tasks.
+Tasks added only by targets to a job that also exists in the preview get the same note in the same case.
 
 ### `alert_column_not_found`
 

@@ -134,10 +134,12 @@ export async function inspectBundleAnalysis(
   options: { resolutionBundle?: ParsedBundleConfig; target?: string; preview?: ParsedBundleConfig } = {},
 ): Promise<InspectedBundle & { analysis: AnalysisSnapshot }> {
   const filesRead: FilesRead = {};
-  const { graph, analysis, found } = await checkedBundle(result, bundleRoot, { ...options, filesRead });
-  const kept = options.target !== undefined
-    ? found
+  const { graph: drawn, analysis, found } = await checkedBundle(result, bundleRoot, { ...options, filesRead });
+  const { issues: kept, targetsChecked } = options.target !== undefined
+    ? { issues: found, targetsChecked: false }
     : await findingsOnTargets(found, result.data, bundleRoot, async (data, target) => (await checkedBundle({ ...result, data }, bundleRoot, { locateIn: target, filesRead })).found);
+  // A job only a target writes isn't drawn, but it was checked: no "pick prod to check it" (#1522).
+  const graph = targetsChecked && drawn.targetOnlyJobs?.length ? { ...drawn, targetOnlyJobs: [] } : drawn;
   const { issues: listed, ignored } = await applyIgnoreComments(kept, { bundleRoot, graph, bundle: result.data, target: options.target });
   const issues = withoutMutatorAdded(listed, result.data, (file) => path.relative(bundleRoot, file).split(path.sep).join("/"));
   return { analysis: { ...analysis, findings: issues }, graph, issues, ignored };

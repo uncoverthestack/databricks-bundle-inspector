@@ -2,6 +2,7 @@ import { describe, expect, test } from "@jest/globals";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { extractBundleGraph, type ParsedBundleConfig } from "../../../bundle/graph/bundleGraph.js";
+import { inspectorFindings } from "../../../bundle/inspectBundle.js";
 import { buildInspectorIssues } from "../../../bundle/issues.js";
 import { parseYamlLocations, type YamlLocationMap } from "../../../bundle/sourceLocations.js";
 import { findTargetOnlyJobs, findTargetOnlyResources } from "../../../bundle/targetOnlyJobs.js";
@@ -41,6 +42,18 @@ describe("jobs only a target writes, with no target picked", () => {
     const bundle = preview();
     const graph = await extractBundleGraph(bundle, ROOT);
     expect(buildInspectorIssues(graph, bundle, [], ROOT).filter((issue) => issue.kind === "job_only_in_target")).toEqual([]);
+  });
+
+  test("near miss (job_only_in_target): no note once the job is checked as its target deploys it (#1522)", async () => {
+    const { graph } = await inspectorFindings({ ok: true, data: preview() }, ROOT);
+    expect(graph.targetOnlyJobs).toEqual([]);
+    // Still counted as only in targets: the graph doesn't draw them.
+    expect(graph.targetOnlyResources?.jobs).toBe(2);
+  });
+
+  test("the note stays when the bundle's files can't be read again, as the job wasn't checked", async () => {
+    const { graph } = await inspectorFindings({ ok: true, data: preview() }, path.join(ROOT, "gone"));
+    expect(graph.targetOnlyJobs?.map(({ jobKey }) => jobKey)).toEqual(["both", "nightly"]);
   });
 
   test("a picked target's output has no targets, so there is no note", () => {
