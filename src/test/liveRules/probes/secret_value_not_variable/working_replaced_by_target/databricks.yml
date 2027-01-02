@@ -1,0 +1,26 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    mode: development
+    default: true
+    resources:
+      secrets:
+        key:
+          value: ${var.api_key}
+variables:
+  api_key:
+    description: Passed when deploying
+resources:
+  secrets:
+    key:
+      catalog_name: workspace
+      schema_name: default
+      name: dbi_probe___ID__
+      value: placeholder
+  jobs:
+    probe:
+      name: __NAME__
+      tasks:
+        - task_key: load
+          notebook_task: { notebook_path: ./nb.py }

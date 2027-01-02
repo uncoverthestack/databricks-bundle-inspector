@@ -50,6 +50,37 @@ describe("plaintext secret checks (#606)", () => {
     expect(findings(text).map((finding) => finding.yamlPath)).toEqual(["targets.dev.resources.secrets.s.value"]);
   });
 
+  // Deployed on CLI v1.34.0, 2027-01-02, two runs (#1530).
+  const replaced = (own: string, dev: string, prod: string) => {
+    const target = (name: string, value: string) => `  ${name}:\n    resources:\n      secrets:\n        s:\n          ${value}\n`;
+    return `variables:\n  pw: {}\nresources:\n  secrets:\n    s:\n      ${own}\ntargets:\n${target("dev", dev)}${target("prod", prod)}`;
+  };
+  const VAR = "value: ${var.pw}";
+
+  test.each(["value: written-here", "value: 1234"])("near miss (secret_value_not_variable): %s is only a note when every target replaces it", (own) => {
+    const result = findings(replaced(own, VAR, VAR));
+    expect(result).toEqual([expect.objectContaining({ severity: "info", yamlPath: "resources.secrets.s.value", location: expect.objectContaining({ line: 6 }) })]);
+    expect(result[0]!.title).not.toContain("may fail");
+    expect(JSON.stringify(result)).not.toMatch(/written-here|1234/);
+  });
+
+  test("it stays an error when a target leaves it, or sets no value of its own", () => {
+    for (const prod of ["name: renamed", "value:"]) {
+      expect(findings(replaced("value: written-here", VAR, prod))).toContainEqual(expect.objectContaining({ severity: "error", yamlPath: "resources.secrets.s.value" }));
+    }
+  });
+
+  test("a target that replaces it with plain text of its own has the error", () => {
+    expect(findings(replaced("value: a", VAR, "value: b")).map(({ severity, yamlPath }) => [severity, yamlPath])).toEqual([
+      ["info", "resources.secrets.s.value"],
+      ["error", "targets.prod.resources.secrets.s.value"],
+    ]);
+  });
+
+  test("near miss: an empty value that every target fills in has nothing to say", () => {
+    for (const own of ["value:", 'value: ""']) expect(findings(replaced(own, VAR, VAR))).toEqual([]);
+  });
+
   test("included target-only secret values point at the included file", () => {
     const file = source("targets:\n  prod:\n    resources:\n      secrets:\n        s:\n          value: literal\n", "/b/resources/secrets.yml");
     const result = findTargetCheckProblems(file.doc, [source("bundle: {name: b}\n"), file], "v1.28.0");

@@ -23,7 +23,7 @@ UncoverTheStack ran these tests for [Databricks Bundle Inspector](../README.md),
 4. **The error has to be the expected one**, so a failure for another reason doesn't count.
 5. **Each bundle runs at least twice**, under a new name each time. A run that got no compute doesn't count, for or against.
 
-Some mistakes have more than one form, so there are 321 bundles with a mistake and 238 without. All of them are in this repository: the last column links to a pair.
+Some mistakes have more than one form, so there are 321 bundles with a mistake and 239 without. All of them are in this repository: the last column links to a pair.
 
 To run one on a test workspace of your own, which deploys it, runs it and removes it again:
 
@@ -35,7 +35,7 @@ npm run live-rules -- --profile <profile> --probe duplicate_task_key
 
 - **Your bundle.** These are small bundles with one mistake each, not large projects.
 - **Every kind of compute.** Most ran on serverless compute, few on classic. The records don't compare clouds or regions.
-- **Today's behaviour.** Databricks changes. 145 rows were tested on Databricks CLI v1.33.0, the other 15 on another version, on the dates shown. Each week `validate` is repeated for all of them with the newest version, but not the deploy or the run.
+- **Today's behaviour.** Databricks changes. 144 rows were tested on Databricks CLI v1.33.0, the other 16 on another version, on the dates shown. Each week `validate` is repeated for all of them with the newest version, but not the deploy or the run.
 - **That the inspector finds them all.** It says it can't check 2 of them: [A `%run` path leaves the bundle's folder, to a notebook the bundle doesn't deploy](checks.md#run_target_not_found); [A helper creates a notebook's widgets, and the notebook reads one the helper never creates](checks.md#widget_not_set). It misses 2 more of the 321 bundles, another form of a mistake it does find. It finds 1 only once you pick a target: [A variable has no default and no value](checks.md#unresolved_variable).
 - **That `validate` was silent.** Getting past it means it reported no error. It prints a warning for a few of these.
 
@@ -226,5 +226,5 @@ The Databricks CLI reports these itself when it validates a target. The inspecto
 | [A script has no `content`](checks.md#script_no_content) | "Script probe has no content" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/script_no_content/broken), [working](../src/test/liveRules/probes/script_no_content/working) |
 | [A script's `content` uses `${bundle.name}`](checks.md#variable_in_script_content) | "Found ${bundle.name} in script probe.content" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/variable_in_script_content/broken), [working](../src/test/liveRules/probes/variable_in_script_content/working) |
 | [A script's `env` uses a job's ID: `${resources.jobs.nightly.id}`](checks.md#script_env_reference_not_resolved) | The job's ID "cannot be used" there | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/script_env_reference_not_resolved/broken), [working](../src/test/liveRules/probes/script_env_reference_not_resolved/working) |
-| [A secret's value is written in the bundle](checks.md#secret_value_not_variable) | "Secret value must be a variable reference" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/secret_value_not_variable/broken), [working](../src/test/liveRules/probes/secret_value_not_variable/working) |
+| [A secret's value is written in the bundle](checks.md#secret_value_not_variable) | "Secret value must be a variable reference" | v1.34.0<br>2027-01-02 | [broken](../src/test/liveRules/probes/secret_value_not_variable/broken), [working](../src/test/liveRules/probes/secret_value_not_variable/working) |
 | [A secret's value is a variable with a default](checks.md#secret_variable_has_default) | "Variable used for secret value must not have a default value" | v1.33.0<br>2026-12-24 | [broken](../src/test/liveRules/probes/secret_variable_has_default/broken), [working](../src/test/liveRules/probes/secret_variable_has_default/working) |
