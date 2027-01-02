@@ -138,6 +138,7 @@ export const INSPECTOR_ISSUE_KINDS = [
   "invalid_schedule",
   "read_write_endpoint_exists",
   "unknown_served_entity",
+  "unknown_app_resource",
   "alert_empty_result_unknown",
   "secret_value_not_variable",
   "secret_variable_has_default",

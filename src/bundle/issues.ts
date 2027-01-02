@@ -52,6 +52,7 @@ import { alertFileNote } from "./alertFileNote.js";
 import { resourcePath, resourcePathIssues } from "./resourcePathChecks.js";
 import { rejectedResourceKey } from "./resourceKeys.js";
 import { lakebaseEndpointIssues } from "./lakebaseEndpointChecks.js";
+import { appResourceNameIssues } from "./appResourceNames.js";
 import { resourceNameIssues } from "./namesInResource.js";
 import { schemaRenameIssues, schemasRenamedBySomeTarget, schemasRenamedByTarget } from "./schemaRenameChecks.js";
 
@@ -1428,6 +1429,7 @@ function buildInspectorIssuesIndexed(
   issues.push(...alertEmptyResultIssues(graph.alertEmptyResultFindings ?? []));
   issues.push(...lakebaseEndpointIssues(graph.lakebaseEndpointFindings ?? []));
   issues.push(...resourceNameIssues(graph.resourceNameFindings ?? []));
+  issues.push(...appResourceNameIssues(graph.appResourceNameFindings ?? []));
   issues.push(...resourcePaths);
   issues.push(...passedParameterIssues(graph, parsedBundle));
   issues.push(...taskValueIssues(graph));

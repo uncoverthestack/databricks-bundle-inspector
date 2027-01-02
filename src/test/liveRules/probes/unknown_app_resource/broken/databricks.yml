@@ -1,0 +1,24 @@
+bundle:
+  name: __NAME__
+targets:
+  probe:
+    default: true
+resources:
+  apps:
+    probe:
+      name: dbi-probe-__ID__
+      source_code_path: ./app
+      resources:
+        - name: my-warehouse
+          sql_warehouse:
+            id: ${var.warehouse}
+            permission: CAN_USE
+      config:
+        command: ["python", "app.py"]
+        env:
+          - name: WH
+            value_from: my-warehous
+variables:
+  warehouse:
+    lookup:
+      warehouse: Serverless Starter Warehouse

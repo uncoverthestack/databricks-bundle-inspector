@@ -172,6 +172,7 @@ export const CHECKS = {
   invalid_schedule: { family: "configuration", stops: "deploy" },
   read_write_endpoint_exists: { family: "configuration", stops: "deploy" },
   unknown_served_entity: { family: "configuration", stops: "deploy" },
+  unknown_app_resource: { family: "configuration", stops: "silent" },
   alert_empty_result_unknown: { family: "configuration", stops: "deploy" },
   secret_value_not_variable: { family: "configuration", stops: "validate" },
   secret_variable_has_default: { family: "configuration", stops: "validate" },
