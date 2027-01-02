@@ -33,6 +33,7 @@ import { pipelineParameterIssues } from "./pipelineParameters.js";
 import { pipelineSettingIssues } from "./pipelineSettings.js";
 import { rejectedSettingIssues } from "./rejectedSettings.js";
 import { UNREADABLE_READ_ID } from "./notCheckedFindings.js";
+import { withPreinitFiles } from "./preinitFiles.js";
 import { checkRunTarget, unquote } from "./runTargets.js";
 import { findVariableLoops } from "./variableLoops.js";
 import { findWorkspacePathClashes } from "./workspacePathClashes.js";
@@ -873,7 +874,7 @@ export function buildInspectorIssues(
   const outer = activeIndex;
   activeIndex = { graph, nodeById, referencesBySource };
   try {
-    return buildInspectorIssuesIndexed(graph, parsedBundle, validationIssues, bundleRoot, sqlAnalysis, targetName, preview);
+    return withPreinitFiles(buildInspectorIssuesIndexed(graph, parsedBundle, validationIssues, bundleRoot, sqlAnalysis, targetName, preview), parsedBundle);
   } finally {
     activeIndex = outer;
   }
